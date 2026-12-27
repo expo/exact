@@ -6,8 +6,11 @@ final class SceneStepper: UIStepper {
   private var identity: (node: UInt32, generation: UInt32) = (0, 0)
   /// Held down, a button can step again before the scene shows the last step.
   private var unanswered = 0
+  private var range: RangeSteps?
+  /// The value last shown or sent.
+  private var last: Float = 0
   /// The value when the finger went down, while it is down.
-  private var held: Double?
+  private var held: Float?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -28,7 +31,7 @@ final class SceneStepper: UIStepper {
   override var accessibilityValue: String? {
     get {
       let text = linksSliderText() && unanswered == 0 ? host?.snapshot?.text(identity.node) : nil
-      return text.flatMap { $0.isEmpty ? nil : $0 } ?? Float(value).formatted()
+      return text.flatMap { $0.isEmpty ? nil : $0 } ?? last.formatted()
     }
     set {}
   }
@@ -37,9 +40,8 @@ final class SceneStepper: UIStepper {
   override func accessibilityDecrement() { adjust(-stepValue) }
 
   private func adjust(_ by: Double) {
-    let next = min(max(value + by, minimumValue), maximumValue)
-    guard isEnabled, next != value else { return }
-    value = next
+    guard isEnabled else { return }
+    value += by
     stepped()
   }
 
@@ -50,23 +52,31 @@ final class SceneStepper: UIStepper {
     if identity != id { (unanswered, held) = (0, nil) }
     identity = id
     let range = RangeSteps(form)
-    let steps = range.last
-    isEnabled = enabled && steps > 0
+    let top = range.snapped(range.high)
+    isEnabled = enabled && top > range.low
     if !isEnabled { held = nil }
     guard unanswered == 0, held == nil else { return }
+    self.range = range
     stepValue = range.step
     // UIKit throws unless the minimum stays below the maximum.
     maximumValue = .greatestFiniteMagnitude
     minimumValue = range.low
-    maximumValue = range.low + max(steps, 1) * range.step
-    value = rangeDecimal(form.value)
+    maximumValue = top > range.low ? top : range.low + range.step
+    value = range.snapped(rangeDecimal(form.value))
+    last = Float(value)
   }
 
-  @objc private func began() { held = value }
+  @objc private func began() { held = last }
 
   /// A held button sends `input` for each step and `change` when it is let go, as a slider does.
   /// VoiceOver sends both at once.
   @objc private func stepped() {
+    guard let range else { return }
+    // UIKit adds in binary, so a sum can miss the decimal step it stands for.
+    value = range.snapped(value)
+    let next = Float(value)
+    guard next != last else { return }
+    last = next
     send(held == nil ? [.controlinput, .controlchange] : [.controlinput])
   }
 
@@ -76,10 +86,11 @@ final class SceneStepper: UIStepper {
   private func finish(cancelled: Bool) {
     guard let start = held else { return }
     held = nil
-    if start == value {
+    if start == last {
       if unanswered == 0 { host?.syncStepperFace(identity.node) }
     } else if cancelled {
-      value = start
+      last = start
+      value = range?.snapped(rangeDecimal(start)) ?? value
       send([.controlinput])
     } else {
       send([.controlchange])
@@ -90,7 +101,7 @@ final class SceneStepper: UIStepper {
     guard isEnabled, let host, host.views[identity.node] === self else { return }
     let sent = identity
     let target = host.snapshot.flatMap { $0.inert(sent.node) ? nil : $0.nativeTarget(sent.node) }
-    let text = String(Float(value))
+    let text = String(last)
     let runs = kinds.filter { kind in
       target.map { host.postNativeInput($0, kind, value: text) } ?? false
     }.count

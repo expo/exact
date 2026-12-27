@@ -149,7 +149,7 @@ fn verify_columns(
 
     let ncols = cols.len();
     if !any_auto_col {
-        let inner_x = finalize_simple_tracks(cols, col_gap, geom, 0);
+        let (inner_x, _) = finalize_simple_tracks(cols, col_gap, geom, 0);
         if old_width != inner_x + geom.edges[0] {
             return None;
         }
@@ -200,7 +200,7 @@ fn verify_columns(
             cols[c].limit = Some(w);
         }
     }
-    let inner_x = finalize_simple_tracks(cols, col_gap, geom, 0);
+    let (inner_x, _) = finalize_simple_tracks(cols, col_gap, geom, 0);
     for c in 0..ncols {
         if (was_auto_mask & (1u32 << c)) != 0 {
             cols[c].min = saved_min[c];
@@ -556,7 +556,7 @@ pub(super) fn try_patch_prev_grid(
         let (area_x, col_w) = env.col_area_x(cell);
         let old_p = *list.get(di)?;
         let old_sp = ctx.arena.space(ctx.arena.with(old_p.fragment, |f| f.key.0));
-        if old_sp.percent_basis[0].is_some_and(|w| w != col_w) {
+        if old_sp.orthogonal_flow || old_sp.percent_basis[0].is_some_and(|w| w != col_w) {
             return None;
         }
         if let Some(next_i) = ((di + 1)..kids.len()).find(|&j| !dirty.contains(&j)) {

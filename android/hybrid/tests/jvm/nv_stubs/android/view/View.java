@@ -23,6 +23,8 @@ public class View {
     public static final int ACCESSIBILITY_LIVE_REGION_POLITE = 1;
     public static final int ACCESSIBILITY_LIVE_REGION_ASSERTIVE = 2;
 
+    public void setOnClickListener(OnClickListener listener) {}
+    public void setPadding(int left, int top, int right, int bottom) {}
     public interface OnClickListener {
         void onClick(View v);
     }
@@ -256,6 +258,11 @@ public class View {
         focused = value;
         onFocusChanged(value, 0, null);
     }
+    public static final int FOCUS_FORWARD = 2;
+    public static final int FOCUSABLES_ALL = 0;
+    public static final int FOCUSABLES_TOUCH_MODE = 1;
+    public void addFocusables(ArrayList<View> views, int direction, int mode) {}
+    public boolean requestFocus(int direction, Rect from) { return requestFocus(); }
     public boolean requestFocus() {
         setFocusedForTest(true);
         return true;
@@ -324,7 +331,9 @@ public class View {
         if (genericMotionListener != null && enabled && genericMotionListener.onGenericMotion(this, ev)) return true;
         return false;
     }
-    public boolean dispatchKeyEvent(KeyEvent ev) { return false; }
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        return keysForTest != null && keysForTest.onKey(this, ev.getKeyCode(), ev);
+    }
     public AccessibilityNodeProvider getAccessibilityNodeProvider() {
         return accessibilityDelegate != null ? accessibilityDelegate.getAccessibilityNodeProvider(this) : null;
     }

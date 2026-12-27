@@ -6,7 +6,7 @@ function readerUnavailable(){
   if(!readerWarning)console.warn('Exact could not load live Markdown. Showing literal text.');
   readerWarning=true;
 }
-Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))
+/*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.arrayBuffer()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
   .then(({instance})=>{
     if(hidden)return;
     liveReader=instance.exports;
@@ -148,9 +148,8 @@ function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
 /*atoms{*/// Only a face whose source is in the text can change the labels.
 function atomTables(text,kinds,faces,press){
   const rows=(faces??[]).filter(([source])=>text.includes(source));
-  /*theme{*/const ink={/*ink*/},css=color=>ink[color.trim()]??color;/*}else{*//*}theme*/
   return [kinds,JSON.stringify(rows.map(([source,label,,title,color,backgroundColor,direction,ariaLabel])=>
-    ({source,label,title,color:/*theme{*/css(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/css(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press];
+    ({source,label,title,color:/*theme{*/atomColor(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/atomColor(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press];
 }/*}else{*//*}atoms*/function liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables,cell/*}else{*//*}editor*//*atoms{*/,atoms,base=0/*}else{*//*}atoms*/){
   try{
     const bytes=new TextEncoder().encode(text);

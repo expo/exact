@@ -366,6 +366,12 @@ pub trait Shaper {
         core::task::Poll::Ready(None)
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics;
+    /// The face that `style` asks for at its weight and size, before any fallback. Its metrics are
+    /// the strut's (CSS 2 §10.8.1). A shaper that resolves weights in `fallback` implements this
+    /// method, and one that wraps another forwards it.
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        style.font
+    }
     fn fallback(
         &mut self,
         text: &str,

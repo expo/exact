@@ -15,6 +15,8 @@ use alloc::{
 pub mod app;
 #[cfg(not(exact_core_no_std))]
 pub use app::{ExactApp, NavSnapshot, WindowWaker, NAV_SNAPSHOT_SCHEMA};
+#[cfg(all(exact_native, exact_dialog_backdrop))]
+mod backdrops;
 #[cfg(any(exact_native, exact_engine_development))]
 mod bar;
 mod border;
@@ -82,10 +84,14 @@ pub mod ibex_carrier;
 mod image_sizes;
 #[cfg(not(exact_core_no_std))]
 pub use image_sizes::{CaptionAxis, ImageNodeRow, VectorNodeRow};
+#[cfg(exact_canvas_capture)]
+mod canvas_capture;
 #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
 pub mod drag;
 #[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
 pub mod forms;
+#[cfg(exact_canvas_capture)]
+pub use canvas_capture::CanvasCapture;
 #[cfg(not(exact_core_no_std))]
 mod host_commands;
 #[cfg(all(

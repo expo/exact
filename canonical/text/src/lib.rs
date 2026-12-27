@@ -11,7 +11,10 @@ pub use outline::{GlyphKey, Mask, rasterize};
 pub use shaper::InterShaper;
 
 use exact_layout::FontId;
-use skrifa::{FontRef, MetadataProvider, instance::Location};
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{Location, Size},
+};
 
 /// Inter 4.1, upright, with axes for weight (100 to 900) and optical size (14 to 32).
 static INTER: &[u8] = include_bytes!("../fonts/InterVariable.ttf");
@@ -83,4 +86,12 @@ impl Face {
         let weight = (self.0 & 0xffff) as f32;
         font.axes().location([("wght", weight), ("opsz", size)])
     }
+}
+
+/// How far the middle of a line through text of `size` stands above its baseline, and how
+/// thick the line is. CSS leaves both open (CSS Text Decoration 4 §2.4), and these are the
+/// thickness and, to half a pixel, the place that Chrome gives them.
+pub fn line_through(size: f32) -> [f32; 2] {
+    let metrics = inter().metrics(Size::new(size), &Location::default());
+    [metrics.ascent / 3., size / 10.]
 }

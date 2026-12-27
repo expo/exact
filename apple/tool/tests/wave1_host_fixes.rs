@@ -155,6 +155,12 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         "return path.contains(view.layer.convert(point, to: mask))",
         "return path.contains(point)",
     );
+    let searched = seed(
+        "style_searched_boxes",
+        "return bare ? nil : super",
+        "return super",
+    );
+    let unsearched = seed("style_unsearched_button", " && $0.subviews.isEmpty }", " }");
     let sort = "depths.indices.sorted { depths[$0] < depths[$1] }";
     let unsorted = seed("style_hit_seeded", sort, "nil");
     let repeated = seed(
@@ -206,6 +212,8 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         &masked_wrapper,
         "a row of rank 0 hid the rank of its positioned wrapper",
     );
+    expect_failure(&searched, "empty boxes were searched for focus");
+    expect_failure(&unsearched, "a box hid a nested button from focus");
     expect_failure(&no_overflow, "scrolled content lost its tap");
     expect_failure(&shallow, "deep overflow lost its tap");
     expect_failure(&unscrolled, "scrolled content lost its tap");
@@ -1034,6 +1042,14 @@ struct TabBarAccentMain {
 }
 "##;
 
+fn tab_bar_source() -> String {
+    ["TabBarHost", "TabBarLayout"]
+        .map(|file| {
+            fs::read_to_string(repo_root().join(format!("apple/tabs/{file}.swift"))).unwrap()
+        })
+        .concat()
+}
+
 /// Compile `src` as `TabBarHost.swift` with the shared stubs and `harness` for the Simulator.
 fn compile_tab_bar_host(
     dir: &Path,
@@ -1083,7 +1099,7 @@ fn compile_tab_bar_host(
 
 #[test]
 fn tab_bar_host_propagates_accent_color_and_refuses_seed() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let compile = |dir: &Path, src: &str, name: &str, colour_scopes: bool| -> PathBuf {
         let defines: &[&str] = if colour_scopes {
             &["COLOUR_SCOPES"]
@@ -1169,15 +1185,15 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "drops-duo-show",
-        "      tbc.setTabBarHidden(true, animated: false)\n      tbc.setTabBarHidden(false, animated: false)\n    }\n    syncHidden",
-        "    }\n    syncHidden",
+        "      tbc.setTabBarHidden(true, animated: false)\n      tbc.setTabBarHidden(false, animated: false)",
+        "",
         "re-entry: a stack entering a shown bar did not hide and show it",
     ),
 ];
 
 #[test]
 fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(

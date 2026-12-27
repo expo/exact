@@ -138,6 +138,7 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
 
     /** The canvas never draws an empty box, and it draws a link in a paragraph as part of the text. */
     private fun takesKeys(node: SceneNode) = node.isPressable && !node.isDisabled && !node.isPointerNone &&
+        !(KEY_SURFACES && node.takesKeys) &&
         !node.isFieldReadonly && scene.nodes[node.parentId]?.kind != KIND_TEXT &&
         !canvas.primitives.isInvisibleLeaf(node, scene)
 

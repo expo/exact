@@ -500,6 +500,7 @@ mod pressable;
 mod roles;
 mod rows;
 mod sets;
+pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 pub(super) use fields::{editor, Editors};
@@ -630,7 +631,7 @@ impl Native {
                 widget
             }
             #[cfg(feature = "commands")]
-            Kind::Date | Kind::Time | Kind::File => {
+            Kind::Date | Kind::Time | Kind::File | Kind::Color => {
                 picker.as_ref().unwrap().button.clone().upcast()
             }
             #[cfg(feature = "commands")]

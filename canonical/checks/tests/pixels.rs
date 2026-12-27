@@ -9,7 +9,7 @@ mod support;
 
 use area::Seen;
 use device::Screen;
-use exact_canonical::{Glyph, Item, Page, Scheme, lower};
+use exact_canonical::{Corners, Glyph, Item, Page, Picture, Pictures, Scheme, lower};
 use exact_canonical_text::InterShaper;
 use exact_painted::Read;
 use std::{
@@ -29,7 +29,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 4] = [
+const OWN: [Own; 6] = [
     Own {
         name: "text",
         page: "text",
@@ -39,7 +39,17 @@ const OWN: [Own; 4] = [
     scroll("scroll-start", &[]),
     scroll("scroll-within", &[[0, -29], [-41, -17]]),
     scroll("scroll-end", &[[0, -103], [-60, -53]]),
+    picture("picture", &[]),
+    picture("picture-end", &[[0, -91]]),
 ];
+const fn picture(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "picture",
+        size: [200, 206],
+        moved,
+    }
+}
 const fn scroll(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
     Own {
         name,
@@ -134,7 +144,38 @@ fn exact2(name: &str, scale: u32) -> Image {
 }
 
 fn page(list: &Read, scale: u32) -> Page {
-    lower(&list.display, &list.clippers, Scheme::Light, scale as f32).unwrap()
+    let mut known = Pictures::default();
+    for (name, picture) in NAMES.iter().zip(pictures()) {
+        known.insert(name, picture.size);
+    }
+    lower(
+        &list.display,
+        &list.clippers,
+        &known,
+        Scheme::Light,
+        scale as f32,
+    )
+    .unwrap()
+}
+
+/// The pictures' names, in the order of `pictures`.
+const NAMES: [&str; 2] = ["photo", "clear"];
+
+/// A gradient under rings, and one that fades out to the right.
+fn pictures() -> [Picture; 2] {
+    let picture = |[width, height]: [u32; 2], pixel: &dyn Fn(u32, u32) -> [u32; 4]| {
+        let rows = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+        let pixels = rows.flat_map(|(x, y)| pixel(x, y).map(|channel| channel as u8));
+        Picture {
+            size: [width, height],
+            pixels: pixels.collect(),
+        }
+    };
+    let ring = |x, y| (x * x + y * y) / 700 % 2;
+    [
+        picture([120, 150], &|x, y| [x * 2, y, 90 + ring(x, y) * 120, 255]),
+        picture([44, 30], &|x, y| [230, y * 8, 40, 255 - x * 5]),
+    ]
 }
 
 /// The pixels that differ by more than `within` in some channel: where, and by how much.
@@ -181,9 +222,10 @@ fn every_pixel_holds_its_covered_area() {
         let page = page(&list(name), scale);
         let size = size(name, scale);
         let scrolled = scrolled(name, &page, scale);
-        let drawn = screen.draw(size, PAGE, &page, &scrolled);
+        let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
         let seen = Seen {
             page: &page,
+            pictures: &pictures(),
             scrolled: &scrolled,
         };
         match differing(&drawn, &seen.draw(size, PAGE), size[0], AREA)[..] {
@@ -201,9 +243,10 @@ fn pixels_away_from_an_edge_are_exact2s() {
     each(BOXES, |screen, name, scale| {
         let page = page(&list(name), scale);
         let (width, height, expected) = exact2(name, scale);
-        let drawn = screen.draw([width, height], PAGE, &page, still);
+        let drawn = screen.draw([width, height], PAGE, &page, &pictures(), still);
         let seen = Seen {
             page: &page,
+            pictures: &pictures(),
             scrolled: &still,
         };
         let edges = seen.edges([width, height]);
@@ -251,8 +294,8 @@ fn stored(
     })
 }
 
-/// The same picture on every device, but for the last step of an antialiased edge, where
-/// devices round a blend differently (LLP 1172.023.007 D3).
+/// The same picture on every device, but for the last step where a colour is blended with the
+/// one under it, which devices round differently (LLP 1172.023.007 D3).
 #[test]
 #[ignore = "requires a GPU and its shader compiler"]
 fn every_device_draws_the_stored_picture() {
@@ -260,16 +303,17 @@ fn every_device_draws_the_stored_picture() {
         let size @ [width, height] = size(name, scale);
         let page = page(&list(name), scale);
         let scrolled = scrolled(name, &page, scale);
-        let drawn = screen.draw(size, PAGE, &page, &scrolled);
+        let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
         let seen = Seen {
             page: &page,
+            pictures: &pictures(),
             scrolled: &scrolled,
         };
-        let edges = seen.edges(size);
+        let blended = seen.blended(size);
         stored(
             &format!("{name}-{scale}x"),
             (width, height, drawn),
-            |(x, y), by| by > 1 || !edges[(y * width + x) as usize],
+            |(x, y), by| by > 1 || !blended[(y * width + x) as usize],
         )
     });
 }
@@ -292,6 +336,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     quad.colour = [255; 4];
                     frames.push(vec![item]);
                 }
+                Item::Image(_) => frames.push(vec![item]),
                 Item::Glyph(glyph) => {
                     glyph.colour = [255; 4];
                     frames[0].push(item);
@@ -301,7 +346,13 @@ fn every_device_covers_the_same_part_of_each_pixel() {
         }
         for items in frames {
             let groups = page.groups.clone();
-            let drawn = screen.draw(size, [0; 3], &Page { items, groups }, &scrolled);
+            let drawn = screen.draw(
+                size,
+                [0; 3],
+                &Page { items, groups },
+                &pictures(),
+                &scrolled,
+            );
             all.iter_mut()
                 .zip(drawn)
                 .for_each(|(most, drawn)| *most = drawn.max(*most));
@@ -324,13 +375,14 @@ fn refused(name: &str, wrong: impl Fn(&mut Read), fault: impl Fn(&mut Page)) {
         let scrolled = scrolled(name, &right, scale);
         let seen = Seen {
             page: &right,
+            pictures: &pictures(),
             scrolled: &scrolled,
         };
         let right = seen.draw(size, PAGE);
         wrong(&mut list);
         let mut page = page(&list, scale);
         fault(&mut page);
-        let drawn = screen.draw(size, PAGE, &page, &scrolled);
+        let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
         assert!(
             !differing(&drawn, &right, size[0], AREA).is_empty(),
             "{name}@{scale}x passed"
@@ -371,6 +423,19 @@ fn seeded_clip_against_the_scrollers_own_box_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_scroller_that_stays_when_the_one_around_it_moves_is_refused() {
     refused("scroll-within", |_| (), |page| page.groups[2].within = 0);
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_picture_with_square_corners_is_refused() {
+    let square = |page: &mut Page| {
+        for item in &mut page.items {
+            if let Item::Image(image) = item {
+                image.shape.corners = Corners::default();
+            }
+        }
+    };
+    refused("picture", |_| (), square);
 }
 
 fn every_glyph(change: impl Fn(&mut Glyph)) -> impl Fn(&mut Page) {

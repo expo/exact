@@ -122,6 +122,14 @@ internal class PressRipple(
     /** How far the layer is from where it was laid out, in px. */
     private var shiftX = 0f
     private var shiftY = 0f
+    /** What the boxes around the node left of it in the last frame, in px. */
+    private val cut = if (ExactPredictiveBack.ENABLED) RectF() else null
+    /** The place of the page that goes away with the node, in px, or null while the node is in the scene. */
+    private var page: RectF? = null
+    private var pageX = 0f
+    private var pageAlpha = 1f
+    val leaves get() = page != null
+    val released get() = releaseMs != UNSET_MS
     /** The pressed node, or 0 when no wave shows or waits. */
     var targetId = 0
         private set
@@ -250,10 +258,31 @@ internal class PressRipple(
         if (startMs != UNSET_MS) frames.draw()
         startMs = UNSET_MS
         releaseMs = UNSET_MS
+        forget()
+    }
+
+    private fun forget() {
         painted = false
         pressHits = null
         clips = emptyList()
         targetId = 0
+        page = null
+        pageX = 0f
+        pageAlpha = 1f
+    }
+
+    /** The page of the node goes away. The wave ends on it, whatever the scene has in its place by then. */
+    fun leave(from: RectF) {
+        page = from
+    }
+
+    /** The page is so far from its place, in px, and so opaque. Without it the wave ends. */
+    fun moveLeaving(at: Pair<Float, Float>?) {
+        if (at == null) return cancel()
+        pageX = at.first
+        pageAlpha = at.second
+        place()
+        frames.draw()
     }
 
     /**
@@ -301,6 +330,7 @@ internal class PressRipple(
             id = if (id == root) 0 else node.parentId
         }
         if (scene.coveredByLaterSibling(targetId, left, top, right, bottom, transformFor, viewHeight, root)) return cancel()
+        if (ExactPredictiveBack.ENABLED) cut?.set(left * density, top * density, right * density, bottom * density)
         // The layer's own drawing holds the cuts, which stand still while the layer moves.
         val recut = cuts != clips || moved && cuts.isNotEmpty()
         clips = cuts
@@ -321,7 +351,7 @@ internal class PressRipple(
     }
 
     private fun place() = host.setTransform(
-        rect.centerX() - bounds.left, rect.centerY() - bounds.top, rotation, scale, scaleY, shiftX, shiftY,
+        rect.centerX() - bounds.left, rect.centerY() - bounds.top, rotation, scale, scaleY, shiftX + pageX, shiftY,
     )
 
     fun layout() {
@@ -360,6 +390,7 @@ internal class PressRipple(
     /** Drop the feedback if the pressed node became disabled or otherwise not live. True without a target. */
     fun dropDeadTarget(scene: SceneState, rootOverride: Int): Boolean {
         if (targetId == 0) return true
+        if (ExactPredictiveBack.ENABLED && leaves) return false
         if (ExactCanvasView.isRippleTargetLive(scene, targetId, targetGeneration, rootOverride, released = releaseMs != UNSET_MS)) return false
         cancel()
         return true
@@ -369,13 +400,20 @@ internal class PressRipple(
         !dropDeadTarget(scene, rootOverride) && draw(canvas, scene, primitives)
 
     /** The layer moves, turns and scales with the pressed node. The boxes that cut it do not. */
-    private fun CanvasPrimitives.clipRipple(canvas: Canvas, scene: SceneState) {
+    private inline fun clipInPlace(canvas: Canvas, clip: () -> Unit) {
         if (scale == 0f || scaleY == 0f) return
         val x = rect.centerX()
         val y = rect.centerY()
         canvas.scale(1f / scale, 1f / scaleY, x, y)
         canvas.rotate(-rotation, x, y)
-        canvas.translate(-shiftX, -shiftY)
+        canvas.translate(-shiftX - pageX, -shiftY)
+        clip()
+        canvas.translate(shiftX + pageX, shiftY)
+        canvas.rotate(rotation, x, y)
+        canvas.scale(scale, scaleY, x, y)
+    }
+
+    private fun CanvasPrimitives.clipRipple(canvas: Canvas, scene: SceneState) = clipInPlace(canvas) {
         for (clip in clips) {
             val node = scene.nodes[clip.id] ?: continue
             canvas.translate(clip.x * density, clip.y * density)
@@ -384,9 +422,14 @@ internal class PressRipple(
             canvas.scale(1f / clip.scale, 1f / clip.scaleY)
             canvas.translate(-clip.x * density, -clip.y * density)
         }
-        canvas.translate(shiftX, shiftY)
-        canvas.rotate(rotation, x, y)
-        canvas.scale(scale, scaleY, x, y)
+    }
+
+    /** The boxes around the node go with its page, which shows only in its place. */
+    private fun clipLeaving(canvas: Canvas, place: RectF) = clipInPlace(canvas) {
+        canvas.clipRect(place)
+        canvas.translate(pageX, 0f)
+        cut?.let(canvas::clipRect)
+        canvas.translate(-pageX, 0f)
     }
 
     /** Draw the active ripple frame. Returns `true` while the ripple remains active. */
@@ -415,10 +458,7 @@ internal class PressRipple(
         if (!state.active) {
             startMs = UNSET_MS
             releaseMs = UNSET_MS
-            painted = false
-            pressHits = null
-            clips = emptyList()
-            targetId = 0
+            forget()
             return false
         }
         val spread = state.spread
@@ -430,10 +470,12 @@ internal class PressRipple(
         val cx = touchX + (rect.centerX() - touchX) * spread
         val cy = touchY + (rect.centerY() - touchY) * spread
         // The state layer's opacity replaces the content colour's own alpha.
-        paint.color = (state.alpha shl 24) or (colour and 0x00FFFFFF)
+        paint.color = ((state.alpha * pageAlpha).roundToInt() shl 24) or (colour and 0x00FFFFFF)
         val save = canvas.save()
         canvas.translate(-host.left.toFloat(), -host.top.toFloat())
-        if (clips.isNotEmpty() && scene != null) primitives?.clipRipple(canvas, scene)
+        val leaving = if (ExactPredictiveBack.ENABLED) page else null
+        if (leaving != null) clipLeaving(canvas, leaving)
+        else if (clips.isNotEmpty() && scene != null) primitives?.clipRipple(canvas, scene)
         if (hasRadius) {
             path.rewind()
             path.addRoundRect(rect, radii, Path.Direction.CW)

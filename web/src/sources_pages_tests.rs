@@ -1044,10 +1044,12 @@ fn a_wrong_answer_has_the_engines_words_on_a_page_that_can_show_them() {
     use crate::app_data::esm;
     let failure = "match failure(meta) { case some(f) => f.message, case none => \"\" }";
     let write = "  mutation saved as shape number\n";
+    let prefix = "the answer does not fit its type: ";
     for (write, shown, words) in [
-        (write, failure, "the answer does not fit its type: "),
+        (write, failure, prefix),
         (write, "meta.toString()", ""),
-        ("", failure, ""),
+        ("", failure, prefix),
+        ("", "meta.toString()", ""),
     ] {
         let compiled = contract::compile(&format!(
             "component App:\n  resource meta = read() as shape number\n{write}  view:\n    text ({shown})\n"

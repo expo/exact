@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, PaintOrder, Role,
-    Snapshot, Text, TextColour,
+    ScrollExtent, Snapshot, Text, TextColour,
 };
 use std::fmt::Write;
 
@@ -37,6 +37,19 @@ pub struct RoleDrawing {
     pub flags: u32,
 }
 
+/// What an image shows, as its node says it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    /// `ImageSource`'s kind: a URL, a bundled asset, a symbol or a URL read from a cache.
+    pub kind: u32,
+    pub source: String,
+    /// `ImageStyle`'s fit: 0 when unsaid, else CSS `object-fit` in the kernel's order from 1.
+    pub fit: u32,
+    pub tinted: bool,
+    /// The edges that the picture is painted beyond.
+    pub extend: u32,
+}
+
 /// One node in paint order, including structural nodes with no drawing facts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
@@ -52,7 +65,11 @@ pub struct Drawing {
     /// Resolved heading style and semantic level; authored text style has already won.
     pub heading: Option<Heading>,
     pub colour: Option<TextColour>,
+    pub picture: Option<Box<Picture>>,
     pub drawn_by_role: Option<RoleDrawing>,
+    /// Something the node shows that no field here holds, such as a shadow. A painter that
+    /// draws from this list refuses the node by it.
+    pub unread: Option<&'static str>,
     pub clip: Clip,
     /// The nearest box around the node that clips its content, in [`Read::clippers`].
     pub within: Option<u32>,
@@ -66,6 +83,8 @@ pub struct Clipper {
     pub within: Option<u32>,
     /// Its own clip alone, in window space at offset zero.
     pub clip: Frame,
+    /// The width and height of what a scroller scrolls, or `None` for a box that only clips.
+    pub content: Option<(f32, f32)>,
 }
 
 /// The two projections name the one revision they read.
@@ -138,14 +157,72 @@ impl Accum {
                 .or_else(|| heading.map(|h| Font::new(node, h.size))),
             heading,
             colour: s.row::<TextColour>(node).map(|(r, _)| *r),
+            picture: picture(s, node),
             drawn_by_role: kind.drawn_by_role().then_some(RoleDrawing {
                 role: kind.role(),
                 flags: item.node.flags,
             }),
+            unread: unread(s, node, kind),
             clip: s.scroll_clip(node).map_or(Clip::Unclipped, Clip::Rectangle),
             within: clipper(s, node),
         });
     }
+}
+
+fn unread(s: &Snapshot, node: u32, kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Svg | Kind::SvgPart => Some("a vector"),
+        Kind::Canvas => Some("a canvas"),
+        Kind::NativeView => Some("a native view"),
+        Kind::WebView => Some("a web view"),
+        Kind::Video => Some("a video"),
+        _ => effect(s, node),
+    }
+}
+
+/// Only a scene for a native host carries these.
+#[cfg(exact_native)]
+fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
+    use exact_scene::*;
+    let translucent = s
+        .row::<Effect>(node)
+        .is_some_and(|(row, _)| row.opacity != 1.);
+    [
+        (translucent, "an opacity"),
+        (s.row::<BoxShadow>(node).is_some(), "a shadow"),
+        (s.row::<ForegroundBlur>(node).is_some(), "a blur"),
+        (s.row::<KeyframeAnim>(node).is_some(), "an animation"),
+        (s.row::<LinearGradient>(node).is_some(), "a gradient"),
+        (s.row::<MarkdownRuns>(node).is_some(), "Markdown"),
+        (s.row::<Material>(node).is_some(), "a material"),
+        (s.row::<Transform>(node).is_some(), "a transform"),
+    ]
+    .into_iter()
+    .find_map(|(shown, what)| shown.then_some(what))
+}
+
+#[cfg(not(exact_native))]
+fn effect(_: &Snapshot, _: u32) -> Option<&'static str> {
+    None
+}
+
+#[cfg(exact_canvas_images)]
+fn picture(s: &Snapshot, node: u32) -> Option<Box<Picture>> {
+    let (row, source) = s.row::<exact_scene::ImageSource>(node)?;
+    let style = s.row::<exact_scene::ImageStyle>(node).map(|(r, _)| *r);
+    let style = style.unwrap_or_default();
+    Some(Box::new(Picture {
+        kind: row.kind,
+        source: source.clone(),
+        fit: style.fit,
+        tinted: style.tint != 0,
+        extend: style.extend,
+    }))
+}
+
+#[cfg(not(exact_canvas_images))]
+fn picture(_: &Snapshot, _: u32) -> Option<Box<Picture>> {
+    None
 }
 
 fn clipper(s: &Snapshot, node: u32) -> Option<u32> {
@@ -176,6 +253,9 @@ fn clippers(s: &Snapshot, display: &[Drawing]) -> Vec<Clipper> {
                 node,
                 within: clipper(s, node),
                 clip: (x + r.x, y + r.y, r.width, r.height),
+                content: s
+                    .row::<ScrollExtent>(node)
+                    .map(|(r, _)| (r.width, r.height)),
             })
         }));
         out[start..].reverse();
@@ -497,6 +577,9 @@ impl Read {
             }
             push_opt(&mut out, " font=", &d.font);
             push_opt(&mut out, " colour=", &d.colour);
+            if let Some(picture) = &d.picture {
+                write!(out, " picture={picture:?}").unwrap();
+            }
             push_opt(&mut out, " role=", &d.drawn_by_role);
             match d.clip {
                 Clip::Unclipped => out.push_str(" clip=Unclipped\n"),

@@ -245,6 +245,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         let area = if selected.archive_plan.field_length {
             writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/FieldLength.swift"));
+            swift.push_str(include_str!("../../../apple/controls/FieldLimit.swift"));
+            if selected.archive_plan.field_graphemes {
+                swift.push_str(include_str!("../../../apple/controls/FieldGraphemes.swift"));
+            }
             swift.push_str(if selected.markdown_editor {
                 r#"/// The UTF-16 units of the source, in which a picture is Markdown.
 @MainActor func sourceUnits(_ text: NSAttributedString) -> Int {

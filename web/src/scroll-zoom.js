@@ -41,29 +41,64 @@ function dress(box,{child,look,block,touch}){
   if(block)child.style.display='block';
   if(touch)box.style.touchAction=touch;
 }
+// A resize needs the actual scroll before the browser clamps it. A wheel
+// tick can also use the fraction we rounded away, until that axis moves.
+function position(box,prior){
+  return [box.scrollLeft,box.scrollTop].map((actual,i)=>
+    actual===prior?.[i].actual?prior[i]:{actual,precise:actual});
+}
+function fitted(child,size){
+  const w=child.naturalWidth,h=child.naturalHeight;
+  if(!w||!h)return size;
+  const fit=getComputedStyle(child).objectFit;
+  if(fit!=='contain'&&fit!=='cover')return size;
+  const scale=(fit==='contain'?Math.min:Math.max)(size[0]/w,size[1]/h);
+  return [w*scale,h*scale];
+}
 function draw(box,state,z=state.z){
   z=inside(z,most(box));
   const m=measure(box,state);
-  if(!m.port[0]||!m.size[0])return null;
+  if(!m.port[0]||!m.port[1]||!m.size[0]||!m.size[1])return null;
   const to=place(m,z,state.rtl),moved=to.map((value,i)=>value-m.start[i]);
   const still=z===1&&moved.every(value=>Math.abs(value)<.5);
+  const old=state.layout;
+  state.layout={...m,to};
+  const resized=old&&z>1&&state.z===z&&[0,1].some(i=>
+    old.port[i]!==m.port[i]||Math.abs(old.size[i]-m.size[i])>.01);
   state.z=z;
   state.moved=still?[0,0]:moved;
   state.look=still?'':`translate(${moved[0]}px,${moved[1]}px) scale(${z})`;
   dress(box,state);
+  if(resized){
+    stop(state);
+    const before=fitted(state.child,old.size),after=fitted(state.child,m.size);
+    const [left,top]=state.offset.map(({actual},i)=>{
+      const distance=actual+old.port[i]/2-old.to[i]-old.size[i]*z/2;
+      return to[i]+m.size[i]*z/2+distance*after[i]/before[i]-m.port[i]/2;
+    });
+    box.scrollTo({left,top,behavior:'instant'});
+  }
+  state.offset=position(box);
   return {to,size:m.size};
 }
 // The point of the child, from 0 to 1 on each axis, under `at` in the port.
 function under(box,state,at){
   const m=measure(box,state),from=place(m,state.z,state.rtl);
-  return [box.scrollLeft,box.scrollTop].map((offset,i)=>(offset+at[i]-from[i])/(m.size[i]*state.z));
+  return position(box,state.offset).map(({precise},i)=>(precise+at[i]-from[i])/(m.size[i]*state.z));
 }
 // Zooms to `z` with the child's `point` under `at`, as near as the extent allows.
 function zoom(box,state,z,point,at){
   const shown=draw(box,state,z);
   if(!shown)return;
-  const [left,top]=[0,1].map(i=>shown.to[i]+point[i]*shown.size[i]*state.z-at[i]);
-  box.scrollTo({left,top,behavior:'instant'});
+  const extent=[box.scrollWidth-box.clientWidth,box.scrollHeight-box.clientHeight];
+  const rounded=extent.map((limit,i)=>{
+    const offset=shown.to[i]+point[i]*shown.size[i]*state.z-at[i];
+    const low=i===0&&state.rtl?-limit:0;
+    const precise=Math.max(low,Math.min(low+limit,offset));
+    return {actual:Math.round(precise),precise};
+  });
+  box.scrollTo({left:rounded[0].actual,top:rounded[1].actual,behavior:'instant'});
+  state.offset=position(box,rounded);
 }
 function glide(box,state,z,at){
   const point=under(box,state,at),from=state.z,start=performance.now();
@@ -82,6 +117,12 @@ function stop(state){
 }
 function listen(box,state,signal){
   const active={passive:false,signal};
+  box.addEventListener('scroll',()=>{
+    const m=state.layout;
+    if(state.z<=1||!m)return;
+    const {port,size}=measure(box,state);
+    if([0,1].every(i=>port[i]===m.port[i]&&Math.abs(size[i]-m.size[i])<=1))state.offset=position(box,state.offset);
+  },{signal});
   const spot=e=>{
     const outer=box.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;
     return [(e.clientX-outer.left)/around-box.clientLeft,(e.clientY-outer.top)/around-box.clientTop];
@@ -175,7 +216,7 @@ function find(records){
     if(state.child===child)continue;
     if(state.child)sizes.unobserve(state.child);
     stop(state);
-    Object.assign(state,{child,z:1,moved:[0,0],look:''});
+    Object.assign(state,{child,z:1,layout:null,offset:null,moved:[0,0],look:''});
     if(!child)continue;
     state.block=getComputedStyle(child).display==='inline';
     dress(box,state);

@@ -1,3 +1,5 @@
+import os
+
 private func checkedCenter() -> MPNowPlayingInfoCenter {
   precondition(Thread.isMainThread, "Now Playing update off the main thread")
   return .default()
@@ -233,7 +235,138 @@ extension SceneAudioView {
   }
 }
 
+/// AVFoundation can change the length of a ready item without changing its status.
+private final class LiveLesson: AVPlayerItem, @unchecked Sendable {
+  private let length = OSAllocatedUnfairLock(initialState: CMTime.indefinite)
+  override var duration: CMTime { length.withLock { $0 } }
+
+  func publish(_ seconds: Int64) {
+    willChangeValue(forKey: "duration")
+    length.withLock { $0 = CMTime(value: seconds, timescale: 1) }
+    didChangeValue(forKey: "duration")
+  }
+}
+
 extension AudioPlayer {
+  fileprivate func checkDuration(_ clip: URL) {
+    let item = LiveLesson(url: clip)
+    var events: [Double] = []
+    var playing = false
+    report = { event, seconds, _ in
+      if event == .durationchange { events.append(seconds) }
+      if event == .playing { playing = true }
+    }
+    resume()
+    install(item)
+    story.allowSeeking(true) { _, _ in preconditionFailure("sought in a live lesson") }
+    play()
+    wait("lesson never played") { playing }
+    let commands = MPRemoteCommandCenter.shared()
+    precondition(!item.seekableTimeRanges.isEmpty)
+    precondition(story.performCommand(commands.skipBackwardCommand, seconds: 15) == .commandFailed)
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    let info = MPNowPlayingInfoCenter.default()
+    func shown() -> Double? { info.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? Double }
+    precondition(item.status == .readyToPlay && events.isEmpty && shown() == nil)
+
+    // Drain the observer and the report it posts on the next main turn.
+    func drain() {
+      var done = false
+      DispatchQueue.main.async { DispatchQueue.main.async { done = true } }
+      wait("pending duration report") { done }
+    }
+    drain()
+    item.publish(12)
+    drain()
+    precondition(
+      events == [12] && shown() == 12 && player?.rate == 0,
+      "duration: \(events), \(String(describing: shown()))")
+    item.publish(12)
+    drain()
+    item.publish(13)
+    drain()
+    item.publish(14)
+    stop()
+    drain()
+    precondition(events == [12, 13] && info.nowPlayingInfo == nil, "duration: \(events)")
+  }
+
+  fileprivate func checkRemoteSeek() {
+    let commands = MPRemoteCommandCenter.shared()
+    let info = MPNowPlayingInfoCenter.default()
+    func intervals(_ expected: [NSNumber]) {
+      for command in [commands.skipBackwardCommand, commands.skipForwardCommand] {
+        precondition(command.preferredIntervals == expected, "\(command.preferredIntervals)")
+      }
+    }
+    var ticks: [Double] = []
+    report = { event, seconds, _ in
+      if event == .timeupdate { ticks.append(seconds) }
+    }
+    resume()
+    func chapter(_ position: Float) {
+      configure(source: "chapter.wav", flags: 0, volume: 1, rate: 1.25, position: position)
+      wait("no chapter") { self.playback == .playing && self.goal == nil }
+    }
+    chapter(75)
+    guard let player else { fatalError() }
+    intervals([15])
+    let targets = Activations()
+    chapter(-1)
+    precondition(targets.removals == 3)
+    precondition(story.performCommand(commands.skipBackwardCommand, seconds: 15) == .commandFailed)
+    intervals([])
+    chapter(75)
+    intervals([15])
+    suspend(playingOn: true)
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    wait("no pause") { self.held }
+    // A seek completion must publish the position even if no jump notification arrives.
+    NotificationCenter.default.removeObserver(
+      story, name: AVPlayerItem.timeJumpedNotification, object: nil)
+    func move(_ command: MPRemoteCommand, _ seconds: Double, _ expected: Double, rate: Float = 0) {
+      ticks = []
+      precondition(story.performCommand(command, seconds: seconds) == .success)
+      let tolerance = rate == 0 ? 0.01 : 0.5
+      wait("seek to \(expected) did not finish") { self.goal == nil }
+      let landed = player.currentTime().seconds
+      precondition(player.rate == rate && abs(landed - expected) < tolerance, "landed at \(landed)")
+      if ended {
+        precondition(info.nowPlayingInfo == nil)
+      } else {
+        let shown = info.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double
+        precondition(abs((shown ?? -1) - expected) < tolerance, "Now Playing at \(shown ?? -1)")
+      }
+      wait("no tick at \(expected)") { ticks.contains { abs($0 - expected) < tolerance } }
+    }
+    move(commands.changePlaybackPositionCommand, 75, 75)
+    move(commands.skipBackwardCommand, 15, 60)
+    move(commands.skipForwardCommand, 7, 67)
+    move(commands.skipBackwardCommand, 90, 0)
+    move(commands.changePlaybackPositionCommand, 30, 30)
+    resume()
+    precondition(player.rate == 0 && story.performCommand(commands.playCommand) == .success)
+    wait("no playback after the scrub") { self.playback == .playing }
+    precondition(player.rate == 1.25)
+    move(commands.changePlaybackPositionCommand, 90, 90, rate: 1.25)
+    move(commands.skipForwardCommand, 45, 120)
+    precondition(ended)
+    configure(source: "chapter.wav", flags: 1, volume: 1, rate: 1.25, position: 75)
+    chapter(75)
+    let before = targets.removals
+    let other = SceneAudioView()
+    other.startStory()
+    precondition(targets.removals == before + 6)
+    intervals([])
+    precondition(
+      story.performCommand(commands.skipBackwardCommand, seconds: 15) == .noActionableNowPlayingItem
+    )
+    precondition(
+      other.audio.story.performCommand(commands.skipForwardCommand, seconds: 15) == .commandFailed)
+    other.stop()
+    stop()
+  }
+
   fileprivate func checkPausedSeek() {
     let commands = MPRemoteCommandCenter.shared()
     precondition(story.performCommand(commands.pauseCommand) == .success)
@@ -300,11 +433,16 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
   }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
+    let name = path == "retry" || path == "old" ? path + ".png" : "cover.png"
+    let file = Bundle.main.bundleURL.appendingPathComponent("assets/" + name)
+    let missing = !FileManager.default.fileExists(atPath: file.path)
     let answer = HTTPURLResponse(
-      url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      url: request.url!, statusCode: missing || path == "error" ? 503 : 200, httpVersion: nil,
+      headerFields: nil)!
     client!.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
-    if path == "cover" {
-      let file = Bundle.main.bundleURL.appendingPathComponent("assets/cover.png")
+    if missing {
+      client!.urlProtocolDidFinishLoading(self)
+    } else if path == "が" || path == "retry" || path == "error" {
       client!.urlProtocol(self, didLoad: try! Data(contentsOf: file))
       client!.urlProtocolDidFinishLoading(self)
     } else if path == "large" {
@@ -316,33 +454,120 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
   override func stopLoading() { Self.stopped[path]?.signal() }
 }
 
-@MainActor private func checkRemoteArtwork() {
-  URLProtocol.registerClass(PictureServer.self)
-  let artwork = NowPlayingArtwork()
-  func wait(_ label: String, _ done: () -> Bool) {
-    let deadline = Date(timeIntervalSinceNow: 60)
-    while !done() {
-      precondition(Date() < deadline, label)
-      RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+@MainActor private func wait(_ label: String, _ done: () -> Bool) {
+  let deadline = Date(timeIntervalSinceNow: 60)
+  while !done() {
+    precondition(Date() < deadline, label)
+    RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+  }
+}
+
+extension NowPlayingArtwork {
+  fileprivate var request: Task<Void, Never>? { loading }
+
+  fileprivate func finishRequest() {
+    guard let loading else { return }
+    var done = false
+    Task {
+      await loading.value
+      done = true
     }
+    wait("cover request") { done }
   }
+}
+
+extension StoryPlayback {
+  fileprivate func checkCoverRetry(_ assets: URL) throws {
+    let player = AVPlayer(url: assets.appendingPathComponent("chapter.wav"))
+    let item = player.currentItem
+    let commands = MPRemoteCommandCenter.shared()
+    let info = MPNowPlayingInfoCenter.default()
+    func cover() -> MPMediaItemArtwork? {
+      info.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+    }
+    func show(_ path: String) {
+      _ = source("chapter.wav\0Story\0\0\0https://picture.test/\(path)", 128)
+      follow(player)
+    }
+    player.play()
+    defer {
+      player.pause()
+      follow(nil)
+    }
+    show("retry")
+    artwork.finishRequest()
+    precondition(cover() == nil)
+    try FileManager.default.copyItem(
+      at: assets.appendingPathComponent("cover.png"), to: assets.appendingPathComponent("retry.png")
+    )
+    let first = artwork.request
+    show("retry")
+    precondition(performCommand(commands.pauseCommand) == .success)
+    precondition(artwork.request == first, "a metadata update or Pause retried the cover")
+    precondition(performCommand(commands.playCommand) == .success)
+    artwork.finishRequest()
+    precondition(cover() != nil && player.currentItem === item, "Play did not restore the cover")
+    precondition(performCommand(commands.pauseCommand) == .success)
+    precondition(performCommand(commands.playCommand) == .success)
+    precondition(cover() != nil && artwork.request == nil, "Play reloaded a good cover")
+    show("error")
+    artwork.finishRequest()
+    precondition(cover() == nil, "a 503 supplied the cover")
+  }
+}
+
+@MainActor private func checkRemoteArtwork(_ assets: URL) throws {
+  URLProtocol.registerClass(PictureServer.self)
+  defer { URLProtocol.unregisterClass(PictureServer.self) }
+  try StoryPlayback().checkCoverRetry(assets)
+  let artwork = NowPlayingArtwork()
   var loaded = 0
-  func at(_ path: String) -> MPMediaItemArtwork? {
-    artwork.at("https://picture.test/\(path)") { loaded += 1 }
+  func at(_ path: String, retry: Bool = false) -> MPMediaItemArtwork? {
+    artwork.at("https://picture.test/\(path)", retry: retry) { loaded += 1 }
   }
-  precondition(at("cover") == nil)
+  precondition(at("が") == nil)
   wait("no picture from the network") { loaded == 1 }
-  precondition(at("cover")?.bounds.size == CGSize(width: 1024, height: 512))
+  precondition(at("が")?.bounds.size == CGSize(width: 1024, height: 512))
+  precondition(at("か\u{3099}") == nil, "the cover belongs to another URL")
+  wait("no picture for the second spelling") { loaded == 2 }
+  precondition(at("か\u{3099}") != nil)
   precondition(at("large") == nil)
   func stopped(_ path: String) -> Bool {
     PictureServer.stopped[path]!.wait(timeout: .now()) == .success
   }
   wait("a file over the limit goes on") { stopped("large") }
   precondition(at("old") == nil)
-  wait("no request") { PictureServer.begun.wait(timeout: .now()) == .success }
-  precondition(artwork.at("") {} == nil)
+  artwork.finishRequest()
+  try FileManager.default.copyItem(
+    at: assets.appendingPathComponent("cover.png"), to: assets.appendingPathComponent("old.png"))
+  precondition(at("old", retry: true) == nil)
+  wait("no retry") { PictureServer.begun.wait(timeout: .now()) == .success }
+  let retry = artwork.request
+  precondition(at("old", retry: true) == nil && artwork.request == retry)
+  precondition(at("が") == nil)
   wait("the old picture goes on loading") { stopped("old") }
-  precondition(loaded == 1)
+  wait("no cover for the next chapter") { loaded == 3 }
+  precondition(at("が") != nil && retry?.isCancelled == true)
+  precondition(artwork.at("") {} == nil)
+}
+
+@MainActor private func checkSourcePaths() {
+  let audio = AudioPlayer()
+  let video = SceneVideoView(frame: .zero)
+  func load(_ path: String) -> [AVPlayerItem] {
+    let base = "https://media.invalid/\(path)"
+    audio.configure(source: base + ".mp3", flags: 1, volume: 1, rate: 1)
+    video.configure(source: base + ".mp4", flags: 1, fit: 0, label: "")
+    return [audio.player!.currentItem!, video.player!.currentItem!]
+  }
+  let first = load("が")
+  let second = load("か\u{3099}")
+  let same = load("か\u{3099}")
+  for i in second.indices {
+    let url = (second[i].asset as! AVURLAsset).url.absoluteString
+    precondition(first[i] !== second[i] && url.contains("/%E3%81%8B%E3%82%99."), url)
+    precondition(same[i] === second[i])
+  }
 }
 
 @main
@@ -356,13 +581,17 @@ struct BackgroundPlayback {
     let large = UIGraphicsImageRenderer(size: CGSize(width: 2000, height: 1000), format: format)
     try large.pngData { $0.fill(CGRect(x: 0, y: 0, width: 2000, height: 1000)) }
       .write(to: assets.appendingPathComponent("cover.png"))
-    checkRemoteArtwork()
+    AudioPlayer().checkDuration(assets.appendingPathComponent("clip.mp4"))
+    checkSourcePaths()
+    try silence(seconds: 120, at: assets.appendingPathComponent("chapter.wav"))
+    try checkRemoteArtwork(assets)
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
     audio.checkAudio()
     audio.startStory()
     audio.audio.checkPausedSeek()
     audio.stop()
+    AudioPlayer().checkRemoteSeek()
     let targets = Activations()
     autoreleasepool {
       let view = SceneAudioView()

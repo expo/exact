@@ -743,6 +743,18 @@ fn compile_loaded_once(
                 return Err(vec![sources.resolve(err.into())]);
             }
         }
+        if let Some(target) = host.filter(|target| *target != "ios") {
+            if plan
+                .resources
+                .iter()
+                .any(|row| plan.str(row.source) == exact_plan::PLACED_WIDGETS)
+            {
+                return Err(vec![crate::placed::refusal(
+                    format!("`placedWidgets` is unavailable on {target}. Remove the resource or build for iOS."),
+                    Default::default(),
+                )]);
+            }
+        }
         if let Some(target) = answers {
             plan.bind_page_target(target)
                 .map_err(|why| invalid_manifest(why.to_owned(), path))?;

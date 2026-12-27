@@ -133,6 +133,8 @@ impl Run {
 
 pub(crate) struct Font {
     pub row: f32,
+    /// The theme's height for a slider, or 0 where the plan has none.
+    pub slider: f32,
     pub round: bool,
     pub theme: Option<pango::FontDescription>,
 }
@@ -154,6 +156,7 @@ pub(crate) struct Measurer {
     pub labels: Option<Box<RefCell<Labels>>>,
     pub context: pango::Context,
     pub row: f32,
+    slider: f32,
 }
 
 impl Font {
@@ -197,6 +200,7 @@ impl Font {
             labels: None,
             context,
             row: self.row,
+            slider: self.slider,
         }
     }
 }
@@ -229,6 +233,9 @@ impl StyledPlatform for Measurer {
     }
     fn measure_field(&self, m: &Measurement<'_>) -> Metrics {
         self.layout(m, self.row)
+    }
+    fn slider_height(&self) -> f32 {
+        self.slider
     }
 }
 
