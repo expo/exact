@@ -356,8 +356,11 @@ open class TextMeasurer(
         val pitch = if (FONT_LINES && lineHeight == 0f) paint.normalLine(density) else lineHeight
         val width = offerPx(maxWidth, text, paint)
         if (text.indexOf('\n') < 0) {
-            val natural = plainLineWidth(text, shortLine, paint::measureText) { chars, n ->
-                paint.getRunAdvance(chars, 0, n, 0, n, false, n)
+            // From API 35 a line has no letter spacing at its two ends. Only measureText leaves it out, as drawing does.
+            val natural = if (spacingDp != 0f) paint.measureText(text) else {
+                plainLineWidth(text, shortLine, paint::measureText) { chars, n ->
+                    paint.getRunAdvance(chars, 0, n, 0, n, false, n)
+                }
             }
             if (natural <= width) {
                 val fm = entry.metrics

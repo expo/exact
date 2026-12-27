@@ -124,6 +124,10 @@ impl Session {
         {
             wire_flags |= crate::FLAG_SCROLL_DRAGS;
         }
+        #[cfg(all(exact_native, any(exact_swipe_rows, not(target_os = "android"))))]
+        if n.kind == Kind::Scroll as u32 && self.engine.hides_delete(id) {
+            wire_flags |= crate::FLAG_SWIPE_ROW;
+        }
         #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
         if let Some((refresh, _)) = self.snapshot.row::<exact_scene::Refresh>(id) {
             // Bit 0 is `refreshing` and bit 1 a handler.
