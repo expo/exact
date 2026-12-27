@@ -558,7 +558,16 @@ fn simple_flex_intrinsic(
     mut cost: Option<&mut u32>,
     depth: u8,
 ) -> Option<MinMaxSizes> {
-    let memoizable = percent_basis_x.is_none() && !ignore_inline_bounds;
+    let tree = ctx.tree;
+    // Only the container's own padding and limits read the width around it. A first layout asks
+    // once for each such width, so only turns keep the answer.
+    let reads_width = || {
+        let s = tree.style(node);
+        let own = [s.padding[1], s.padding[3], s.min_size[0], s.max_size[0]];
+        own.iter().any(|v| v.reads_basis(tree.calc_table()))
+    };
+    let memoizable = !ignore_inline_bounds
+        && (percent_basis_x.is_none() || (cold.resizes() || cold.edits()) && !reads_width());
     if memoizable {
         if let Some((max_only, sizes)) = cold.intrinsic_memos.get(&node) {
             // Without the exact minimum, it holds one that is not less.
@@ -574,7 +583,6 @@ fn simple_flex_intrinsic(
             }
         }
     }
-    let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
     let is_row = !s.flex_direction.is_column();

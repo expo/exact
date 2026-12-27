@@ -39,11 +39,13 @@ macro_rules! layout_kinds {
         pub enum LayoutKind {
             $( $(#[$doc])* $kind, )*
             $( $(#[$control_doc])* $control, )*
+            /// Internal measurement wrapper. Only the authored row establishes a height.
+            VirtualRow,
         }
 
         impl LayoutKind {
             /// Every kind a plan or a wire can mount, in wire order.
-            pub const ALL: [Self; 37] = [$(Self::$kind,)* $(Self::$control,)*];
+            pub const ALL: [Self; 38] = [$(Self::$kind,)* $(Self::$control,)* Self::VirtualRow];
 
             pub fn is_form_control(self) -> bool {
                 matches!(self, $(Self::$control)|*)

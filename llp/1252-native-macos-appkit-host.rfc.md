@@ -77,6 +77,14 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
 
 ### D1. Crate Boundary (`host/macos/`) & Shared Single-Archive Selector (`P9`, `P11`)
 
+A release that uses the minimal session and shows one fixed label selects
+the same text root as the iPhone archive. Both hosts check the root and
+its populated plan tables before omitting the general scene readers. A
+development host or an app that accepts signed updates keeps those readers
+because a replacement plan can change the scene. A Metal world supplies
+its own links even when the initial view is a single label.
+
+
 1. **Standalone `host/macos/` outside `apple/swift/`:**
    - Share one list of required Swift files across release builds, development
      builds and signed window exercises. A window exercise substitutes its
@@ -1361,7 +1369,9 @@ Only a horizontal gesture that no enclosing scroller can take may start
 history tracking in the key window. Respect the system swipe preference.
 AppKit decides the direction, distance and release. Report distinct progress
 on the navigation root and one end or cancellation, omitting settling frames.
-Core checks the offered direction, visit and mounted target before stepping.
+Only a router projects history. Products without one drop swipe samples
+without linking the route steps. Core checks the offered direction, visit
+and mounted target before stepping.
 Reserve the terminal report in queue order (LLP 1250.001 D2). A replacement
 tracker starts fresh when the old target retires. A publication that makes
 the root inert or disabled cancels tracking even if its final sample cannot
@@ -2179,7 +2189,10 @@ store, all ordinary app calls go to the store. With both a store and
 subset of the app's sources. These names are fixed in the archive. All
 remaining app sources must have exactly one TypeScript export. An error
 never retries through the other provider. Origin collections use a separate
-archive. A standalone `rust.module` does not provide a Mac call handler.
+archive. A standalone app with a live `rust.module.package` can instead link
+the `data/` crate through the export in `logic/` (LLP 1172.005 E20).
+The app worker runs queries for one window. A host pack and the shared
+development host cannot supply the app's compiled Rust code.
 
 With both `host.macos.store` and `rust.module.package`, the store can import
 the named package's Rust library by its crate name. Declare the package

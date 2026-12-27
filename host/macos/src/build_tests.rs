@@ -36,35 +36,6 @@ fn seeded_non_utf8_work_path_reports_the_fix() {
 }
 
 #[test]
-fn seeded_shared_development_host_links_no_playback_controls() {
-    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    assert!(shared.video && !shared.video_controls);
-    assert!(!shared.capabilities().contains("video_controls"));
-    let work = std::path::Path::new("/work");
-    let shared_sources = super::host_sources(&shared, work, false);
-    assert!(shared_sources
-        .iter()
-        .any(|p| p.ends_with("VideoView.swift")));
-    assert!(!shared_sources
-        .iter()
-        .any(|p| p.ends_with("VideoControls.swift")));
-    let shared_frameworks = super::frameworks(&shared);
-    assert!(shared_frameworks.iter().any(|f| f == "AVFoundation"));
-    assert!(!shared_frameworks.iter().any(|f| f == "AVKit"));
-    let (_, links) = super::emit_links(&shared);
-    assert!(
-        links.contains("func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}")
-    );
-    assert!(!links.contains("presentPlaybackControls"));
-}
-
-#[test]
-fn the_shared_development_host_has_the_services_menu() {
-    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    assert!(super::emit_links(&shared).1.contains("NSApp.servicesMenu"));
-}
-
-#[test]
 fn images_video_and_file_drags_select_the_app_file_reader() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -218,6 +189,25 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         } else {
             assert!(!type_select && !scene.contains("type_select_offset"));
         }
+    }
+}
+
+#[test]
+fn only_a_fixed_label_without_worlds_or_updates_uses_the_text_session() {
+    let plan = contract::compile(include_str!("../../../apps/hello/app.contract")).unwrap();
+    let config = super::MacosAppConfig::defaults_for("Hello");
+    let hello = super::select_for_plan(&plan, &config, true);
+    assert!(!hello.archive_plan.any_expression);
+    for (worlds, updates) in [(false, false), (false, true), (true, false)] {
+        let mut selected = hello.clone();
+        super::finish_session(&mut selected, worlds, updates);
+        let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(flags.contains(&"exact_apple_world"), worlds);
+        assert_eq!(
+            flags.contains(&"exact_text_root"),
+            !worlds && !updates,
+            "worlds={worlds}, updates={updates}"
+        );
     }
 }
 

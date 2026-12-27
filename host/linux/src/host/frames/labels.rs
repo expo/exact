@@ -1,7 +1,7 @@
 //! Pango text over a frame that may be clear beneath it.
 use crate::font::{ParagraphFacts, SIZE};
 use crate::frame::{Frame, Grid, Rect};
-use crate::paint::{Label, Native, Quad, View};
+use crate::paint::{Label, Native, Quad, Run, View};
 use crate::shaped::{ellipsize, fit, from_meta, language, Caption, Measurer};
 use exact_core_engine::TerminalNodeMeta;
 use exact_scene::{Text, TextStyle};
@@ -35,7 +35,7 @@ impl Labels {
         })
     }
 
-    fn caption(&self, view: &View<'_>, label: &Label<'_>) -> Caption {
+    fn layout(&self, view: &View<'_>, face: u32, text: &str, runs: &[Run]) -> pango::Layout {
         let plain = TerminalNodeMeta::plain();
         let meta = |id| view.companion.node(id).unwrap_or(&plain);
         let run = |id, end, ink| {
@@ -46,11 +46,10 @@ impl Labels {
             run
         };
         let attrs = pango::AttrList::new();
-        let own = title(view, label.id).filter(|_| label.button);
-        if label.runs.is_empty() {
-            run(own.unwrap_or(label.face), u32::MAX, None).apply(&attrs, 0);
+        if runs.is_empty() {
+            run(face, u32::MAX, None).apply(&attrs, 0);
         }
-        for part in label.runs {
+        for part in runs {
             let (start, end) = (part.bytes.start as u32, part.bytes.end as u32);
             let mut run = run(part.node, end, Some(part.ink));
             run.decoration = part.decoration;
@@ -67,8 +66,18 @@ impl Labels {
             }
         }
         let layout = pango::Layout::new(&self.measure.context);
-        layout.set_text(label.text);
+        layout.set_text(text);
         layout.set_attributes(Some(&attrs));
+        layout
+    }
+
+    fn caption(&self, view: &View<'_>, label: &Label<'_>) -> Caption {
+        let face = if label.button {
+            title(view, label.id).unwrap_or(label.face)
+        } else {
+            label.face
+        };
+        let layout = self.layout(view, face, label.text, label.runs);
         let room = label.rect.h;
         if label.button {
             let height = layout.pixel_size().1;
@@ -76,13 +85,8 @@ impl Labels {
             let middle = (0.5, &ParagraphFacts::default());
             return Caption::lay(layout, middle, label.rect.w as f32, edges, height, 0.);
         }
-        let paragraph = meta(label.id);
-        let face = paragraph.paragraph.unwrap_or_default();
-        let style = view.snapshot.row::<TextStyle>(label.id);
-        let alignment = style.map_or(0, |(row, _)| row.alignment);
         let width = label.width as f32;
-        let cut = ellipsize(paragraph, face.clamp);
-        let align = fit(&layout, paragraph, (&face, cut), alignment, width);
+        let (align, face) = fit_text(&layout, view, label.id, width);
         Caption::lay(layout, (align, &face), width, [0.; 4], room, 0.)
     }
 
@@ -124,7 +128,8 @@ impl Labels {
         {
             let ctx = cairo::Context::new(&surface)?;
             let (sx, sy) = self.grid.scale();
-            ctx.translate(-f64::from(area.x), -f64::from(area.y));
+            let (left, top) = self.grid.origin();
+            ctx.translate(-f64::from(left + area.x), -f64::from(top + area.y));
             ctx.scale(sx.into(), sy.into());
             let [r, g, b, a] = label.ink.to_be_bytes().map(|n| f64::from(n) / 255.);
             ctx.set_source_rgba(r, g, b, a);
@@ -139,9 +144,30 @@ impl Labels {
     }
 }
 
+fn fit_text(layout: &pango::Layout, view: &View<'_>, id: u32, width: f32) -> (f32, ParagraphFacts) {
+    let plain = TerminalNodeMeta::plain();
+    let paragraph = view.companion.node(id).unwrap_or(&plain);
+    let face = paragraph.paragraph.unwrap_or_default();
+    let style = view.snapshot.row::<TextStyle>(id);
+    let alignment = style.map_or(0, |(row, _)| row.alignment);
+    let cut = ellipsize(paragraph, face.clamp);
+    let align = fit(layout, paragraph, (&face, cut), alignment, width);
+    (align, face)
+}
+
 impl Native for Labels {
     fn grid(&self) -> Grid {
         self.grid
+    }
+
+    fn set_grid(&mut self, grid: Grid) {
+        self.grid = grid;
+    }
+
+    fn title_height(&mut self, view: &View<'_>, id: u32, text: &str, width: f32) -> f32 {
+        let layout = self.layout(view, id, text, &[]);
+        fit_text(&layout, view, id, width);
+        layout.pixel_size().1 as f32
     }
 
     fn label(

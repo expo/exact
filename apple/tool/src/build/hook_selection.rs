@@ -206,6 +206,7 @@ impl SwiftHooks {
         self.field_keys = shared || selection::window_keys(plan);
         self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance
             || selection::group_opacity(plan)

@@ -24,6 +24,11 @@
     }
   },
   "properties": {
+    "quiet_push_when_shown": {
+      "type": "boolean",
+      "description": "On iOS, keep a foreground push quiet when navigate matches the visible route's path and query.",
+      "x-ios-impact": "native-binary"
+    },
     "toolchain": {
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$",
