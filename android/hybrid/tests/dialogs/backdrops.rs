@@ -80,3 +80,20 @@ fn an_open_dialog_carries_its_backdrop_in_the_scheme_that_it_shows() {
         assert_eq!(shown(&scene), expected[1], "{dialog} {rows}, dark");
     }
 }
+
+#[cfg(exact_scene_admission)]
+#[test]
+fn the_panel_keeps_its_scheme_without_a_backdrop() {
+    for (dialog, expected) in [
+        ("", None),
+        ("color-scheme=\"light\"", Some(false)),
+        ("color-scheme=\"dark\"", Some(true)),
+    ] {
+        let (mut session, mut scene, _) = app(dialog, "");
+        let scheme = |scene: &Mirror| scene.dialogs.as_ref().unwrap().dialogs[0].panel_dark;
+        assert_eq!(scheme(&scene), expected, "{dialog}");
+        session.set_dark(true);
+        pump_all(&mut session, &mut scene);
+        assert_eq!(scheme(&scene), expected, "{dialog}, dark");
+    }
+}

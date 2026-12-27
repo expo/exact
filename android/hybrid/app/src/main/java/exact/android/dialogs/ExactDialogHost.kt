@@ -116,6 +116,7 @@ internal class ExactDialogHost(
         var request = 0
         /** One batch closed the dialog and opened it again, so it needs a new window. */
         var reopened = false
+        var panelDark: Boolean? = null
         val open get() = presentation != 0
         val popover get() = POPOVERS && presentation >= 2
         val routed get() = ROUTE_SHEETS && root != 0
@@ -1185,6 +1186,7 @@ internal class ExactDialogHost(
         val node = scene.nodes[spec.node]
         val card = record.sheetCard
         if (card != null && node != null) {
+            val panelDark = spec.panelDark ?: darkMode
             val (availW, availH) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
             record.lastAvailW = availW
             record.lastAvailH = availH
@@ -1233,7 +1235,7 @@ internal class ExactDialogHost(
             if (spec.kind == 1 && detentState != null) {
                 card.syncGrabber(
                     visible = detentState.grabberVisible,
-                    pillArgb = grabberPillArgb(themeState.onSurfaceArgb(darkMode)),
+                    pillArgb = grabberPillArgb(themeState.onSurfaceArgb(panelDark)),
                     canCycle = detentState.canCycle(contentDp, availH, density),
                     insetPx = detentState.handleInsetPx(contentDp, availH, density),
                 )
@@ -1241,7 +1243,7 @@ internal class ExactDialogHost(
                 card.syncGrabber(visible = false, pillArgb = 0, canCycle = false)
             }
 
-            val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(darkMode))
+            val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(panelDark))
             val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
                 maxOf(node.radiusTL, node.radiusTR) * density
             } else {

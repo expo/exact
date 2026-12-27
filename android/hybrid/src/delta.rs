@@ -432,6 +432,10 @@ impl Session {
                     add_mask(id, MASK_META_STR);
                 }
                 for &id in &inv.scheme {
+                    #[cfg(exact_dialogs)]
+                    if self.dialogs.has_own_window(id) {
+                        self.dialogs.projection_dirty = true;
+                    }
                     add_mask(id, MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR);
                 }
                 #[cfg(exact_dynamic_colours)]
