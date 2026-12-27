@@ -543,26 +543,15 @@ fn stamp(
     })
 }
 
-/// Copies the files of the plan's fonts below another folder, and answers what it made there.
-fn copy_fonts(
-    from: &Path,
-    plan: &exact_plan::Plan,
-    to: &Path,
-) -> std::io::Result<BTreeSet<PathBuf>> {
-    let mut made = BTreeSet::new();
+/// Copies the files of the plan's fonts below another folder.
+fn copy_fonts(from: &Path, plan: &exact_plan::Plan, to: &Path) -> std::io::Result<()> {
     for face in &plan.faces {
         let source = Path::new(plan.str(face.source));
         let file = to.join(source);
         fs::create_dir_all(file.parent().unwrap_or(to))?;
         fs::write(&file, fs::read(from.join(source))?)?;
-        made.extend(
-            source
-                .ancestors()
-                .filter(|p| *p != Path::new(""))
-                .map(|p| to.join(p)),
-        );
     }
-    Ok(made)
+    Ok(())
 }
 
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
@@ -651,15 +640,11 @@ fn debian(
     for file in ["app", "app.exact"].iter().chain(resources) {
         fs::copy(dir.join(file), lib.join(file))?;
     }
-    let fonts = copy_fonts(dir, plan, &lib)?.into_iter();
-    let mut modules: Vec<_> = fonts
-        .map(|path| (path.clone(), if path.is_dir() { 0o755 } else { 0o644 }))
-        .collect();
+    copy_fonts(dir, plan, &lib)?;
     for file in fs::read_dir(dir)? {
         let name = file?.file_name();
         if name.to_string_lossy().starts_with(MODULE) {
             fs::copy(dir.join(&name), lib.join(&name))?;
-            modules.push((lib.join(name), 0o644));
         }
     }
     if dir.join("evolution.json").is_file() {
@@ -669,9 +654,7 @@ fn debian(
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
     }
     if app.surfaces.is_some() {
-        let file = lib.join(api::surfaces::FILE);
-        fs::copy(dir.join(api::surfaces::FILE), &file)?;
-        modules.push((file, 0o644));
+        fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
     }
     let (details, comment) = if let Some(profile) = app.regions {
         fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
@@ -685,16 +668,10 @@ fn debian(
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;
-        let service = services.join(format!("{id}.service"));
         fs::write(
-            &service,
+            services.join(format!("{id}.service")),
             format!("[D-BUS Service]\nName={id}\nExec=/usr/lib/{id}/app --dbus\n"),
         )?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(service, fs::Permissions::from_mode(0o644))?;
-        }
         "\nDBusActivatable=true".into()
     } else if matches!(app.payload, Some(api::Payload::Account(_))) {
         format!(" %u\nMimeType=x-scheme-handler/{id};")
@@ -702,24 +679,11 @@ fn debian(
         String::new()
     };
     fs::write(menu.join(format!("{id}.desktop")),format!("[Desktop Entry]\nType=Application\nName={name}\n{comment}Exec=/usr/lib/{id}/app{handler}\nTerminal=false\nCategories={category};\n"))?;
-    #[cfg(unix)]
-    if !handler.is_empty() {
-        use std::os::unix::fs::PermissionsExt;
-        for (item, mode) in [
-            (lib.clone(), 0o755),
-            (lib.join("app"), 0o755),
-            (lib.join("app.exact"), 0o644),
-            (menu.join(format!("{id}.desktop")), 0o644),
-        ]
-        .into_iter()
-        .chain(modules)
-        {
-            fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
-        }
-    }
     if api::iframe(plan) {
         app_armor(root, id)?;
     }
+    #[cfg(unix)]
+    share(root, &[lib.join("app"), control.join("postinst")])?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
@@ -732,6 +696,22 @@ fn debian(
         ));
     }
     Ok(dest)
+}
+
+/// Lets every user read a package that was built under a strict umask.
+#[cfg(unix)]
+fn share(path: &Path, programs: &[PathBuf]) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = path.is_dir();
+    let runs = folder || programs.iter().any(|p| p == path);
+    let mode = if runs { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    if folder {
+        for item in fs::read_dir(path)? {
+            share(&item?.path(), programs)?;
+        }
+    }
+    Ok(())
 }
 
 /// Let the app start the sandbox of WebKitGTK where AppArmor keeps user namespaces from programs
@@ -750,14 +730,7 @@ fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
     let script = format!(
         "#!/bin/sh\nset -e\nif [ \"$1\" = configure ] && aa-enabled --quiet 2>/dev/null; then\n  apparmor_parser -r -T -W /etc/apparmor.d/{id} || true\nfi\n"
     );
-    fs::write(&load, script)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(folder.join(id), fs::Permissions::from_mode(0o644))?;
-        fs::set_permissions(load, fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
+    fs::write(&load, script)
 }
 
 pub(super) fn build(request: &Request) -> Outcome {

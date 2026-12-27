@@ -1278,6 +1278,20 @@ async fn session(
             tray::ask(state.tray.as_ref(), *ask);
             continue;
         }
+        #[cfg(feature = "signed-live")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    fonts: Some(change),
+                    ..
+                })),
+                _,
+            )) => {
+                change.run();
+                continue;
+            }
+            event => event,
+        };
         if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
             #[cfg(feature = "tray")]
             if let Some(tray) = &state.tray {

@@ -134,6 +134,24 @@ pub(super) fn draw_caption(
     snapshot.restore();
 }
 
+/// The width of a label and the alignment of its lines. Halfway through a pixel, a box can be a
+/// pixel nearer than a line that fits it. A line that is too long keeps the edges of its box, and
+/// it runs on from the start of the box, as in CSS.
+fn placed(label: &Label, c: &Control, cut: pango::EllipsizeMode, alignment: u32) -> (i32, u32) {
+    let width = c.rect.w.max(offered(c.span));
+    if wraps(&c.meta) || (width == c.rect.w && alignment < 2) {
+        return (width, alignment);
+    }
+    let line = label.layout().copy();
+    line.set_ellipsize(pango::EllipsizeMode::None);
+    line.set_width(-1);
+    if line.size().0 <= units(width as f32) {
+        return (width, alignment);
+    }
+    let cut = cut != pango::EllipsizeMode::None;
+    (c.rect.w, if cut { alignment } else { 0 })
+}
+
 pub(super) fn apply(label: &Label, c: &Control) {
     let attrs = attrs(c);
     if label.attributes().as_ref() != Some(&attrs) {
@@ -157,13 +175,13 @@ pub(super) fn apply(label: &Label, c: &Control) {
     } else {
         gtk4::Overflow::Hidden
     });
-    let width = c.rect.w.max(offered(c.span));
+    let alignment = c.style.map_or(0, |s| s.alignment);
+    let (width, alignment) = placed(label, c, cut, alignment);
     label.set_width_request(width);
     label.set_max_width_chars(1);
     label.set_selectable(!c.meta.pointer_ignored);
     // A selectable label can trap Tab even when its focusable flag is off.
     label.set_can_focus(false);
-    let alignment = c.style.map_or(0, |s| s.alignment);
     label.set_xalign(crate::font::xalign(alignment, face.rtl == Some(true)));
     if face.balance {
         let layout = label.layout().copy();

@@ -217,7 +217,8 @@ impl Font {
     }
 
     pub fn measurer(&self) -> Measurer {
-        let context = pangocairo::FontMap::new().create_context();
+        // Each thread has a font map, so a change of the app's fonts reaches every measurer on it.
+        let context = pangocairo::FontMap::default().create_context();
         context.set_round_glyph_positions(self.round);
         let face = self
             .theme

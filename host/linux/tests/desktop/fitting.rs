@@ -89,12 +89,13 @@ const LINE: &str = "Wednesday 25 December";
 #[ignore = "requires a GTK display"]
 fn seeded_only_an_authored_ellipsis_takes_the_end_of_a_long_line() {
     let line = |id: &str, styles: &str| {
-        format!("      text \"{LINE}\" testId=\"{id}\" font-size=20 color=\"#000000\" white-space=\"nowrap\" {styles}\n")
+        format!("      text \"{LINE}\" testId=\"{id}\" font-size=20 line-height=\"32px\" color=\"#000000\" white-space=\"nowrap\" {styles}\n")
     };
     let own = Shown::open(&line("whole", "")).controls["whole"].1.w;
     let near = f64::from(own) - 1. / 64.;
     let cut = "width=100 overflow=\"hidden\"";
     let half = "margin-left=0.5 overflow=\"hidden\" text-overflow=\"ellipsis\"";
+    let short = 100. - 1. / 64.;
     let shown = Shown::open(
         &[
             line("whole", ""),
@@ -105,6 +106,11 @@ fn seeded_only_an_authored_ellipsis_takes_the_end_of_a_long_line() {
             line("dots", &format!("{cut} text-overflow=\"ellipsis\"")),
             line("near", &format!("{half} width={near}")),
             line("free", &format!("{half} width={}", own + 40)),
+            line(
+                "half",
+                &format!("margin-left=0.5 overflow=\"hidden\" width={short}"),
+            ),
+            line("dotted", &format!("{half} width={short}")),
         ]
         .concat(),
     );
@@ -129,6 +135,14 @@ fn seeded_only_an_authored_ellipsis_takes_the_end_of_a_long_line() {
     assert!((0..dots.len()).all(|at| at % wide < 100 || dots[at] == 0));
     let line = |id| shown.ink(id, own as usize, height);
     assert!(line("near") == line("free"));
+    // A line that is too long stays inside those edges.
+    for id in ["half", "dotted"] {
+        assert_eq!(shown.controls[id].1.w, 99, "{id}");
+        let ink = ink(id);
+        let inside = |at: usize| at % wide < 99;
+        assert!((0..ink.len()).any(|at| inside(at) && ink[at] > 200), "{id}");
+        assert!((0..ink.len()).all(|at| inside(at) || ink[at] == 0), "{id}");
+    }
 }
 
 #[gtk4::test]
@@ -236,7 +250,17 @@ fn seeded_a_declared_font_draws_labels_fields_and_surfaces() {
         contract::compile_path(&path).unwrap()
     };
     let plan = compile("Board");
+    // GTK can have drawn text before the app's fonts are known.
+    let early = Label::new(Some("HOME"));
+    let list = text::stack(plan.stacks.len() as u16 - 1).unwrap();
+    let attributes = pango::AttrList::new();
+    attributes.insert(pango::AttrString::new_family(&list));
+    attributes.insert(pango::AttrSize::new_size_absolute(20 * pango::SCALE));
+    early.set_attributes(Some(&attributes));
+    let drawn = || early.layout().pixel_size().0;
+    assert_ne!(drawn(), 80);
     fonts::register(&plan, folder.path()).unwrap();
+    assert_eq!(drawn(), 80);
     let shown = Shown::plan(plan);
     assert_eq!(
         (shown.controls["label"].1.w, fonts::width("Board")),
@@ -248,6 +272,21 @@ fn seeded_a_declared_font_draws_labels_fields_and_surfaces() {
     let (first, _) = drawn.compute_cursor_extents(0);
     assert_eq!(last.x() - first.x(), 80.);
     drop(shown);
+
+    // A label whose list has other families is drawn again, though nothing else about it changes.
+    #[cfg(feature = "signed-live")]
+    {
+        let label = "      text \"HOME\" testId=\"label\" width=100 height=40 font-size=20 color=\"#000000\" font-family=\"Board, serif\"\n";
+        std::fs::write(&path, source("Board", label)).unwrap();
+        let shown = Shown::plan(contract::compile_path(&path).unwrap());
+        let before = shown.ink("label", 100, 40);
+        let elsewhere = folder.path().join("elsewhere");
+        fonts::register(&compile("Board"), &elsewhere).unwrap();
+        assert!(shown.ink("label", 100, 40) == before);
+        fonts::repaint(shown.state.window.upcast_ref());
+        composition::wait_for_editor_frame(&shown.state.window);
+        assert!(shown.ink("label", 100, 40) != before);
+    }
 
     // The next family of the list draws the text of a missing file.
     let plan = compile("Gone");

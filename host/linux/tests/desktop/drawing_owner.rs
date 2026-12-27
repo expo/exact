@@ -215,6 +215,11 @@ fn seeded_live_gtk_drawing_claims_the_visible_offer_and_recovers_its_pin() {
     core.set_delivery(facts);
     let mut engine = CoreDrawing::new(core, DrawSession::new(1).advance(), &["chart"], 1.).unwrap();
     engine.open("/").unwrap();
+    // Other fonts wait for the next start, so the running drawing keeps the ones it has.
+    let mut lettered = original.clone();
+    lettered.stack_members.last_mut().unwrap().kind = exact_plan::StackMemberKind::Serif;
+    assert!(engine.prepare_presentation(original.clone()).is_ok());
+    assert!(engine.prepare_presentation(lettered).is_err());
     let mut host = Board {
         engine,
         observed: false,

@@ -435,7 +435,7 @@ fn seeded_a_package_with_an_iframe_installs_its_library() {
 #[cfg(target_os = "linux")]
 #[test]
 fn seeded_a_package_holds_the_files_of_its_fonts() {
-    use std::{fs, process::Command};
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
     let folder = tempfile::tempdir().unwrap();
     let [root, made, open] = ["app", "made", "open"].map(|name| folder.path().join(name));
     let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
@@ -451,15 +451,20 @@ fn seeded_a_package_holds_the_files_of_its_fonts() {
     fs::write(root.join("app.contract"), source).unwrap();
     let (app, plan, _) = super::compile(&root, false, None).unwrap();
     super::copy_fonts(&root, &plan, &made).unwrap();
+    // The files that a build makes under a strict umask.
     for name in ["app", "app.exact"] {
         fs::write(made.join(name), name).unwrap();
+        fs::set_permissions(made.join(name), fs::Permissions::from_mode(0o700)).unwrap();
     }
     let package = super::debian(&made, &app, "1", "libc6", &plan).unwrap();
     let mut unpack = Command::new("dpkg-deb");
     let unpack = unpack.arg("--raw-extract").args([&package, &open]).status();
     assert!(unpack.unwrap().success());
-    let kept = open.join("usr/lib/org.example.board").join(file);
-    assert_eq!(fs::read(kept).unwrap(), font);
+    let lib = open.join("usr/lib/org.example.board");
+    assert_eq!(fs::read(lib.join(file)).unwrap(), font);
+    let mode = |name: &str| lib.join(name).metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(["", "app", "assets/fonts"].map(mode), [0o755; 3]);
+    assert_eq!(["app.exact", file].map(mode), [0o644; 2]);
 }
 
 #[cfg(target_os = "linux")]

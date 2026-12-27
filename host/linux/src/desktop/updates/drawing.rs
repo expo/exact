@@ -25,10 +25,17 @@ pub(in crate::desktop) struct Launch {
 }
 
 impl Launch {
+    /// Reads the current release and registers its fonts. Call it on GTK's thread.
     pub(in crate::desktop) fn open(&mut self) -> Result<Content, String> {
         let content = self.read()?;
-        crate::desktop::fonts::register(&content.session.plan, &self.folder)?;
+        self.fonts(&content)?;
         Ok(content)
+    }
+
+    /// A live update that changes the declared fonts waits for the next start, as the engine
+    /// keeps the tables of its plan.
+    fn fonts(&self, content: &Content) -> Result<(), String> {
+        fonts::register(&content.session.plan, &self.folder)
     }
 
     fn read(&mut self) -> Result<Content, String> {
@@ -128,9 +135,12 @@ pub(in crate::desktop) fn installed(
                 profile: app.config.envelope.target.clone(),
                 folder: app.config.embedded_dir.clone(),
             };
-            let content = launch.open()?;
+            let content = launch.read()?;
             Ok((launch, content))
         },
-        |(launch, content), witness| show(launch, content, witness),
+        |(launch, content), witness| {
+            launch.fonts(&content)?;
+            show(launch, content, witness)
+        },
     )
 }
