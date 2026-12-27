@@ -485,6 +485,8 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 #[derive(Default)]
 pub(crate) struct Failures {
     payload: bool,
+    /// Whether an expression may read the message of a failure.
+    pub(crate) message: bool,
     head: std::collections::BTreeSet<usize>,
     /// Resources that `current` reads.
     pub(crate) current: std::collections::BTreeSet<usize>,
@@ -500,12 +502,27 @@ pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
             payload: plan.handles_failures() || plan.reads_local_failure(),
             ..Default::default()
         };
+        let failure = |op| matches!(op, FailureResource | FailureMoreResource | FailureMutation);
+        let fails = |code, arm| {
+            crate::plan::direct_source(plan, code, arm).is_some_and(|read| failure(read.op))
+        };
+        let matched = plan.regions.iter().any(|region| {
+            region.kind == exact_plan::RegionKind::Match && fails(region.subject, region.arm)
+        });
         plan.each_code(&mut |body| {
+            let (mut source, mut second) = (false, false);
             for op in exact_plan::bytecode::instructions(&plan.code_at(body)).flatten() {
-                readers.payload |= matches!(
-                    op.op,
-                    FailureResource | FailureMoreResource | FailureMutation
-                );
+                readers.payload |= failure(op.op);
+                source |= match op.op {
+                    LoadDerive => {
+                        let derive = &plan.derives[op.args[0] as usize];
+                        fails(derive.body, derive.owner)
+                    }
+                    LoadBound => matched,
+                    read => failure(read),
+                };
+                // The message is the second field of a failure.
+                second |= op.op == Field && op.args[0] == 1;
                 let set = match op.op {
                     FailedResource | FailureResource => &mut readers.head,
                     CurrentResource => &mut readers.current,
@@ -514,15 +531,17 @@ pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
                 };
                 set.insert(op.args[0] as usize);
             }
+            readers.message |= source && second;
         });
         readers
     })
 }
 
-/// Whether a view may read a failure's message. Without writes, pages and streams, a page can
-/// take the resource script, which has none.
+/// Whether the page's script gives failures a message. The resource script gives none, so a page
+/// that reads one takes the transactional script.
 pub(crate) fn has_messages(plan: &Plan) -> bool {
-    !plan.mutations.is_empty()
+    failures(plan).message
+        || !plan.mutations.is_empty()
         || !plan.resource_pages.is_empty()
         || plan.facts.replies.has_streams()
 }
@@ -532,6 +551,30 @@ pub(crate) fn has_messages(plan: &Plan) -> bool {
 pub(crate) fn misfit(plan: &Plan) -> &'static str {
     let read = failures(plan).payload && has_messages(plan);
     pick(read, "the answer does not fit its type: ")
+}
+
+/// The small validator names types in short. Give it the engine's words on a page that shows them.
+pub(crate) fn engine_words(plan: &Plan, script: String) -> String {
+    let shown = failures(plan).message || plan.handles_failures() || plan.reads_local_failure();
+    if !shown {
+        return script;
+    }
+    const KIND: &str = "(value===null?'null':Array.isArray(value)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof value])";
+    script
+        .replace(
+            "'expected '+type+', got '+(value===null?'null':typeof value)",
+            &format!(
+                "typeof value===type?'a number out of range':'expected a '+type+', got '+{KIND}"
+            ),
+        )
+        .replace(
+            "'expected list, got '+typeof value",
+            &format!("'expected an array, got '+{KIND}"),
+        )
+        .replace(
+            "(Array.isArray(value)?'an array':value===null?'null':typeof value)",
+            KIND,
+        )
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -785,7 +828,7 @@ pub(crate) fn wire(
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
         }
-        return Ok(runtime);
+        return Ok(engine_words(plan, runtime));
     }
     replace_section(&mut runtime, "function scalar(", "function snapshot(", "")?;
     if has_pointers(plan) {

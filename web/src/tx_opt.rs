@@ -1146,7 +1146,9 @@ pub(crate) fn emit_sibling_mutation_registration(
         if used.get() && !common.contains(name) {
             let source = include_str!("mutation.js");
             let start = source.find(&format!("function {name}(")).expect("decoder");
-            registration.extend(source[start..].split("/*}else{*/").next());
+            let decoder = source[start..].split("/*}else{*/").next();
+            registration
+                .extend(decoder.map(|js| crate::resource::sources::engine_words(plan, js.into())));
         }
     }
     if registration.contains("urlEncode(") && !common.contains("urlEncode") {
