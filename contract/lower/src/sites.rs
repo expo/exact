@@ -267,6 +267,8 @@ pub struct Sites {
     pub button_value: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
+    /// First select that shows a wheel.
+    pub select_wheel: Option<Span>,
     /// First range that can hide its thumb.
     pub slider_thumbless: Option<Span>,
     /// First slider with a limit on selectable values.

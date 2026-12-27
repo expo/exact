@@ -797,9 +797,9 @@ fn a_selection_action_follows_the_editor_it_names() {
         &shown,
         "ios",
         8,
-        "set `disabled`, or put the button and its field together inside `if`",
+        r#"write a condition, as in `display=(ready ? "flex" : "none")`"#,
     );
-    // Both remedies compile. An `if` around the button alone parts it from its field.
+    // The remedies compile. An `if` around the button alone parts it from its field.
     let (field, quote) = ("      textarea", "      button \"Quote\"");
     let alone = only.replacen(quote, &format!("      if word != \"\":\n  {quote}"), 1);
     refused(&alone, "ios", 12, "directly before it");
@@ -807,12 +807,33 @@ fn a_selection_action_follows_the_editor_it_names() {
         .replacen(field, &format!("      if word != \"\":\n  {field}"), 1)
         .replacen(quote, &format!("  {quote}"), 1);
     let dimmed = only.replacen("press=edit", r#"disabled=(word == "") press=edit"#, 1);
-    for remedy in [together, dimmed] {
+    let display =
+        |value: &str| only.replacen("press=edit", &format!("display={value} press=edit"), 1);
+    let hidden = [
+        r#"(word == "" ? "none" : "flex")"#,
+        r#"(word == "" ? "none" : none)"#,
+        r#""none""#,
+    ]
+    .map(display);
+    for remedy in [together, dimmed].into_iter().chain(hidden) {
         std::fs::write(&path, remedy).unwrap();
         for host in ["ios", "macos"] {
             contract::compile_path_ported_for_target(&path, host).unwrap();
         }
     }
+    // The condition is checked as any other `display`, and only the compiler computes a placement.
+    let refused_ids = |source: &str| {
+        std::fs::write(&path, source).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, "ios")
+            .err()
+            .unwrap();
+        errors.iter().map(|e| e.id.to_string()).collect::<Vec<_>>()
+    };
+    let word = display(r#"(word == "" ? "gone" : "flex")"#);
+    assert_eq!(refused_ids(&word), ["lower-attr-value"]);
+    let computed = r#"(word == "" ? "selection" : "selection only")"#;
+    let computed = only.replacen(r#""selection only""#, computed, 1);
+    assert_eq!(refused_ids(&computed), ["lower-menu-placement"]);
     let input = r#"input id="word" bind=word"#;
     let single = view.replacen(
         input,

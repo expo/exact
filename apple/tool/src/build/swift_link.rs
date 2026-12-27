@@ -136,6 +136,7 @@ impl swift_hooks::SwiftHooks {
             || self.colour_scopes
             || self.file_drops
             || self.hover
+            || self.pointer_events
             || self.context_events
             || self.material
             || self.transform
@@ -311,6 +312,7 @@ pub(super) fn context_sources(
     character: bool,
     tier2: bool,
 ) {
+    sources.swift(hooks.pointer_events, "swift/PointerInput");
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
     if hooks.context_events && character {
@@ -353,6 +355,7 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.reader.is_some()
             || self.playback.reports()
+            || self.pointer_events
             || self.context_events
     }
 
@@ -362,6 +365,7 @@ impl swift_hooks::SwiftHooks {
             || self.hrefs
             || self.file_drops
             || self.hover
+            || self.pointer_events
             || self.context_events
             || self.refresh
             || self.input_controls()
@@ -485,6 +489,9 @@ pub(super) fn select_opt_in_hosts(
     hooks.select_push =
         hooks.select_control && (reloadable || exact_core_plan::pushes_select(plan));
     sources.swift(hooks.select_push, "controls/NavigationPicker");
+    hooks.select_wheel =
+        hooks.select_control && (reloadable || exact_core_plan::select_wheel(plan));
+    sources.swift(hooks.select_wheel, "select-wheel/WheelSelect");
     sources.swift(hooks.slider || hooks.stepper, "swift/RangeSteps");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
@@ -510,10 +517,14 @@ pub(super) fn select_opt_in_hosts(
     );
     sources.swift(hooks.color_well, "scene/ColorChoice");
     sources.swift(hooks.color_well, "swift/ColorWell");
-    hooks.file_cancel = hooks.file_picker
-        && (reloadable
-            || exact_core_plan::file_inputs(plan)
-                .any(|id| handles(plan, &plan.node(id), exact_plan::EventKind::Cancel)));
+    let file_listener = |event| {
+        hooks.file_picker
+            && (reloadable
+                || exact_core_plan::file_inputs(plan)
+                    .any(|id| handles(plan, &plan.node(id), event)))
+    };
+    hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
     sources.swift(hooks.file_drops, "motion/FileDrop");
     sources.swift(hooks.file_picker, "swift/FilePicker");

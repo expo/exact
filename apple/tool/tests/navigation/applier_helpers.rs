@@ -69,3 +69,12 @@ pub fn extract_scene_content(app_swift: &str) -> String {
         &rest[..end]
     )
 }
+
+#[allow(dead_code)]
+pub fn keyboard_dismissal() -> &'static str {
+    let source = include_str!("../../../swift/Applier.swift");
+    let start = source
+        .find("@MainActor func applyKeyboardDismissal(")
+        .unwrap();
+    source[start..].split_once("\n\n").unwrap().0
+}

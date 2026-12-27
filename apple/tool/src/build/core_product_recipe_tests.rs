@@ -455,10 +455,16 @@ fn the_page_of_a_select_links_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     let asking = include_str!("../../tests/navigation/pushed_select.contract");
-    for (source, asks) in [
-        (asking.to_owned(), true),
+    for (source, asks, wheel) in [
+        (asking.to_owned(), true, false),
+        (
+            include_str!("../../tests/select/wheel.contract").to_owned(),
+            false,
+            true,
+        ),
         (
             asking.replace(r#" navigationPresentation="push""#, ""),
+            false,
             false,
         ),
     ] {
@@ -481,9 +487,17 @@ fn the_page_of_a_select_links_only_where_used_or_on_reload() {
                 &own,
             )
             .unwrap();
-            own.config.select_push = hooks.select_push;
+            own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with("WheelSelect.swift")),
+                wheel || reload
+            );
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_select_wheel")),
+                wheel || reload
+            );
             let expected = asks || reload;
             assert_eq!(
                 sources
@@ -567,16 +581,24 @@ fn a_sized_glass_button_needs_ios_26_whatever_titles_it_names() {
 }
 
 #[test]
-fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
+fn file_picker_links_only_its_own_listeners_or_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for listener in ["", "cancel=reset"] {
+    for listener in [
+        "",
+        "cancel=reset",
+        "error=failed",
+        "cancel=reset error=failed",
+    ] {
         let app = contract::compile(&format!(
             r#"component App:
   state count = 0
   action reset:
     count = 0
+  action failed(message: string):
+    count = 1
   view:
     column:
+      image "https://example.com/icon.png" error=failed
       input type="file" aria-label="Upload" {listener}
       dialog id="draft" aria-label="Draft" cancel=reset:
         text "Draft"
@@ -595,17 +617,22 @@ fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
                 &own,
             )
             .unwrap();
-            let expected = reload || !listener.is_empty();
             assert!(hooks.file_picker);
-            assert_eq!(hooks.file_cancel, expected);
-            own.config.file_picker = hooks.file_picker;
-            own.config.file_cancel = hooks.file_cancel;
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|a| a.contains("exact_file_cancel")),
-                expected
-            );
+            for event in ["Cancel", "Error"] {
+                let name = event.to_lowercase();
+                let expected = reload || listener.contains(&name);
+                assert!(swift.contains(&format!("linksFile{event}() -> Bool {{ {expected} }}")));
+                assert_eq!(
+                    args.iter()
+                        .any(|a| a.contains(&format!("exact_file_{name}"))),
+                    expected
+                );
+            }
         }
     }
 }

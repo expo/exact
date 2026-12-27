@@ -481,6 +481,8 @@ pub enum BoxPart {
     /// The first in-flow block of a fieldset, placed over its block-start
     /// border. The caller supplies a blockified legend with zero block margins.
     RenderedLegend,
+    /// A measurement wrapper whose children resolve heights against its parent.
+    VirtualRow,
     TableCaption,
     TableRow,
     TableHead,

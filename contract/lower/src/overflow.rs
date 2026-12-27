@@ -140,6 +140,17 @@ impl<'a> Overflow<'a> {
         })
     }
 
+    /// Whether some case scrolls on either axis or has a computed axis.
+    pub(crate) fn may_scroll_or_is_computed(&self) -> bool {
+        let computed = |case: &Case| case.0.is_none() || case.1.is_none();
+        self.may_scroll() || self.0.iter().any(computed)
+    }
+
+    /// Whether both axes are `visible` in every case.
+    pub(crate) fn stays_visible(&self) -> bool {
+        (self.0.iter()).all(|case| *case == (Some("visible"), Some("visible")))
+    }
+
     /// Whether y scrolls in every case (`Some(true)`), in none
     /// (`Some(false)`), or the compiler cannot tell (`None`).
     pub(crate) fn scrolls_y(&self) -> Option<bool> {
