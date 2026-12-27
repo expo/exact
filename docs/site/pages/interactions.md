@@ -1652,12 +1652,12 @@ component App:
 
 `exact check` refuses such an item, and a `dragend` action that takes a `DragEvent`, on the other hosts. There, add `text` for a copy that other apps can also take, or offer a Move button.
 
-On macOS, a target with `dropAccept="x-exact/file"` receives regular files from Finder, without a drag source in the app:
+On macOS, use `dropAccept` to receive regular files from Finder. Give the target the same file types as the Open button. Each file must match at least one entry. For example, `text/csv,.csv` takes a file with the CSV media type or a name ending in `.csv` in any case. A CSV and an EPUB together leave the target alone.
 
 ```contract
 component App:
   state over = false
-  state status = "Drop files here"
+  state status = "Drop CSV files here"
   action hover:
     over = true
   action leave:
@@ -1665,10 +1665,15 @@ component App:
   action receive(e: DragEvent):
     over = false
     status = (e.files.length == 1 ? "Received 1 file" : `Received ${e.files.length} files`)
+  action failed(reason: string):
+    over = false
+    status = "Could not import the files. Try again."
   view:
-    column padding=24 dropAccept="x-exact/file" dragover=hover dragleave=leave drop=receive:
+    column padding=24 dropAccept="text/csv,.csv" dragover=hover dragleave=leave drop=receive error=failed:
       text (over ? "Release to import" : status)
 ```
+
+Use `files`, `*/*` or `x-exact/file` to take any regular file. To import into a row, pass its key to the action with `drop=receive(deck.id)` and declare `action receive(id: string, e: DragEvent)`. Scrolling during the copy keeps the original row as long as it stays mounted and accepts the drop. The [file input](contract-grammar.md#records-and-lists) and the drop target can share the same `error` action.
 
 [Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
@@ -1692,7 +1697,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. The other hosts refuse lists and take one type of your app.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On iOS, Android and Linux, name one type of your app.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 

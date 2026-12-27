@@ -184,42 +184,46 @@ component App:
 #[cfg(all(exact_native, exact_mac_file_drops))]
 #[test]
 fn finder_drop_only_releases_the_ordered_files_on_drop() {
-    use exact_scene::NativeEvent::{LocalDrop, LocalOver};
+    use exact_scene::NativeEvent::{FileError, LocalDrop, LocalOver};
     let plan = contract::compile(
         r#"
 component App:
   state value = "unset"
-  action show(e: DragEvent):
-    value = `${e.types.join(",")}/${e.items.length}/${e.files.map(f => `${f.path} ${f.name} ${f.type} ${f.size}`).join(",")}`
+  action show(deck: string, e: DragEvent):
+    value = `${deck}/${e.types.join(",")}/${e.items.length}/${e.files.map(f => `${f.path} ${f.name} ${f.type} ${f.size}`).join(",")}`
+  action failed(reason: string):
+    value = reason
   view:
     column:
-      view dropAccept="x-exact/file" dragover=show drop=show testId="area":
-        text "Import"
+      for deck in ["A", "B"] key=deck:
+        view dropAccept="text/csv,.csv" dragover=show(deck) drop=show(deck) error=failed testId=deck:
+          text deck
       text value testId="result"
 "#,
     )
     .unwrap();
     let (mut h, _) = host(&plan);
-    let id = h.node("area");
+    let id = h.node("A");
     let base = "app:/tmp/picked/E014B666-0855-4023-9630-B8FA385F08D2";
-    let paths = format!("{base}/0\0a\nb\0text/plain\x001\0{base}/1\0b\0text/plain\x002");
+    let paths = format!("{base}/0\0a\nb.csv\0text/csv\x001\0{base}/1\0b.csv\0text/csv\x002");
     for (kind, data, expected) in [
-        (LocalOver, "", "Files/0/"),
-        (LocalDrop, "/outside\0file\0text/plain\x001", "Files/0/"),
+        (FileError, "", "copy-failed"),
+        (LocalOver, "", "A/Files/0/"),
+        (LocalDrop, "/outside\0file\0text/plain\x001", "A/Files/0/"),
         (
             LocalDrop,
             "app:/tmp/picked/../0\0file\0text/plain\x001",
-            "Files/0/",
+            "A/Files/0/",
         ),
         (
             LocalDrop,
             &format!("{base}/0\0file\0text/plain\x009007199254740992"),
-            "Files/0/",
+            "A/Files/0/",
         ),
         (
             LocalDrop,
             paths.as_str(),
-            &format!("Files/0/{base}/0 a\nb text/plain 1,{base}/1 b text/plain 2"),
+            &format!("A/Files/0/{base}/0 a\nb.csv text/csv 1,{base}/1 b.csv text/csv 2"),
         ),
     ] {
         let revision = h.scene.header.revision;
@@ -231,7 +235,11 @@ component App:
                 target: exact_scene::Target::new(revision, id, generation),
                 kind,
                 request: 0,
-                value: format!("Files\n20\n40\n1\n2\n{data}"),
+                value: if kind == FileError {
+                    String::new()
+                } else {
+                    format!("Files\n20\n40\n1\n2\n{data}")
+                },
             }),
         };
         let event = h.engine.admit_shown_input(event, true).unwrap();

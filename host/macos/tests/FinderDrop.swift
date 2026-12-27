@@ -1,8 +1,8 @@
 import AppKit
 
 struct ExactSceneDropTarget {
-  let node: UInt32 = 7
-  let type_end = 12
+  let node: UInt32
+  let type_end: Int
   let drag_enter = 1, drag_over = 1, drag_leave = 1
 }
 struct ExactSceneHeader { let session = 1, generation = 1, revision = 1 }
@@ -12,16 +12,17 @@ struct Node { var generation: UInt32 = 1, flags: UInt32 = 0 }
 enum SceneFlag { static let disabled: UInt32 = 1 }
 enum SceneTable: UInt32 { case droptarget, effect }
 enum SceneNativeEvent: UInt32 {
-  case localenter, localover, localleave, localdrop, localdroppreviewed
+  case localenter, localover, localleave, localdrop, localdroppreviewed, fileerror
 }
 
 final class Snapshot {
   let header = ExactSceneHeader()
-  let policy = NSData(data: Data("x-exact/file".utf8))
+  var policy = NSData(data: Data("x-exact/file".utf8))
   var raw: Snapshot { self }
   var target: Node? = Node()
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    table == .droptarget && id == 7 ? ExactSceneDropTarget() as? T : nil
+    table == .droptarget && (id == 7 || id == 9)
+      ? ExactSceneDropTarget(node: id, type_end: policy.length) as? T : nil
   }
   func node(_ id: UInt32) -> Node? { target }
   func inert(_ id: UInt32) -> Bool { false }
@@ -35,7 +36,7 @@ func exact_snapshot_side_text(_ scene: Snapshot, _ table: UInt32, _ id: UInt64, 
 }
 
 final class SceneBoxView: NSView {
-  let nodeId: UInt32 = 7
+  var nodeId: UInt32 = 7
   func enclosingSessionView() -> SessionView? { superview as? SessionView }
 }
 @MainActor func macSidebarDropPath(
@@ -70,6 +71,7 @@ final class SessionView: NSView {
 ) -> Bool {
   precondition(target.node == 7)
   let event = SceneNativeEvent(rawValue: kind)!
+  if event == .fileerror { precondition(wire.isEmpty) }
   if event == .localdrop || event == .localdroppreviewed {
     precondition(
       host.registered.last.map(wire.contains) == true, "The drop came before its files")
@@ -90,7 +92,10 @@ func copyForTest(_ url: URL, _ destination: URL) throws {
   precondition(!Thread.isMainThread)
   if url.lastPathComponent == "denied" { throw CocoaError(.fileReadNoPermission) }
   try FileManager.default.copyItem(at: url, to: destination)
-  if url.lastPathComponent == "held" {
+  if url.lastPathComponent == "held"
+    || url.lastPathComponent == "deck.csv"
+      && url.deletingLastPathComponent().lastPathComponent == "first"
+  {
     copyStarted.signal()
     copyMayEnd.wait()
   }
@@ -182,7 +187,7 @@ try MainActor.assumeIsolated {
     let deadline = Date(timeIntervalSinceNow: 5)
     while !done() {
       precondition(Date() < deadline, "Timed out waiting for file delivery")
-      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+      RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
     }
   }
   @MainActor func release(_ urls: [URL]) {
@@ -208,14 +213,41 @@ try MainActor.assumeIsolated {
 
   release(many + [a, folder])
   waitFor { host.events.last == .localleave }
+  host.events.removeAll()
   release([a, denied])
   waitFor { host.events.last == .localleave }
+  precondition(host.events == [.localenter, .localover, .fileerror, .localleave])
   let partial = try selections()
   precondition(partial.isEmpty && !host.events.contains(.localdroppreviewed))
 
-  release([a])
+  let csv = folder.appendingPathComponent("ROWS.CSV")
+  let book = folder.appendingPathComponent("book.epub")
+  let unknown = folder.appendingPathComponent("README")
+  for url in [csv, book, unknown] { try Data(url.lastPathComponent.utf8).write(to: url) }
+  @MainActor func filter(_ types: String) { host.snapshot!.policy = NSData(data: Data(types.utf8)) }
+  let beforeFilter = host.events
+  filter("text/csv,.csv")
+  for urls in [[book], [csv, book]] {
+    drag.offer(urls)
+    precondition(!accepts() && !accepts(true) && host.events == beforeFilter)
+  }
+  drag.offer([csv])
+  filter(".epub")
+  precondition(!accepts())
+  filter(".csv")
+  precondition(accepts())
+  host.exitLocalDrag(drag)
+  filter("text/csv")
+  drag.offer([unknown])
+  precondition(accepts() && !accepts(true) && host.events.last == .localleave)
+  drag.offer(Array(repeating: csv, count: 200) + [book])
+  precondition(accepts() && !accepts(true), "Every type must match before copying")
+  let empty = try selections()
+  precondition(empty.isEmpty && host.events.filter { $0 == .fileerror }.count == 1)
+  release([csv])
   let first = try drops().map(contents)
-  precondition(first == ["a.txt"])
+  precondition(first == ["ROWS.CSV"])
+  filter("x-exact/file")
   release([b, a])
   let ordered = try drops().map(contents)
   precondition(ordered == ["b.txt", "a.txt"])
@@ -228,7 +260,7 @@ try MainActor.assumeIsolated {
   host.refusesDrops = false
 
   // A newer drag ends the preview of a drop that is still copying. The older
-  // copy then fails without a word to the target.
+  // copy can report its failure without ending the new preview.
   let held = folder.appendingPathComponent("held")
   try Data("held".utf8).write(to: held)
   host.events.removeAll()
@@ -237,14 +269,58 @@ try MainActor.assumeIsolated {
   drag.offer([b])
   precondition(accepts())
   copyMayEnd.signal()
-  waitFor { (try? selections())?.count == 2 }
+  waitFor { host.events.last == .fileerror }
   precondition(accepts(true))
   let newer = try drops().map(contents)
   precondition(newer == ["b.txt"])
   precondition(
     host.events == [
-      .localenter, .localover, .localleave, .localenter, .localover, .localdroppreviewed,
+      .localenter, .localover, .localleave, .localenter, .localover, .fileerror,
+      .localdroppreviewed,
     ])
+
+  // Scroll B under the release point while A's first file is still copying.
+  let clip = NSClipView(frame: frame)
+  let rows = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: 220))
+  clip.documentView = rows
+  host.addSubview(clip)
+  rows.addSubview(box)
+  let next = SceneBoxView(frame: frame.offsetBy(dx: 0, dy: 120))
+  next.nodeId = 9
+  rows.addSubview(next)
+  host.views[9] = next
+  let pair = try ["first", "second"].map { name in
+    let parent = folder.appendingPathComponent(name)
+    try manager.createDirectory(at: parent, withIntermediateDirectories: false)
+    let url = parent.appendingPathComponent("deck.csv")
+    try Data(name.utf8).write(to: url)
+    return url
+  }
+  host.events.removeAll()
+  filter("text/csv,.csv")
+  release(pair)
+  waitFor { copyStarted.wait(timeout: .now()) == .success }
+  clip.scroll(to: NSPoint(x: 0, y: 120))
+  precondition(host.contentHit(at: drag.draggingLocation) === next)
+  copyMayEnd.signal()
+  waitFor { host.events.last != .localover }
+  precondition(host.events == [.localenter, .localover, .localdroppreviewed], "Lost A's drop")
+  let paths = drops()
+  let copied = try paths.map(contents)
+  precondition(Set(paths).count == 2 && copied == ["first", "second"])
+  clip.scroll(to: NSPoint(x: 0, y: 90))
+  drag.offer(pair)
+  precondition(!accepts() && !accepts(true), "The gap took the drop")
+  clip.scroll(to: .zero)
+  filter("x-exact/file")
+  release([held])
+  waitFor { copyStarted.wait(timeout: .now()) == .success }
+  host.snapshot!.target!.generation += 1
+  copyMayEnd.signal()
+  waitFor { (try? selections())?.count == 4 }
+  precondition(host.events.filter { $0 == .localdroppreviewed }.count == 1)
+  clip.removeFromSuperview()
+  host.addSubview(box)
 
   // A session that closes during the copy gets no drop and keeps no file.
   let closing = folder.appendingPathComponent("closing.app")
@@ -270,16 +346,16 @@ try MainActor.assumeIsolated {
   release([large])
   host.views[7] = nil
   box.removeFromSuperview()
-  waitFor { host.events.last == .localleave && (try? selections())?.count == 3 }
+  waitFor { host.events.last == .localleave && (try? selections())?.count == 4 }
   precondition(host.events.filter { $0 == .localdroppreviewed }.count == 1)
   // Files are removed off the main thread, and a quit waits for them.
   host.addSubview(box)
   host.views[7] = box
   release(Array(repeating: a, count: 500))
-  _ = try drops()
+  _ = drops()
   let removed = removals.load()
   atexit_b {
-    precondition(removals.load() == removed + 4)
+    precondition(removals.load() == removed + 5)
     precondition((try? manager.contentsOfDirectory(atPath: picked.path)) == [])
     try? manager.removeItem(at: folder)
   }

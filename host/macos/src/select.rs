@@ -504,7 +504,7 @@ selection_flags! {
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
         file_drops: true [shown] from plan.bindings.iter()
-            .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")),
+            .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),

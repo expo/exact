@@ -1017,6 +1017,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .dispatch_marked(id, Value::str(value), sample);
                 self.finish_input(id, event_kind, None, result, writes)
             }
+            #[cfg(all(
+                exact_host_appkit,
+                any(not(exact_core_product), exact_file_input, exact_mac_file_drops)
+            ))]
+            NativeEvent::FileError => {
+                if request != 0 || !value.is_empty() {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let file = matches!(
+                    self.view.sites.site(session.core(), id),
+                    Some((Kind::File, _))
+                );
+                let finder = cfg!(exact_mac_file_drops)
+                    && session.reader().get(id).is_some_and(|row| {
+                        crate::transfer::with_drop_policy(&row.properties, |policy, _| {
+                            exact_core_plan::file_drop_filter(policy)
+                        }) == Some(true)
+                    });
+                if !file && !finder {
+                    return Verdict::Dropped;
+                }
+                self.deliver_action(
+                    id,
+                    event_kind,
+                    Some(Value::str(crate::forms::COPY_FAILED)),
+                    writes,
+                )
+            }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {
                 if request != 0 || !value.is_empty() {

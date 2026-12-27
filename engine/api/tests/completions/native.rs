@@ -114,6 +114,8 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::ControlInput
             | NativeEvent::ControlChange
             | NativeEvent::FileCancel
+            | NativeEvent::FileError
+            | NativeEvent::Capture
             | NativeEvent::MarkedInput
             | NativeEvent::CompositionStart
             | NativeEvent::CompositionEnd
