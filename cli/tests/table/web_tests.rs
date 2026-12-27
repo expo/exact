@@ -1,5 +1,7 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/agreement.rs"]
+mod agreement;
 #[path = "web_tests/function_requests.rs"]
 mod function_requests;
 #[path = "web_tests/gestures.rs"]
@@ -8,8 +10,12 @@ mod gestures;
 mod pages;
 #[path = "web_tests/replies.rs"]
 mod replies;
+#[path = "web_tests/routes.rs"]
+mod routes;
 #[path = "web_tests/streams.rs"]
 mod streams;
+#[path = "web_tests/waits.rs"]
+mod waits;
 #[path = "web_tests/web_only.rs"]
 mod web_only;
 
@@ -147,6 +153,9 @@ test "above"
   pick "go" "../../../../../../../../../../etc/hosts"
 test "elsewhere"
   tap "go" drop file "/etc/hosts"
+test "late" on web
+  resize 390x844
+  prefer pointer coarse
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
@@ -159,6 +168,7 @@ test "elsewhere"
         (7, "ios"),
         (10, "../etc/hosts"),
         (12, "/etc/hosts"),
+        (15, "Move it to the launch lines"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {
@@ -969,8 +979,8 @@ test "light":
 
 #[test]
 #[ignore = "launches a browser"]
-fn a_web_test_opens_for_a_finger_or_a_mouse() {
-    let app = br#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string }
+fn a_test_opens_for_a_finger_or_a_mouse() {
+    let app = r#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string, anyPointer: string[], anyHover: string }
 component App:
   resource screen = exactViewport() as shape Screen
   state taps = 0
@@ -979,11 +989,13 @@ component App:
   view:
     column:
       text `${screen.pointer} ${screen.hover}` testId="screen"
+      text `${screen.anyPointer.join(",")} ${screen.anyHover}` testId="any"
       button `Taps ${taps}` press=press height=(screen.pointer == "coarse" ? 48 : 20) testId="go"
 "#;
     let suite = r#"test "finger":
   prefer pointer coarse
   expect text "screen" == "coarse none"
+  expect text "any" == "coarse none"
   expect layout "go" height == 48
   tap "go"
   reload
@@ -994,22 +1006,14 @@ component App:
 test "mouse":
   prefer pointer fine
   expect text "screen" == "fine hover"
+  expect text "any" == "fine hover"
   expect layout "go" height == 20
   expect layout "go" height == 48 // wrong
 test "no preference":
   expect text "screen" == "fine hover"
   expect text "screen" == "coarse none" // wrong
 "#;
-    let files: super::Files = &[
-        ("app.json", MANIFEST.as_bytes()),
-        ("app.contract", app),
-        ("app.test.contract", suite.as_bytes()),
-    ];
-    let (out, _) = run("exact test web", files);
-    let lines: Vec<_> = (out.findings.iter())
-        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
-        .collect();
-    assert_eq!(lines, wrong_lines(suite), "{:#?}", out.findings);
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
 
 #[test]
@@ -1057,137 +1061,6 @@ component App:
             assert_eq!(out.exit_code, 0, "{command} {field}: {:?}", out.findings);
         }
     }
-}
-
-#[test]
-#[ignore = "real browser and routes that redirect"]
-fn a_web_test_follows_the_redirect_of_its_opening_address() {
-    let app = br#"routes nav:
-  home "/":
-    when open else redirect login
-  account "/account":
-    when open else redirect login
-  login "/login"
-  redirect "/old" -> login
-component App:
-  state open = false persist
-  view:
-    column:
-      text top(nav).name testId="route"
-"#;
-    let suite = br#"test "guard at the root":
-  expect text "route" == "login"
-test "guard":
-  at "/account"
-  expect text "route" == "login"
-test "redirect":
-  at "/old"
-  expect text "route" == "login"
-  reload
-  expect text "route" == "login"
-test "no redirect":
-  at "/account"
-  stored open true
-  expect text "route" == "account"
-"#;
-    // The server answers `/` with the redirect, before any page of the app.
-    let served = br#"routes nav:
-  home "/home"
-  login "/login"
-  redirect "/" -> home
-  notfound render=build
-component App:
-  view:
-    column:
-      text top(nav).name testId="route"
-"#;
-    let at_root = br#"test "redirect at the root":
-  expect text "route" == "home"
-"#;
-    for (app, suite) in [(&app[..], &suite[..]), (served, at_root)] {
-        let files: super::Files = &[
-            (
-                "app.json",
-                br#"{"app":{"id":"example.test","name":"Test"}}"#,
-            ),
-            ("app.contract", app),
-            ("app.test.contract", suite),
-        ];
-        for command in ["exact test", "exact test web"] {
-            let (out, _) = run(command, files);
-            assert_eq!(out.exit_code, 0, "{command}: {:#?}", out.findings);
-        }
-    }
-}
-
-#[test]
-fn the_earlier_of_two_routes_that_match_opens_without_a_browser() {
-    opens_the_earlier_route("exact test");
-}
-
-#[test]
-#[ignore = "launches a browser"]
-fn the_earlier_of_two_routes_that_match_opens_in_a_browser() {
-    opens_the_earlier_route("exact test web");
-}
-
-fn opens_the_earlier_route(command: &str) {
-    let app = br#"routes nav:
-  home "/"
-    newNote "/notes/new"
-    note "/notes/:id" ?tab: string = ""
-      edit "/notes/:id/edit"
-  order "/orders/:number: uint" ?page: uint = 1
-  redirect "/old/:id" -> note
-component App:
-  action follow(url: string):
-    nav = go(nav, url)
-  action show(id: string):
-    nav = push(nav, path("note", id))
-  view:
-    main navigationKey=top(nav).id.toString() navigate=follow:
-      text top(nav).name testId="route"
-      text depth(nav).toString() testId="depth"
-      link "Compose" testId="compose" href="/notes/new"
-      button "Seven" testId="seven" press=show("7")
-      button "New" testId="new" press=show(top(nav).name == "home" ? "new" : "8")
-"#;
-    let suite = br#"test "literal":
-  at "/notes/new"
-  expect text "route" == "newNote"
-  expect text "depth" == "2"
-test "capture":
-  at "/notes/7"
-  expect text "route" == "note"
-  expect text "depth" == "2"
-test "Back skips the route that does not own its URL":
-  at "/notes/new/edit"
-  expect text "route" == "edit"
-  expect text "depth" == "2"
-test "a redirect to a URL that two routes match":
-  at "/old/new"
-  expect text "route" == "newNote"
-test "link and named path":
-  tap "compose"
-  expect text "route" == "newNote"
-  tap "seven"
-  expect text "route" == "note"
-test "a value that names the other route is refused":
-  tap "new"
-"#;
-    let files: super::Files = &[
-        (
-            "app.json",
-            br#"{"app":{"id":"example.test","name":"Test"}}"#,
-        ),
-        ("app.contract", app),
-        ("app.test.contract", suite),
-    ];
-    let (out, _) = run(command, files);
-    let lines: Vec<_> = (out.findings.iter())
-        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
-        .collect();
-    assert_eq!(lines, [("verify.false", 22)], "{:#?}", out.findings);
 }
 
 #[test]

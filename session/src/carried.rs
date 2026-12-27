@@ -183,7 +183,9 @@ pub(crate) fn failed(source: &str, why: &str) -> Reply {
 pub(crate) fn no_host(package: &str, operation: &str) -> String {
     // The compiler puts `local/` before an Exact package whose calls the session carries.
     let named = package.strip_prefix("local/");
-    let package = named.filter(|name| name.starts_with('@')).unwrap_or(package);
+    let package = named
+        .filter(|name| name.starts_with('@'))
+        .unwrap_or(package);
     format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host")
 }
 
@@ -823,13 +825,18 @@ impl crate::startup::SuiteBuild {
     ) -> Result<Option<Hostless>, String> {
         let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if !matches!(mode, CompileMode::Verification) {
-            if let Module::TypeScript(bytes) = module {
-                let script = script(plan, bytes, faults, None)?;
+        if let Module::TypeScript(bytes) = module {
+            let script = script(plan, bytes, faults, self.native.as_ref().map(|open| open()))?;
+            if !matches!(mode, CompileMode::Verification) {
                 let actor = actor(map);
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
                 return Ok(Some(inline_carrier(run, tell)));
             }
+            let worker = script.withholding();
+            return Ok(Some(inline_carrier(
+                |hear| Running::Inline(worker, hear),
+                tell,
+            )));
         }
         let worker = answers(module, plan, faults, mode)?;
         Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
@@ -904,15 +911,21 @@ fn script(
             let name = names.get(&key).ok_or_else(|| {
                 CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
             })?;
+            if let Some(table) = &table {
+                if let Some(reply) = table.lock().local_reply(name, native.is_some()) {
+                    return reply;
+                }
+            }
             if let Some(provider) = &native {
                 let (package, operation) = key;
-                return provider(exact_js_ibex::LocalRequest { package, operation, ..request });
+                return provider(exact_js_ibex::LocalRequest {
+                    package,
+                    operation,
+                    ..request
+                });
             }
-            let Some(table) = &table else {
-                let why = no_host(&key.0, &key.1);
-                return Err(CallFailure::new(CallFailureKind::Unavailable, why));
-            };
-            table.lock().local_reply(name)
+            let why = no_host(&key.0, &key.1);
+            Err(CallFailure::new(CallFailureKind::Unavailable, why))
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());

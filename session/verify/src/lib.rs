@@ -16,6 +16,7 @@ mod facts;
 mod failure_replay;
 mod failure_view;
 mod key;
+mod native;
 mod properties;
 mod replay;
 mod requests;
@@ -29,6 +30,7 @@ mod termination_tests;
 mod urls;
 mod walk;
 mod world;
+pub use native::{verify_with_native, NativeModel};
 
 pub use exact_session_verify_api as api;
 pub use served::{receipt, served, with_builder, SEED};
@@ -211,6 +213,20 @@ pub fn verify(
     carrying: Carrying,
     answers: Option<Box<dyn Answers>>,
 ) -> Result<Receipt, Refusal> {
+    run(app, options, carrying, Provider::App(answers))
+}
+
+enum Provider {
+    App(Option<Box<dyn Answers>>),
+    Native(native::Open, native::Sessions),
+}
+
+fn run(
+    app: &Path,
+    options: &Options,
+    carrying: Carrying,
+    provider: Provider,
+) -> Result<Receipt, Refusal> {
     options.wanted()?;
     let entry = app.join("app.contract");
     // A host's own engine names its platform itself.
@@ -249,7 +265,19 @@ pub fn verify(
     };
     let suite = SuitePlan::verification(compiled.plan(), map, options.build, host)
         .with_offline_images(options.offline_images);
-    walked(app, &compiled, options, carrying, answers, &suite, collection)
+    let suite = if let Provider::Native(open, sessions) = &provider {
+        if collection || !exact_core_plan::has_app_sources(compiled.plan()) {
+            return Err(Refusal::NoApp(
+                "a native model requires a single app with app.ts calls".into(),
+            ));
+        }
+        let open = open.clone();
+        let sessions = sessions.clone();
+        suite.with_native_sessions(move || sessions.start(&open))
+    } else {
+        suite
+    };
+    walked(app, &compiled, options, carrying, provider, &suite, collection)
 }
 
 /// The capability identity of the walk's engines: none of them meets another session's work.
@@ -261,7 +289,7 @@ fn walked(
     compiled: &Compiled,
     options: &Options,
     carrying: Carrying,
-    answers: Option<Box<dyn Answers>>,
+    provider: Provider,
     suite: &SuitePlan,
     collection: bool,
 ) -> Result<Receipt, Refusal> {
@@ -309,12 +337,28 @@ fn walked(
         return Err(Refusal::Failed("a host's build of an engine with app calls is not walked: walk it as the session builds it".into()));
     }
     let journal = child::Journal::from_env()?;
-    let supplied = answers.is_some();
+    let call_scope = match &provider {
+        Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts.",
+        Provider::App(Some(_)) => "The walk uses supplied app answers. Authored examples cannot reuse them.",
+        Provider::App(None) => "The walk reuses carrier replies for repeated calls with the same source, arguments and target.",
+    };
+    let walk_only = matches!(&provider, Provider::App(Some(_)));
     options.wanted()?;
-    let mut world = match (calls, answers) {
+    let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
+    let mut world = match (calls, provider) {
+        (true, Provider::Native(open, sessions)) => {
+            context.native = Some(sessions);
+            let model = Arc::new(std::sync::Mutex::new(open()));
+            let state = Arc::downgrade(&model);
+            let worker = suite
+                .module_worker_with_native(app, native::bind(model))
+                .map_err(Refusal::NoApp)?
+                .ok_or_else(|| Refusal::NoApp("no app.ts worker".into()))?;
+            World::new(Some(Box::new(native::Native { worker, model: state, open })))
+        }
         (false, _) => World::new(None),
-        (true, Some(answers)) => World::new(Some(answers)),
-        (true, None) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
+        (true, Provider::App(Some(answers))) => World::new(Some(answers)),
+        (true, Provider::App(None)) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
             Some(worker) => World::new(Some(Box::new(world::Module(worker)))),
             None => {
                 let starts = carrying(app).map_err(Refusal::NoApp)?;
@@ -328,7 +372,6 @@ fn walked(
     }
     let program = verification_program(app);
     let sidecar_props = properties::read_sidecar(app)?;
-    let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
     if let Some((file, expanded)) = &program {
         use contract_syntax::{PropertyForm, PropertyKind};
         let has_collection = plan.sources.iter().any(|s| {
@@ -381,7 +424,7 @@ fn walked(
     let mut props: Vec<Claim<String>> = vec![];
     for test in &tests {
         options.wanted()?;
-        props.push(authored::check(test, sessions, supplied && calls, &journal));
+        props.push(authored::check(test, sessions, walk_only && calls, &journal));
     }
     if !world.unanswered.is_empty() {
         let sources = Vec::from_iter(world.unanswered).join(", ");
@@ -419,7 +462,7 @@ fn walked(
         world.push("Every replay opens a new isolated collection. The walk starts signed out and cancels sign-in. Authored tests can supply account answers.".into());
     }
     if calls {
-        world.push("each app call is answered by the app's carrier once per source and arguments, and that answer is kept".into());
+        world.push(call_scope.into());
         world.push("the app-call failure world withholds carrier replies from the selected release batch onward and delivers one protocol failure".into());
         world.push("the app-call ordering world holds selected calls for late, duplicate and newer-first delivery and tries one same-identity root pair across an engine restore".into());
     }
@@ -524,11 +567,11 @@ fn walked(
                 // `modeled_protocols` comes from the caller of the verifier: an app cannot add to it.
                 Outcome::NotProven {
                     reason: format!(
-                        "the walk has no model of these native modules, and an app cannot supply one: {}",
+                        "the walk has no qualified protocol model for these native modules, and an app cannot supply one: {}",
                         cov.unmodeled_packages.join(", ")
                     ),
                 },
-                "nothing here covers these modules. Tests in app.test.contract cover the replies to their calls with `answer call`".into(),
+                "Package replies alone do not establish protocol coverage.".into(),
             ));
         }
     }

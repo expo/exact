@@ -129,9 +129,14 @@ column opacity=(shown ? 1 : 0.5) transition=(page.platform == "ios" ? "opacity 4
         let out = run_app(&format!("exact check {host}"), &moving);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    // A transition that Android would have to take is refused, and so is a value no host reads.
-    let both = moving.replace("== \"ios\"", "== \"ios\" || shown");
-    let out = run_app("exact check android", &both);
+    // A transition that Android would have to compute is refused, and so is a value no host reads.
+    let computed = moving
+        .replace(
+            "state shown = false\n",
+            "state shown = false\n  state time = 400\n",
+        )
+        .replace(": \"none\"):", ": `opacity ${time}ms`):");
+    let out = run_app("exact check android", &computed);
     assert!(finding(&out, motion).is_some(), "{:?}", out.findings);
     let faulty = moving.replace("400ms", "400mm");
     let places = HOSTS.map(|host| {
@@ -970,4 +975,37 @@ component App:
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let out = app(r#"    selectText("note")"#);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
+    let source = br#"use scheduleLocal as post from "@exact/notifications"
+component Notes:
+  action remind:
+    post(id="one", title="Review", tapUrl="/")
+  view:
+    button "Remind" press=remind
+"#;
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+        "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
+    })
+    .to_string();
+    for host in HOSTS {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source), ("app.json", manifest.as_bytes())],
+        );
+        if matches!(host, "android" | "ios") {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            continue;
+        }
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            out.findings.iter().any(|e| e.message.contains("tapUrl")),
+            "{host} {:?}",
+            out.findings
+        );
+    }
 }

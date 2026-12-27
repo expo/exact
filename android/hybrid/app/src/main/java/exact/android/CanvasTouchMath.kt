@@ -260,6 +260,7 @@ internal class VideoPaint(
     val endFrame: () -> Unit,
     /** A null canvas asks whether this video has its own mask. */
     val stacked: ((SceneNode, Canvas?, Float, Float) -> Boolean)?,
+    val place: (Int) -> MediaPlace?,
 )
 
 internal class ScrollEdges(context: Context) {
@@ -701,12 +702,15 @@ internal class CanvasScrollReports(
             moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
     }
 
-    /** The movement came to rest: `scrollend` runs once, however many frames it took. */
-    fun end() {
-        if (SNAP_CHANGES) snaps?.rested()
-        val rested = moved.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }
-        moved.clear()
-        rested.forEach(::sendEnd)
+    /**
+     * The movement came to rest: `scrollend` runs once, however many frames it took. A scroller that
+     * goes on to its stop by itself ends by its id.
+     */
+    fun end(only: Int = 0) {
+        if (SNAP_CHANGES) snaps?.rested(only)
+        val due = moved.filter { (only == 0 || it.id == only) && !(SCROLL_SNAP && it.id in scene.unrested) }
+        moved.removeAll(due)
+        due.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }.forEach(::sendEnd)
     }
 
     /** A row that closes by itself owes its end apart from the scroller that the finger moves. */

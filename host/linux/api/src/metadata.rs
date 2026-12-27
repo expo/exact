@@ -22,7 +22,7 @@ fn join(stack: &mut Stack, other: &Stack) -> Option<()> {
 
 fn reserved(key: &str) -> bool {
     // The painter reads a dialog's backdrop from its dataset.
-    !key.starts_with("exact-backdrop-")
+    !matches!(key, "exact-backdrop-color" | "exact-backdrop-filter")
         && matches!(key.split('-').next(), Some("exact" | "bitmap" | "symbol"))
 }
 
