@@ -83,6 +83,12 @@ pub(crate) fn inner_content_rect(rect: CellRect, paint_row: Option<Paint>) -> Ce
     }
 }
 
+/// Whether an inert ancestor or a covering page keeps `node` from input. An open dialog
+/// does not inherit the inertness of the page around it.
+pub(crate) fn inert(snapshot: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
+    snapshot.navigation_covered(node) || companion.authored_inert(snapshot, node)
+}
+
 /// Layout measures the content bottom from the inner edge of the border.
 pub(crate) fn scroll_port(
     snapshot: &Snapshot,
@@ -368,7 +374,7 @@ fn paint_node(
             | exact_scene::flag::FOCUSABLE)
         != 0
         || meta.is_some_and(|m| m.has_press || m.href.is_some());
-    if is_interactive && !disabled && !ctx.snapshot.inert(node_id) {
+    if is_interactive && !disabled && !inert(ctx.snapshot, ctx.companion, node_id) {
         out.hits.push((node_id, visible));
     }
 

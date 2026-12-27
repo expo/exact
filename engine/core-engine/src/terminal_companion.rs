@@ -937,15 +937,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// The terminal host sends Cancel on dismissal.
+    /// Close the open dialog `modal_id` for a person and send Close. With `cancelable`, send
+    /// Cancel first, and keep the dialog open if its action calls `preventDefault()`.
     pub fn dismiss_terminal_modal(
         &mut self,
         modal_id: &str,
         dialog_node: Option<u32>,
+        cancelable: bool,
     ) -> Result<bool, String> {
+        if !self.open_modals().iter().any(|open| open == modal_id) {
+            return Ok(false);
+        }
+        if let Some(node) = dialog_node.filter(|_| cancelable) {
+            let prevents = |engine: &mut Self| {
+                let session = engine.session.as_mut();
+                session.is_some_and(|s| !s.drain_named_commands("preventDefault").is_empty())
+            };
+            // The answer to an earlier event says nothing about this one.
+            prevents(self);
+            self.terminal_dialog_event(node, true)?;
+            if prevents(self) {
+                return Ok(false);
+            }
+        }
         let closed = self.close_terminal_modal_silently(modal_id);
         if let (true, Some(node)) = (closed, dialog_node) {
-            self.terminal_dialog_event(node, true)?;
+            self.terminal_dialog_event(node, false)?;
         }
         Ok(closed)
     }
