@@ -314,7 +314,7 @@ internal fun SceneNode.atomPaint(measurer: TextMeasurer, ink: Int): LabelPaint? 
 
 /** Several runs, and lines with the height of their fonts, draw where StaticLayout puts them. */
 internal fun CanvasPrimitives.textLeading(node: SceneNode, layout: StaticLayout): Float =
-    if (layout.text is Spanned && (node.atoms != null || node.lineHeight == 0f)) 0f
+    if (layout.text is Spanned && (node.atoms != null || lineOf(node.lineHeight) == 0f)) 0f
     else leading(node, layout.paint as LabelPaint)
 
 /** Lay out the styled runs of a Markdown text for the drawing that follows. */

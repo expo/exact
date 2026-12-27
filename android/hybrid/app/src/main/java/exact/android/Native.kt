@@ -357,8 +357,9 @@ open class TextMeasurer(
     ) {
         val entry = measuredPaint(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val paint = entry.paint
-        val grows = lineHeight == 0f && paint.growsFor(text)
-        val pitch = if (FONT_LINES && lineHeight == 0f && !grows) paint.normalLine(density) else lineHeight
+        val line = lineOf(lineHeight)
+        val grows = line == 0f && paint.growsFor(text)
+        val pitch = if (FONT_LINES && line == 0f && !grows) paint.normalLine(density) else line
         val width = offerPx(maxWidth, text, paint)
         if (text.indexOf('\n') < 0) {
             // From API 35 a line has no letter spacing at its two ends. Only measureText leaves it out, as drawing does.
@@ -377,7 +378,7 @@ open class TextMeasurer(
                 return
             }
         }
-        measureLines(text, paint, width, pitch, maxLines, out, hang = isMinContent(maxWidth))
+        measureLines(text, paint, width, pitch, maxLines, out, hang = isMinContent(maxWidth), room = lineRoom(lineHeight))
     }
 
     protected fun offerPx(maxWidth: Float, text: CharSequence, paint: TextPaint): Int = when {
@@ -407,7 +408,7 @@ open class TextMeasurer(
     internal fun layout(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
-        cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END,
+        cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END, room: Float = 0f,
     ): StaticLayout {
         val natural = lineHeight == 0f
         val lines = if (FONT_LINES && natural && text is String && paint.hasLineGap) SpannableString(text) else text
@@ -428,31 +429,34 @@ open class TextMeasurer(
             builder.setMaxLines(maxLines)
             if (ellipsize) builder.setEllipsize(cut)
         }
+        var spacing = if (LINE_ROOM) roomPx(room, density) else 0
         if (lineHeight.isFinite() && lineHeight > 0f) {
             val pitch = (lineHeight * density).roundToInt()
             val advance = paint.layoutAdvancePx(pitch)
-            if (advance > 0) builder.setLineSpacing((pitch - advance).toFloat(), 1f)
+            if (advance > 0) spacing += pitch - advance
         }
+        if (spacing != 0) builder.setLineSpacing(spacing.toFloat(), 1f)
         return builder.build()
     }
 
     protected fun measureLines(
         content: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int, out: FloatArray,
-        hang: Boolean = false,
+        hang: Boolean = false, room: Float = 0f,
     ) {
         val fm = paint.fontMetrics
         // JNI uses the sign bit of the line limit to request an alphabetic end edge.
         val limit = if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines
-        val layout = layout(content, paint, widthPx, lineHeight, limit)
+        val layout = layout(content, paint, widthPx, lineHeight, limit, room = room)
         var widest = 0f
         for (i in 0 until layout.lineCount) {
             widest = maxOf(widest, if (hang) layout.getLineMax(i) else layout.getLineWidth(i))
         }
+        val rooms = if (LINE_ROOM) (layout.lineCount - 1).coerceAtLeast(0) else 0
         val firstBaseline = if (layout.lineCount > 0) layout.getLineBaseline(0) else 0
         multilineMetrics(
             widest,
-            layout.height,
-            layout.spacingAdd,
+            layout.height - rooms * roomPx(room, density),
+            layout.spacingAdd - roomPx(room, density),
             layout.lineCount,
             firstBaseline,
             fm.ascent,
@@ -466,6 +470,7 @@ open class TextMeasurer(
             out[1] = it.bottom.toFloat()
             out[2] = it.baseline.toFloat()
         }
+        if (LINE_ROOM) out[1] += rooms * room
         if (TEXT_BOX && maxLines < 0 && layout.lineCount > 0) {
             // A paragraph of several runs draws without the shift.
             val shift = if (content is android.text.Spanned) 0f else lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
@@ -480,6 +485,9 @@ internal fun isMinContent(maxWidth: Float) = maxWidth.toRawBits() == Int.MIN_VAL
 
 /** StaticLayout takes the break after one of these for hyphenation, which is off. */
 private const val HYPHENS = "-\u00AD\u058A\u05BE\u1400\u2010\u2013\u2027\u2E17\u2E40"
+
+/** The whole pixels of [room]. Rounding up would push the last line out of a box with the exact room. */
+internal fun roomPx(room: Float, density: Float): Int = (room * density).toInt()
 
 /**
  * Whether a line of [text] is higher than the font of this paint, because another font has some of its glyphs.

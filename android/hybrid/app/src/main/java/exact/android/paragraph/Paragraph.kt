@@ -46,7 +46,7 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val styled = styledText(text, runs, if (isMinContent(maxWidth)) Float.POSITIVE_INFINITY else maxWidth)
         val width = offerPx(maxWidth, styled, paint)
-        measureLines(styled, paint, width, lineHeight, maxLines, out, isMinContent(maxWidth))
+        measureLines(styled, paint, width, lineOf(lineHeight), maxLines, out, isMinContent(maxWidth), lineRoom(lineHeight))
     }
 
     private fun styledText(text: String, runs: ByteArray, maxWidth: Float): Spannable {

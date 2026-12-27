@@ -29,6 +29,6 @@ internal inline fun CanvasHitResult.pressAtom(node: SceneNode, sx: Float, sy: Fl
 internal inline fun SceneNode.describeAtoms(info: AccessibilityNodeInfo) {}
 internal inline fun SceneNode.atomPaint(measurer: TextMeasurer, ink: Int): LabelPaint? = null
 internal inline fun CanvasPrimitives.textLeading(node: SceneNode, layout: StaticLayout) =
-    if (FONT_LINES && node.lineHeight == 0f && layout.text is Spanned) 0f else leading(node, layout.paint as LabelPaint)
+    if (FONT_LINES && lineOf(node.lineHeight) == 0f && layout.text is Spanned) 0f else leading(node, layout.paint as LabelPaint)
 internal inline fun SceneNode.atomNamed(action: Int): Atom? = null
 internal inline fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) {}

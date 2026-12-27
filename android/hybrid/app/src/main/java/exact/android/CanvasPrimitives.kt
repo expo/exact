@@ -701,7 +701,7 @@ internal class CanvasPrimitives(
         if (node.singleLineState == 0) {
             val text = node.text
             node.singleLineState = 2
-            val grows = node.lineHeight == 0f && paint.growsFor(text)
+            val grows = lineOf(node.lineHeight) == 0f && paint.growsFor(text)
             if (text.indexOf('\n') < 0 && (!node.singleLine || text.indexOf('\r') < 0)) {
                 val tw = paint.measureText(text)
                 if (tw <= wPx || (!node.singleLine && tw <= wPx + 1.5f)) {
@@ -761,7 +761,7 @@ internal class CanvasPrimitives(
     }
 
     private fun drawnLine(node: SceneNode, paint: LabelPaint): Float =
-        if (FONT_LINES && node.lineHeight == 0f) paint.normalLine(density) else node.lineHeight
+        lineOf(node.lineHeight).let { if (FONT_LINES && it == 0f) paint.normalLine(density) else it }
 
     internal inline fun obtainLayout(
         node: SceneNode,
@@ -790,10 +790,11 @@ internal class CanvasPrimitives(
             node.singleLineWidthPx = Layout.getDesiredWidth(text, drawPaint)
             maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
         } else if (node.singleLineState == 3) maxOf(widthInt, ceil(node.singleLineWidthPx).toInt()) else widthInt
-        val grows = FONT_LINES && node.lineHeight == 0f && text is String && drawPaint.growsFor(text)
+        val line = lineOf(node.lineHeight)
+        val grows = FONT_LINES && line == 0f && text is String && drawPaint.growsFor(text)
         val layout = measurer.layout(
-            text, drawPaint, lineWidth, if (text is String && !grows) drawnLine(node, drawPaint) else node.lineHeight, node.maxLines, align, node.ellipsize,
-            if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END,
+            text, drawPaint, lineWidth, if (text is String && !grows) drawnLine(node, drawPaint) else line, node.maxLines, align, node.ellipsize,
+            if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END, lineRoom(node.lineHeight),
         )
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt

@@ -60,6 +60,7 @@ KeyboardDismissalStubKt.class
 KeyboardMotionStubKt.class
 KeyframesStubKt.class
 LayoutPanStubKt.class
+LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 MaterialBackdropStubKt.class

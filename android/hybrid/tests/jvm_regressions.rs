@@ -740,6 +740,7 @@ object PlainStubParityTest {
         "ImageBlurStubKt.class",
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
+        "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",

@@ -164,6 +164,24 @@ fn only_a_text_with_faces_selects_the_pills() {
 }
 
 #[test]
+fn only_a_gap_between_lines_selects_the_line_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (height, room) in [("24px", false), ("-exact-gap(4px)", true)] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  view:\n    text \"Hello\" line-height=\"{height}\"\n"
+        ))
+        .unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("text/LineRoom.kt"), room, "{height}");
+        assert_eq!(has("LineRoomStub.kt"), !room, "{height}");
+    }
+}
+
+#[test]
 fn seeded_source_selects_visuals_independently() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

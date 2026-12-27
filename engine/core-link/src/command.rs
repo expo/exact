@@ -76,6 +76,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-layout-motion", |plan| {
         features::presentation::uses_layout_motion(plan) || features::shared_elements(plan)
     }),
+    ("--has-line-room", features::line_room),
     ("--has-link-role", link::plan_uses_link_role),
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
