@@ -1074,14 +1074,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 next.remember_rows(&index, offset - previous_leading);
             }
             index.set_padding(leading, trailing);
-            // Two invalidations. At another width the mounted rows were laid out for the
-            // old one, and their heights are discarded with the rest. At another body
-            // they are laid out at the new body already: every height the list holds
-            // becomes an estimate, and the mounted rows are measured before they leave.
+            // After a width change mounted rows still have the old width.
+            // After a font or port height change they already have new frames,
+            // so measure them before they leave the window.
             let new_width = old.port.is_none_or(|s| s.1 != width);
             let new_body = old.port.is_some_and(|s| s.2 != body);
             let reading = next.read_section(&index, offset - previous_leading);
-            if new_width || new_body {
+            let new_height =
+                old.options.row_height.is_some() && old.port.is_some_and(|s| s.0 != height);
+            if new_width || new_body || new_height {
                 next.invalidate(&mut index)?
             }
             for m in old.mounted.iter().filter(|_| !new_width) {

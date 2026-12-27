@@ -860,7 +860,7 @@ fn list_admission_locates_only_refused_styles_and_lists() {
           view min-width=120 height=20
       list listStyle="none" height=80:
         for i in range(2) key=i:
-          column height="50%":
+          column max-height="50%":
             text "Refused" min-height="25%"
 "#;
     for host in ["--strict", "ios", "macos", "android"] {
@@ -885,7 +885,7 @@ fn list_admission_locates_only_refused_styles_and_lists() {
         };
         assert_eq!(
             locations("list.row-percentage-height"),
-            [(9, "height"), (10, "min-height")],
+            [(9, "max-height"), (10, "min-height")],
             "{host}"
         );
         assert_eq!(locations("list.eager-cross-size"), [(7, "list")], "{host}");
