@@ -99,7 +99,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             ))]
             hovers: links
                 .styles
-                .and_then(|s| exact_core_plan::paint::hover::Looks::new(plan, s.parse))
+                .and_then(|s| exact_core_plan::paint::hover::StateLooks::new(plan, s.parse))
                 .map(Box::new),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,

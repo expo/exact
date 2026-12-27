@@ -1,12 +1,21 @@
-//! What a control draws while the pointer is over it or over an element around it. GTK keeps the
-//! state and draws the look from the style sheet of the widget, so the worker takes no turn.
+//! What a control draws while it, or an element around it, is under the pointer, has the
+//! keyboard's focus, or is pressed. GTK keeps the state and draws the look from the style sheet of
+//! the widget, so the worker takes no turn.
 use super::*;
+use exact_core_engine::TerminalCompanion;
 use exact_motion::{Easing, Property as Slot, StepPosition, TimingFunction, TransitionProperty};
 use exact_scene::{motion::hover_flag as flag, ColourRole, HoverFeedback, Snapshot};
 
+/// The looks under the pointer, with the keyboard's focus and while pressed. A later one covers an
+/// earlier one.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(in crate::desktop) struct Hover {
-    /// The element whose hover shows the paint, where that is not the control.
+pub(in crate::desktop) struct Hover([Look; 3]);
+
+const FOCUS: usize = 1;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Look {
+    /// The element whose state shows the paint, where that is not the control.
     over: Option<u32>,
     /// The same for the text colour.
     ink_over: Option<u32>,
@@ -27,81 +36,69 @@ fn above(scene: &Snapshot, node: u32, up: u32) -> Option<u32> {
     std::iter::successors(Some(node), |&id| scene.parent(id)).nth(up as usize)
 }
 
-/// The elements over which the pointer changes something, other than themselves.
-pub(in crate::desktop) fn owners(scene: &Snapshot) -> std::collections::HashSet<u32> {
-    let rows = scene.rows::<HoverFeedback>().values();
-    rows.flat_map(|(row, _)| {
+/// What `node` changes in each state. A row without flags changes nothing.
+pub(crate) fn rows(
+    scene: &Snapshot,
+    companion: &TerminalCompanion,
+    node: u32,
+) -> [HoverFeedback; 3] {
+    let hover = scene.row::<HoverFeedback>(node).map(|(row, _)| *row);
+    let held = companion.held(node).copied().unwrap_or_default();
+    [hover.unwrap_or_default(), held.focus, held.press]
+}
+
+/// The elements whose state changes something other than themselves.
+pub(in crate::desktop) fn owners(
+    scene: &Snapshot,
+    companion: &TerminalCompanion,
+) -> std::collections::HashSet<u32> {
+    let hovers = scene.rows::<HoverFeedback>().values().map(|(row, _)| *row);
+    let held = companion.held.iter().flat_map(|held| held.values());
+    let rows = hovers.chain(held.flat_map(|held| [held.focus, held.press]));
+    rows.flat_map(|row| {
         let paint = (row.flags & !flag::HAS_INK != 0).then_some(row.up);
         let ink = (row.flags & flag::HAS_INK != 0).then_some(row.ink_up);
-        [paint, ink].into_iter().flatten().map(|up| (row.node, up))
+        [paint, ink]
+            .into_iter()
+            .flatten()
+            .map(move |up| (row.node, up))
     })
     .filter(|&(_, up)| up != 0)
     .filter_map(|(node, up)| above(scene, node, up))
     .collect()
 }
 
-/// The element over which the pointer changes the colour of the text `node`.
-pub(in crate::desktop) fn ink_owner(scene: &Snapshot, node: u32) -> Option<u32> {
-    let (row, _) = scene.row::<HoverFeedback>(node)?;
-    (row.flags & flag::HAS_INK != 0).then(|| above(scene, node, row.ink_up))?
+/// The element that changes the colour of the text `node` in each state.
+pub(in crate::desktop) fn ink_owners(
+    scene: &Snapshot,
+    companion: &TerminalCompanion,
+    node: u32,
+) -> [Option<u32>; 3] {
+    rows(scene, companion, node)
+        .map(|row| (row.flags & flag::HAS_INK != 0).then(|| above(scene, node, row.ink_up))?)
 }
 
 impl Hover {
     /// `text` is the node whose colour the caption takes: the control or a text inside it.
     pub fn read(
         scene: &Snapshot,
+        companion: &TerminalCompanion,
         palette: crate::paint::Palette,
         node: u32,
         text: u32,
         owner: bool,
     ) -> Option<Box<Self>> {
-        let row = |id| scene.row::<HoverFeedback>(id).map(|(row, _)| *row);
-        let own = row(node).unwrap_or_default();
-        let caption = row(text).unwrap_or_default();
-        // The system's colours replace the app's under a pointer too.
-        let colours = palette.contrast().is_none();
-        let pick = |light, dark, role: u32| {
-            let role = ColourRole::of(role & 255).and_then(|role| palette.role(role));
-            role.unwrap_or_else(|| palette.pick([light, dark]))
-        };
-        let mut hover = Self {
-            flags: own.flags & !flag::HAS_INK | caption.flags & flag::HAS_INK,
-            opacity: own.opacity,
-            scale: [own.scale_x, own.scale_y],
-            ..Self::default()
-        };
-        if !colours {
-            hover.flags &= flag::HAS_OPACITY | flag::HAS_SCALE;
-        }
-        if hover.flags == 0 {
-            return owner.then(|| Box::new(hover));
-        }
-        let over = |id, up| above(scene, id, up).filter(|&id| id != node && id != text);
-        hover.over = over(node, own.up);
-        hover.ink_over = over(text, caption.ink_up);
-        hover.edge_over = over(node, own.ink_up);
-        hover.edge_inside = own.ink_up < own.up;
-        hover.ink = pick(caption.ink_light, caption.ink_dark, caption.roles >> 8);
-        hover.background = pick(own.bg_light, own.bg_dark, own.roles);
-        let sides = [
-            (own.top_light, own.top_dark),
-            (own.right_light, own.right_dark),
-            (own.bottom_light, own.bottom_dark),
-            (own.left_light, own.left_dark),
-        ];
-        let own_ink = pick(own.ink_light, own.ink_dark, own.roles >> 8);
-        for (side, (light, dark)) in sides.into_iter().enumerate() {
-            hover.borders[side] = if own.flags & 1 << (flag::INK_SIDE_SHIFT + side as u32) != 0 {
-                own_ink
-            } else {
-                pick(light, dark, own.border_roles >> (8 * side))
-            };
-        }
-        Some(Box::new(hover))
+        let own = rows(scene, companion, node);
+        let captions = rows(scene, companion, text);
+        let looks = std::array::from_fn(|state| {
+            Look::read(scene, palette, (node, own[state]), (text, captions[state]))
+        });
+        let hover = Self(looks);
+        (owner || hover.has(!0)).then(|| Box::new(hover))
     }
 
-    fn has(&self, flag: u32) -> bool {
-        self.flags & flag != 0
+    fn has(&self, flags: u32) -> bool {
+        self.0.iter().any(|look| look.has(flags))
     }
 
     pub fn inks(&self) -> bool {
@@ -117,7 +114,7 @@ impl Hover {
     }
 
     /// The style sheet of a control whose resting look is `rest`.
-    fn sheet(&self, c: &Control, mut rest: String) -> String {
+    fn sheet(&self, c: &Control, mut rest: String, accented: bool) -> String {
         let timing = transitions(c.motion.as_deref());
         if self.fades() {
             write!(rest, " opacity: {};", c.meta.opacity.clamp(0., 1.)).unwrap();
@@ -129,6 +126,75 @@ impl Hover {
         if let Some(ink) = c.ink.filter(|_| self.inks()) {
             write!(rest, " color: #{ink:08x};").unwrap();
         }
+        let washes = if accented { ACCENT_STATES } else { "" };
+        let mut css = format!("* {{{rest} transition: {timing};}}{washes}");
+        // A field shows its focus however it came, and a widget inside it holds the focus.
+        let focus = match c.kind {
+            Kind::Field => ":focus-within",
+            _ => KEYED_SELECTOR,
+        };
+        for (look, state) in self.0.iter().zip([":hover", focus, ":active"]) {
+            look.rules(&mut css, c, state, &timing);
+        }
+        css
+    }
+}
+
+impl Look {
+    fn read(
+        scene: &Snapshot,
+        palette: crate::paint::Palette,
+        (node, own): (u32, HoverFeedback),
+        (text, caption): (u32, HoverFeedback),
+    ) -> Self {
+        // The system's colours replace the app's in each state too.
+        let colours = palette.contrast().is_none();
+        let pick = |light, dark, role: u32| {
+            let role = ColourRole::of(role & 255).and_then(|role| palette.role(role));
+            role.unwrap_or_else(|| palette.pick([light, dark]))
+        };
+        let mut look = Self {
+            flags: own.flags & !flag::HAS_INK | caption.flags & flag::HAS_INK,
+            opacity: own.opacity,
+            scale: [own.scale_x, own.scale_y],
+            ..Self::default()
+        };
+        if !colours {
+            look.flags &= flag::HAS_OPACITY | flag::HAS_SCALE;
+        }
+        if look.flags == 0 {
+            return look;
+        }
+        let over = |id, up| above(scene, id, up).filter(|&id| id != node && id != text);
+        look.over = over(node, own.up);
+        look.ink_over = over(text, caption.ink_up);
+        look.edge_over = over(node, own.ink_up);
+        look.edge_inside = own.ink_up < own.up;
+        look.ink = pick(caption.ink_light, caption.ink_dark, caption.roles >> 8);
+        look.background = pick(own.bg_light, own.bg_dark, own.roles);
+        let sides = [
+            (own.top_light, own.top_dark),
+            (own.right_light, own.right_dark),
+            (own.bottom_light, own.bottom_dark),
+            (own.left_light, own.left_dark),
+        ];
+        let own_ink = pick(own.ink_light, own.ink_dark, own.roles >> 8);
+        for (side, (light, dark)) in sides.into_iter().enumerate() {
+            look.borders[side] = if own.flags & 1 << (flag::INK_SIDE_SHIFT + side as u32) != 0 {
+                own_ink
+            } else {
+                pick(light, dark, own.border_roles >> (8 * side))
+            };
+        }
+        look
+    }
+
+    fn has(&self, flag: u32) -> bool {
+        self.flags & flag != 0
+    }
+
+    /// Add what the control draws in `state`, a suffix to the class of the element that is in it.
+    fn rules(&self, css: &mut String, c: &Control, state: &str, timing: &str) {
         let border = c.background.unwrap_or_default();
         let sides = |shift| (self.flags >> shift) & 15;
         let mut paint = String::new();
@@ -138,20 +204,20 @@ impl Hover {
                 push_radii(&mut paint, &border);
             }
         }
-        if self.fades() {
+        if self.has(flag::HAS_OPACITY) {
             write!(paint, " opacity: {};", self.opacity).unwrap();
         }
-        if self.scales() {
+        if self.has(flag::HAS_SCALE) {
             let [x, y] = self.scale;
             write!(paint, " transform: scale({x}, {y});").unwrap();
         }
         let (own, inked) = (sides(flag::HAS_SIDE_SHIFT), sides(flag::INK_SIDE_SHIFT));
         let mut ink = String::new();
-        if self.inks() {
+        if self.has(flag::HAS_INK) {
             write!(ink, "color: #{:08x};", self.ink).unwrap();
         }
-        // One property holds all four sides. The pointer is over the outer of two elements
-        // whenever it is over the inner one, so the inner rule holds the sides of both and
+        // One property holds all four sides. The outer of two elements is under the pointer
+        // whenever the inner one is, so the inner rule holds the sides of both and
         // comes last.
         let edges = |css: &mut String, changed: u32| {
             if changed != 0 {
@@ -164,7 +230,6 @@ impl Hover {
         if inked != 0 {
             edges(&mut edge, if self.edge_inside { both } else { inked });
         }
-        let mut css = format!("* {{{rest} transition: {timing};}}");
         let mut rules = [
             (self.ink_over, ink),
             (self.edge_over, edge),
@@ -181,12 +246,11 @@ impl Hover {
             let inside = if over.is_some() { " *" } else { "" };
             write!(
                 css,
-                "\n.{}:hover:not(:disabled){inside} {{{properties} transition: {timing};}}",
+                "\n.{}{state}:not(:disabled){inside} {{{properties} transition: {timing};}}",
                 class(id)
             )
             .unwrap();
         }
-        css
     }
 
     fn bordered(&self, mut paint: exact_scene::Paint, changed: u32) -> exact_scene::Paint {
@@ -210,12 +274,63 @@ fn class(node: u32) -> String {
     format!("exact-over-{node}")
 }
 
+/// The class of a widget that took the focus after a key.
+const KEYED: &str = "exact-keyed";
+const KEYED_SELECTOR: &str = ".exact-keyed";
+
+/// Mark the widget that takes the window's focus after a key, and not after a press of a pointer,
+/// once a control has a look for that. GTK's own flag goes out some time after the last key.
+pub(in crate::desktop) fn follow_focus(window: &gtk4::Window, controls: &[Control]) {
+    const NAME: &str = "exact-focus-origin";
+    let looks = |c: &Control| c.hover.as_ref().is_some_and(|h| h.0[FOCUS].flags != 0);
+    if !controls.iter().any(looks) {
+        return;
+    }
+    let present = window.observe_controllers();
+    let mut present = present.iter::<glib::Object>().flatten();
+    if present.any(|c| {
+        let c = c.downcast::<gtk4::EventController>();
+        c.is_ok_and(|c| c.name().as_deref() == Some(NAME))
+    }) {
+        return;
+    }
+    let keyed = Rc::new(Cell::new(false));
+    let events = gtk4::EventControllerLegacy::new();
+    events.set_name(Some(NAME));
+    events.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let last = keyed.clone();
+    events.connect_event(move |_, event| {
+        use gdk::EventType::{ButtonPress, KeyPress, TouchBegin};
+        match event.event_type() {
+            KeyPress => {
+                let key = event.downcast_ref::<gdk::KeyEvent>();
+                last.set(last.get() || key.is_some_and(|key| !key.is_modifier()));
+            }
+            ButtonPress | TouchBegin => last.set(false),
+            _ => (),
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(events);
+    let marked = glib::WeakRef::<Widget>::new();
+    window.connect_focus_widget_notify(move |window| {
+        if let Some(old) = marked.upgrade() {
+            old.remove_css_class(KEYED);
+        }
+        let next = gtk4::prelude::GtkWindowExt::focus(window).filter(|_| keyed.get());
+        if let Some(next) = &next {
+            next.add_css_class(KEYED);
+        }
+        marked.set(next.as_ref());
+    });
+}
+
 /// The washes that libadwaita puts on an accent.
 const ACCENT_STATES: &str = "
 *:hover {background-image: image(alpha(currentColor, 0.1));}
 *:active {background-image: image(alpha(currentColor, 0.2));}";
 
-/// Give the widget its resting look and the one under a pointer.
+/// Give the widget its resting look and the one of each state.
 /// `accented` is a face that hides what the theme shows under the pointer and while it is held.
 pub(super) fn apply(
     background: &mut Background,
@@ -230,14 +345,14 @@ pub(super) fn apply(
     } else if w.has_css_class(&name) {
         w.remove_css_class(&name);
     }
-    match c.hover.as_ref().filter(|h| h.flags != 0) {
-        Some(hover) => background.style(w, hover.sheet(c, rest)),
+    match c.hover.as_ref().filter(|h| h.has(!0)) {
+        Some(hover) => background.style(w, hover.sheet(c, rest, accented)),
         None if accented => background.style(w, format!("* {{{rest}}}{ACCENT_STATES}")),
         None => background.apply(w, rest),
     }
 }
 
-/// The opacity of the widget itself. A style sheet holds one that changes under the pointer.
+/// The opacity of the widget itself. A style sheet holds one that changes with a state.
 pub(in crate::desktop) fn widget_opacity(c: &Control) -> f64 {
     if c.hover.as_ref().is_some_and(|h| h.fades()) {
         1.

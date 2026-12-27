@@ -298,9 +298,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            let next = paint.and_then(|p| p.opacity).unwrap_or(opacity);
+            let next = paint.as_ref().and_then(|p| p.opacity).unwrap_or(opacity);
             if next.to_bits() != prev.opacity.to_bits() {
                 return true;
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+            {
+                let (sites, core) = (&self.view.sites, session.core());
+                let held = sites.held_looks(core, row, site, node_num, paint.as_ref(), next);
+                if held.as_ref() != previous.held(node_num) {
+                    return true;
+                }
             }
         }
         false
@@ -1090,8 +1098,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
                 meta.preferences = preferences(row, control, colour);
             }
-            if let Some(opacity) = paint.and_then(|p| p.opacity) {
+            if let Some(opacity) = paint.as_ref().and_then(|p| p.opacity) {
                 meta.opacity = opacity;
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+            if let Some(held) = site_info.and_then(|(_, site)| {
+                let (core, paint) = (session.core(), paint.as_ref());
+                sites.held_looks(core, row, site, node_num, paint, meta.opacity)
+            }) {
+                let all = companion.held.get_or_insert_default();
+                all.insert(node_num, held);
             }
             if let Some(ext) = reader.reader_extended(slot_id) {
                 if let Some(scroll) = ext.scroll() {

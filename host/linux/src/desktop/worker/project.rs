@@ -178,8 +178,8 @@ pub(super) fn project<const MOTION: bool>(
     let mut unsupported = None;
     let mut unread = None;
     let mut movers = std::collections::HashSet::new();
-    let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty();
-    let owners = native::hover::owners(scene);
+    let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty() || companion.held.is_some();
+    let owners = native::hover::owners(scene, companion);
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -314,12 +314,12 @@ pub(super) fn project<const MOTION: bool>(
             }
             ancestor = scene.parent(id);
         }
-        let hovered = paint::hover_paints(scene, node);
+        let hovered = paint::hover_paints(scene, companion, node);
         moving |= hovered;
         if motion.is_some() || hovered {
             movers.insert(node);
         }
-        // A label that moves, or changes under the pointer, keeps a widget of its own.
+        // A label that moves, or changes with a state, keeps a widget of its own.
         let labels_move = MOTION
             && item.children.iter().any(|&id| {
                 let label = companion.nodes.get(&id);
@@ -328,7 +328,7 @@ pub(super) fn project<const MOTION: bool>(
             || item
                 .children
                 .iter()
-                .any(|&id| paint::hover_paints(scene, id));
+                .any(|&id| paint::hover_paints(scene, companion, id));
         let raised = scene
             .row::<exact_scene::PaintOrder>(node)
             .is_some_and(|(r, _)| r.rank > 1);
@@ -726,6 +726,7 @@ pub(super) fn project<const MOTION: bool>(
             },
             hover: native::hover::Hover::read(
                 scene,
+                companion,
                 palette,
                 node,
                 style_node,

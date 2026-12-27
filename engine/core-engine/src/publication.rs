@@ -79,7 +79,7 @@ pub(super) struct Sites<const SELECT: u32> {
         exact_hover_look,
         not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
     ))]
-    hovers: Option<Box<exact_core_plan::paint::hover::Looks>>,
+    hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
     #[cfg(exact_native)]
@@ -929,8 +929,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_hover_look,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
-        if let Some(looks) = &self.hovers {
-            if let Some(hover) = self.hover_row(looks, core, row, site, node, paint.as_ref()) {
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.hover.as_ref()) {
+            if let Some(hover) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
                 side(sides, hover);
             }
         }
@@ -1372,6 +1372,13 @@ pub(crate) mod helpers;
 mod hover;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
+#[cfg(not(any(
+    exact_core_no_std,
+    target_os = "android",
+    target_os = "ios",
+    exact_no_scene_colours
+)))]
+pub use hover::HeldLooks;
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]

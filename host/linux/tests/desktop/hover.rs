@@ -62,6 +62,7 @@ impl Page {
         let actions = actions.chain([Action::End]);
         let mut frames = replies_with::<true>(host, actions, Options::default()).into_iter();
         let mut state = super::semantics::button_window(mpsc::channel().0);
+        state.name = "Looks".into();
         state.window.set_default_size(400, 300);
         state.motion = Some(crate::desktop::motion::install(&state.window));
         state.present(frames.next().unwrap()).unwrap();
@@ -79,7 +80,53 @@ impl Page {
         for frame in self.frames.by_ref() {
             self.state.present(frame).unwrap();
         }
+        self.settle();
+    }
+
+    /// Show the page after the press, and call the control that is titled `title` by `id`.
+    pub(super) fn turn_to(&mut self, id: &'static str, title: &str) {
+        let frames = self.frames.as_slice().iter();
+        let mut controls = frames.flat_map(|frame| &frame.controls);
+        let target = controls.find(|c| c.title == title).unwrap().target;
+        self.targets.push((id, target));
+        self.turn();
+    }
+
+    pub(super) fn settle(&self) {
         composition::wait_for_editor_frame(&self.state.window);
+    }
+
+    /// Give the window what a person does: `args` of xdotool, where `%1` is the window.
+    fn input(&self, args: &[&str]) {
+        let mut run = std::process::Command::new("xdotool");
+        run.args(["search", "--onlyvisible", "--name", "^Looks$"]);
+        let mut child = run.args(args).spawn().unwrap();
+        while child.try_wait().unwrap().is_none() {
+            self.settle();
+        }
+        assert!(child.wait().unwrap().success(), "{args:?}");
+        self.settle();
+    }
+
+    /// Give the window the keyboard.
+    pub(super) fn focus(&self) {
+        self.input(&["windowmove", "%1", "0", "0", "windowfocus", "--sync", "%1"]);
+    }
+
+    pub(super) fn key(&self, key: &str) {
+        self.input(&["key", key]);
+    }
+
+    /// Move the pointer to a point of `id`, and then do `more`.
+    pub(super) fn point(&self, id: &str, more: &[&str]) {
+        let (dx, dy) = self.state.window.surface_transform();
+        let at = gtk4::graphene::Point::new(5., 5.);
+        let at = self.widget(id).compute_point(&self.state.window, &at);
+        let at = at.unwrap();
+        let x = (at.x() + dx as f32).to_string();
+        let y = (at.y() + dy as f32).to_string();
+        let to = ["mousemove", "--window", "%1", &x, &y];
+        self.input(&[&to, more].concat());
     }
 
     pub(super) fn widget(&self, id: &str) -> Widget {

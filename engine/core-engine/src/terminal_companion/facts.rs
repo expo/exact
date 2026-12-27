@@ -381,11 +381,19 @@ pub struct TerminalCompanion {
     pub audio_rate: BTreeMap<u32, f64>,
     pub insets: BTreeMap<u32, [f32; 4]>,
     pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
+    /// The nodes that change with the keyboard's focus or a press, if the app has any.
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub held: Option<Box<BTreeMap<u32, HeldLooks>>>,
 }
 
 impl TerminalCompanion {
     pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
         self.nodes.get(&id).map(Arc::as_ref)
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub fn held(&self, node: u32) -> Option<&HeldLooks> {
+        self.held.as_ref()?.get(&node)
     }
 
     /// Resolve neutral scene roles identically for a host and its drawing requests.
@@ -436,7 +444,11 @@ pub(super) fn carried_str(row: &TextNode, prop: PropId) -> Option<String> {
 
 pub(super) fn button_style(row: &TextNode) -> u8 {
     let set = row.properties.carried();
-    carried::style_index(set.as_deref(), PropId::ButtonStyle, exact_schema::BUTTON_STYLES) as u8
+    carried::style_index(
+        set.as_deref(),
+        PropId::ButtonStyle,
+        exact_schema::BUTTON_STYLES,
+    ) as u8
 }
 
 pub(super) fn menu_action(row: &TextNode) -> Option<(Option<String>, bool)> {
