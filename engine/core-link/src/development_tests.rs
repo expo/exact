@@ -76,3 +76,62 @@ fn nested_parses_see_their_own_colours_and_restore_the_enclosing_table() {
     assert_eq!(&*read(&a), "#112233ff");
     assert_eq!(THEME_BUILDS.get(), 4);
 }
+
+/// Compare every style metric and every scale name, including lengths inside calculations.
+#[test]
+fn development_reads_every_named_value_as_a_release_does() {
+    use crate::{native::product_styles, AdmissionHost};
+    use exact_kernel_style::generated::{MetricKind, METRICS};
+    use exact_kernel_style::{style::scale, StyleId};
+    use exact_plan::{builder::PlanBuilder, BindingKind, BindingsRow, Code, Value};
+
+    let plan = PlanBuilder::new(0, 0).finish().unwrap();
+    let names: Vec<_> = METRICS
+        .iter()
+        .filter(|metric| metric.kind == MetricKind::Style)
+        .map(|metric| (format!("-exact-{}", metric.name), false))
+        .chain(scale::names().map(|name| (name.to_owned(), true)))
+        .chain(scale::names().map(|name| (format!("calc({name} + 1px)"), true)))
+        .collect();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let mac = host == AdmissionHost::AppKit;
+        let release = product_styles(false, true, host).styles.unwrap();
+        let development = [
+            ("archive", apple_development(mac, false)),
+            ("archive with images", apple_development(mac, true)),
+            ("shared host", apple_window(mac, false)),
+            ("shared host with images", apple_window(mac, true)),
+        ];
+        let mut read = 0;
+        for (name, written) in &names {
+            for id in StyleId::ALL {
+                let row = BindingsRow {
+                    kind: BindingKind::Style,
+                    id: id as u16,
+                    expr: Code { offset: 0, len: 0 },
+                    written: *written,
+                };
+                let value = Value::str(name);
+                // `metric` reads a fixed value first, `parse` alone a chosen one.
+                let of = |styles: &StyleUnit| {
+                    let metric = styles.metric.unwrap();
+                    let fixed = metric(&plan, &row, &value, StyleColumn::Web);
+                    (fixed, (styles.parse)(&plan, &row, &value))
+                };
+                let (fixed, chosen) = of(release);
+                read += usize::from(fixed.is_some());
+                // A release refuses a chosen name of the scale. Development gives it the same
+                // length as a fixed one.
+                let chosen = chosen.or_else(|| fixed.clone().filter(|_| *written));
+                for (kind, links) in &development {
+                    let shown = of(links.styles.unwrap());
+                    assert_eq!(shown.0, fixed, "mac={mac} {kind} fixed {name} {id:?}");
+                    if chosen.is_some() {
+                        assert_eq!(shown.1, chosen, "mac={mac} {kind} chosen {name} {id:?}");
+                    }
+                }
+            }
+        }
+        assert!(read > names.len(), "mac={mac} read {read} values");
+    }
+}

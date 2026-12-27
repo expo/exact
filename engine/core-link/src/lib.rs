@@ -70,7 +70,8 @@ mod terminal;
 pub mod tier2;
 
 pub use development::{
-    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+    apple_development, apple_window, development, dynamic_window, split_readers,
+    DATA as DEVELOPMENT_SOURCES,
 };
 pub use fonts::*;
 pub use predicates::*;

@@ -67,8 +67,11 @@ fn rotation_guard_selects_only_the_matching_keyed_arrow() {
 fn grouped_button_uses_both_colours_of_a_computed_disabled_or_destructive() {
     use exact_kernel_style::style::roles;
     macro_rules! check {
-        ($links:literal, $column:expr) => {{
-            const LINKS: Links = include!(concat!(env!("OUT_DIR"), $links));
+        ($links:literal, $column:expr) => {
+            check!(include!(concat!(env!("OUT_DIR"), $links)), $links, $column)
+        };
+        ($of:expr, $links:literal, $column:expr) => {{
+            const LINKS: Links = $of;
             let plan = Plan::decode(include_bytes!(concat!(
                 env!("OUT_DIR"),
                 "/grouped-button.plan"
@@ -113,10 +116,24 @@ fn grouped_button_uses_both_colours_of_a_computed_disabled_or_destructive() {
             heights
         }};
     }
-    check!("/grouped-button.links.rs", StyleColumn::Ios);
+    let release = check!("/grouped-button.links.rs", StyleColumn::Ios);
+    let development = check!("/grouped-button.ios-development.rs", StyleColumn::Web);
+    assert_eq!(development, release);
+    let shared = check!(
+        exact_core_link::apple_window(false, true),
+        "the shared iOS host",
+        StyleColumn::Web
+    );
+    assert_eq!(shared, release);
     let release = check!("/grouped-button.mac.rs", StyleColumn::Web);
     let development = check!("/grouped-button.mac-development.rs", StyleColumn::Web);
     assert_eq!(development, release);
+    let shared = check!(
+        exact_core_link::apple_window(true, true),
+        "the shared Mac host",
+        StyleColumn::Web
+    );
+    assert_eq!(shared, release);
 }
 
 /// The generated links read both margins that a windowed section's footer chooses between.
