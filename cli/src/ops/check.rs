@@ -349,7 +349,11 @@ pub(super) fn for_hosts(
     let mut found: Vec<(Diagnostic, Vec<&str>)> = Vec::new();
     for &host in hosts {
         for d in run(Some(host)).findings {
-            if out.findings.contains(&d) {
+            // The web publisher reports an undescribed element in words of its own.
+            let said = |o: &Diagnostic| {
+                undescribed(o) && o.range == d.range && o.message.contains(&d.message)
+            };
+            if out.findings.iter().any(|o| *o == d || said(o)) {
                 continue;
             }
             match found.iter_mut().find(|(other, _)| *other == d) {
@@ -365,13 +369,6 @@ pub(super) fn for_hosts(
             d
         });
         let own: Vec<_> = own.collect();
-        // The refusal of one host stands for the warning that the others give about the same element.
-        let refused = |d: &Diagnostic| {
-            let error = exact_diag::Severity::Error;
-            own.iter()
-                .any(|o| o.severity == error && o.range == d.range)
-        };
-        (out.findings).retain(|d| !(undescribed(d) && refused(d)));
         out.findings.extend(own);
         if common == 0 {
             out.text.clear();
@@ -440,28 +437,24 @@ pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
     Some(compiler_diagnostic(ids::CHECK_WARNING, &warning.error).range(range))
 }
 
-/// Warnings for packagers that skip the target check. A development build for
-/// iOS needs the iOS source selection to see its arrangements.
+/// The warnings of a development build for iOS, which skips the target check. They need the iOS
+/// source selection to see its arrangements.
 pub(super) fn build_source_warnings(request: &Request) -> Vec<Diagnostic> {
-    let checks = request.host == Some("android")
-        || (request.host == Some("ios") && request.flag("release"))
+    let checks = request.host != Some("ios")
+        || request.flag("release")
         || request.string("store-input").is_some()
         || request.string("expect").is_some();
-    if checks || matches!(request.host, None | Some("web")) {
+    if checks {
         return Vec::new();
     }
     let mut check = request.clone();
-    check.host = request.host.filter(|&host| host == "ios");
     check.flags.insert("strict", false);
     let (mut out, _) = check_source(&check, "app.contract", false, None);
-    out.findings.retain(|d| {
-        undescribed(d)
-            || check.host.is_some() && d.actual.as_deref() == Some("[analyze-arranged-panes]")
-    });
+    (out.findings).retain(|d| d.actual.as_deref() == Some("[analyze-arranged-panes]"));
     out.findings
 }
 
-/// Whether the compiler warns here about an image or a dialog that nothing describes.
+/// Whether the compiler refuses an image or a dialog here that nothing describes.
 fn undescribed(d: &Diagnostic) -> bool {
     let id = d.actual.as_deref().unwrap_or_default();
     contract_lower::undescribed(id.trim_matches(['[', ']'])).is_some()
@@ -583,6 +576,13 @@ fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
+    // Every host refuses these. The compiler only warns when it has no host.
+    for d in &mut report.diagnostics {
+        if contract_lower::undescribed(&d.error.id).is_some() {
+            d.error.pass = "lower";
+        }
+    }
+    report.ok = report.error_count() == 0;
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {

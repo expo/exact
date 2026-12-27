@@ -689,7 +689,7 @@ fn inactive_dialog_cannot_mask_an_ordinary_popover() {
     main:
       button "Go" press=go
       if show:
-        dialog id="m":
+        dialog id="m" aria-label="Dialog":
           text "Dialog"
       else:
         column id="m" popover="auto":
@@ -904,8 +904,8 @@ fn mobile_paragraphs_admit_text_runs_and_locate_a_non_text_arm() {
 "#;
     let bad = format!(
         r#"{source}        else:
-          image "https://example.com/icon.png" width=16 height=16
-          image "https://example.com/flag.png" width=16 height=16
+          image "https://example.com/icon.png" alt="" width=16 height=16
+          image "https://example.com/flag.png" alt="" width=16 height=16
 "#
     );
     for command in ["exact check ios", "exact check android"] {
@@ -932,7 +932,7 @@ fn a_refused_paragraph_run_keeps_the_sibling_region_binding_error() {
     column:
       text:
         if on:
-          image "https://example.com/icon.png" width=16 height=16
+          image "https://example.com/icon.png" alt="" width=16 height=16
       if on:
         text "Lake" filter=(on ? "none" : "blur(65px)")
 "#;

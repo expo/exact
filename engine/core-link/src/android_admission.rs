@@ -115,7 +115,12 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                     NodeType::from_wire(n.node_type),
                     Some(NodeType::View | NodeType::Text | NodeType::Image)
                 )))
-            && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button, field))
+            && exact_core_plan::node_bindings(plan, &n).all(|b| {
+                let alt = n.node_type == NodeType::Image as u8
+                    && b.is_prop(PropId::AccessibilityLabel)
+                    && b.direct_text(plan).is_some();
+                alt || supported(b, button, field)
+            })
     }) || !looks().all(|id| supported(plan.binding(id), false, false))
         || !interactive::supported(plan)
         || !plan.resources.is_empty()

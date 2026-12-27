@@ -1248,7 +1248,7 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 - Describe an `image` with `alt`, as in `image "assets/harbour.png" alt="A harbour"`, or write `alt=""` for decoration (`lower-image-unnamed`). An image with `aria-hidden=true` or inside a box with `aria-hidden=true` [needs neither](accessibility.md#names-images-and-headings). Nor does an image in a named control, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
 - Name a `dialog` (or an element with a literal `dialog` or `alertdialog` role) with `aria-label` (`lower-dialog-unnamed`). The rule also accepts `aria-labelledby`, which Linux and Windows refuse, and `title`, which Windows refuses. A heading alone does not name a plain `dialog`.
 - A `dialog role="alertdialog"` with at most three buttons, one of them a cancel, can take its name from its first text. The web has [further conditions](accessibility.md#names-images-and-headings).
-- The web refuses an image or a dialog that breaks these rules, and reports it as `web.input-invalid`. On iOS, macOS, Android, Linux and Windows, `exact check` and the build warn.
+- `exact check` and the build refuse an image or a dialog that breaks these rules on every platform. `exact check web` and the web build report it as `web.input-invalid`.
 
 ### Restrictions on the web
 

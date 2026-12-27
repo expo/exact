@@ -6,7 +6,7 @@
 //! `aria-label`, `aria-labelledby` or `title`. An alert can take its name from its first text.
 //! The compiler accepts a name that it cannot read.
 
-use super::names::{classify, Call, Names, WIDGETS};
+use super::names::{classify, Blank, Call, Names, WIDGETS};
 use super::{has, literal};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Instance, Node, Span};
@@ -27,9 +27,10 @@ pub fn undescribed(id: &str) -> Option<&'static str> {
 }
 
 /// Whether these findings refuse a program for `target`, or only warn. This is the one place that
-/// decides. A program compiled for no target is not refused.
+/// decides. A program compiled for no target is one that nobody ships; `exact check` without a
+/// host refuses what its hosts would.
 pub(crate) fn refuses(target: Option<&str>) -> bool {
-    target == Some("web")
+    target.is_some()
 }
 
 /// The body of a component that a call left unexpanded, as that call reads it.
@@ -102,19 +103,14 @@ impl<'a> Described<'a> {
     }
 }
 
-/// The value of an attribute that lowering reads as a constant.
-fn constant(attrs: &[Attr], names: &[&str]) -> Option<Expr> {
-    let attr = attrs.iter().rev().find(|a| names.contains(&&*a.name))?;
-    let mut value = &attr.value;
+/// The value of `aria-hidden` where lowering reads it as a constant.
+fn hidden(attrs: &[Attr]) -> Option<bool> {
+    let mut value = &attrs.iter().rev().find(|a| a.name == "aria-hidden")?.value;
     while let Expr::Typed(inner, ..) = value {
         value = inner;
     }
-    Some(value.clone())
-}
-
-fn hidden(attrs: &[Attr]) -> Option<bool> {
-    match constant(attrs, &["aria-hidden"])? {
-        Expr::Bool(hidden, _) => Some(hidden),
+    match value {
+        Expr::Bool(hidden, _) => Some(*hidden),
         Expr::Str(word, _) => Some(word == "true"),
         _ => None,
     }
@@ -124,14 +120,10 @@ fn image(tag: &str, attrs: &[Attr], at: &Call<'_>) -> Option<String> {
     if tag != "image" {
         return None;
     }
-    if let Some(label) = constant(attrs, &["alt", "aria-label"]) {
-        let Expr::Str(label, _) = label else {
-            return None;
-        };
-        if !label.is_empty() {
-            return label.trim().is_empty().then(|| {
-                r#"This image alternative contains only whitespace. Describe the image or remove the whitespace to write `alt=""` for decoration"#.into()
-            });
+    let label = |a: &&Attr| matches!(&*a.name, "alt" | "aria-label");
+    if let Some(label) = attrs.iter().rev().find(label) {
+        if at.blank(&label.value)? == Blank::Space {
+            return Some(r#"This image alternative contains only whitespace. Describe the image or remove the whitespace to write `alt=""` for decoration"#.into());
         }
         let conflict = if has(attrs, "tabindex") {
             "tabindex"

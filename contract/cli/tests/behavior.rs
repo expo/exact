@@ -687,7 +687,7 @@ component Panel(shown: bool)
 
     let dialog = source.replace(
         r#"input type="range" aria-label="Volume""#,
-        "dialog:\n        ::backdrop:\n          background-color=\"red\"\n        text \"Edit\"",
+        "dialog aria-label=\"Edit\":\n        ::backdrop:\n          background-color=\"red\"\n        text \"Edit\"",
     );
     session.set_contract_overlay(path, dialog);
     let errors = session

@@ -574,9 +574,7 @@ impl Lowerer<'_> {
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         // The page refers to a title that lowering marks. A native alert shows its first text as
         // its title, however the alert is laid out.
-        if parted.is_some()
-            || alert && !crate::warnings::described::refuses(self.cx.shortcut_platform)
-        {
+        if parted.is_some() || alert && self.cx.shortcut_platform != Some("web") {
             self.cx.titled_alerts.insert(*span);
         }
         let children: &[Node] = parted.as_deref().unwrap_or(children);

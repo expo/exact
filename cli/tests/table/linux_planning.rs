@@ -250,7 +250,7 @@ fn seeded_linux_admission_precedes_output() {
     }
     let remote: Files = &[(
         "app.contract",
-        b"component App:\n  view:\n    image \"https://image.example/logo.png\"\n",
+        b"component App:\n  view:\n    image \"https://image.example/logo.png\" alt=\"\"\n",
     )];
     assert_eq!(
         run("exact check linux", remote).0.verdict,
@@ -258,7 +258,7 @@ fn seeded_linux_admission_precedes_output() {
     );
     let unsupported: Files = &[(
         "app.contract",
-        b"component App:\n  view:\n    image \"http://image.example/logo.png\"\n",
+        b"component App:\n  view:\n    image \"http://image.example/logo.png\" alt=\"\"\n",
     )];
     for verb in ["check linux", "build linux --plan", "dev linux --once"] {
         let (answer, dir) = run(&format!("exact {verb}"), unsupported);
@@ -285,8 +285,8 @@ fn seeded_linux_admission_precedes_output() {
 fn seeded_linux_theme_icons_require_the_svg_loader() {
     for (element, themed) in [
         ("text \"Ready\"", false),
-        ("image \"https://image.example/logo.png\"", false),
-        ("image \"symbol:sf/star.fill\"", true),
+        ("image \"https://image.example/logo.png\" alt=\"\"", false),
+        ("image \"symbol:sf/star.fill\" alt=\"\"", true),
     ] {
         let source = format!("component App:\n  view:\n    {element}\n");
         let files: Files = &[("app.contract", source.as_bytes())];

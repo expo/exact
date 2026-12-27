@@ -263,7 +263,9 @@ fn seeded_a_window_decodes_one_photo_at_a_time() {
     let images: String = ["app:/data/red.heic".into()]
         .into_iter()
         .chain((0..4).map(|n| format!("{web}/{n}")))
-        .map(|address: String| format!("      image \"{address}\" width=9 height=9 load=loaded\n"))
+        .map(|address: String| {
+            format!("      image \"{address}\" alt=\"\" width=9 height=9 load=loaded\n")
+        })
         .collect();
     let source = page("").replace("      if there:\n", &format!("{images}      if there:\n"));
     let mut page = open_with(&source, data.path(), SIZE, Some(slow));
@@ -382,7 +384,7 @@ fn seeded_only_an_app_with_modules_can_name_its_own_picture() {
         let refusals = Art::collect(app.path(), &plan).err().unwrap_or_default();
         refusals.into_iter().map(|r| r.message).collect::<String>()
     };
-    let shows = |source: &str| format!("  view:\n    image \"{source}\"\n");
+    let shows = |source: &str| format!("  view:\n    image \"{source}\" alt=\"\"\n");
     let uses = "use unit from \"local/meter\"\n\n";
     let calls = "  resource label = unit(count=1) as shape string else empty()\n";
     let own = shows("app:/data/a.png");

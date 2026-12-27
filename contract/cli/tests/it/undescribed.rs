@@ -52,8 +52,9 @@ const FORMS: &str = r#"component App:
 
 /// What a build for `target` finds, and whether that refuses the app.
 fn found(source: &str, target: Option<&str>) -> (bool, Vec<CompileError>) {
-    // Tests run on threads of one process, and each source is a file of its own.
-    let name = format!("exact-undescribed-{}-{}", std::process::id(), source.len());
+    // Tests run on threads of one process.
+    let thread = std::thread::current().id();
+    let name = format!("exact-undescribed-{}-{thread:?}", std::process::id());
     let dir = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");
@@ -72,7 +73,7 @@ fn found(source: &str, target: Option<&str>) -> (bool, Vec<CompileError>) {
 }
 
 #[test]
-fn every_target_finds_the_same_images_and_dialogs_and_only_the_web_refuses() {
+fn every_target_refuses_the_same_images_and_dialogs() {
     let (_, expected) = found(FORMS, None);
     let lines: Vec<_> = expected.iter().map(|e| e.span.line).collect();
     assert_eq!(
@@ -82,8 +83,8 @@ fn every_target_finds_the_same_images_and_dialogs_and_only_the_web_refuses() {
     );
     for target in exact_plan::page::PLATFORMS {
         let (refused, found) = found(FORMS, Some(target));
-        assert_eq!(refused, target == "web", "{target}: {found:?}");
-        assert!(found.iter().all(|e| e.is_warning() != refused), "{target}");
+        assert!(refused, "{target}: {found:?}");
+        assert!(found.iter().all(|e| !e.is_warning()), "{target}");
         let said = |all: &[CompileError]| -> Vec<_> {
             let each = all.iter();
             each.map(|e| (e.id.clone(), e.span, e.message.clone()))
@@ -172,4 +173,31 @@ fn only_the_web_refuses_an_alert_whose_title_it_cannot_refer_to() {
     let (refused, found) = found(source, Some("web"));
     assert!(refused);
     assert_eq!(found[0].id, "lower-dialog-unnamed");
+}
+
+/// The calls of a shared component can each pass another alternative. Only white space is refused:
+/// an empty one marks decoration.
+#[test]
+fn a_blank_alternative_is_found_at_the_call_that_passes_it() {
+    for calls in [1, 3, 12] {
+        for blank in [0, calls - 1] {
+            let mut source = String::from("component App:\n  view:\n    column:\n");
+            for i in 0..calls {
+                let label = match i {
+                    i if i == blank => " ",
+                    i if i % 2 == 0 => "",
+                    _ => "A harbour",
+                };
+                source += &format!("      Photo(label=\"{label}\")\n");
+            }
+            source += "component Photo(label: string):\n  derive alternative = label\n  view:\n    column:\n      image \"/a.png\" alt=alternative\n";
+            let (_, found) = found(&source, Some("ios"));
+            let [image] = found.as_slice() else {
+                panic!("{calls} calls, {blank}: {found:?}")
+            };
+            assert!(image.message.contains("only whitespace"), "{image}");
+            let at: Vec<_> = image.related.iter().map(|r| r.span.line).collect();
+            assert_eq!(at, [4 + blank as u32], "{calls} calls: {image}");
+        }
+    }
 }

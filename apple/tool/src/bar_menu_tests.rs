@@ -163,7 +163,7 @@ component App:
     assert!(selects(
         "if e.name == \"home\":\n            header:\n              h2"
     ));
-    let other = ["column", "dialog id=\"sheet\""]
+    let other = ["column", "dialog id=\"sheet\" aria-label=\"Notes\""]
         .map(|parent| selects(&format!("{parent}:\n            header:\n              h2")));
     assert_eq!(other, [false, false]);
     assert!(!selects("text \"Body\"\n          header:\n            h2"));

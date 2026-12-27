@@ -779,7 +779,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
     let illustrated = source.replace(
         "          row width=\"100%\" height=40",
         r#"          row width="100%" height=40
-            image "symbol:sf/person.fill" width=24 height=24
+            image "symbol:sf/person.fill" alt="" width=24 height=24
             svg width=16 height=16 viewBox="0 0 24 24" fill="none" stroke="blue"
               path d="M12 5v14M5 12h14""#,
     );

@@ -73,7 +73,7 @@ component Updates:
         for way in ways key=way:
           button way press=share command="close" commandfor="options"
         button "Close options" command="close" commandfor="options"
-      dialog id="send" role="alertdialog" cancel=cancelled close=closed:
+      dialog id="send" role="alertdialog" cancel=cancelled close=closed aria-label="Share the copy":
         button "Message" press=share command="close" commandfor="send"
         button "Print" press=share command="close" commandfor="send"
         if copies:

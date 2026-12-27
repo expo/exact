@@ -694,7 +694,8 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
       text "Row" height=144 scroll-snap-align="start""#;
     let rounded = r#"column border-radius=12 overflow="hidden":
       text "Row""#;
-    let mixed = format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48");
+    let mixed =
+        format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48 alt=\"\"");
     for body in [
         r#"text "Card""#,
         r#"input aria-label="Name""#,
@@ -806,7 +807,7 @@ fn each_box_feature_ships_only_its_own_reader() {
             Some(3),
         ),
         (
-            "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
+            "\n      image \"assets/a.png\" filter=\"blur(4px)\" alt=\"\"",
             Some(4),
         ),
         (r#" animation="none""#, None),
