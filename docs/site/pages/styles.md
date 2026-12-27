@@ -216,7 +216,7 @@ The room follows the reader's text size, a `line-height` that the element sets, 
 
 ### Offer the full text when a label is cut
 
-`truncationchange` on a `text` runs an action with `true` when `line-clamp` or `text-overflow` cuts words from it, and with `false` when all of them show.
+`truncationchange` on a `text` or `p` runs an action with `true` when `line-clamp` or `text-overflow` cuts words from it, and with `false` when all of them show.
 
 ```contract
 component App:
@@ -238,11 +238,11 @@ component App:
           button "Show full meaning" press=toggle
 ```
 
-The action runs once when the text appears, and then each time the answer changes, even if the box keeps its size. A longer text, a narrower box or a larger text size can cut words. The opposite change can show them again. A text that is not displayed is not cut.
+The action runs once when the text mounts and then each time the answer changes, even if the box keeps its size. A longer text, a narrower box or a larger text size can cut words. The opposite change can show them again. A text hidden by `display="none"` reports `false`.
 
-- The text needs a `line-clamp`, or a `text-overflow` with `white-space="nowrap"` or `"pre"`. Any other text answers `false`.
+- Use `line-clamp` for a paragraph. For a line that does not wrap, use `white-space="nowrap"` or `"pre"` with `overflow="hidden"` and `text-overflow="ellipsis"`. A line that can overflow visibly reports `false`.
 - With `text-fit`, the answer is that of the text at its smaller size.
-- Put the event on the paragraph, not on a `text` inside it.
+- Put the event on the whole paragraph. An inline run cannot report it.
 - With `-exact-allows-tightening`, iOS and macOS can squeeze a line that is slightly too wide until it fits, and the answer is still `true`.
 - Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
 - Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.

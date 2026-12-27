@@ -854,7 +854,7 @@ impl Lowerer<'_> {
         if a.name == "truncationchange" && !tags::paragraph(tag) {
             return err(
                 "lower-attr-tag",
-                format!("`truncationchange` tells whether a `text` lost words to its `line-clamp` or `text-overflow`, and this is a `{tag}`. Put it on the `text` that is cut"),
+                format!("A `{tag}` cannot report `truncationchange`. Put it on the `text` or `p` that may lose words"),
                 a.span,
             );
         }
