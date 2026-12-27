@@ -235,6 +235,7 @@ const CONTROL_PROPS: [&str; 30] = [
     "multiple",
     "readonly",
     "inputmode",
+    "-exact-keyboard-accessory",
     "enterkeyhint",
     "autocomplete",
     "autocapitalize",

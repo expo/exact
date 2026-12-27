@@ -246,6 +246,11 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
         | off(PropId::SmartDashes, typed) << 1
         | off(PropId::TextReplacement, true) << 2
         | off(PropId::SmartInsertDelete, true) << 4;
+    if crate::support::KEYBOARD_ACCESSORY
+        && read(PropId::KeyboardAccessory)?.as_deref() == Some("done")
+    {
+        row.editor_events |= 16;
+    }
     if crate::support::WRITING_SUGGESTIONS
         && read(PropId::WritingSuggestions)?.as_deref() == Some("false")
     {
