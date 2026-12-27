@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
+    hash::{DefaultHasher, Hasher},
     io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -44,6 +45,14 @@ pub struct InputWatch {
     data: Option<Data>,
     /// The last capture began before the build read any inputs.
     captured: SystemTime,
+    fresh: Fresh,
+}
+
+/// The contents of the inputs that changed shortly before a capture. A second save of the same
+/// length in one step of the file system's clock keeps the stamp.
+struct Fresh {
+    since: SystemTime,
+    files: Vec<(PathBuf, Option<u64>)>,
 }
 
 type Find = fn(&Path) -> Result<BTreeSet<PathBuf>, String>;
@@ -114,7 +123,7 @@ impl InputWatch {
         let captured = SystemTime::now();
         let mut seen = Snapshot::default();
         seen.capture_into(&root, &surface_path, std::iter::empty());
-        Self {
+        let mut watch = Self {
             seen,
             scratch: Snapshot::default(),
             app_dirs: directory_ids(&root),
@@ -125,13 +134,59 @@ impl InputWatch {
             ts_imports: None,
             data: None,
             captured,
+            fresh: Fresh {
+                since: captured,
+                files: Vec::new(),
+            },
+        };
+        watch.remember();
+        watch
+    }
+
+    /// The inputs whose stamps the next look compares.
+    fn stamped(&self) -> impl Iterator<Item = &PathBuf> {
+        let files = self.seen.files.iter().map(|(path, _)| path);
+        files
+            .chain(self.seen.imports.iter().map(|(path, _)| path))
+            .chain(self.ts_imports.iter().flatten().map(|(path, _)| path))
+            .chain(self.data.iter().flat_map(|data| data.seen.keys()))
+            .chain([&self.surface_path])
+    }
+
+    /// Keep the contents of each input whose stamp a later save could repeat.
+    fn remember(&mut self) {
+        let since = self.captured;
+        let recent = |path: &&PathBuf| {
+            fs::metadata(path).is_ok_and(|meta| {
+                let at = changed(&meta).or_else(|| meta.modified().ok());
+                meta.is_file() && at.is_none_or(|at| at + TIME_STEP > since)
+            })
+        };
+        let files = self.stamped().filter(recent);
+        let files = files.map(|path| (path.clone(), digest(path))).collect();
+        self.fresh = Fresh { since, files };
+    }
+
+    /// Whether the inputs that changed shortly before the last build still have their contents.
+    fn kept(&mut self) -> bool {
+        if self.fresh.files.is_empty() {
+            return true;
         }
+        // The build can have retired some of them.
+        let inputs: BTreeSet<_> = self.stamped().collect();
+        let mut files = self.fresh.files.iter();
+        let kept = files.all(|(path, known)| !inputs.contains(path) || digest(path) == *known);
+        if kept && self.captured > self.fresh.since + TIME_STEP {
+            self.fresh.files.clear();
+        }
+        kept
     }
 
     /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
     pub fn opens(&mut self, host: Option<&str>) {
         if matches!(host, Some("macos" | "ios")) {
             self.watch_typescript();
+            self.remember();
         }
     }
 
@@ -152,6 +207,7 @@ impl InputWatch {
         let mut data = Data { find, paths, seen };
         data.find(&self.root);
         self.data = Some(data);
+        self.remember();
     }
 
     /// Follow what the build that just ended `read` beside the inputs that were known before it.
@@ -238,6 +294,7 @@ impl InputWatch {
                     .data
                     .as_ref()
                     .is_none_or(|data| data.read() == data.seen)
+                && self.kept()
             {
                 return;
             }
@@ -251,6 +308,7 @@ impl InputWatch {
                 self.app_dirs = directory_ids(&self.root);
             }
             std::mem::swap(&mut self.seen, &mut self.scratch);
+            self.remember();
             manual = false;
             build(self);
         }
@@ -280,6 +338,12 @@ fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {
 
 fn probe(path: &Path) -> Option<Stamp> {
     Some(stamp(path, fs::metadata(path).ok()?, true))
+}
+
+fn digest(path: &Path) -> Option<u64> {
+    let mut hash = DefaultHasher::new();
+    hash.write(&fs::read(path).ok()?);
+    Some(hash.finish())
 }
 
 // Creating the build cache or writing a sibling changes a shared directory's time.

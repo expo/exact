@@ -301,14 +301,24 @@ fn surface_admission_rebuilds_on_creation_repair_and_removal() {
     let shells = app.join(".shells");
     fs::create_dir(&shells).unwrap();
     let declarations = shells.join("surfaces.json");
-    fs::write(&declarations, "[]").unwrap();
-    assert_eq!(run(false), [false], "a malformed declaration refuses");
-    fs::write(&declarations, "{}").unwrap();
-    assert_eq!(run(false), [true], "repair clears the refusal");
-    fs::remove_file(declarations).unwrap();
-    assert_eq!(run(false), [true], "removal restores absent declarations");
-    fs::write(shells.join("other.json"), "[]").unwrap();
-    assert!(run(false).is_empty(), "unrelated build files are ignored");
+    // Every save falls in one step of the file system's clock.
+    let step = SystemTime::now();
+    let save = |path: &Path, text: &str| {
+        fs::write(path, text).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(step).unwrap();
+    };
+    for _ in 0..2 {
+        save(&declarations, "[]");
+        assert_eq!(run(false), [false], "a malformed declaration refuses");
+        save(&declarations, "{}");
+        assert_eq!(run(false), [true], "repair clears the refusal");
+        assert!(run(false).is_empty(), "the repair publishes once");
+        fs::remove_file(&declarations).unwrap();
+        assert_eq!(run(false), [true], "removal restores absent declarations");
+        save(&shells.join("other.json"), "[]");
+        assert!(run(false).is_empty(), "unrelated build files are ignored");
+    }
 }
 
 #[test]

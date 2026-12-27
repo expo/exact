@@ -410,3 +410,16 @@ fn a_log_in_the_apps_folder_starts_no_build() {
     inputs.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 1);
 }
+
+#[test]
+fn contents_are_compared_only_until_the_clock_has_moved_on() {
+    let app = tempfile::tempdir().unwrap();
+    let words = app.path().join("words.json");
+    fs::write(&words, "[]").unwrap();
+    let mut inputs = InputWatch::new(app.path());
+    inputs.rebuild(false, |_| panic!("nothing changed"));
+    assert_eq!(inputs.fresh.files.len(), 1);
+    inputs.fresh.since -= 2 * TIME_STEP;
+    inputs.rebuild(false, |_| panic!("nothing changed"));
+    assert!(inputs.fresh.files.is_empty());
+}
