@@ -82,7 +82,7 @@ pub(crate) fn all_stops(
     if let Some(value) = exact_core_plan::literal_value(plan, binding) {
         return parse(plan, binding, &value).as_ref().is_some_and(supported);
     }
-    exact_core_plan::guarded_forms::<{ exact_core_plan::GUARD_CALLS }>(plan, binding, parse)
+    exact_core_plan::guarded_forms::<{ crate::STYLE_CHOICES }>(plan, binding, parse)
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 

@@ -68,14 +68,15 @@ component App:
     column:
       column transform-origin="top left" scale=(on ? "0.5 0.25" : "1 1") transition="scale 200ms":
         input aria-label="Name"
-      column transform-origin="100% 8px" animation="grow 1s"
-      column transform-origin="top left" animation="turn 1s"
+      column transform-origin="100% 8px" animation=(on ? "grow 1s" : "grow 2s") -exact-exit-animation=(on ? "grow 2s" : "grow 1s")
+      column transform-origin="top left" animation=(on ? "grow 1s" : "turn 1s")
       column transform-origin="top left" rotate="45deg"
       column transform-origin="top left" translate="4px 0px" scale=2
       column transform-origin="top left" gesture="pan" scale=2
 "#;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
     assert!(finding(&out, "style.transform_origin").is_none());
+    assert!(finding(&out, "host.android.animation").is_none());
     for (key, lines) in [
         ("value.style.transform_origin", vec![15, 16, 17]),
         ("host.android.animation.transform-origin", vec![14]),
