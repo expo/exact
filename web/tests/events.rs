@@ -25,8 +25,8 @@ mod control {
 mod events;
 /// No plan here scrolls its page.
 mod page_scroll {
-    pub(crate) fn events(_: &exact_plan::Plan) -> String {
-        String::new()
+    pub(crate) fn events(_: &exact_plan::Plan, _: bool, _: bool) -> Option<(String, String)> {
+        None
     }
 }
 #[allow(dead_code)]
