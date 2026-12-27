@@ -183,6 +183,18 @@ fn input<'a>(step: &Step, root: &Path) -> Option<Result<Action<'a>, String>> {
     Some(Ok(Action::Input(record, name)))
 }
 
+/// The refusal of a step that no browser test runs.
+fn unsupported(source: &str, step: &Step) -> Error {
+    let span = step.span();
+    let line = source.lines().nth(span.line as usize - 1);
+    let line = line.unwrap_or(step.kind()).trim();
+    let mut why = format!("web tests do not support `{line}`");
+    if matches!(step, Step::Emit { .. } | Step::ReleaseEmit { .. }) {
+        why.push_str(". Run this case with `exact test` without a host.");
+    }
+    (span, why)
+}
+
 /// Whether the page of a test can open with this preference.
 fn opens_with(preference: &str) -> bool {
     ["prefers-color-scheme", "prefers-reduced-motion", "pointer"].contains(&preference)
@@ -247,7 +259,7 @@ fn preflight<'a>(
             Step::Burst { steps: inputs, .. } => {
                 steps.push((step.span(), Action::Burst(true)));
                 for step in inputs {
-                    let action = input(step, root).expect("a burst takes only input");
+                    let action = input(step, root).ok_or_else(|| unsupported(source, step))?;
                     steps.push((step.span(), action.map_err(|why| (step.span(), why))?));
                 }
                 Action::Burst(false)
@@ -277,15 +289,7 @@ fn preflight<'a>(
                         return Err((span, format!("`prefer {name} {value}` sets how the page opens. Move it to the launch lines, above the first input, check or other step of the test.")));
                     }
                 }
-                let line = source
-                    .lines()
-                    .nth(span.line as usize - 1)
-                    .unwrap_or(step.kind());
-                let mut why = format!("web tests do not support `{}`", line.trim());
-                if matches!(step, Step::Emit { .. } | Step::ReleaseEmit { .. }) {
-                    why.push_str(". Run this case with `exact test` without a host.");
-                }
-                return Err((span, why));
+                return Err(unsupported(source, step));
             }
         };
         steps.push((step.span(), action));

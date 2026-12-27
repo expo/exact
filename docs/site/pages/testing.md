@@ -293,6 +293,9 @@ The event goes through the attribute that binds it, such as
 or payload does not match the module, `exact test` names the line and runs no
 test.
 
+In a [`burst`](../../@main/contract/reference/docs/contract-grammar.md#input-time-and-device-steps),
+`emit` reaches the app between two other inputs, before any reply.
+
 An event belongs to the view that was mounted at the `defer emit` step. If the
 app has removed that view, a device drops the event, and so does the test. Say
 that you expect it:
@@ -935,7 +938,7 @@ The app’s HTTP requests stay in the page until the test answers them. After th
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
-Every other step makes the whole case `unknown`. This includes `pinch`, `mediasession`, `midi`, a drag with `into keyboard` or `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes `pinch`, `mediasession`, `midi`, `emit`, also in a `burst`, a drag with `into keyboard` or `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
 After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
 

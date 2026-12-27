@@ -156,6 +156,10 @@ test "elsewhere"
 test "late" on web
   resize 390x844
   prefer pointer coarse
+test "burst"
+  burst
+    tap "go"
+    emit "go" done with 1
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
@@ -169,6 +173,7 @@ test "late" on web
         (10, "../etc/hosts"),
         (12, "/etc/hosts"),
         (15, "Move it to the launch lines"),
+        (19, "web tests do not support `emit"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {

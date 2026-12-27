@@ -687,7 +687,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 ### Input, time and device steps
 
 Use `burst` when the next input must reach the app before a reply. Indent one or
-more plain taps, edits or key presses. Each runs in its own turn and sees the
+more plain taps, edits, key presses or `emit` steps. Each runs in its own turn and sees the
 previous turn’s writes and focus changes. The test holds replies, including
 fixture failures, until the last input commits. It then waits for data once.
 A request assertion after the block sees requests from the whole block.
