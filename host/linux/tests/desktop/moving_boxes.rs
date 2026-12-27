@@ -141,6 +141,11 @@ fn seeded_unplayed_motion_is_refused_by_its_own_name() {
             "animation_timeline",
         ),
         (
+            "infinite\"\n",
+            "both\" animation-timeline=\"view()\"\n",
+            "animation_timeline",
+        ),
+        (
             "rotate=(open ? \"90deg\"",
             "rotate=(open ? \"x 90deg\"",
             "rotate",

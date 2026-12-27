@@ -1352,6 +1352,7 @@ pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing, T
 
 #[path = "open_colours.rs"]
 mod open_colours;
+pub use open_colours::follows_view;
 pub(super) use open_colours::{android, caret_follows_host, invalid_initial_colour, open_roles};
 
 pub(super) fn is_length(id: StyleId) -> bool {

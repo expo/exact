@@ -67,22 +67,23 @@ const AT_ONCE: [(StyleId, Property); 8] = [
 ];
 
 /// The player reads every list from its text, also one that the shared parser refuses, such as
-/// one with `steps()`. `check` has read them all by then.
+/// one with `steps()`. `check` has read them all by then. No window follows a scroller.
 pub(super) const STYLES: exact_core_plan::StyleUnit = {
     const BASE: exact_core_plan::Links =
         exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
     exact_core_plan::StyleUnit {
         parse: |p, b, value| {
             let read = const { BASE.styles.unwrap().parse };
-            read(p, b, value).or_else(|| {
-                let text = transition_text(value)?;
-                let exit = b.is_style(StyleId::ExitAnimation);
-                if exit || b.is_style(StyleId::Animation) {
-                    return Some(Declaration::KeyframeAnims(named_by(text, exit)));
-                }
-                b.is_style(StyleId::Transition)
-                    .then_some(Declaration::Clear)
-            })
+            if let Some(read) = read(p, b, value) {
+                return (!exact_core_link::follows_view(&read)).then_some(read);
+            }
+            let text = transition_text(value)?;
+            let exit = b.is_style(StyleId::ExitAnimation);
+            if exit || b.is_style(StyleId::Animation) {
+                return Some(Declaration::KeyframeAnims(named_by(text, exit)));
+            }
+            b.is_style(StyleId::Transition)
+                .then_some(Declaration::Clear)
         },
         ..*BASE.styles.unwrap()
     }
