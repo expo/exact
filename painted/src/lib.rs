@@ -37,6 +37,19 @@ pub struct RoleDrawing {
     pub flags: u32,
 }
 
+/// What an image shows, as its node says it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    /// `ImageSource`'s kind: a URL, a bundled asset, a symbol or a URL read from a cache.
+    pub kind: u32,
+    pub source: String,
+    /// `ImageStyle`'s fit: 0 when unsaid, else CSS `object-fit` in the kernel's order from 1.
+    pub fit: u32,
+    pub tinted: bool,
+    /// The edges that the picture is painted beyond.
+    pub extend: u32,
+}
+
 /// One node in paint order, including structural nodes with no drawing facts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
@@ -52,6 +65,7 @@ pub struct Drawing {
     /// Resolved heading style and semantic level; authored text style has already won.
     pub heading: Option<Heading>,
     pub colour: Option<TextColour>,
+    pub picture: Option<Box<Picture>>,
     pub drawn_by_role: Option<RoleDrawing>,
     pub clip: Clip,
     /// The nearest box around the node that clips its content, in [`Read::clippers`].
@@ -138,6 +152,7 @@ impl Accum {
                 .or_else(|| heading.map(|h| Font::new(node, h.size))),
             heading,
             colour: s.row::<TextColour>(node).map(|(r, _)| *r),
+            picture: picture(s, node),
             drawn_by_role: kind.drawn_by_role().then_some(RoleDrawing {
                 role: kind.role(),
                 flags: item.node.flags,
@@ -146,6 +161,25 @@ impl Accum {
             within: clipper(s, node),
         });
     }
+}
+
+#[cfg(exact_canvas_images)]
+fn picture(s: &Snapshot, node: u32) -> Option<Box<Picture>> {
+    let (row, source) = s.row::<exact_scene::ImageSource>(node)?;
+    let style = s.row::<exact_scene::ImageStyle>(node).map(|(r, _)| *r);
+    let style = style.unwrap_or_default();
+    Some(Box::new(Picture {
+        kind: row.kind,
+        source: source.clone(),
+        fit: style.fit,
+        tinted: style.tint != 0,
+        extend: style.extend,
+    }))
+}
+
+#[cfg(not(exact_canvas_images))]
+fn picture(_: &Snapshot, _: u32) -> Option<Box<Picture>> {
+    None
 }
 
 fn clipper(s: &Snapshot, node: u32) -> Option<u32> {
@@ -497,6 +531,9 @@ impl Read {
             }
             push_opt(&mut out, " font=", &d.font);
             push_opt(&mut out, " colour=", &d.colour);
+            if let Some(picture) = &d.picture {
+                write!(out, " picture={picture:?}").unwrap();
+            }
             push_opt(&mut out, " role=", &d.drawn_by_role);
             match d.clip {
                 Clip::Unclipped => out.push_str(" clip=Unclipped\n"),

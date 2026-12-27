@@ -737,10 +737,12 @@ fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
 pub(super) fn build(request: &Request) -> Outcome {
     match build_inner(request) {
         Ok(out) => out,
-        Err(error) => Outcome::refused(vec![Diagnostic::new(
-            ids::CHECK_FINDING,
-            format!("Linux build: {error}"),
-        )]),
+        Err(error) => Outcome::refused(vec![crate::module_error(
+            &request.cwd,
+            &error,
+            &request.argv,
+        )
+        .unwrap_or_else(|| Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {error}")))]),
     }
 }
 
@@ -990,7 +992,8 @@ pub(super) fn dev(r: &Request) -> Outcome {
                 |p| format!("Run {}", p.display()),
             ),
         ),
-        Err(e) => Outcome::refused(vec![Diagnostic::new(ids::DEV_REFUSED, e)]),
+        Err(e) => Outcome::refused(vec![crate::module_error(&r.cwd, &e, &r.argv)
+            .unwrap_or_else(|| Diagnostic::new(ids::DEV_REFUSED, e))]),
     }
 }
 

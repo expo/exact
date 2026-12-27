@@ -358,9 +358,18 @@ pub(super) fn project<const MOTION: bool>(
                 || matches!(kind, Kind::Pressable | Kind::Button)
                 || (raised && p.background_light & 255 == 255 && meta.opacity == 1.)
         });
-        let inner = whole
-            .then(|| Inner::read(host, item.node, background))
-            .flatten();
+        let multiline =
+            flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
+        let inner = if whole {
+            Inner::read(host, item.node, background)
+        } else if kind == Kind::Field && multiline {
+            companion
+                .insets
+                .get(&node)
+                .map(|&text| Box::new(Inner { clip: None, text }))
+        } else {
+            None
+        };
         #[cfg(feature = "showcase")]
         let region = registry
             .filter(|_| {
@@ -635,8 +644,6 @@ pub(super) fn project<const MOTION: bool>(
         let style = scene
             .row::<exact_scene::TextStyle>(style_node)
             .map(|(r, _)| *r);
-        let multiline =
-            flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
         let menu = layers::Command::read(host, node);
         let resolved = root || meta.popover.is_none() || menu.is_some();
         // A draggable link can lift even without a router.

@@ -1,11 +1,14 @@
 use crate::{
-    Glyph, Group, Item, Page, Quad, Shape,
+    Glyph, Group, Image, Item, Page, Quad, RasterKey, Shape,
     atlas::{Atlas, Place},
     lower::{Placed, placed},
 };
 use exact_canonical_text::Mask;
 use exact_gpu_device::*;
-use std::ops::Range;
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 pub const CANONICAL_WGSL: &str = include_str!("canonical.wgsl");
 
@@ -18,8 +21,12 @@ const UNIFORM: u64 = 16 + 32 * GROUPS as u64;
 const CHUNK: u32 = 64;
 /// The atlas's sides in texels. The first holds over a thousand glyphs of a 34-pixel font.
 const SIDES: [u32; 3] = [1024, 2048, 4096];
-/// Marks an instance that is no glyph.
+/// Marks an instance that shows no texels, and one that shows its own texture's.
 const NO_MASK: u32 = u32::MAX;
+const PICTURE: u32 = u32::MAX - 1;
+/// Pictures this many screens away or nearer are wanted, and those this far or nearer kept.
+const WANTED: f32 = 1.;
+const KEPT: f32 = 2.;
 
 pub fn vertex_layout() -> VertexLayout {
     let format = |location| match location {
@@ -76,16 +83,42 @@ impl Glyph {
     }
 }
 
-/// Consecutive instances of one group, and the box around them.
+impl Image {
+    fn quad(&self) -> Quad {
+        Quad {
+            outer: self.shape,
+            hole: Shape::default(),
+            group: self.group,
+            colour: [255; 4],
+        }
+    }
+}
+
+/// Consecutive instances of one group, and the box around them. A picture is alone in its own.
 struct Chunk {
     instances: Range<u32>,
     group: u32,
     bounds: [f32; 4],
+    picture: Option<RasterKey>,
+}
+
+impl Chunk {
+    /// How far it is from where it would show, in screens. Zero when it touches there.
+    fn away(&self, screen: [f32; 2], placed: &[Placed]) -> f32 {
+        let Placed { offset, clip } = placed[self.group as usize];
+        let axis = |axis: usize| {
+            let start = self.bounds[axis] + offset[axis];
+            let end = self.bounds[axis + 2] + offset[axis];
+            let gap = |from: f32, to: f32| (from - end).max(start - to).max(0.);
+            gap(0., screen[axis]).max(gap(clip[axis], clip[axis + 2])) / screen[axis]
+        };
+        axis(0).max(axis(1))
+    }
 }
 
 /// Keeps a page and draws it into a texture view of one format, scrolled or not. It owns the
-/// handles of each kind from `first_handle` up, and submits nothing: the host submits the
-/// frames in order.
+/// handles of each kind from `first_handle` up, so the host's own are below, and submits
+/// nothing: the host submits the frames in order.
 pub struct Renderer {
     key: ShaderKey,
     format: Format,
@@ -95,8 +128,12 @@ pub struct Renderer {
     buffer: Option<(u32, u32)>,
     ready: bool,
     pub(crate) atlas: Atlas,
-    /// The handle and side of the atlas's texture. Its view and the bind group share the handle.
+    /// The handle and side of the atlas's texture. A texture, its view and the bind group that
+    /// shows it share one handle.
     texture: Option<(u32, u32)>,
+    /// The texture of each picture that is kept, and the pixels to write into a new one.
+    pictures: HashMap<RasterKey, (u32, Option<Vec<u8>>)>,
+    next_texture: u32,
     groups: Vec<Group>,
     chunks: Vec<Chunk>,
     /// What the next frame writes: masks of the atlas, and the page's instances.
@@ -115,6 +152,15 @@ fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
     }
 }
 
+/// Ends a texture with its view and bind group.
+fn destroy(frame: &mut Frame, index: u32) {
+    frame.commands.extend([
+        Command::Destroy(Kind::BindGroup, Handle::new(index, 1)),
+        Command::Destroy(Kind::TextureView, Handle::new(index, 1)),
+        Command::Destroy(Kind::Texture, Handle::new(index, 1)),
+    ]);
+}
+
 impl Renderer {
     /// `key` names [`CANONICAL_WGSL`] baked for the device.
     pub fn new(key: ShaderKey, format: Format, first_handle: u32) -> Self {
@@ -126,6 +172,8 @@ impl Renderer {
             ready: false,
             atlas: Atlas::new(SIDES[0]),
             texture: None,
+            pictures: HashMap::new(),
+            next_texture: first_handle,
             groups: vec![],
             chunks: vec![],
             masks: vec![],
@@ -151,6 +199,7 @@ impl Renderer {
         for item in &page.items {
             let (quad, mask) = match item {
                 Item::Quad(quad) => (*quad, NO_MASK),
+                Item::Image(image) => (image.quad(), PICTURE),
                 Item::Glyph(glyph) => match self.atlas.places[&glyph.key] {
                     Some(place) => (glyph.quad(place), place.at[0] | place.at[1] << 16),
                     None => continue,
@@ -159,8 +208,18 @@ impl Renderer {
             let at = data.len() as u32 / STRIDE;
             quad.write(mask, &mut data);
             let edges = quad.outer.edges;
+            let picture = match item {
+                Item::Image(image) => Some(image.key),
+                _ => None,
+            };
+            let joins = |last: &Chunk| {
+                last.group == quad.group
+                    && last.instances.len() < CHUNK as usize
+                    && last.picture.is_none()
+                    && picture.is_none()
+            };
             match self.chunks.last_mut() {
-                Some(last) if last.group == quad.group && last.instances.len() < CHUNK as usize => {
+                Some(last) if joins(last) => {
                     last.instances.end = at + 1;
                     last.bounds = std::array::from_fn(|i| match i {
                         0 | 1 => last.bounds[i].min(edges[i]),
@@ -171,11 +230,45 @@ impl Renderer {
                     instances: at..at + 1,
                     group: quad.group,
                     bounds: edges,
+                    picture,
                 }),
             }
         }
         self.instances = Some(data);
         Ok(())
+    }
+
+    /// The pictures near the screen that the renderer has no pixels for, the nearest first. The
+    /// host answers each with [`Renderer::give`], from any thread it likes; until then a frame
+    /// is drawn without it.
+    pub fn wanted(&self, size: Size, scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<RasterKey> {
+        let placed = placed(&self.groups, scrolled);
+        let screen = [size.width as f32, size.height as f32];
+        let mut near: Vec<(f32, RasterKey)> = self
+            .chunks
+            .iter()
+            .filter_map(|chunk| Some((chunk.away(screen, &placed), chunk.picture?)))
+            .filter(|(away, key)| *away <= WANTED && !self.pictures.contains_key(key))
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut seen = HashSet::new();
+        near.retain(|(_, key)| seen.insert(*key));
+        near.into_iter().map(|(_, key)| key).collect()
+    }
+
+    /// The pixels of a picture, as [`RasterKey::resample`] makes them.
+    ///
+    /// # Panics
+    /// When they are not as many as the key says.
+    pub fn give(&mut self, key: RasterKey, pixels: Vec<u8>) {
+        assert_eq!(
+            pixels.len() as u64,
+            key.size.map(u64::from).iter().product::<u64>() * 4
+        );
+        if !self.pictures.contains_key(&key) {
+            self.pictures.insert(key, (self.next_texture, Some(pixels)));
+            self.next_texture += 1;
+        }
     }
 
     fn handle<K>(&self) -> Handle<K> {
@@ -215,6 +308,7 @@ impl Renderer {
         }
         let screen = [size.width as f32, size.height as f32];
         let placed = placed(&self.groups, scrolled);
+        self.pictures(&mut frame, screen, &placed);
         self.place(&mut frame, screen, &placed);
         if let Some(data) = self.instances.take().filter(|data| !data.is_empty()) {
             let buffer = self.buffer(&mut frame, data.len() as u32 / STRIDE);
@@ -226,6 +320,10 @@ impl Renderer {
             });
         }
 
+        let visible = self.visible(texture, screen, &placed);
+        let mut reads: Vec<u32> = visible.iter().map(|(texture, _)| *texture).collect();
+        reads.sort_unstable();
+        reads.dedup();
         let [red, green, blue] = background.map(|channel| Scalar::new(f32::from(channel) / 255.));
         frame.commands.push(Command::BeginRenderPass(PassDesc {
             colors: vec![ColorAttachment {
@@ -235,20 +333,34 @@ impl Renderer {
                 store: Store::Store,
             }],
             depth: None,
-            reads: vec![Handle::new(texture, 1)],
+            reads: reads
+                .into_iter()
+                .map(|index| Handle::new(index, 1))
+                .collect(),
             pass: 0,
         }));
-        let visible = self.visible(screen, &placed);
-        if let (Some((buffer, holds)), false) = (self.buffer, visible.is_empty()) {
-            frame.commands.extend([
-                Command::SetPipeline(self.handle()),
-                Command::SetBindGroup(0, Handle::new(texture, 1)),
-                Command::SetVertexBuffer(0, Handle::new(buffer, 1), 0, u64::from(holds * STRIDE)),
-            ]);
-            let draw = |Range { start, end }| {
-                Command::Draw(Span { start: 0, end: 4 }, Span { start, end })
-            };
-            frame.commands.extend(visible.into_iter().map(draw));
+        if let (Some((buffer, _)), false) = (self.buffer, visible.is_empty()) {
+            frame.commands.push(Command::SetPipeline(self.handle()));
+            let mut bound = None;
+            for (texture, Range { start, end }) in visible {
+                if bound.replace(texture) != Some(texture) {
+                    let group = Handle::new(texture, 1);
+                    frame.commands.push(Command::SetBindGroup(0, group));
+                }
+                // Each range starts the buffer, because not every device draws from an
+                // instance other than the first.
+                let bytes = [start, end - start].map(|count| u64::from(count * STRIDE));
+                frame.commands.extend([
+                    Command::SetVertexBuffer(0, Handle::new(buffer, 1), bytes[0], bytes[1]),
+                    Command::Draw(
+                        Span { start: 0, end: 4 },
+                        Span {
+                            start: 0,
+                            end: end - start,
+                        },
+                    ),
+                ]);
+            }
         }
         frame.commands.push(Command::EndRenderPass);
         frame
@@ -280,10 +392,18 @@ impl Renderer {
         self.uniform = now;
     }
 
-    /// The instances whose chunks reach the screen, as few ranges as they make.
-    fn visible(&self, screen: [f32; 2], placed: &[Placed]) -> Vec<Range<u32>> {
-        let mut out: Vec<Range<u32>> = vec![];
+    /// The instances whose chunks reach the screen, as few ranges as they make, each with the
+    /// texture that it shows.
+    fn visible(&self, atlas: u32, screen: [f32; 2], placed: &[Placed]) -> Vec<(u32, Range<u32>)> {
+        let mut out: Vec<(u32, Range<u32>)> = vec![];
         for chunk in &self.chunks {
+            let texture = match &chunk.picture {
+                None => atlas,
+                Some(key) => match self.pictures.get(key) {
+                    Some((index, _)) => *index,
+                    None => continue,
+                },
+            };
             let Placed { offset, clip } = placed[chunk.group as usize];
             let shown = (0..2).all(|axis| {
                 let start = chunk.bounds[axis] + offset[axis];
@@ -292,10 +412,12 @@ impl Renderer {
             });
             if shown {
                 match out.last_mut() {
-                    Some(last) if last.end == chunk.instances.start => {
-                        last.end = chunk.instances.end;
+                    Some((last, range))
+                        if *last == texture && range.end == chunk.instances.start =>
+                    {
+                        range.end = chunk.instances.end;
                     }
-                    _ => out.push(chunk.instances.clone()),
+                    _ => out.push((texture, chunk.instances.clone())),
                 }
             }
         }
@@ -325,29 +447,68 @@ impl Renderer {
     /// The handle of the atlas's texture, made again when the atlas has grown.
     fn texture(&mut self, frame: &mut Frame) -> u32 {
         let side = self.atlas.side;
-        let index = match self.texture {
+        match self.texture {
             Some((index, made)) if made == side => return index,
-            Some((index, _)) => {
-                frame.commands.extend([
-                    Command::Destroy(Kind::BindGroup, Handle::new(index, 1)),
-                    Command::Destroy(Kind::TextureView, Handle::new(index, 1)),
-                    Command::Destroy(Kind::Texture, Handle::new(index, 1)),
-                ]);
-                index + 1
-            }
-            None => self.first_handle,
-        };
+            Some((index, _)) => destroy(frame, index),
+            None => {}
+        }
+        let index = self.next_texture;
+        self.next_texture += 1;
         self.texture = Some((index, side));
+        self.create_texture(frame, index, [side; 2], Format::R8Unorm);
+        index
+    }
+
+    /// Writes the pictures given since the last frame, and lets go of those far from the screen.
+    fn pictures(&mut self, frame: &mut Frame, screen: [f32; 2], placed: &[Placed]) {
+        if self.pictures.is_empty() {
+            return;
+        }
+        let near = self.chunks.iter().filter(|chunk| chunk.picture.is_some());
+        let near = near.filter(|chunk| chunk.away(screen, placed) <= KEPT);
+        let near: HashSet<RasterKey> = near.filter_map(|chunk| chunk.picture).collect();
+        self.pictures.retain(|key, (index, new)| {
+            let kept = near.contains(key);
+            if !kept && new.is_none() {
+                destroy(frame, *index);
+            }
+            kept
+        });
+        let mut new: Vec<_> = self
+            .pictures
+            .iter_mut()
+            .filter_map(|(key, (index, new))| Some((*index, key.size, new.take()?)))
+            .collect();
+        new.sort_unstable_by_key(|(index, ..)| *index);
+        for (index, [width, height], pixels) in new {
+            self.create_texture(frame, index, [width, height], Format::Rgba8Unorm);
+            let bytes = append(frame, &pixels);
+            let region = Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            let write = Command::WriteTexture(Handle::new(index, 1), region, bytes, width * 4, 0);
+            frame.commands.push(write);
+        }
+    }
+
+    /// Makes a texture, its view and the bind group that shows it.
+    fn create_texture(
+        &self,
+        frame: &mut Frame,
+        index: u32,
+        [width, height]: [u32; 2],
+        format: Format,
+    ) {
         let view = Handle::new(index, 1);
         frame.commands.extend([
             Command::CreateTexture(
                 Handle::new(index, 1),
                 TextureDesc {
-                    size: Size {
-                        width: side,
-                        height: side,
-                    },
-                    format: Format::R8Unorm,
+                    size: Size { width, height },
+                    format,
                     usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
                     samples: SampleCount::One,
                     layers: 0,
@@ -369,7 +530,6 @@ impl Renderer {
                 ],
             ),
         ]);
-        index
     }
 
     /// The instance buffer, replaced by one twice as large as needed when it is too small.

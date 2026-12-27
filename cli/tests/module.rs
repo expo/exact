@@ -1,6 +1,9 @@
 use exact_op::Verdict;
 use std::fs;
 
+#[path = "module/compiler.rs"]
+mod compiler;
+
 #[path = "module/installed.rs"]
 mod installed;
 #[cfg(unix)]

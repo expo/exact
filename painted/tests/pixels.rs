@@ -79,6 +79,7 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
             font,
             heading,
             colour,
+            picture,
             drawn_by_role,
             clip,
             within: _,

@@ -636,13 +636,13 @@ export function startWebReloadServer({
   // Importing the host reserves startup for the author, even if play waits
   // for a button. The default for a bare canvas imports it only as needed.
   const pageHost = `import { mountReloadShell, parsePreview } from '/dev/web-shell.mjs';
-import { decode } from '/dev/bridge-read.mjs';
+import { decode, encode, encodedSize } from '/dev/bridge-read.mjs';
 const settings = parsePreview(${JSON.stringify(previewJSON({ keyMap, defaultArgs }))});
 const mounted = Promise.withResolvers();
 window.__exactReloadReady = mounted.promise;
 export async function open(canvas, options = {}) {
   if (window.__exactReload?.canvas === canvas) return window.__exactReload.ready;
-  const shell = mountReloadShell(canvas, options, settings, bind, publish);
+  const shell = mountReloadShell(canvas, options, settings, bind, publish, sender);
   window.__exactReload = shell;
   mounted.resolve(shell);
   window.__exactReloadReady = Promise.resolve(shell);
@@ -658,6 +658,20 @@ function bind({ canvas, options, keys, BRIDGE, held, contacts, buttons, listen, 
 function publish({ bridgeWire, publications, messagesOut }, options, data, report) {
   const EMBED = false;
   ${section('const packet =', 'if (EMBED && options.onPacket) return')}
+}
+// The delivery's checks and limits, over the messages that one generation takes.
+// Closing aborts options.signal. A failure does not end the page: the next generation takes messages again.
+function sender(messagesIn, post, options) {
+  const BRIDGE = true, closing = false, failed = false;
+  ${section('const sends =', 'let sequence =')}
+  let sequence = 0;
+  const request = (_, { kind, at }) => post({ id: ++sequence, kind, at });
+  return {
+    taken: through => sends.forEach((_, id) => id <= through && releaseSend(id)),
+    read: ({ topic, payload }) => decode(Uint8Array.from(payload), messagesIn[topic]),
+    ${section('send: (topic, value) => {', 'releaseSend(id); throw error;')}releaseSend(id); throw error; });
+    },
+  };
 }`;
   const generated = new Map([
     ['/host.mjs', pageHost],
