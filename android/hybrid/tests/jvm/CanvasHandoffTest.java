@@ -27,7 +27,7 @@ final class CanvasHandoffTest {
     final ExactCanvasView canvas;
     private final List<Float> reports = new ArrayList<>();
     private final List<Float> moves = new ArrayList<>();
-    private final List<Integer> commits = new ArrayList<>();
+    final List<Integer> commits = new ArrayList<>();
     private final List<String> rests = new ArrayList<>();
     private final List<String> presses = new ArrayList<>();
     private long time;
