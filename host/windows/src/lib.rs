@@ -431,9 +431,9 @@ impl Program {
             || !offline;
         let mut links = LINKS;
         if needs_wake {
-            #[cfg(feature = "artwork")]
+            #[cfg(any(feature = "artwork", feature = "surfaces"))]
             let window = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
-            #[cfg(not(feature = "artwork"))]
+            #[cfg(not(any(feature = "artwork", feature = "surfaces")))]
             let window = match pictures {
                 true => exact_core_link::dynamic_images(StyleColumn::Neutral),
                 false => exact_core_link::dynamic(StyleColumn::Neutral),
