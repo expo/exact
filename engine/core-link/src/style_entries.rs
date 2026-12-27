@@ -596,8 +596,13 @@ pub(super) fn style_entries<const EMIT: bool>(
                     record(index, "open style", None)?;
                     if style::is_length(id) && exact_kernel_style::style::calc::nonnegative_row(id)
                     {
-                        record(index, "nonnegative length", None)?;
-                        nonnegative_lengths.insert((b.id, b.written, id.name().replace('_', "-")));
+                        let name = id.name().replace('_', "-");
+                        let arm = format!(
+                            "({}, {}) => exact_core_plan::Declaration::negative_length({name:?}, v),",
+                            b.id, b.written
+                        );
+                        record(index, &arm, None)?;
+                        nonnegative_lengths.insert(arm);
                     }
                     // Regional rows need the mounted table even without baked constants.
                     if id.codec() == exact_kernel_style::StyleCodec::Dimension
@@ -788,9 +793,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let mut parse = format!("exact_core_plan::{reader}::<{open_srgb}>(p, b, v)");
         if !nonnegative_lengths.is_empty() {
             parse.push_str(".or_else(|| match (b.id, b.written) {");
-            for (id, written, name) in nonnegative_lengths {
-                write!(parse, "({id}, {written}) => exact_core_plan::Declaration::negative_length({name:?}, v),").unwrap();
-            }
+            parse.extend(nonnegative_lengths);
             parse.push_str("_ => None, })");
         }
         if open_values.is_empty() {

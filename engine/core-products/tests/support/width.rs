@@ -405,7 +405,6 @@ fn a_sum_of_two_live_numbers_follows_both() {
 
 #[test]
 fn an_invalid_height_clears_only_the_declaration() {
-    const L: Links = include!(concat!(env!("OUT_DIR"), "/invalid-height.links.rs"));
     let plan = Plan::decode(include_bytes!(concat!(
         env!("OUT_DIR"),
         "/invalid-height.plan"
@@ -417,11 +416,11 @@ fn an_invalid_height_clears_only_the_declaration() {
         let mut scene = Snapshot::default();
         drain_scene(engine, &mut scene);
         let label = find(engine, "label");
-        let box_node = find(engine, "box");
-        for (press, name, height) in [
-            ("grow", "Size 2", 34.),
-            ("negative", "Size -1", 13.),
-            ("restore", "Size 3", 51.),
+        let boxes = ["box", "pixels", "number"].map(|id| find(engine, id));
+        for (press, name, heights, font) in [
+            ("grow", "Size 2", [34., 2., 2.], 34.),
+            ("negative", "Size -1", [13., 12., 11.], 19.),
+            ("restore", "Size 3", [51., 3., 3.], 51.),
         ] {
             let node = find(engine, press);
             assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
@@ -429,8 +428,13 @@ fn an_invalid_height_clears_only_the_declaration() {
             drain_scene(engine, &mut scene);
             assert_eq!(scene.name(label).as_deref(), Some(name), "{kind} {press}");
             assert_eq!(
-                scene.item(box_node).unwrap().node.height,
-                height,
+                boxes.map(|node| scene.item(node).unwrap().node.height),
+                heights,
+                "{kind} {press}"
+            );
+            assert_eq!(
+                scene.row::<exact_scene::Font>(label).unwrap().0.size,
+                font,
                 "{kind} {press}"
             );
         }
@@ -438,16 +442,29 @@ fn an_invalid_height_clears_only_the_declaration() {
 
     let mut full = CoreEngine::new(&plan, 7, measured()).unwrap();
     check(&mut full, "full");
-    let mut product = CoreEngine::<
-        { L.data.is_some() },
-        { edits(&L) },
-        { routes(&L) },
-        { L.selection() },
-    >::product(&plan, 7, measured(), L.in_column(StyleColumn::Web))
-    .unwrap();
-    check(&mut product, "product");
-    assert_eq!(full.journal_lines().len(), 1);
-    assert_eq!(product.journal_lines(), full.journal_lines());
+    assert_eq!(full.journal_lines().len(), 4);
+    macro_rules! product {
+        ($file:literal, $column:expr) => {{
+            const L: Links = include!(concat!(env!("OUT_DIR"), "/invalid-height.", $file, ".rs"));
+            let host = HostInputs {
+                column: $column,
+                ..measured()
+            };
+            let mut product = CoreEngine::<
+                { L.data.is_some() },
+                { edits(&L) },
+                { routes(&L) },
+                { L.selection() },
+            >::product(&plan, 7, host, L)
+            .unwrap();
+            check(&mut product, $file);
+            assert_eq!(product.journal_lines(), full.journal_lines());
+            L
+        }};
+    }
+    product!("links", StyleColumn::Ios);
+    product!("mac", StyleColumn::Web);
+    let android = product!("android", StyleColumn::Web);
 
     // A missing reader must still refuse the value, even when the text starts with a minus.
     use exact_core_plan::{vocab::StyleId, BindingKey};
@@ -457,15 +474,10 @@ fn an_invalid_height_clears_only_the_declaration() {
         .iter()
         .find(|b| b.is_style(StyleId::Height) && exact_core_plan::literal_value(&plan, b).is_none())
         .unwrap();
-    let read = |v: &Value| (L.styles.unwrap().parse)(&plan, &binding, v);
-    for v in [
-        Value::Number(-1.),
-        Value::str("-0.5px"),
-        Value::str("-1rem"),
-    ] {
-        let full = exact_core_link::parse_style(&plan, &binding, &v).unwrap();
-        assert_eq!(read(&v), Some(full), "{v:?}");
-    }
+    let read = |v: &Value| (android.styles.unwrap().parse)(&plan, &binding, v);
+    let fractional = Value::str("-0.5px");
+    let expected = exact_core_link::parse_style(&plan, &binding, &fractional).unwrap();
+    assert_eq!(read(&fractional), Some(expected));
     for text in ["-unknown", "-1qu", "calc(1px + 1vw)", "-0.001%"] {
         assert_eq!(read(&Value::str(text)), None, "{text}");
     }

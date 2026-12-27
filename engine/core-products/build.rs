@@ -93,7 +93,7 @@ fn main() {
     });
     let write = |name: &str, variant: &str, plan: exact_plan::Plan, native: bool| {
         let links = match (name, native) {
-            ("box-math" | "row-math" | "invalid-height", _) => exact_core_link::emit_android(&plan),
+            ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
             ("compact-top", _) => emit_appkit(&plan, false, false, true, false),
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
@@ -106,15 +106,17 @@ fn main() {
         }
     };
     for (name, plan) in fixtures.chain(selection_cases::length_aliases(&output)) {
-        let native = matches!(
-            name,
-            "line-clamp" | "grouped-button" | "optional-footer" | "direct" | "alias" | "override"
-        );
-        if name == "optional-footer" {
+        let all_native = matches!(name, "optional-footer" | "invalid-height");
+        let native = all_native
+            || matches!(
+                name,
+                "line-clamp" | "grouped-button" | "direct" | "alias" | "override"
+            );
+        if all_native {
             let mac = emit_appkit(&plan, false, false, true, false).unwrap();
-            fs::write(output.join("optional-footer.mac.rs"), mac).unwrap();
+            fs::write(output.join(format!("{name}.mac.rs")), mac).unwrap();
             let android = exact_core_link::emit_android(&plan).unwrap();
-            fs::write(output.join("optional-footer.android.rs"), android).unwrap();
+            fs::write(output.join(format!("{name}.android.rs")), android).unwrap();
         }
         if name == "grouped-button" {
             let mac = emit_appkit(&plan, false, false, true, false).unwrap();

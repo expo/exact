@@ -3,10 +3,14 @@ component App:
   action resize(next: number):
     n = next
   view:
-    column:
+    column font-size=19:
       button "Grow" testId="grow" press=resize(2)
       button "Negative" testId="negative" press=resize(-1)
       button "Restore" testId="restore" press=resize(3)
       view testId="box" height=`${n}rem`:
         view height=13
-      text `Size ${n}` testId="label"
+      view testId="pixels" height=`${n}px`:
+        view height=12
+      view testId="number" height=n:
+        view height=11
+      text `Size ${n}` testId="label" font-size=`${n}rem`
