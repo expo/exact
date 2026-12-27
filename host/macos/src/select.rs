@@ -416,7 +416,7 @@ selection_flags! {
         }),
         test_identifiers: true [standard_library] => "macosHasTestIdentifiers" from selection::test_identifiers(plan),
         router: true => "macosHasRouter" from plan.router.is_some(),
-        route_sheets: true derived(base.router && selection::route_sheets(plan)),
+        route_sheets: true [hint] derived(base.router && selection::route_sheets(plan)),
         route_inspectors: false [hint] from selection::attached_inspectors(plan),
         menus: true [hint] derived(base.shortcuts || selection::menu_commands(plan)
             || ["dock", "status", "search"].iter().any(|word| plan_uses_menu_placement(plan, word))
