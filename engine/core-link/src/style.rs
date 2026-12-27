@@ -90,7 +90,15 @@ pub(super) fn product_literal(
         column
     };
     let chosen = match value.as_str().filter(|_| !b.written) {
-        Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top") => Some(column),
+        Some(
+            "-exact-grouped-list-bottom"
+            | "-exact-grouped-compact-list-top"
+            | "-exact-grouped-cell-min-height"
+            | "-exact-grouped-stack-min-height"
+            | "-exact-grouped-row-min-height"
+            | "-exact-grouped-stack-padding-block"
+            | "-exact-grouped-row-padding-block",
+        ) => Some(column),
         // The section's top margin is a literal, which the session's column decides.
         Some(
             "-exact-grouped-section-bottom"
@@ -109,9 +117,7 @@ pub(super) fn product_literal(
                 || matches!(super::paint::field(id.name()), Some(PaintField::Corner(_)))
         })
     {
-        // Apple sessions use the web column for authored lengths, including painted corners.
-        let column = if apple_written { Column::Web } else { session };
-        return parse_in_column(plan, b, value, column);
+        return parse_in_column(plan, b, value, session);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
@@ -901,6 +907,7 @@ pub(super) fn appkit_metric(
                 | "-exact-grouped-row-padding-end"
                 | "-exact-grouped-row-padding-block"
                 | "-exact-grouped-row-min-height"
+                | "-exact-grouped-cell-min-height"
                 | "-exact-grouped-value-wrap"
                 | "-exact-grouped-page-ground"
                 | "-exact-grouped-ground",
@@ -930,6 +937,9 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = Roles::read(Some(column));
+    if !b.written && value.as_str() == Some("-exact-grouped-cell-min-height") {
+        return metric_with_roles(plan, b, value, column, allow_roles);
+    }
     let declared = match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),

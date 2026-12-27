@@ -116,7 +116,7 @@ account. Changes to those settings take effect on the next mount.
 | `width`, `height` | `number` | All | |
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
-| `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
+| `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
 | `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
 | `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
@@ -125,9 +125,9 @@ account. Changes to those settings take effect on the next mount.
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
-| `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
-| `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
-| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
+| `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
+| `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS 27.1 or later, Android | 1 |
+| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS 27.1 or later, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
 | `displayMode` | `string` | Web, macOS, Linux and Windows (`"fullscreen"` or `"browser"`) | `"standalone"` on iOS, `"browser"` on Android |
 | `fullscreen` | `bool` | Web, macOS, Linux, Windows | `false` |
@@ -140,6 +140,10 @@ account. Changes to those settings take effect on the next mount.
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+On iOS, build with the iOS 27.1 SDK or later to read fold posture and
+viewport segments. With an older SDK, even on a newer device, the app
+reports `"continuous"`, one segment on each axis and an empty `segments` list.
 
 `pointer` and `hover` describe the main input. `anyPointer` lists `"coarse"`,
 then `"fine"`, for each kind of pointer that is present, and `anyHover` is

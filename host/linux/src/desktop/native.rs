@@ -233,7 +233,7 @@ pub(super) struct Native {
     pub link: Option<std::sync::Arc<origin::links::Link>>,
     handle: Option<Box<height::Mount>>,
     dataset: Option<String>,
-    kind: Kind,
+    pub kind: Kind,
     role: Role,
     mouse_press: bool,
     asks_context: bool,

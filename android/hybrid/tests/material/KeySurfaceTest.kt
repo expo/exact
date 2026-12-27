@@ -135,12 +135,13 @@ class KeySurfaceTest {
 
     @Test fun aKeyAndAPressCarryTheLockKeysAndThePressItsPointer() {
         canvas.focusKeys(2)
-        press(KEYCODE_A, META_CAPS_LOCK_ON)
+        // The key map of the test double does not give capitals for Caps Lock.
+        press(KEYCODE_1, META_CAPS_LOCK_ON)
         press(KEYCODE_TAB, META_CAPS_LOCK_ON or META_NUM_LOCK_ON or META_SHIFT_ON or META_SHIFT_LEFT_ON)
         press(KEYCODE_ENTER)
         expect(
             "the lock keys come before the modifiers",
-            "2 CapsLock+A|KeyA|false|false", "2 CapsLock+NumLock+Shift+Tab|Tab|false|false", "2 Enter|Enter|false|false",
+            "2 CapsLock+1|Digit1|false|false", "2 CapsLock+NumLock+Shift+Tab|Tab|false|false", "2 Enter|Enter|false|false",
         )
         assertEquals("Shift+Tab\nTab", "CapsLock+NumLock+Shift+Tab\nTab".withoutLocks())
         for ((tool, meta, facts) in listOf(
