@@ -1,7 +1,8 @@
 //! The same baked catalogs can serve two independently settled sessions.
 use exact_core::layout_seam::Constraints;
+use exact_core::scene_delta::{StringProperty, Text};
 use exact_core_plan::{host_facts::HostFacts, Session, StyleColumn};
-use exact_plan::{ActionsId, DerivesId, Plan, Value};
+use exact_plan::{ActionsId, DerivesId, EventKind, Plan, Value};
 
 fn compiled(tables: &[(&str, &str)], source: &str) -> Plan {
     let dir = tempfile::tempdir().unwrap();
@@ -402,10 +403,13 @@ fn a_format_in_a_named_zone_follows_the_format_locale() {
     }
 }
 
+fn field_value(s: &Session, id: &str) -> Text {
+    let row = s.reader().get(s.target(id).unwrap()).unwrap();
+    row.properties.string(StringProperty::Value).unwrap()
+}
+
 #[test]
 fn decimal_binding_keeps_the_draft_until_commit() {
-    use exact_core::scene_delta::StringProperty;
-    use exact_plan::EventKind;
     let plan = compiled(
         &[("fr", "{}"), ("en", "{}")],
         r#"component App:
@@ -422,8 +426,7 @@ fn decimal_binding_keeps_the_draft_until_commit() {
         present(&mut session);
         let field = session.target("speed").unwrap();
         let check = |s: &Session, text: &str, number| {
-            let row = s.reader().get(field).unwrap();
-            assert_eq!(row.properties.string(StringProperty::Value).unwrap(), text);
+            assert_eq!(field_value(s, "speed"), text);
             assert_eq!(s.slot_by_name("speed"), Some(&Value::Number(number)));
         };
         check(&session, initial, 1.25);
@@ -442,8 +445,6 @@ fn decimal_binding_keeps_the_draft_until_commit() {
 
 #[test]
 fn decimal_edits_round_trip() {
-    use exact_core::scene_delta::StringProperty;
-    use exact_plan::EventKind;
     let plan = compiled(
         &[
             ("ar-EG", "{}"),
@@ -488,16 +489,7 @@ fn decimal_edits_round_trip() {
                 s.acknowledge(revision.epoch).unwrap();
             }
             if value == 2.5 {
-                assert_eq!(
-                    s.reader()
-                        .get(field)
-                        .unwrap()
-                        .properties
-                        .string(StringProperty::Value)
-                        .unwrap(),
-                    shown,
-                    "{tag}"
-                );
+                assert_eq!(field_value(&s, "speed"), shown, "{tag}");
             }
         }
     }
@@ -505,8 +497,6 @@ fn decimal_edits_round_trip() {
 
 #[test]
 fn decimal_drafts_follow_other_writers() {
-    use exact_core::scene_delta::StringProperty;
-    use exact_plan::EventKind;
     let plan = compiled(
         &[("en", "{}")],
         r#"component App:
@@ -524,17 +514,8 @@ fn decimal_drafts_follow_other_writers() {
     let first = s.target("first").unwrap();
     let second = s.target("second").unwrap();
     let check = |s: &Session, a: &str, b: &str| {
-        for (field, text) in [(first, a), (second, b)] {
-            assert_eq!(
-                s.reader()
-                    .get(field)
-                    .unwrap()
-                    .properties
-                    .string(StringProperty::Value)
-                    .unwrap(),
-                text
-            );
-        }
+        assert_eq!(field_value(s, "first"), a);
+        assert_eq!(field_value(s, "second"), b);
     };
     for (field, draft, a, b) in [
         (first, "1,250", "1,250", "1.25"),
@@ -549,6 +530,102 @@ fn decimal_drafts_follow_other_writers() {
     s.action(ActionsId(0), &[]).unwrap();
     present(&mut s);
     check(&s, "1", "1");
+    s.dispatch(first, EventKind::Input, Some(Value::str("abc")))
+        .unwrap();
+    present(&mut s);
+    s.action(ActionsId(0), &[]).unwrap();
+    check(&s, "abc", "1");
+}
+
+#[test]
+fn decimal_writes_keep_the_last_assignment() {
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"component App:
+  state speed = 0
+  action reset:
+    speed = 1
+  action twice:
+    speed = 1
+    speed = 2
+  action choose(fast: bool):
+    speed = 1
+    if fast:
+      speed = 3
+  action afterReset:
+    reset()
+    speed = 4
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed" testId="speed"
+"#,
+    );
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    let field = s.target("speed").unwrap();
+    for (action, args, speed) in [
+        (1, &[][..], 2.),
+        (2, &[Value::Bool(false)], 1.),
+        (2, &[Value::Bool(true)], 3.),
+        (3, &[], 4.),
+    ] {
+        s.dispatch(field, EventKind::Input, Some(Value::str("bad")))
+            .unwrap();
+        present(&mut s);
+        s.action(ActionsId(action), args).unwrap();
+        present(&mut s);
+        assert_eq!(s.slot_by_name("speed"), Some(&Value::Number(speed)));
+        assert_eq!(field_value(&s, "speed"), speed.to_string().as_str());
+    }
+}
+
+#[test]
+fn decimal_read_after_write_names_only_the_authored_assignment() {
+    let err = contract::compile(
+        r#"component App:
+  state speed = 1
+  state copy = 0
+  action change:
+    speed = 2
+    copy = speed
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed"
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.id, "analyze-read-after-assign");
+    assert!(!format!("{err:?}").contains("@__"), "{err:?}");
+    assert_eq!(err.related[0].span.line, 5);
+}
+
+#[test]
+fn decimal_commit_preserves_small_and_large_values() {
+    let plan = compiled(
+        &[("en", "{}"), ("fr", "{}")],
+        r#"component App:
+  state speed = 1
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed" testId="speed"
+"#,
+    );
+    let mut s = open(&plan, 1, "fr", "fr");
+    present(&mut s);
+    let field = s.target("speed").unwrap();
+    for (typed, number, shown) in [
+        ("-0", 0., "0"),
+        ("0.00000012", 1.2e-7, "0,00000012"),
+        ("1000000000000000000000", 1e21, "1000000000000000000000"),
+        ("bad", 1e21, "1000000000000000000000"),
+    ] {
+        s.dispatch(field, EventKind::Input, Some(Value::str(typed)))
+            .unwrap();
+        present(&mut s);
+        s.dispatch(field, EventKind::Blur, None).unwrap();
+        if let Some(revision) = s.take_revision() {
+            s.acknowledge(revision.epoch).unwrap();
+        }
+        assert_eq!(s.slot_by_name("speed"), Some(&Value::Number(number)));
+        assert_eq!(field_value(&s, "speed"), shown);
+    }
 }
 
 #[test]
@@ -602,6 +679,9 @@ component App:
   derive title = settings.title
   action rename:
     settings = settings with { title: "New" }
+  action update:
+    settings = settings with { title: "Changed" }
+    settings = settings with { speed: 2 }
   view:
     input bind=settings.speed inputmode="decimal" aria-label="Speed" testId="speed"
 "#,
@@ -610,7 +690,7 @@ component App:
     present(&mut s);
     s.dispatch(
         s.target("speed").unwrap(),
-        exact_plan::EventKind::Input,
+        EventKind::Input,
         Some(Value::str("2,5")),
     )
     .unwrap();
@@ -618,19 +698,15 @@ component App:
     assert_eq!(s.derive(DerivesId(1)), Some(&Value::str("Keep")));
     s.action(ActionsId(0), &[]).unwrap();
     assert_eq!(s.derive(DerivesId(1)), Some(&Value::str("New")));
-    let reader = s.reader();
-    let row = reader.get(s.target("speed").unwrap()).unwrap();
-    assert_eq!(
-        row.properties
-            .string(exact_core::scene_delta::StringProperty::Value)
-            .unwrap(),
-        "2,5"
-    );
+    assert_eq!(field_value(&s, "speed"), "2,5");
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(s.derive(DerivesId(0)), Some(&Value::Number(2.)));
+    assert_eq!(s.derive(DerivesId(1)), Some(&Value::str("Changed")));
+    assert_eq!(field_value(&s, "speed"), "2");
 }
 
 #[test]
 fn decimal_keyboard_keeps_string_binding() {
-    use exact_plan::EventKind;
     let plan = compiled(
         &[("en", "{}")],
         r#"component App:
