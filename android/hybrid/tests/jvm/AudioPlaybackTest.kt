@@ -241,13 +241,16 @@ internal object AudioPlaybackTest {
 
     private fun replayAtEnd() {
         for (how in listOf("paused", "first bind", "before preparation")) {
-            val room = Room()
+            val heard = Heard { "1 $SONG" }
+            val room = Room(reports = heard.reports)
             when (how) {
                 "paused" -> {
-                    val song = room.open(Row(1, PAUSED, position = 60f))
+                    val song = room.open(Row(1, PAUSED or TICKS, position = 60f))
                     song.finishSeek(60_000)
-                    check("seek 60000 closest" in song.calls)
+                    heard.expect("durationchange 60.0, timeupdate 60.0", "paused at the end")
                     room.send(Row(1, position = 60f))
+                    check(MediaPlayer.latest !== song) { "the decoder kept its first seek at EOF" }
+                    MediaPlayer.latest.prepare()
                 }
                 "first bind" -> room.open(Row(1, position = 60f))
                 else -> {

@@ -65,6 +65,7 @@ internal class ExactAudioHost(
         var player: MediaPlayer? = null
         var prepared = false
         var started = false
+        var played = false
         var ended = false
         var flags = PAUSED
         var volume = 1f
@@ -170,11 +171,22 @@ internal class ExactAudioHost(
         sound.goal = -1
         try {
             val length = player.duration
-            val moves = sound.seeking ?: PlayerMoves().also { sound.seeking = it }
             val replay = restart || length in 1..requested && !sound.started && !sound.stopped
             val to = if (replay) 0 else requested
             sound.atEnd = length in 1..to
-            if (replay) moves.waitToStart = true
+            // Before the first start Android can acknowledge zero and still play from
+            // the previous seek, even if it was the end. A new decoder starts at zero.
+            if (to == 0 && !sound.played && sound.seeking != null) {
+                stories.releaseStory(player)
+                player.release()
+                sound.prepared = false
+                sound.seeking = null
+                sound.goal = 0
+                open(sound)
+                return
+            }
+            val moves = sound.seeking ?: PlayerMoves().also { sound.seeking = it }
+            if (to == 0 && !sound.started) moves.waitToStart = true
             moves.go(if (length > 0) minOf(to, length) else to)
             if (PLAYER_REPORTS) reports?.moves(sound.node, to)
             player.seekTo(to.toLong(), MediaPlayer.SEEK_CLOSEST)
@@ -276,6 +288,7 @@ internal class ExactAudioHost(
                     }
                     if (MEDIA_SEEK && sound.seeking?.waitToStart == true) return
                     player.start()
+                    if (MEDIA_SEEK) sound.played = true
                 }
                 sound.started = true
                 // A player that is not playing would start when it gets a speed.
@@ -347,6 +360,7 @@ internal class ExactAudioHost(
         sound.started = false
         sound.seeking = null
         sound.atEnd = false
+        sound.played = false
         sound.appliedRate = 1f
     }
 
