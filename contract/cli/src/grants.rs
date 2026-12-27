@@ -241,9 +241,16 @@ pub fn kept_names(root: &Path) -> Vec<String> {
     let [literal] = allowed.as_slice() else {
         return Vec::new();
     };
-    let Some(text) = literals::decode_grant(&literal.text, typescript) else {
+    let Some(mut text) = literals::decode_grant(&literal.text, typescript) else {
         return Vec::new();
     };
+    if typescript {
+        text = text
+            .lines()
+            .filter(|line| !matches!(line.trim(), "clock" | "crypto.random"))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
     exact_data_seam::grants::parse(&text)
         .map(|grants| grants.secrets().map(str::to_owned).collect())
         .unwrap_or_default()

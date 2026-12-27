@@ -681,6 +681,17 @@ component App:
             )
             .unwrap();
             assert_eq!(contract::kept_secret_names(&app.0), ["app.session"]);
+            std::fs::write(
+                app.0.join("app.ts"),
+                "export const grants = `secret.keep app.session\nclock\ncrypto.random`\n",
+            )
+            .unwrap();
+            assert_eq!(contract::kept_secret_names(&app.0), ["app.session"]);
+            std::fs::write(
+                app.0.join("app.ts"),
+                "export const grants = 'secret.keep app.session';\n",
+            )
+            .unwrap();
         }
         for host in hosts {
             let errors = build(host)
