@@ -10,7 +10,8 @@ final class Snapshot {
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? { form as? T }
   func name(_ id: UInt32) -> String { "New cards per day" }
   func text(_ id: UInt32) -> String { valueText }
-  func inert(_ id: UInt32) -> Bool { false }
+  var covered = false
+  func inert(_ id: UInt32) -> Bool { covered }
   func nativeTarget(_ id: UInt32) -> ExactSceneTarget? {
     ExactSceneTarget(revision: 1, node: id, generation: item.generation)
   }
@@ -125,6 +126,15 @@ struct Probe {
       answer(shown ? 1 : 2)
       precondition(stepper.accessibilityValue == "20 cards")
     }
+
+    scene.covered = true
+    stepper.isUserInteractionEnabled = false
+    host.syncStepperFace(7)
+    precondition(stepper.isEnabled)
+    stepper.accessibilityIncrement()
+    expect(20, [], "covered")
+    scene.covered = false
+    stepper.isUserInteractionEnabled = true
 
     // Lifting outside still commits once, even if the app keeps 20.
     fire(.touchDown)

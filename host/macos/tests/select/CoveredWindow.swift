@@ -18,6 +18,21 @@ extension ExactMacAppDelegate {
     until("the second page") { host.nodeByTestId("load") != nil }
     press("load")
     until("a change under the second page") { host.nodeByTestId("late-off") != nil }
+    for group in ["kept", "late"] {
+      let button = host.nodeByTestId("\(group)-button")!
+      precondition(!host.performAccessiblePress(button, shortcut: true), "covered shortcut")
+      precondition(!host.performAccessiblePress(button), "covered accessibility press")
+      for kind in ["select", "switch", "checkbox", "slider", "date", "time", "both"] {
+        let name = "\(group)-\(kind)"
+        let id = host.nodeByTestId(name)!
+        let view = host.views[id]!
+        let control = macFocusTargetView(view) as! NSControl
+        let element: NSAccessibilityProtocol = control.cell ?? control
+        precondition(control.isEnabled && view.alphaValue == 1, "dimmed \(name)")
+        precondition(!element.isAccessibilityElement(), "exposed \(name)")
+        precondition(control.refusesFirstResponder, "focusable \(name)")
+      }
+    }
     press("back")
     until("the return") { host.nodeByTestId("load") == nil }
 

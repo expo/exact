@@ -220,7 +220,8 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
         add(1, .box, inert ? SceneFlag.authoredInert : 0, 0, 0, 200, 32, [2])
       })
     precondition(MacTabStrip.inGroup(group) === strip, "inertness replaced the tab strip")
-    precondition(strip.isEnabled != inert && strip.selectedSegment == 0)
+    precondition(strip.isEnabled && strip.isEnabled(forSegment: 1) && strip.selectedSegment == 0)
+    precondition(strip.acceptsFirstResponder != inert)
     let hit = group.hitTest(NSPoint(x: 50, y: 16))
     precondition(inert ? hit == nil : hit === strip, "tab strip hit did not follow inertness")
   }

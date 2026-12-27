@@ -17,6 +17,10 @@ final class MacFilePicker: NSButton {
 
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    refusesFirstResponder ? nil : super.hitTest(point)
+  }
+
   func resetForRecycle(newId: UInt32) {
     close()
     host = nil
