@@ -9943,7 +9943,8 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-bytes`
 
 ```text
-`…` of `…` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
+… carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
+… carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
 ```
 
 ### `contract-module-color`

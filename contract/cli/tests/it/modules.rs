@@ -1110,3 +1110,41 @@ fn a_module_call_takes_and_answers_named_choices() {
         assert_eq!(error.span.line, line, "{to}: {error:?}");
     }
 }
+
+#[test]
+fn only_a_call_that_app_ts_can_make_is_sent_there_for_its_bytes() {
+    let app = crate::diagnostics::App::new("module-bytes");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"sample.lens","name":"Lens"},"packages":["local/lens"]}"#,
+    );
+    app.write("modules/lens/rust/lib.rs", "");
+    app.write(
+        "modules/lens/module.contract",
+        "type Frame = { pixels: bytes, width: number }
+module:
+  async shrink(photo: bytes) -> string
+  read photo(id: string) -> Frame
+  stream frames: Frame latest-value
+",
+    );
+    for (name, uses) in [
+        ("shrink", None),
+        ("photo", Some("cannot read it")),
+        ("frames", Some("cannot subscribe to a stream")),
+    ] {
+        let source =
+            format!("use {name} from \"local/lens\"\ncomponent App:\n  view:\n    text \"Lens\"\n");
+        let error = contract::compile_path(&app.write("app.contract", &source)).unwrap_err();
+        assert_eq!(error.id, "contract-module-bytes", "{error:?}");
+        let named = format!("`{name}` of `local/lens` carries bytes");
+        assert!(error.message.contains(&named), "{error}");
+        let calls = error.message.contains("call it in `app.ts`");
+        assert_eq!(calls, uses.is_none(), "{error}");
+        if let Some(uses) = uses {
+            for part in [uses, "the path of a file"] {
+                assert!(error.message.contains(part), "{error}");
+            }
+        }
+    }
+}

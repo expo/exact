@@ -772,6 +772,19 @@ impl Loader<'_, '_> {
     }
 }
 
+/// What `app.ts` cannot do with a name of a module's schema that only Contract can use.
+fn contract_only(m: &contract_syntax::ModuleDecl) -> Option<&'static str> {
+    if m.live {
+        Some("subscribe to a stream")
+    } else if m.command_view.is_some() {
+        Some("command a view")
+    } else if m.kind == contract_syntax::ModuleKind::Source && m.request.starts_with("schema:") {
+        Some("read it")
+    } else {
+        None
+    }
+}
+
 impl Loader<'_, '_> {
     /// A unit's scope: its own declarations and the names its uses bring.
     /// A used file's scope is what can be named from it, its uses included,
@@ -839,14 +852,12 @@ impl Loader<'_, '_> {
                         // These declarations still identify the reached operation when
                         // admission reports its other refusals.
                         let error = if m.substitute.contains(r#""bytes":true"#) {
-                            name_error(
-                                "contract-module-bytes",
-                                format!(
-                                    "`{}` of `{}` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs",
-                                    m.declared, m.package
-                                ),
-                                n.span,
-                            )
+                            let name = format!("`{}` of `{}`", m.declared, m.package);
+                            let message = match contract_only(m) {
+                                Some(uses) => format!("{name} carries bytes, which Contract has none of, and `app.ts` cannot {uses}: change the provider to give Contract a type it can read, such as the path of a file with the bytes"),
+                                None => format!("{name} carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs"),
+                            };
+                            name_error("contract-module-bytes", message, n.span)
                         } else {
                             name_error(
                                 "module-name-data-only",
