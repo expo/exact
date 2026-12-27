@@ -8,18 +8,10 @@ impl ReorderSession {
         now_s: f64,
         engine: &mut Engine,
     ) -> Vec<GestureProgramEvent> {
-        if self.phase() == ReorderPhase::Settling {
-            self.finish_to_idle(engine);
-        }
-        if self.phase() != ReorderPhase::Idle {
+        if !self.ready_to_lift(engine) {
             return Vec::new();
         }
-        let Some(handle) = self
-            .handles
-            .get(&handle_node)
-            .filter(|h| !h.disabled)
-            .cloned()
-        else {
+        let Some(handle) = self.handles.get(&handle_node).filter(|h| !h.disabled) else {
             return Vec::new();
         };
         let Some(list) = self.lists.get(&handle.list_node) else {

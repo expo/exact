@@ -490,6 +490,16 @@ impl ReorderSession {
         }
     }
 
+    // A new lift can finish a settling animation, but cannot interrupt an active drag.
+    fn ready_to_lift(&mut self, engine: &mut Engine) -> bool {
+        match self.phase() {
+            ReorderPhase::Settling => self.finish_to_idle(engine),
+            ReorderPhase::Idle => {}
+            _ => return false,
+        }
+        true
+    }
+
     /// Returns `true` when any reorder interaction is armed, dragging, holding, settling, or keyboard-active.
     pub fn is_active(&self) -> bool {
         self.phase() != ReorderPhase::Idle
@@ -774,18 +784,13 @@ impl ReorderSession {
 
         match phase {
             PointerPhase::Down => {
-                // Fast-finish a purely visual Settling phase so consecutive drags never stall.
-                if self.phase() == ReorderPhase::Settling {
-                    self.finish_to_idle(engine);
-                }
-                if self.phase() != ReorderPhase::Idle {
+                if !self.ready_to_lift(engine) {
                     return (false, out);
                 }
                 let Some(handle) = hit_chain
                     .iter()
                     .find_map(|nid| self.handles.get(nid))
                     .filter(|h| !h.disabled)
-                    .cloned()
                 else {
                     return (false, out);
                 };
