@@ -52,11 +52,11 @@ After a change to `canonical.wgsl`, the Linux tests name the new digest for
 software driver: run `EXACT_CANONICAL_WRITE=1` with the filter `every_device`, and look at the
 difference before you commit it.
 
-`checks/page/` draws the first pages of apps to pictures, and names what this renderer refuses of
-each. Add `--cfg exact_native` to the flags, and name a folder and the apps:
+`checks/page/` draws pages of apps to pictures, and names what this renderer refuses of each. Add
+`--cfg exact_native` to the flags, and name a folder and the pages, each an app and a path in it:
 
 ```sh
-EXACT_PAGES=/tmp/pages cargo run --manifest-path canonical/checks/Cargo.toml --example page -- shop
+EXACT_PAGES=/tmp/pages cargo run --manifest-path canonical/checks/Cargo.toml --example page -- shop shop/product/hearthline
 ```
 
 `checks/scroll/` holds two programs that scroll one list in a Mac window, drawn by this renderer and

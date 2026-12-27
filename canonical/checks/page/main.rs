@@ -1,4 +1,4 @@
-//! Draws the first pages of apps to pictures, without what the canonical renderer refuses, which
+//! Draws pages of apps to pictures, without what the canonical renderer refuses, which
 //! it names. `canonical/README.md` says how to run it.
 #[path = "../tests/support/device.rs"]
 #[allow(dead_code)]
@@ -25,8 +25,8 @@ use support::{Harness, Mono};
 const VIEW: [u32; 2] = [393, 852];
 const SCALE: u32 = 2;
 
-/// The app's first page with its requests answered from the files in its `data/`.
-fn open(app: &Path) -> Result<(Read, Vectors), String> {
+/// A page of the app with its requests answered from the files in its `data/`.
+fn open(app: &Path, route: &str) -> Result<(Read, Vectors), String> {
     let plan = contract::compile_path(&app.join("app.contract")).map_err(|e| format!("{e:?}"))?;
     let vectors = vectors(&plan)?;
     let [width, height] = VIEW.map(|side| side as f32);
@@ -45,7 +45,7 @@ fn open(app: &Path) -> Result<(Read, Vectors), String> {
         exact_core_layout::driver_all_with_inline(shaper)
     };
     engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));
-    engine.open("/").map_err(|e| format!("{e:?}"))?;
+    engine.open(route).map_err(|e| format!("{e:?}"))?;
     let mut session = Harness {
         engine,
         scene: Default::default(),
@@ -71,22 +71,36 @@ fn open(app: &Path) -> Result<(Read, Vectors), String> {
     Ok((exact_painted::read(session.snapshot())?, vectors))
 }
 
-/// The file named by a GraphQL operation or by the end of the URL.
+/// The file named by the end of the URL. The name of a GraphQL operation starts with that of its
+/// files, and the one for what the request asks about ends in that.
 fn answer(data: &Path, url: &str, body: &[u8]) -> Option<Vec<u8>> {
     let body = String::from_utf8_lossy(body);
+    let mut files: Vec<_> = std::fs::read_dir(data)
+        .ok()?
+        .filter_map(|file| file.ok()?.file_name().into_string().ok())
+        .collect();
+    files.sort();
+    let stem = |file: &String| file.split('.').next().unwrap_or_default().to_owned();
     let operation = body.split("operationName\":\"").nth(1);
-    let operation = operation.and_then(|rest| rest.split('"').next());
-    let end = url.split('?').next()?.rsplit('/').next()?;
-    let names = match operation {
+    let file = match operation.and_then(|rest| rest.split('"').next()) {
         Some(name) => {
             let name = name.to_lowercase();
-            [format!("{name}.json"), format!("{name}-1.json")]
+            let family = |file: &String| stem(file).split('-').next().unwrap().to_owned();
+            files.retain(|file| name.starts_with(&family(file)));
+            let asks = |file: &&String| {
+                let about = stem(file).split_off(family(file).len());
+                about.len() > 2 && body.contains(&about[1..])
+            };
+            files.iter().find(asks).or(files.first())?
         }
-        None => [end.to_owned(), format!("{end}.json")],
+        None => {
+            let end = url.split('?').next()?.rsplit('/').next()?;
+            files
+                .iter()
+                .find(|file| *file == end || stem(file) == end)?
+        }
     };
-    names
-        .iter()
-        .find_map(|name| std::fs::read(data.join(name)).ok())
+    std::fs::read(data.join(file)).ok()
 }
 
 fn vectors(plan: &exact_plan::Plan) -> Result<Vectors, String> {
@@ -124,10 +138,11 @@ fn main() {
     let out = std::env::var_os("EXACT_PAGES").expect("EXACT_PAGES names a folder for the pictures");
     let mut screen = Screen::open();
     let mut totals: BTreeMap<String, usize> = BTreeMap::new();
-    for app in std::env::args().skip(1) {
-        println!("{app}");
+    for page in std::env::args().skip(1) {
+        println!("{page}");
+        let (app, route) = page.split_once('/').unwrap_or((&page, ""));
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
-        let opened = std::panic::catch_unwind(|| open(&root.join(&app)));
+        let opened = std::panic::catch_unwind(|| open(&root.join(app), &format!("/{route}")));
         let (read, vectors) = match opened {
             Ok(Ok(opened)) => opened,
             Ok(Err(why)) => {
@@ -150,13 +165,13 @@ fn main() {
             known.insert(source, picture.size);
             pictures.push(picture);
         }
-        let page = |list: &[Drawing]| {
+        let lowered = |list: &[Drawing]| {
             let scale = SCALE as f32;
             lower(list, &read.clippers, &known, &vectors, Scheme::Light, scale)
         };
         let mut refused: BTreeMap<String, usize> = BTreeMap::new();
         let mut drawn = read.display.clone();
-        drawn.retain(|drawing| match page(std::slice::from_ref(drawing)) {
+        drawn.retain(|drawing| match lowered(std::slice::from_ref(drawing)) {
             Ok(_) => true,
             Err(why) => {
                 let what = why.split(" yet;").next().unwrap_or(&why);
@@ -169,8 +184,8 @@ fn main() {
             println!("  {count} times {what}");
             *totals.entry(what).or_default() += count;
         }
-        let page: Page = page(&drawn).unwrap();
-        let count = |is: fn(&Item) -> bool| page.items.iter().filter(|item| is(item)).count();
+        let lowered: Page = lowered(&drawn).unwrap();
+        let count = |is: fn(&Item) -> bool| lowered.items.iter().filter(|item| is(item)).count();
         println!(
             "  drawn: {} boxes, {} glyphs, {} vector parts, {} pictures",
             count(|item| matches!(item, Item::Quad(_))),
@@ -179,8 +194,9 @@ fn main() {
             count(|item| matches!(item, Item::Image(_))),
         );
         let [width, height] = VIEW.map(|side| side * SCALE);
-        let pixels = screen.draw([width, height], [255; 3], &page, &pictures, |_| [0, 0]);
-        let file = std::fs::File::create(Path::new(&out).join(format!("{app}.png"))).unwrap();
+        let pixels = screen.draw([width, height], [255; 3], &lowered, &pictures, |_| [0, 0]);
+        let name = page.replace('/', "-");
+        let file = std::fs::File::create(Path::new(&out).join(format!("{name}.png"))).unwrap();
         let mut encoder = png::Encoder::new(file, width, height);
         encoder.set_color(png::ColorType::Rgba);
         let mut writer = encoder.write_header().unwrap();

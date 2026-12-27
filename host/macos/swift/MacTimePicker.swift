@@ -15,6 +15,10 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
 
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    refusesFirstResponder ? nil : super.hitTest(point)
+  }
+
   func resetForRecycle(newId: UInt32) {
     close()
     host = nil
@@ -38,7 +42,9 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
     guard let node = snapshot.node(id) else { return }
     let time = PickerValue(
       kind, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
-    if host !== view || id != nodeId || generation != node.generation || disabled || value != time {
+    if host !== view || id != nodeId || generation != node.generation || disabled
+      || snapshot.inert(id) || value != time
+    {
       close()
     }
     if host == nil {

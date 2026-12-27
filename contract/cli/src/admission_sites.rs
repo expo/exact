@@ -959,13 +959,11 @@ impl SourceMap {
                 format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`{instead}, or target web."),
             ));
         }
-        // The other hosts refuse every `pan`.
-        let switches = matches!(target, "ios" | "macos" | "android");
-        if let Some(span) = sites.pan_switch.filter(|_| switches) {
+        if let Some(span) = sites.pan_switch.filter(|_| target == "android") {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot turn a `pan` off with a condition. Name one action in `pan=`, and draw the content in a box without `pan` while the pan is off, or target web."),
+                format!("`{target}` cannot turn a `pan` off with a condition. Name one action in `pan=`, and draw the content in a box without `pan` while the pan is off, or target web, iOS or macOS."),
             ));
         }
         let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
