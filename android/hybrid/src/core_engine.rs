@@ -190,9 +190,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "contextmenu and contextPopover require --cfg exact_context_events"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_access_actions))
-        && exact_core_plan::access_actions(plan)
+        && exact_core_plan::swipes::android_actions(plan)
     {
-        "aria-actions requires --cfg exact_native --cfg exact_access_actions"
+        "aria-actions and delete require --cfg exact_native --cfg exact_access_actions"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_access_sets))
         && exact_core_plan::access_sets(plan)

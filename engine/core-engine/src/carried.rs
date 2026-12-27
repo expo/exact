@@ -31,6 +31,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         WidgetFacts::read(self.properties(node)?.carried()?.as_ref())
     }
 
+    /// Whether a node is the swipe of a row that says `delete=`, whose last child is Delete.
+    pub fn swipe_deletes(&self, node: u32) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let id = self.view.numbers.id(node);
+        let site = id.and_then(|id| session.node_site(id));
+        site.is_some_and(|site| {
+            exact_core_plan::swipes::swipe_deletes(&self.plan, &self.plan.node(site))
+        })
+    }
+
     /// The name that ties a mounted node to its place in another layout (LLP 1013.000).
     pub fn shared_element(&self, node: u32) -> Option<String> {
         owned_text(&self.properties(node)?, PropId::SharedElement)

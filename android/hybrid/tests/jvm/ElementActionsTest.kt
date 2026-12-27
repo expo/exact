@@ -65,4 +65,48 @@ internal fun testElementActions() {
 
     scene.readElementActions(boxes, ByteBuffer.wrap(byteArrayOf(0)))
     expect()
+    testClosedRows()
+}
+
+/** Two rows show no Delete. Each part of a row offers its own row's, in either direction. */
+private fun testClosedRows() = listOf(false, true).forEach { rtl ->
+    val view = ExactCanvasView(Context()).apply { setSizeForTest(200, 200) }
+    val scene = SceneState().apply { roots = intArrayOf(1) }
+    NativeViewHostTest.addNode(scene, 1, w = 200f, h = 200f, children = intArrayOf(10, 20))
+    for (row in listOf(10, 20)) {
+        val scroll = NativeViewHostTest.addNode(
+            scene, row, 1, KIND_SCROLL, y = row * 5f - 50f, w = 200f, h = 40f, flags = FLAG_SCROLLS,
+            children = intArrayOf(row + 1, row + 3),
+        )
+        scroll.contentWidth = 280f
+        scroll.scrollX = if (rtl) 80f else 0f
+        NativeViewHostTest.addNode(
+            scene, row + 1, row, KIND_BUTTON, x = if (rtl) 80f else 0f, w = 200f, h = 40f,
+            flags = FLAG_PRESSABLE, children = intArrayOf(row + 2),
+        )
+        NativeViewHostTest.addNode(scene, row + 2, row + 1, KIND_TEXT, w = 100f, h = 40f).text = "Row $row"
+        NativeViewHostTest.addNode(
+            scene, row + 3, row, KIND_BUTTON, x = if (rtl) 0f else 200f, w = 80f, h = 40f, flags = FLAG_PRESSABLE,
+        ).label = "Delete"
+        val record = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
+        record.put(0x2A).putInt(1).putInt(row + 3).put(0).flip()
+        scene.readElementActions(scroll, record)
+    }
+    val presses = mutableListOf<Int>()
+    val ax = CanvasAccessibility(view, scene, GestureController(), { _, id, _ -> presses += id }, { _, _ -> })
+    fun actions(id: Int) = ax.createAccessibilityNodeInfo(id)!!.actionList.filter { it.label != null }
+    val first = actions(11).single()
+    val second = actions(21).single()
+    expectEqual(listOf("Delete", "Delete"), listOf(first, second).map { it.label.toString() }, "closed rows, rtl $rtl")
+    expectEqual(false, ax.performAction(21, first.id, null), "run another row's action")
+    expectEqual(true, ax.performAction(21, second.id, null), "delete the second row")
+    expectEqual(listOf(23), presses, "only the second row, once")
+    scene.nodes[23]!!.flags = FLAG_PRESSABLE or FLAG_DISABLED
+    expectEqual(0, actions(21).size, "a disabled Delete")
+    // Once the row is open, a tap at its edge meets Delete, which offers no action to press itself.
+    fun tap(x: Float) = hitTestScene(scene, 0, { null }, x, 20f).pressableId
+    expectEqual(11, tap(if (rtl) 20f else 180f), "a tap on the closed row, rtl $rtl")
+    scene.nodes[10]!!.scrollX = if (rtl) 0f else 80f
+    expectEqual(null, scene.elementActionButton(scene.nodes[13]!!, first.id, view), "Delete pressing itself")
+    expectEqual(13, scene.elementActionButton(scene.nodes[11]!!, first.id, view)?.id, "the open row's Delete")
 }

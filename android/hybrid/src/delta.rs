@@ -1240,6 +1240,16 @@ impl Session {
                     let buttons = buttons.split(' ').flat_map(str::parse).collect::<Vec<_>>();
                     push_ids(&mut buf, &buttons);
                 }
+                // Everything in the row offers its Delete. The two stay together while they
+                // are mounted.
+                #[cfg(all(exact_native, any(exact_access_actions, not(target_os = "android"))))]
+                if let Some(delete) = (self.engine.swipe_deletes(id))
+                    .then(|| item.children.last())
+                    .flatten()
+                {
+                    buf.push(0x2A);
+                    push_ids(&mut buf, &[*delete]);
+                }
                 #[cfg(exact_access_sets)]
                 if let Some((set, role)) = self.snapshot.row::<exact_scene::AccessSet>(id) {
                     buf.push(0x28);

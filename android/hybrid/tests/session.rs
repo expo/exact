@@ -1271,6 +1271,8 @@ mod snap_change;
 mod visible_keys;
 
 #[cfg(all(exact_native, exact_dynamic_colours))]
+#[path = "session/swipe_delete.rs"]
+mod swipe_delete;
 #[path = "session/swipe_toggle.rs"]
 mod swipe_toggle;
 

@@ -66,6 +66,8 @@ pub struct Node {
     pub context: Option<(bool, u32)>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
+    /// The Delete that everything in this row offers.
+    pub row_actions: Vec<u32>,
     /// The position, the totals and the indexes in an app's own list, tree or grid, whether
     /// people can select several items, and the name of the role.
     pub set: Option<([i32; 6], u32, String)>,
@@ -504,6 +506,11 @@ impl Mirror {
                 node.actions = Vec::new();
                 if has_hints == 0x23 {
                     node.actions = r.ids();
+                    has_hints = r.u8();
+                }
+                node.row_actions = Vec::new();
+                if has_hints == 0x2A {
+                    node.row_actions = r.ids();
                     has_hints = r.u8();
                 }
                 node.set = (has_hints == 0x28).then(|| {

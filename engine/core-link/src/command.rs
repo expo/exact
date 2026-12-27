@@ -9,7 +9,7 @@ type Predicate = fn(&exact_plan::Plan) -> bool;
 // Keep the names sorted for binary search.
 const FLAGS: &[(&str, Predicate)] = &[
     ("--has-accent-color", link::plan_uses_accent_color),
-    ("--has-access-actions", features::access_actions),
+    ("--has-access-actions", features::swipes::android_actions),
     ("--has-access-sets", features::access_sets),
     ("--has-app-sources", features::has_app_sources),
     ("--has-atom-faces", features::atom_faces),
