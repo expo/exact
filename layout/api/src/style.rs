@@ -708,6 +708,9 @@ impl BoxStyle {
         calc.box_scans.set(calc.box_scans.get() + 1);
         let mut deps = self.resolved_deps;
         self.visit_lengths(|axis, l| read_maybe_dep(&mut deps, calc, axis, l));
+        if self.establishes_columns() {
+            read_maybe_dep(&mut deps, calc, 0, self.column_style().gap);
+        }
         // An inline percentage or stretch in vertical writing can read the
         // initial containing block even when no block percentage is present.
         deps.viewport += u32::from(self.writing.mode.is_vertical() && deps.reads_basis(0, false));
