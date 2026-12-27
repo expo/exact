@@ -118,6 +118,7 @@ pub use http_links::{
     APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 mod activities;
+pub mod measured;
 mod page;
 mod products;
 pub mod range_frames;
@@ -930,21 +931,20 @@ fn build_at(
                 selected.emit_identifiers(&mut header, &mut registry, worker_engine);
             }
         }
-        let mut create = match (is_resident, selected_inputs, text_styles) {
-            (true, _, true) => "exact_host_styled_session".to_owned(),
-            (true, _, false) => "exact_host_session".to_owned(),
-            (false, Some(_), _) => {
+        let style = if text_styles { "_styled" } else { "" };
+        let mut create = match selected_inputs {
+            _ if is_resident => format!("exact_host{style}_session"),
+            Some(_) => {
                 let prefix = CapturedInputs::publisher(companion);
-                let style = if text_styles { "_styled" } else { "" };
                 let scroll = if scroll || reports { "_inputs" } else { "" };
                 format!("{prefix}create{style}{scroll}")
             }
-            (false, None, true) => "exact_session_create_styled".to_owned(),
-            (false, None, false) => "exact_session_create".to_owned(),
+            None => format!("exact_session_create{style}"),
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
-        if let Some(prefix) = origin_prefix.filter(|_| native_input) {
-            origin::native_entries(prefix, &mut header, &mut registry);
+        if let Some(prefix) = origin_prefix {
+            let host = origin::HostCalls::of(native_input, native_hints, development && observed);
+            host.bind(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
             dialogs.prefix = origin_prefix.unwrap_or(dialogs.prefix);

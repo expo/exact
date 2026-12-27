@@ -91,10 +91,6 @@ fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
         ),
         (dialogs, "alerts, dialogs or back guards"),
         (
-            selection::geometry_scroll(plan),
-            "`scrollMetrics`, or scroll geometry from `exactGeometry`",
-        ),
-        (
             ios && selection::marked_input(plan),
             "an input handler with an `InputEvent` parameter",
         ),
