@@ -10,7 +10,11 @@ before adding a package to
 ## Where packages run
 
 On **iOS, Android, macOS and Linux**, Contract can call
-`writeText(text=value)` from `@exact/clipboard` as a statement.
+`writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
+it with Canvas drawers in `data/`, `surfaces` or `worlds`, and macOS refuses
+it with collections. Linux refuses it in the same apps as
+[`copyText`](BUILTINS.md#copy-text), such as apps with collections or
+`app.ts`.
 
 On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
 when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
@@ -517,7 +521,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 Android, Linux and the web support `writeHtml`. Linux and the web support
 `writeUrl`, and only Linux supports `clipboardKinds`. On the other hosts,
 `exact check` refuses each of these calls and says what to use instead. On
-Linux, an app with collections or `app.ts` can use only `writeText`.
+Linux, an app with collections or `app.ts` cannot use this package.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -875,7 +879,8 @@ component App:
 ```
 
 In `app.test.contract`, send changes to the resource with
-`answer events`. Times are milliseconds from the start of the test.
+`answer events`. Times are milliseconds from the start of the
+subscription.
 
 ```contract
 test "The network returns within one frame":
@@ -1460,8 +1465,10 @@ component App:
 - `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
   `light-dark()` of two of these. The points follow dark mode, and on the web
   the page does so once the app uses a color with a dark side elsewhere. On
-  Android, `AccentColor` is the device's accent. For a color of the app, write
-  it here.
+  Android, the points follow the `color-scheme` on the map or around it.
+  `AccentColor` there is the nearest `accent-color` on an element around the
+  map, or else the device's accent. An `AccentColor` token in the app's Forma
+  design does not reach the points on Android, so write that color here.
 - `filter` shows the points whose text property has one of the values. An
   empty list shows no point, and `none` shows all. A change sends only the name
   of the property and the values to the map, and leaves the camera alone.

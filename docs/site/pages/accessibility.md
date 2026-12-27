@@ -292,7 +292,11 @@ On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or
 - On the web, iOS, macOS and Android, it hides that part from input and from the screen reader.
 - On Linux and Windows, it blocks input and reports the controls in that part as disabled. They stay in the accessibility tree.
 
-A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it.
+A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies.
+
+On the web, iOS, macOS and Android, a `dialog` with a `popover` attribute depends on how you open it. For example, `dialog id="review" popover="manual"` works inside an inert part when `showModal("review")` or a button with `commandfor="review" command="show-modal"` opens it. Opened as a popover, it is inert with the page around it. On iOS, macOS and Android, it does not open as a popover while that part is inert.
+
+`exact check ios` refuses a `dialog` with a `popover` attribute if nothing opens it as a popover. Add an opener, such as a button with `popovertarget="review"`, or leave out `popover` if the dialog is only ever modal.
 
 On macOS, buttons, links and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. Set `tabindex=0` on one button or link to make it a stop without either setting. An explicit `tabindex=-1` still skips a control.
 
