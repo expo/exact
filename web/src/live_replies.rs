@@ -563,14 +563,20 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
-        // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
-        let ink = if read {
+        let colors = if read || replies.atoms {
             theme_colors(plan)
         } else {
             String::new()
         };
-        let reader = select_template(include_str!("live_markdown.js"), "theme", !ink.is_empty());
-        let reader = select_template(&reader.replace("/*ink*/", &ink), "atoms", read);
+        let themed = !colors.is_empty();
+        if themed {
+            js.push_str(&format!(
+                "function atomColor(color){{return {{{colors}}}[color.trim()]??color}}\n"
+            ));
+        }
+        // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
+        let reader = select_template(include_str!("live_markdown.js"), "theme", themed);
+        let reader = select_template(&reader, "atoms", read);
         let reader = select_template(&reader, "editor", replies.editor);
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);
@@ -589,11 +595,8 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
             js.push_str(&upgrade.replace("/*fields*/", selector));
         }
         if replies.atoms {
-            js.push_str(&select_template(
-                include_str!("atoms.js"),
-                "press",
-                replies.field_press,
-            ));
+            let atoms = select_template(include_str!("atoms.js"), "theme", themed);
+            js.push_str(&select_template(&atoms, "press", replies.field_press));
         }
     }
 }
