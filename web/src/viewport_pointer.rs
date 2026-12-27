@@ -35,14 +35,14 @@ pub(crate) struct Sheet {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Paint {
-    pub paired: bool,
+    pub sides: styles::Sides,
     pub blocks_ground: bool,
 }
 
 impl Sheet {
     fn mark(&mut self, site: u32, name: &'static str, paint: Paint) -> &'static str {
         let (marker, all) = self.nodes.entry(site).or_insert((name, Paint::default()));
-        all.paired |= paint.paired;
+        all.sides |= paint.sides;
         all.blocks_ground |= paint.blocks_ground;
         marker
     }
@@ -151,7 +151,7 @@ fn declaration(
     };
     let text = text.strip_suffix(';')?;
     (!text.contains(';')).then_some(())?;
-    paint.paired |= styles::paired_value(patch.get(style));
+    paint.sides |= styles::sides(patch.get(style));
     paint.blocks_ground |= matches!(style, StyleId::BackgroundColor | StyleId::ColorScheme)
         || crate::ground::covers(style, &patch) == Some(false);
     Some(text.to_owned())
