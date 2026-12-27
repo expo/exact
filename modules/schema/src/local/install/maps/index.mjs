@@ -194,7 +194,9 @@ class MapView {
       this.map.on('style.load', () => {
         this.styleState = 'ready';
         this.draw?.();
-        this.drawPoints?.();
+        /*points*/
+        this.drawPoints();
+        /*points*/
       });
       this.setProps(props);
     } catch (error) {

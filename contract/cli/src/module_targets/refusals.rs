@@ -217,13 +217,13 @@ pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<Com
 
 /// `list` is the list of the map that has the children.
 pub(crate) fn map_points_refusal(target: &str, list: &str, span: Span) -> CompileError {
-    let (name, instead) = match list {
-        "users" => ("map-user", "show the position with a `map-marker`"),
+    let (instead, name) = match list {
+        "users" => ("show the position with a `map-marker`", "map-user"),
         // A saved plan does not say which.
-        "" => ("map-user` and `map-geojson", "show a `map-marker` for each"),
+        "" => ("show a `map-marker` for each", "map-user` and `map-geojson"),
         _ => (
-            "map-geojson",
             "show the places inside the bounds of `onregionchange` with a `map-marker` each",
+            "map-geojson",
         ),
     };
     name_error(

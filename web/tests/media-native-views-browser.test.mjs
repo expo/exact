@@ -1098,7 +1098,7 @@ test('an unused preview adds no layers to the published camera', () => {
     expect(camera.includes(token)).toBe(false);
   }
   const points = asset(pointsSite);
-  for (const token of ['MapUser', 'MapGeojson', 'styleimagemissing', 'Cannot show']) {
+  for (const token of ['MapUser', 'MapGeojson', 'styleimagemissing', 'Cannot show', 'drawPoints']) {
     expect(points).toContain(token);
     expect((camera + full).includes(token)).toBe(false);
   }
