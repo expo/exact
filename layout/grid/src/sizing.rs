@@ -888,6 +888,11 @@ impl TrackFit {
         self.base_sum.raw() + self.gap_sum()
     }
 
+    /// Whether tracks sized to their content add up to the container's size.
+    pub fn fills(&self) -> bool {
+        self.basis.is_none() && self.free == 0
+    }
+
     fn step(&mut self, tracks: &mut [Track]) -> bool {
         match self.phase {
             FitPhase::Summarize => self.summarize(tracks),
@@ -1095,12 +1100,13 @@ impl TrackFit {
     }
 }
 
+/// Also returns whether the tracks end at the container's own size ([`TrackFit::fills`]).
 pub(crate) fn finalize_simple_tracks(
     tracks: &mut [Track],
     gap: LayoutUnit,
     geometry: &crate::geometry::BoxGeometry,
     axis: usize,
-) -> LayoutUnit {
+) -> (LayoutUnit, bool) {
     if let [t] = tracks {
         if !t.collapsed && t.weight() == 0 {
             let basis = geometry.basis[axis];
@@ -1129,7 +1135,7 @@ pub(crate) fn finalize_simple_tracks(
             {
                 t.base = t.base + unit(positive);
             }
-            return inner;
+            return (inner, basis.is_none() && free == 0);
         }
     }
     let mut fit = TrackFit::new(
@@ -1139,5 +1145,5 @@ pub(crate) fn finalize_simple_tracks(
         geometry.align[axis],
     );
     while !fit.step(tracks) {}
-    fit.inner
+    (fit.inner, fit.fills())
 }

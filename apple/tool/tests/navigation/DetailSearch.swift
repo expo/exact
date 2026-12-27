@@ -116,6 +116,7 @@ final class SceneContent: UIView {}
 
 final class SessionView: UIView {
   func scheduleOwnerReport(_ view: SceneContent) { preconditionFailure("unexpected route") }
+  var unbound = false
   var editable = true
   var fieldValues = [UInt32: String]()
   var edits = [String]()
@@ -270,7 +271,7 @@ extension SessionView: UITextFieldDelegate {
   func observe(_ field: UITextField) { selectionSource = field }
   func edit(_ field: UITextField) {
     edits.append(field.text ?? "")
-    fieldValues[UInt32(field.tag)] = field.text
+    if !unbound { fieldValues[UInt32(field.tag)] = field.text }
   }
   @discardableResult
   func nativeInput(_ id: UInt32, _ input: Input, request: UInt64 = 0, value: String = "") -> Bool {
@@ -590,11 +591,16 @@ func checkSearchClear() {
   precondition(
     host.edits == ["e", ""] && host.cancellations == 0 && field.text == "",
     "the sidebar clear button became a cancellable close")
-  enter("a")
+  host.unbound = true
+  host.fieldValues.removeAll()
+  enter("とう")
+  field.text = "東京"
+  precondition(completeSearchSuggestion(field))
   dismiss()
   precondition(
-    host.cancellations == 1 && field.text == "a" && host.edits.last == "a",
+    host.cancellations == 1 && field.text == "東京" && host.edits.suffix(2) == ["とう", "東京"],
     "a separate Cancel lost the retained query")
+  host.unbound = false
   precondition(field.delegate?.textFieldShouldClear?(field) != false)
   enter("")
   enter("next")
