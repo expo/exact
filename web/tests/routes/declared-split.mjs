@@ -341,13 +341,27 @@ export function declaredSplitTests({ test, afterAll }) {
   regressionTest('split-revisit', 1024, 'opens a split beside the pages already in its column', async (page, url, errors) => {
     await page.goto(url.href);
     const two = [[0, 320], [320, 704]], three = [[0, 320], [320, 320], [640, 384]];
-    for (const [press, expected] of [[null, two], ['Detail', two], ['Home', three], ['Detail', three]]) {
+    for (const [press, expected] of [[null, two], ['Detail', two], ['Home', three], ['Detail', three], ['Home', three]]) {
       // Both lists stay on screen, so the last button in the document is the newest.
       if (press) await page.getByRole('button', { name: press }).last().click();
       await frames(page);
       assert.deepEqual(await columns(page), expected, press);
       assert.deepEqual(await page.getByRole('separator').evaluateAll(all => all.map(sep => parseFloat(sep.style.insetInlineStart))),
         expected.slice(1).map(([left]) => left), 'each list has a separator at its edge');
+    }
+    assert.deepEqual(errors, []);
+  }, engines);
+
+  regressionTest('split-revisit-fixed', 600, 'fits two visits to one fixed list', async (page, url, errors) => {
+    await page.goto(url.href);
+    for (const name of ['Detail', 'Home', 'Detail']) await page.getByRole('button', { name }).last().click();
+    for (const [width, expected] of [
+      [600, [[0, 400], [400, 199], [599, 1]]],
+      [599, [[0, 599]]],
+      [900, [[0, 400], [400, 400], [800, 100]]],
+    ]) {
+      await resizeAndPaint(page, width);
+      assert.deepEqual(await columns(page), expected, `outlet width ${width}`);
     }
     assert.deepEqual(errors, []);
   }, engines);

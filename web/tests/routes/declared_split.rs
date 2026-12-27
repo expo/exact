@@ -191,6 +191,8 @@ fn declared_split_regression_publication() {
             .replace("empty=Books", "empty=Nothing")
             .replace("component Books:", "component Nothing:\n  view:\n    text `Nothing ${splitCollapsed(nav, \"home\")}` testId=\"nothing\"\ncomponent Books:"),
         "split-revisit" => REVISIT.to_owned(),
+        "split-revisit-fixed" => REVISIT
+            .replace("width=320 minWidth=600 minPane=200 maxPane=600", "width=400 minWidth=600"),
         "split-dividers" => REVISIT
             .replace("  home \"/\" split Home width=320 minWidth=600 minPane=200 maxPane=600 empty=Nothing", "  home \"/\" split Home width=240 minWidth=600 minPane=200 maxPane=600")
             .replace("    detail \"/detail\" Detail render=build", "    detail \"/detail\" split Detail width=300 minWidth=600 minPane=220 maxPane=420 render=build:\n      note \"/note\" Nothing render=build")

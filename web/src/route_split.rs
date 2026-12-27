@@ -160,7 +160,7 @@ pub(crate) fn any_asks(plan: &Plan) -> bool {
     (0..plan.nodes.len()).any(|site| asks(plan, site))
 }
 
-/// Each pair of declared splits whose lists can stand side by side, the enclosing one first.
+/// The pairs a URL can open before activation, the enclosing split first.
 fn nested(plan: &exact_plan::Plan) -> impl Iterator<Item = (&RouteSplitsRow, &RouteSplitsRow)> {
     plan.route_splits.iter().flat_map(move |parent| {
         let within = move |child: &&RouteSplitsRow| {
@@ -172,7 +172,7 @@ fn nested(plan: &exact_plan::Plan) -> impl Iterator<Item = (&RouteSplitsRow, &Ro
     })
 }
 
-/// Whether the lists of a nested pair, at `width` each, can leave no room for the detail.
+/// Whether two lists at the given widths can leave no room for the detail.
 /// The compiler refuses a single list that does.
 fn crowded(pair: (&RouteSplitsRow, &RouteSplitsRow), width: fn(&RouteSplitsRow) -> u32) -> bool {
     let (parent, child) = pair;
@@ -180,11 +180,11 @@ fn crowded(pair: (&RouteSplitsRow, &RouteSplitsRow), width: fn(&RouteSplitsRow) 
     lists.saturating_add(2) > threshold(parent).max(threshold(child))
 }
 
-/// Whether the runtime has to fit the declared columns to the outlet. A list with bounds
-/// already gives way, down to its minimum.
+/// A live stack can visit any list twice. If two lists overflow together, two visits
+/// to the wider one overflow at its own threshold too.
 fn overflows(plan: &Plan) -> bool {
     let least = |s: &RouteSplitsRow| if s.max_pane == 0 { s.width } else { s.min_pane };
-    nested(plan).any(|pair| crowded(pair, least))
+    plan.route_splits.iter().any(|s| crowded((s, s), least))
 }
 
 pub(crate) fn pane_width(plan: &Plan, site: usize, attrs: &mut Vec<String>) -> bool {

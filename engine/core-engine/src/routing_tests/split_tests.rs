@@ -283,27 +283,35 @@ fn each_visit_to_a_split_keeps_its_own_width() {
 /// The web's test of the same name expects these widths too.
 #[test]
 fn a_split_opens_beside_the_pages_already_in_its_column() {
-    let source = VISITS
-        .replace("width=320", "width=320 minPane=200 maxPane=600")
-        .replace(
-            r#"(e.name == "home" && e.id != 0 ? "180" : "none")"#,
-            "\"none\"",
-        )
-        + "      column navigationSplit=\"placeholder\":\n        text \"Nothing\"\n";
-    let mut h = Host::new(&contract::compile(&source).unwrap());
-    h.engine.open("/").unwrap();
-    h.engine.resize(Viewport {
-        width: 1024.,
-        height: 768.,
-        font: 16.,
-    });
-    let mut seen = vec![columns(&mut h)];
-    for target in ["detail-0", "home-1", "detail-2"] {
-        h.apply(&Op::Press(target));
-        seen.push(columns(&mut h));
+    let source = VISITS.replace(
+        r#"(e.name == "home" && e.id != 0 ? "180" : "none")"#,
+        "\"none\"",
+    ) + "      column navigationSplit=\"placeholder\":\n        text \"Nothing\"\n";
+    for (pane, width, two, three) in [
+        (
+            "width=320 minPane=200 maxPane=600",
+            1024.,
+            [320, 704],
+            [320, 320, 384],
+        ),
+        ("width=400", 600., [400, 200], [400, 199, 1]),
+    ] {
+        let plan = contract::compile(&source.replace("width=320", pane)).unwrap();
+        let mut h = Host::new(&plan);
+        h.engine.open("/").unwrap();
+        h.engine.resize(Viewport {
+            width,
+            height: 768.,
+            font: 16.,
+        });
+        assert_eq!(columns(&mut h), two);
+        h.apply(&Op::Press("detail-0"));
+        assert_eq!(columns(&mut h), two);
+        for target in ["home-1", "detail-2", "home-3"] {
+            h.apply(&Op::Press(target));
+            assert_eq!(columns(&mut h), three, "{pane} after {target}");
+        }
     }
-    let (two, three) = (vec![320, 704], vec![320, 320, 384]);
-    assert_eq!(seen, [two.clone(), two, three.clone(), three]);
 }
 
 #[test]

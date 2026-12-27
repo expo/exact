@@ -287,7 +287,7 @@ function routeSplitVisible(visit){
 }
 function routeSplitPlace(root,host,stack,w,fold){
   const {cols,modal}=routeSplitColumns(stack,w,fold);
-  /*}else{*//*}split-reader*/const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
+  /*}else{*//*}split-reader*/const hasEmpty=cols.at(-1)<2&&root?.matches(':has(~[data-route-split-empty])');
   const widths=new Map();
   for(let i=0;i<stack.length;i++){
     const spec=/*split-asks{*/routeSplitSpec(stack[i])/*}else{*/routeSplits[stack[i][1]]/*}split-asks*/;
@@ -322,7 +322,7 @@ function routeSplitPlace(root,host,stack,w,fold){
     const isTop=i===stack.length-1,c=cols[i],name=stack[i][1],spec=/*split-asks{*/routeSplitSpec(stack[i])/*}else{*/routeSplits[name]/*}split-asks*/;
     node.dataset.routeCol=String(c);
     const colW=widths.get(i),list=colW!==undefined;
-    if(list||isTop&&spec){
+    if(list||isTop&&spec&&hasEmpty){
       node.dataset.routeList=String(spec[0]);
       node.dataset.routeMin=String(spec[1]);
     }else{
