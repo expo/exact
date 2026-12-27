@@ -372,6 +372,26 @@ impl Presentation {
         })
     }
 
+    /// A gesture on the Android canvas moves with its own spring unless it has a timing. Record a
+    /// `transition` that is always `none` as the disabled timings that a bound `none` selects.
+    fn keep_none(&mut self, plan: &Plan, node: &NodesRow, parse: Option<StyleLink>) {
+        const MOVES: u32 = 1 | 4 | 128;
+        let none = |b: BindingsRow| {
+            let mut only = Presentation::default();
+            parse.is_some_and(|parse| only.css(plan, &b, parse, true).is_some())
+                && only.transitions == 0
+        };
+        let last = node_bindings(plan, node).filter(|b| b.is_style(StyleId::Transition));
+        if last.last().is_some_and(none) {
+            let disabled = TransitionTiming {
+                curve: u32::MAX,
+                ..Default::default()
+            };
+            (self.timing[0], self.timing[2], self.rotate) = (disabled, disabled, disabled);
+            self.transitions |= MOVES;
+        }
+    }
+
     fn layout_transition(&mut self, text: &str) -> Option<()> {
         let rows = Transitions::parse(text).ok()?;
         self.transitions &= !16;
@@ -800,6 +820,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan, uikit);
+    let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
+    let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         // A part of a drawing has no box to present.
         if crate::sites::svg_part(&node) {
@@ -855,6 +877,9 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 let photo = b.id == PropId::TransformDragFor as u16;
                 if let Some((target, depth)) = drag(plan, NodesId(i as u32), photo) {
                     rows.entry(target.0).or_default().target = true;
+                    if photo {
+                        photos.push(target);
+                    }
                     row.depth = depth;
                     row.photo = photo;
                 }
@@ -866,11 +891,14 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         // Without a layout transition of its own, a shared element flies on Android. Only a policy
         // tells the host that the element turns its motion off (LLP 1013.000 D2).
-        if host.presenter() == AdmissionHost::AndroidCanvas
+        if canvas
             && node_bindings(plan, &node).any(|b| b.is_style(StyleId::LayoutTransition))
             && node_bindings(plan, &node).any(|b| b.is_prop(PropId::SharedElement))
         {
             row.transitions |= 16;
+        }
+        if canvas && may_have_gesture(plan, &node) {
+            row.keep_none(plan, &node, parse);
         }
         let hears = |event| {
             node.handlers
@@ -910,6 +938,12 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.target = entry.target;
             row.grouped_edges |= entry.grouped_edges;
             *entry = row;
+        }
+    }
+    if canvas {
+        for id in photos {
+            let row = rows.entry(id.0).or_default();
+            row.keep_none(plan, &plan.node(id), parse);
         }
     }
     rows.into_iter().collect()
