@@ -24,7 +24,14 @@ beforeAll(async () => {
   view:
     input type="password" bind=secret aria-label="Password"
 `));
-  const folders = {private: app};
+  // A guard puts the page in a condition of its own.
+  const guarded = join(root, 'guarded');
+  cpSync(join(fixtures, 'search'), guarded, {recursive: true});
+  const open = readFileSync(join(guarded, 'app.contract'), 'utf8');
+  writeFileSync(join(guarded, 'app.contract'), open
+    .replace(' Search\n', ' Search:\n    when signedIn else redirect home\n')
+    .replace('component App:\n', 'component App:\n  state signedIn = true\n'));
+  const folders = {private: app, guarded};
   for (const app of ['search', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
   for (const [app, folder] of Object.entries(folders)) {
     for (const mode of modes) servers[`${app}/${mode}`] = publish(folder, app, mode);
@@ -159,6 +166,7 @@ const typeAndGoBack = async app => {
   await app.asks('old', 'first', 'second', 'last');
 };
 each('search', '/search', 'typing asks again for this visit only, and Back keeps its answer', typeAndGoBack);
+each('guarded', '/search', 'a guarded page asks with its own draft', typeAndGoBack);
 each('private', '/search', 'Back keeps a draft that history does not record', typeAndGoBack);
 
 each('search', '/search?q=plans', 'the first request reads the initial draft', async app => {
