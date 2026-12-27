@@ -1063,6 +1063,10 @@ component App:
         )
         .unwrap();
         let linked = |name: &str| sources.iter().any(|s| s.ends_with(name));
+        assert_eq!(
+            linked("tabs/TabBarLayout.swift"),
+            linked("tabs/TabBarHost.swift")
+        );
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),

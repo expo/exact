@@ -326,6 +326,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             .arg(applier_take_swift)
             .arg(&row_recycle)
             .arg(repo_root().join("apple/tabs/TabBarHost.swift"))
+            .arg(repo_root().join("apple/tabs/TabBarLayout.swift"))
             .arg(links_swift)
             .arg(&harness)
             .arg(&tab_trait_harness)

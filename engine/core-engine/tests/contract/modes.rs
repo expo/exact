@@ -436,3 +436,25 @@ theme
     app.press("set-dim");
     assert_eq!(shown(&mut app), [pinned, pinned, inner, pinned]);
 }
+
+#[test]
+fn a_trapping_pin_inherits_and_can_recover() {
+    let plan = compile(
+        DESIGN,
+        r#"component App:
+  state n = 1
+  action flip:
+    n = -n
+  view:
+    column -exact-mode="dark-style=dim":
+      button "Flip" press=flip testId="flip"
+      column -exact-mode=(range(n).length > 0 ? "dark-style=blue" : "dark-style=black") background-color="surface.bar" height=10 testId="bar"
+"#,
+    );
+    let mut app = Shown::open(&plan);
+    assert_eq!(app.background("bar")[1], 0x0000ffff);
+    assert!(app.press("flip"));
+    assert_eq!(app.background("bar")[1], 0x1e2732ff);
+    assert!(app.press("flip"));
+    assert_eq!(app.background("bar")[1], 0x0000ffff);
+}

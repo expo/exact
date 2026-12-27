@@ -87,7 +87,10 @@ pub(crate) fn open_lengths<'a>(
         let mut read = std::collections::BTreeSet::new();
         let mut missed = Vec::new();
         let mut function = false;
-        for Text { head, tail, form } in texts {
+        for text in texts {
+            let Text {
+                head, tail, form, ..
+            } = text;
             let sample = match tail {
                 Some(tail) => format!("{head}1{tail}"),
                 None => head.clone(),

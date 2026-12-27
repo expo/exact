@@ -313,6 +313,7 @@ component App:
 
 /// A hint of styled runs leaves its siblings where a page without it has them, and keeps the
 /// width of its runs for the panel that shows it.
+#[cfg(exact_host_appkit)]
 #[test]
 fn a_hint_of_styled_runs_takes_no_room_closed_or_open() {
     use exact_engine_api::{DialogAction, DialogCommands};
