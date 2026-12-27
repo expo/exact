@@ -440,3 +440,54 @@ fn parity_distinguishes_which_of_two_identical_calls_an_event_belongs_to() {
         );
     }
 }
+
+#[test]
+fn parity_tracks_which_command_was_discarded_and_which_write_failed() {
+    use DoorTraceEvent::*;
+    let trace = |[a, b]: [u64; 2],
+                 [x, y]: [u64; 2],
+                 [delivered, discarded]: [u64; 2],
+                 [failed, succeeded]: [u64; 2]| {
+        let record = |command_seq| ViewCommandRecorded {
+            command_seq,
+            command_name: "focus".into(),
+        };
+        let issue = |operation_id| DurableIssued {
+            operation_id,
+            idempotency_key: format!("save-{operation_id}"),
+            recovery: Recovery::Idempotent,
+        };
+        [
+            record(a),
+            record(b),
+            issue(x),
+            issue(y),
+            ViewCommandDelivered {
+                command_seq: delivered,
+                command_name: "focus".into(),
+            },
+            ViewCommandDiscarded {
+                command_seq: discarded,
+                command_name: "focus".into(),
+            },
+            DurableSettled {
+                operation_id: failed,
+                ok: false,
+            },
+            DurableSettled {
+                operation_id: succeeded,
+                ok: true,
+            },
+        ]
+    };
+    let reference = trace([17, 18], [3, 4], [18, 17], [3, 4]);
+    let double = |commands, writes| trace([1, 2], [1, 2], commands, writes);
+    compare_door_traces(&double([2, 1], [1, 2]), &reference).unwrap();
+    for wrong in [
+        double([1, 2], [1, 2]),
+        double([2, 2], [1, 2]),
+        double([2, 1], [2, 1]),
+    ] {
+        assert!(compare_door_traces(&wrong, &reference).is_err());
+    }
+}
