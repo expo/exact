@@ -6,6 +6,9 @@ function hostAdvance(){
   const revision=++hostApplied;
   if(typeof requestAnimationFrame==='function'&&!self.exactSessionHeld)requestAnimationFrame(()=>requestAnimationFrame(()=>{hostPresented=Math.max(hostPresented,revision);}));
 }
-for(const kind of ['click','input','popstate'])addEventListener(kind,event=>{hostInput[kind]={trusted:event.isTrusted,serial:(hostInput[kind]?.serial||0)+1};},true);
+// A styled editor cancels a trusted `beforeinput`, makes the edit itself and then sends `input`.
+let hostEdited;
+addEventListener('beforeinput',event=>{if(event.isTrusted)hostEdited=event.target._styled&&event.target;},true);
+for(const kind of ['click','input','popstate'])addEventListener(kind,event=>{hostInput[kind]={trusted:event.isTrusted||kind==='input'&&!!hostEdited&&event.target===hostEdited,serial:(hostInput[kind]?.serial||0)+1};},true);
 const hostCommit=commitView;
 commitView=()=>{

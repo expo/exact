@@ -240,6 +240,14 @@ pub(crate) fn prepare_for(
             errors.sort_by(|a, b| {
                 (&a.id, &a.message, &a.actual).cmp(&(&b.id, &b.message, &b.actual))
             });
+            // Each element that uses a line reports what is wrong with it.
+            let mut told = std::collections::BTreeSet::new();
+            errors.retain(|d| {
+                let place = d.range.as_ref();
+                place.is_none_or(|at| {
+                    told.insert((d.id.clone(), d.message.clone(), at.file.clone(), at.start))
+                })
+            });
             Err(errors)
         }
     }

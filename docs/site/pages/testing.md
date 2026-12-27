@@ -868,7 +868,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
 | `before data` | Hold the responses and the results of calls so you can check the loading screen, as in a hostless test. A request that `fail fetch` fails isn’t held. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
-| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer a `fetch` that a [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) in `app.ts` makes to another origin. Such a request needs a reply: without one the function gets a lost connection, and the test fails and names the method and URL. For a request that the module makes while it loads, the test fails once a function has waited ten seconds. A stream of events that the function reads with `fetch` gets no reply. A request to the page’s own origin gets what the published files give. |
+| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer a `fetch` that a [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) in `app.ts` makes to another origin. Such a request needs a reply: without one the function gets a lost connection, and the test fails and names the method and URL. For a request that the module makes while it loads, the test fails once a function has waited ten seconds. A stream of events that the function reads with `fetch` gets no reply. A request to the page’s own origin gets what the published files give, unless one of these steps names its path, as in `answer fetch "/assets/parts/said.json" with 200 {…}`. `"/"` leaves the page’s files in `/assets/` and `/exact-texts/` alone. |
 | `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. A failed module call has the code `refused`, as in the published page. |
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
 | `expect fetch`, `expect request`, `expect no requests` | Check the app’s requests as in a hostless test. |
@@ -895,7 +895,34 @@ After input and before each observation, Exact waits two animation frames for a 
 
 If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. An asynchronous call has 10 seconds to finish before the next step.
 
-The page’s clock starts at zero and moves only with `clock`. It drives `task … after` and `task … every`, request time limits, `exactTime()`, and `Date` and `setTimeout` in the page. CSS transitions and animations keep the browser’s time, so check a moving box after it has come to rest.
+A step also ends when only `clock` can let the call go on: no reply is on its way, the browser has no work left to do for the page, and a timer of the page is waiting. So you can test a function that pauses before it tries again:
+
+```ts
+export const grants = "net.fetch https://api.example.com";
+
+export async function loadTitle(): Promise<string> {
+  for (;;) {
+    try {
+      return await (await fetch("https://api.example.com/title")).text();
+    } catch {
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+  }
+}
+```
+
+```contract-test
+test "The second try succeeds" on web:
+  fail fetch "https://api.example.com/title" times 1
+  expect fetch "https://api.example.com/title" times == 1
+  answer fetch "https://api.example.com/title" with 200 "Tea"
+  clock +1000
+  expect state title == "Tea"
+```
+
+If a call is still running after 10 seconds, the test is `unknown`. The message names the requests without a reply or the next timer of a page that stayed busy, or says that there is neither.
+
+The page’s clock starts at zero and moves only with `clock`. It drives `task … after` and `task … every`, request time limits, `exactTime()`, and `Date`, `setTimeout` and `setInterval` in the page. CSS transitions and animations keep the browser’s time, so check a moving box after it has come to rest.
 
 The app’s HTTP requests stay in the page until the test answers them. After the launch, each input and each `resize`, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. A stream declared in `event_streams` counts as a request and stays open without events. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted. To open it signed in, use `answer call "exactAccount"`, as in a [hostless test](#test-an-account-collection). After a sign-in the page asks for the account again, and `fail call "exactAccount"` gives an account whose state is `"error"`. In a hostless test the account keeps its first answer, and the failure makes the resource `Failed`.
 

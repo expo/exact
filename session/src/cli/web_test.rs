@@ -180,6 +180,11 @@ fn input<'a>(step: &Step, root: &Path) -> Option<Result<Action<'a>, String>> {
     Some(Ok(Action::Input(record, name)))
 }
 
+/// Whether the page of a test can open with this preference.
+fn opens_with(preference: &str) -> bool {
+    ["prefers-color-scheme", "prefers-reduced-motion", "pointer"].contains(&preference)
+}
+
 fn preflight<'a>(
     source: &str,
     test: &'a TestDecl,
@@ -234,15 +239,7 @@ fn preflight<'a>(
             | Step::TimeZone { .. }
             | Step::Locale { .. }
             | Step::Stored { .. } => continue,
-            Step::Prefer { name, .. }
-                if index < launch.len()
-                    && matches!(
-                        name.as_str(),
-                        "prefers-color-scheme" | "prefers-reduced-motion" | "pointer"
-                    ) =>
-            {
-                continue
-            }
+            Step::Prefer { name, .. } if index < launch.len() && opens_with(name) => continue,
             Step::Burst { steps: inputs, .. } => {
                 steps.push((step.span(), Action::Burst(true)));
                 for step in inputs {
@@ -270,6 +267,11 @@ fn preflight<'a>(
                 }
                 if let Some(why) = step.host_refusal("web") {
                     return Err((span, why));
+                }
+                if let Step::Prefer { name, value, .. } = step {
+                    if opens_with(name) {
+                        return Err((span, format!("`prefer {name} {value}` sets how the page opens. Move it above the first input, check or `resize` of the test.")));
+                    }
                 }
                 let line = source
                     .lines()
@@ -694,6 +696,20 @@ fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
     json!(names.collect::<Vec<_>>())
 }
 
+/// The paths of the page's own origin that the case answers. The page holds only these requests of
+/// `app.ts`, because it also loads its own files.
+fn answered_paths(test: &TestDecl) -> Value {
+    let paths = test.steps.iter().filter_map(|step| match step {
+        Step::AnswerFetch { prefix, method, .. } => Some((prefix, method.as_ref())),
+        Step::FailFetch { prefix, .. } => Some((prefix, None)),
+        _ => None,
+    });
+    let paths = paths.filter(|(prefix, _)| prefix.starts_with('/'));
+    paths
+        .map(|(prefix, method)| json!({"prefix":prefix,"method":method}))
+        .collect()
+}
+
 fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Problem)> {
     let mut config = json!({});
     let mut media = Vec::new();
@@ -807,6 +823,10 @@ pub(super) fn run(
                 let calls = held_calls(test, browser.plan().ok());
                 if calls != json!([]) {
                     settings["calls"] = calls;
+                }
+                let paths = answered_paths(test);
+                if paths != json!([]) {
+                    settings["paths"] = paths;
                 }
                 settings
             }

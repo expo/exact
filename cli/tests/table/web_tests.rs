@@ -8,6 +8,8 @@ mod gestures;
 mod pages;
 #[path = "web_tests/replies.rs"]
 mod replies;
+#[path = "web_tests/waits.rs"]
+mod waits;
 #[path = "web_tests/web_only.rs"]
 mod web_only;
 
@@ -145,6 +147,9 @@ test "above"
   pick "go" "../../../../../../../../../../etc/hosts"
 test "elsewhere"
   tap "go" drop file "/etc/hosts"
+test "late" on web
+  resize 390x844
+  prefer pointer coarse
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
@@ -157,6 +162,7 @@ test "elsewhere"
         (7, "ios"),
         (10, "../etc/hosts"),
         (12, "/etc/hosts"),
+        (15, "Move it above the first input"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {

@@ -637,3 +637,45 @@ test "after settling":
 "#;
     only_the_wrong_lines_fail(MANIFEST, APP, "", suite);
 }
+
+/// Such a field cancels the browser's edit and makes its own.
+#[test]
+#[ignore = "launches a browser"]
+fn a_field_with_atoms_takes_what_a_step_types() {
+    let app = br#"atom mention link="ref:"
+
+component App:
+  state draft = ""
+  action edited(value: string):
+    draft = value
+  view:
+    column:
+      textarea id="note" value=draft input=edited markup="markdown" atoms="mention" aria-label="Note" testId="note"
+"#;
+    let suite = r#"test "a note is typed" on web:
+  size 390x844
+  type "note" "Hello"
+  expect state draft == "Hello"
+  expect text "note" == "Hello"
+  type "note" " **you** [Ada](ref:1)" append
+  expect state draft == "Hello **you** [Ada](ref:1)"
+  type "note" "Bye"
+  expect state draft == "Bye"
+  type "note" ""
+  expect state draft == ""
+  expect state draft == "x" // wrong
+"#;
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"}}"#,
+        ),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let (out, _) = run("exact test web", files);
+    let lines: Vec<_> = (out.findings.iter())
+        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+        .collect();
+    assert_eq!(lines, super::wrong_lines(suite), "{:#?}", out.findings);
+}
