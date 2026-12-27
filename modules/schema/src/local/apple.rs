@@ -117,7 +117,7 @@ pub(super) fn check_provider_requirements(
         if !requires(capability) {
             continue;
         }
-        let on_android = capability == RECORDING;
+        let on_android = capability != CALLS;
         if target != Target::Ios && !(on_android && target == Target::Android) {
             let hosts = if on_android {
                 "requires iOS or Android"

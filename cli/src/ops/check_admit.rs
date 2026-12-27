@@ -74,6 +74,21 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
+/// An Android build runs `exact-ts-build` for any `app.ts`, also one that no source names.
+pub(super) fn android_driver(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
+    let entry = ctx.map.compiled_app_root().join("app.ts");
+    // Windows builds no Android app with an app.ts.
+    if cfg!(windows) || ctx.host != "android" || verb != "check" || !entry.is_file() {
+        return None;
+    }
+    let missing = contract::ts_driver().err()?;
+    let message = format!(
+        "An Android build of this app will stop. {}",
+        missing.message
+    );
+    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(missing.id))
+}
+
 pub(super) fn check_source_fix(host: &str) -> Fix {
     Fix::command(
         "Check the source for this host",

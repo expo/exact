@@ -210,7 +210,7 @@ final class KeySurfaceTest {
         slider.setKind(KIND_RANGE);
         slider.setY(20);
         test.button(5, 0);
-        SliderKt.readSlider(test.scene, slider, ByteBuffer.allocate(16).putFloat(5).putFloat(0).putFloat(10).putFloat(1).flip());
+        SliderKt.readSlider(test.scene, slider, ByteBuffer.allocate(17).putFloat(5).putFloat(0).putFloat(10).putFloat(1).put((byte) 0).flip());
         test.update(6, 3, 5);
         var stops = test.stops();
         List<Runnable> ways = List.of(

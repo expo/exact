@@ -78,6 +78,12 @@ fn authored_inert_is_selected_from_the_compiled_prop() {
         ResidentKind::CanvasCalls,
     ] {
         let recipe = Recipe::new(kind);
+        assert_eq!(
+            recipe
+                .rust_flags(true, None)
+                .contains("exact_slider_limits"),
+            !kind.draws()
+        );
         let flags: Vec<_> = recipe.swift_defines().collect();
         for markdown in [false, true] {
             let app = Configuration {

@@ -377,7 +377,7 @@ component App:
 ```
 
 ```text
-7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range.
+7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range. To include surrounding text, give both `start=` and `end=`.
 ```
 
 ### `syntax-continuation-indent`
@@ -9796,6 +9796,10 @@ usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o
 ```text
 `…` in `keyframes …` must be a literal or a function of literals: keyframes are constant
 ```
+
+### `contract-manifest`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-match-arms`
 

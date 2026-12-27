@@ -145,41 +145,27 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     private var downTimeMs: Long = 0L
     private val touchSlopPx: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
-    fun applyCornerRadiiPx(rTL: Float, rTR: Float, rBR: Float, rBL: Float) {
-        val maxPx = maxOf(rTL, rTR, rBR, rBL)
-        if (maxPx > 0.5f) {
-            val uniform = (rTL == rTR && rTR == rBR && rBR == rBL)
-            if (uniform) {
-                outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) {
-                        outline.setRoundRect(0, 0, view.width, view.height, maxPx)
-                    }
+    /** [radii] holds x and y of each corner, clockwise from the top left. Null is a square box. */
+    fun applyCornerRadiiPx(radii: FloatArray?) {
+        val uniform = radii?.first()?.takeIf { first -> radii.all { it == first } }
+        if (uniform != null) {
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, uniform)
                 }
-                clipToOutline = true
-                setCornerRadiiPx(rTL, rTR, rBR, rBL, drawViaPath = false)
-            } else {
-                // Android Outline.setPath does not clip under clipToOutline (canClip() == false);
-                // clip asymmetric corner radii via Path in dispatchDraw on all APIs.
-                clipToOutline = false
-                outlineProvider = ViewOutlineProvider.BACKGROUND
-                setCornerRadiiPx(rTL, rTR, rBR, rBL, drawViaPath = true)
             }
         } else {
-            clipToOutline = false
             outlineProvider = ViewOutlineProvider.BACKGROUND
-            setCornerRadiiPx(0f, 0f, 0f, 0f, drawViaPath = false)
         }
+        clipToOutline = uniform != null
+        // Android Outline.setPath does not clip under clipToOutline (canClip() == false);
+        // clip corners that differ via Path in dispatchDraw on all APIs.
+        setCornerRadiiPx(radii, drawViaPath = radii != null && uniform == null)
     }
 
-    fun setCornerRadiiPx(rTL: Float, rTR: Float, rBR: Float, rBL: Float, drawViaPath: Boolean) {
-        val maxPx = maxOf(rTL, rTR, rBR, rBL)
-        if (maxPx > 0.5f) {
-            cornerRadiiPx = floatArrayOf(rTL, rTL, rTR, rTR, rBR, rBR, rBL, rBL)
-            clipCornerViaPath = drawViaPath
-        } else {
-            cornerRadiiPx = null
-            clipCornerViaPath = false
-        }
+    fun setCornerRadiiPx(radii: FloatArray?, drawViaPath: Boolean) {
+        cornerRadiiPx = radii
+        clipCornerViaPath = drawViaPath
         rebuildCornerClipPath(width, height)
         invalidate()
     }
@@ -301,7 +287,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         val w = if (width > 0) width.toFloat() else syncedWidthPx.toFloat()
         val h = if (height > 0) height.toFloat() else syncedHeightPx.toFloat()
         if (radii != null && w > 0f && h > 0f &&
-            pointOutsideRoundedRect(x, y, w, h, radii[0], radii[2], radii[4], radii[6])
+            pointOutsideRoundedRect(x, y, w, h, radii)
         ) {
             return true
         }

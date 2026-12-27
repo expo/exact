@@ -83,6 +83,15 @@ impl fmt::Debug for Outgoing<'_> {
     }
 }
 
+/// Why no header was filled, in words without a value.
+pub(crate) enum Unfilled {
+    /// Another holder has the store. Try again later.
+    Busy,
+    /// The OAuth credential expired, so the request waits on a refresh.
+    Expired(String),
+    Refused(String),
+}
+
 /// Whether a request carries a credential: the plan's classification of a credentialed fetch
 /// (an `Authorization` or `Cookie` header, or a `{secret:…}` substitution, which leaves the
 /// engine as a sealed handle), applied to the request's own headers.
@@ -189,32 +198,12 @@ where
                 return Err(Verdict::StaleGeneration);
             }
         }
-        let oauth = self.config.auth.access_secret.as_str();
-        let (grants, controller, backend) = (&self.config.grants, &self.controller, self.backend);
-        let (opened, committed) = (self.opened, &self.committed);
         let Some(engine) = self.stage.asked(&work.capability.inner) else {
             return Err(Verdict::StaleGeneration);
         };
-        let seal = engine.account_seal().unwrap_or_default();
-        let granted = |name: &str| grants.iter().any(|g| g == name);
-        // A busy store, at either reader, or a login another session refreshed since this
-        // door read it, keeps the work for a later pump. An expired OAuth credential waits on
-        // a refresh.
-        let (busy, expired) = (Cell::new(false), Cell::new(false));
-        let refreshable = controller.can_refresh();
-        let read = |name: &str| {
-            match name == oauth {
-                true => controller.try_read_for_url(name, &work.work.url),
-                false => backend.read_typed(name).map_err(AuthError::from),
-            }
-            .inspect_err(|error| {
-                let moved = *error == AuthError::StaleGeneration && refreshable;
-                busy.set(*error == AuthError::StorageBusy || moved);
-                expired.set(*error == AuthError::ExpiredToken);
-            })
-        };
-        let (turn, resend) = (controller.turn(), work.capability.resend.as_ref());
-        match headers::fill(work.work.headers.clone(), seal, granted, read) {
+        let seal = engine.account_seal().unwrap_or_default().to_owned();
+        let (turn, resend) = (self.controller.turn(), work.capability.resend.as_ref());
+        match self.fill(work.work.headers.clone(), &seal, &work.work.url) {
             Ok(headers) => {
                 let (mut send, mut sent) = (Some(send), None);
                 let out = Outgoing {
@@ -226,7 +215,7 @@ where
                 if let Some(resend) = resend {
                     resend.sent_at(turn);
                 }
-                let held = committed.holding(opened, false, &mut || {
+                let held = self.committed.holding(self.opened, false, &mut || {
                     sent = send.take().map(|send| send(&out));
                 });
                 match (held, sent) {
@@ -235,19 +224,54 @@ where
                     _ => Err(Verdict::StaleGeneration),
                 }
             }
-            Err(_) if busy.get() => Err(self.delay(work)),
-            Err(message) if expired.get() && resend.is_some_and(|resend| !resend.retry()) => {
+            Err(Unfilled::Busy) => Err(self.delay(work)),
+            Err(Unfilled::Expired(message)) if resend.is_some_and(|resend| !resend.retry()) => {
                 let kind = FailureKind::Refused;
                 Err(self.park(&work.capability, Reply::Failed { kind, message }, turn))
             }
-            Err(message) => {
+            Err(Unfilled::Expired(message) | Unfilled::Refused(message)) => {
                 let kind = FailureKind::Refused;
-                let verdict =
-                    engine.deliver(&work.capability.inner, Reply::Failed { kind, message });
+                let engine = self.stage.asked(&work.capability.inner);
+                let verdict = engine.map_or(Verdict::StaleGeneration, |engine| {
+                    engine.deliver(&work.capability.inner, Reply::Failed { kind, message })
+                });
                 self.pump();
                 Err(verdict)
             }
         }
+    }
+
+    /// Fill the handles that the shown engine sealed with `seal`, for a request to `url`.
+    pub(crate) fn fill(
+        &self,
+        headers: Vec<(String, String)>,
+        seal: &str,
+        url: &str,
+    ) -> Result<Vec<(String, String)>, Unfilled> {
+        let granted = |name: &str| self.config.grants.iter().any(|g| g == name);
+        // A login that another session refreshed since this door read it is busy too.
+        let (busy, expired) = (Cell::new(false), Cell::new(false));
+        let refreshable = self.controller.can_refresh();
+        let read = |name: &str| {
+            match name == self.config.auth.access_secret {
+                true => self.controller.try_read_for_url(name, url),
+                false => self.backend.read_typed(name).map_err(AuthError::from),
+            }
+            .inspect_err(|error| {
+                let moved = *error == AuthError::StaleGeneration && refreshable;
+                busy.set(*error == AuthError::StorageBusy || moved);
+                expired.set(*error == AuthError::ExpiredToken);
+            })
+        };
+        headers::fill(headers, seal, granted, read).map_err(|message| {
+            if busy.get() {
+                Unfilled::Busy
+            } else if expired.get() {
+                Unfilled::Expired(message)
+            } else {
+                Unfilled::Refused(message)
+            }
+        })
     }
 
     /// Keep `work`, unsent, while another holder has the store's lease: the door hands it out

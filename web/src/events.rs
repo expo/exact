@@ -3,6 +3,9 @@ use crate::control_emission::{
     choose, disabled_guard, optional, pick, select, select_template, RowHooks,
 };
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
+#[path = "events/selection.rs"]
+mod selection;
+pub(crate) use selection::{selects_formats, selects_source, selects_tables, source_selection};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     /// Fixed arguments need no specialization for controls, windows or data flow.
@@ -638,35 +641,6 @@ pub(crate) fn presses_field(plan: &Plan) -> bool {
         && (plan.nodes.iter()).any(|node| node.node_type == input && handles(plan, &node, press))
 }
 
-pub(crate) fn source_selection(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_kernel_style::NodeType;
-    node.node_type != NodeType::Text as u8
-        && node.node_type != NodeType::TextInput as u8
-        && handles(plan, node, EventKind::Selectionchange)
-        && node
-            .bindings
-            .iter()
-            .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-source"))
-}
-
-pub(crate) fn selects_source(plan: &Plan) -> bool {
-    plan.handlers
-        .iter()
-        .any(|h| h.event == EventKind::Selectionchange)
-        && plan.nodes.iter().any(|node| source_selection(plan, &node))
-}
-
-/// Whether a text that reports its selection can draw tables.
-pub(crate) fn selects_tables(plan: &Plan) -> bool {
-    let selection = EventKind::Selectionchange;
-    plan.handlers.iter().any(|h| h.event == selection)
-        && plan.nodes.iter().any(|node| {
-            handles(plan, &node, selection)
-                && (node.bindings.iter())
-                    .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-tables"))
-        })
-}
-
 /// Whether the plan has a `select multiple`. One on another route counts: a page can open that
 /// route in place, with the event runtime it has.
 pub(crate) fn chooses_several(plan: &Plan) -> bool {
@@ -866,6 +840,7 @@ pub(crate) fn runtime_for_plan(
             pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
+            formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
             tables: selects_tables(plan),
@@ -1220,7 +1195,8 @@ fn runtime_for(
             "source",
             hooks.source_selection,
         );
-        removal.push_str(&select_template(&selection, "range", hooks.ranges));
+        let selection = select_template(&selection, "range", hooks.ranges);
+        removal.push_str(&select_template(&selection, "formats", hooks.formats));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
     if selects || hooks.character {
