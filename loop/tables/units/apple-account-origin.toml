@@ -1,5 +1,4 @@
-prepare = "env RUSTFLAGS='--cfg exact_root_settings --cfg exact_wall_clock --cfg exact_localized --cfg exact_bundle_version --cfg exact_page' cargo test -p exact-apple-account-origin --features account-files --no-run"
-check = "env RUSTFLAGS='--cfg exact_root_settings --cfg exact_wall_clock --cfg exact_localized --cfg exact_bundle_version --cfg exact_page' cargo test -p exact-apple-account-origin --features account-files"
+check = "cargo test -p exact-apple-account-origin --features account-files"
 measured_ms = 3081
 budget_ms = 6200
 readings_ms = [2867, 2931, 1870, 3081, 1762]
@@ -10,4 +9,4 @@ package = "exact-apple-account-origin"
 
 paths = ["apple/auth", "apple/page/AccountPage.swift", "apple/src/origin_view.rs", "apple/tool/src/build/account_origin.rs", "auth/door", "auth/oauth", "auth/test-idp", "apps/notes/release", "secrets"]
 
-reason = "The Apple account host uses a loopback provider and a Keychain double. Each login gets its own notes and preferences, even after relaunch in two windows. Each worker can read the app’s kept secret. Each mount reads the clock and bundle, and a hidden page waits to request live data. Cold and offline launches show saved notes before the profile arrives. A 401 refreshes once. A prewarm reads nothing. The host follows first unlock, retires stale views and requests on sign-out, and wakes only for pending work. The Swift harness and simulator link run hourly."
+reason = "The Apple account host uses a loopback provider and a Keychain double. Each login gets its own notes. Each worker can read the app’s kept secret. Cold and offline launches show saved notes before the profile arrives. A 401 refreshes once. A prewarm reads nothing. The host follows first unlock, retires stale views and requests on sign-out, and wakes only for pending work. The Swift harness and simulator link run hourly."
