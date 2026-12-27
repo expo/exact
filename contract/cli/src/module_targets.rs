@@ -523,38 +523,41 @@ fn uses_clipboard_writer(plan: &Plan, package: &str) -> bool {
     if package != CLIPBOARD {
         return false;
     }
-    let Some(command) = exact_core_plan::builtin_clipboard_command(plan) else {
-        return false;
-    };
+    let image = exact_core_plan::COPY_IMAGE;
+    let commands = [
+        exact_core_plan::builtin_clipboard_command(plan),
+        plan.module_named(image).is_none().then_some(image),
+    ];
     plan.actions.iter().any(|action| {
         let code = plan.read_code(plan.code(action.body)).0;
         exact_plan::bytecode::instructions(code)
             .flatten()
             .any(|op| {
                 op.op == Opcode::Command
-                    && plan
-                        .strings
-                        .get(op.args[0] as usize)
-                        .is_some_and(|name| name == command)
+                    && plan.strings.get(op.args[0] as usize).is_some_and(|name| {
+                        commands.iter().flatten().any(|command| name == *command)
+                    })
             })
     })
 }
 
 #[test]
 fn a_saved_copy_action_without_a_handler_needs_no_native_writer() {
-    let mut plan = crate::compile(
-        r#"component App:
+    for command in [r#"copyText("tea")"#, r##"copyImage("#tea")"##] {
+        let mut plan = crate::compile(&format!(
+            r#"component App:
   action copy:
-    copyText("tea")
+    {command}
   view:
-    button "Copy" press=copy
-"#,
-    )
-    .unwrap();
-    assert!(exact_core_plan::clipboard_writer_required(&plan));
-    plan.handlers.clear();
-    assert!(!exact_core_plan::clipboard_writer_required(&plan));
-    assert!(uses_clipboard_writer(&plan, CLIPBOARD));
+    button "Copy" id="tea" press=copy
+"#
+        ))
+        .unwrap();
+        assert!(exact_core_plan::clipboard_writer_required(&plan));
+        plan.handlers.clear();
+        assert!(!exact_core_plan::clipboard_writer_required(&plan));
+        assert!(uses_clipboard_writer(&plan, CLIPBOARD));
+    }
 }
 
 fn encode_admission(

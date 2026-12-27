@@ -6,7 +6,7 @@ use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
-pub use exact_module_schema::local::{approves, protocol_routes, ICLOUD_DOCUMENTS};
+pub use exact_module_schema::local::{approves, protocol_routes};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -356,7 +356,9 @@ fn resolve_packages(
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
         for name in &access.names {
-            if target == Target::Ios || (target == Target::Macos && name == ICLOUD_DOCUMENTS) {
+            if target == Target::Ios
+                || (target == Target::Macos && local::ICLOUD_GRANTS.contains(&name.as_str()))
+            {
                 result
                     .signing_grants
                     .insert(name.clone(), access.container(name).map(str::to_owned));
@@ -503,6 +505,7 @@ fn resolve_packages(
                 module: module.clone(),
                 name: name.clone(),
                 grants: grants.clone(),
+                reads_picks: provider.picked_files && access.names.iter().any(|g| g == "fs.read"),
             });
         }
         result.graph.select(&provider.directory)?;
@@ -1009,15 +1012,18 @@ impl Packages {
     }
 
     pub fn macos_icloud(&self, id: &str, development: bool) -> BTreeMap<String, serde_json::Value> {
-        self.signing_grants
-            .get(ICLOUD_DOCUMENTS)
-            .map_or_else(BTreeMap::new, |container| {
-                local::ios_entitlements(ICLOUD_DOCUMENTS, id, container.as_deref(), development)
-            })
+        let mut signed = BTreeMap::new();
+        for (name, container) in &self.signing_grants {
+            Entitlements::add_grant(&mut signed, name, id, container.as_deref(), development);
+        }
+        signed
     }
 
     pub fn refuses_dev_host(&self) -> bool {
-        self.apple_sign_in || self.signing_grants.contains_key(ICLOUD_DOCUMENTS)
+        self.apple_sign_in
+            || local::ICLOUD_GRANTS
+                .iter()
+                .any(|name| self.signing_grants.contains_key(*name))
     }
 
     /// A Mac app needs a provisioning profile for these entitlements.

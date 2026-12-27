@@ -70,7 +70,7 @@ fn open_plan(plan: exact_plan::Plan) -> (CoreEngine, Snapshot) {
         },
     };
     let links = if APPKIT {
-        exact_core_link::appkit_development(true)
+        exact_core_link::apple_development(true, true)
     } else {
         Links {
             native: Some(&NativeTables::UIKIT_TEST),

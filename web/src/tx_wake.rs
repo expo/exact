@@ -183,7 +183,9 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
     use crate::projection::props::artwork::pressed;
     let delivery = if held_clicks {
         let dispatch = plan.takes_mouse_record() || pressed(plan).target;
-        let click = crate::active::events::replay_click(dispatch, plan.uses_mouse_offsets());
+        let source = crate::active::events::reads_click_source(plan);
+        let click =
+            crate::active::events::replay_click(dispatch, plan.uses_mouse_offsets(), source);
         let arrow = plan.facts.tab_keys.replay_arrow();
         format!("if(k)ev(t,'submit');else {arrow}t.{click};")
     } else {

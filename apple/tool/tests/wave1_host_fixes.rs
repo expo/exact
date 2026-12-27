@@ -155,6 +155,12 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         "return path.contains(view.layer.convert(point, to: mask))",
         "return path.contains(point)",
     );
+    let searched = seed(
+        "style_searched_boxes",
+        "return bare ? nil : super",
+        "return super",
+    );
+    let unsearched = seed("style_unsearched_button", " && $0.subviews.isEmpty }", " }");
     let sort = "depths.indices.sorted { depths[$0] < depths[$1] }";
     let unsorted = seed("style_hit_seeded", sort, "nil");
     let repeated = seed(
@@ -206,6 +212,8 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         &masked_wrapper,
         "a row of rank 0 hid the rank of its positioned wrapper",
     );
+    expect_failure(&searched, "empty boxes were searched for focus");
+    expect_failure(&unsearched, "a box hid a nested button from focus");
     expect_failure(&no_overflow, "scrolled content lost its tap");
     expect_failure(&shallow, "deep overflow lost its tap");
     expect_failure(&unscrolled, "scrolled content lost its tap");

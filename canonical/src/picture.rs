@@ -123,38 +123,41 @@ impl RasterKey {
         });
         let first = down.iter().map(|row| row.first).min().unwrap_or(0);
         let end = down.iter().map(|row| row.first + row.parts.len()).max();
-        let stride = picture.size[0] as usize * 4;
-        let wide = across.len() * 4;
+        let (width, wide) = (picture.size[0] as usize, across.len());
+        let count = end.unwrap_or(0) - first;
         // Across each row of the picture that shows, then down.
-        let mut rows = vec![0f32; wide * (end.unwrap_or(0) - first)];
-        for (from, out) in picture.pixels[first * stride..]
-            .chunks_exact(stride)
-            .zip(rows.chunks_exact_mut(wide))
-        {
-            for (column, out) in across.iter().zip(out.as_chunks_mut::<4>().0) {
-                let pixels = from[column.first * 4..].as_chunks::<4>().0;
-                for (part, pixel) in column.parts.iter().zip(pixels) {
-                    let alpha = u32::from(pixel[3]);
-                    for channel in 0..3 {
-                        out[channel] += part * (u32::from(pixel[channel]) * alpha) as f32;
-                    }
-                    out[3] += part * (255 * alpha) as f32;
+        let mut rows = vec![[0f32; 4]; wide * count];
+        let mut multiplied = vec![[0f32; 4]; width];
+        let shown = picture.pixels.as_chunks::<4>().0[first * width..].chunks_exact(width);
+        for (from, out) in shown.zip(rows.chunks_exact_mut(wide)) {
+            for (out, &[red, green, blue, alpha]) in multiplied.iter_mut().zip(from) {
+                *out = [red, green, blue, 255].map(|c| (u32::from(c) * u32::from(alpha)) as f32);
+            }
+            for (column, out) in across.iter().zip(out) {
+                for (part, pixel) in column.parts.iter().zip(&multiplied[column.first..]) {
+                    add(out, *part, pixel);
                 }
             }
         }
-        let mut out = Vec::with_capacity(wide * down.len());
-        let mut sums = vec![0f32; wide];
+        let mut out = Vec::with_capacity(wide * down.len() * 4);
+        let mut sums = vec![[0f32; 4]; wide];
         for row in &down {
-            sums.fill(0.);
+            sums.fill([0.; 4]);
             let from = rows[(row.first.max(first) - first) * wide..].chunks_exact(wide);
             for (part, from) in row.parts.iter().zip(from) {
                 sums.iter_mut()
                     .zip(from)
-                    .for_each(|(sum, value)| *sum += part * value);
+                    .for_each(|(sum, pixel)| add(sum, *part, pixel));
             }
-            out.extend(sums.iter().map(|sum| (sum / 255. + 0.5) as u8));
+            out.extend(sums.iter().flatten().map(|sum| (sum / 255. + 0.5) as u8));
         }
         out
+    }
+}
+
+fn add(sum: &mut [f32; 4], part: f32, pixel: &[f32; 4]) {
+    for (sum, value) in sum.iter_mut().zip(pixel) {
+        *sum += part * value;
     }
 }
 

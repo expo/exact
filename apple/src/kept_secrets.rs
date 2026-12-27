@@ -26,7 +26,7 @@ impl SecretStore for KeptSecrets {
 }
 
 /// Back `carrier`'s `exact:secrets` with the app's Keychain.
-pub(crate) fn install(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String> {
+pub fn install(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String> {
     let app = bundle_identifier().ok_or("the app has no bundle identifier to keep secrets for")?;
     let store = KeptStore::for_app(Security, &app)?;
     carrier.with_secret_store(Arc::new(KeptSecrets(store)))

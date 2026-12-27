@@ -32,14 +32,14 @@ pub fn validate_surface_record(plan: &Plan, name: &str, text: &str) -> bool {
     for row in &plan.resources {
         if is_surface(plan, row, name) && last_ty != Some(row.ty) {
             if plan.type_(row.ty).kind != TypeKind::Record
-                || JsonReader::run(plan, Some(row.ty), text, None, false).is_none()
+                || JsonReader::run(plan, Some(row.ty), text, Record::Surface, false).is_none()
             {
                 return false;
             }
             last_ty = Some(row.ty);
         }
     }
-    last_ty.is_some() || JsonReader::run(plan, None, text, None, false).is_some()
+    last_ty.is_some() || JsonReader::run(plan, None, text, Record::Surface, false).is_some()
 }
 
 /// Wire order for the generated Swift check status and the Contract projection.
@@ -148,7 +148,12 @@ pub type Project = fn(&Plan, &ResourcesRow, &HostFacts) -> Option<Value>;
 pub fn is_host_resource(source: &str) -> bool {
     matches!(
         source,
-        "exactTime" | "exactDelivery" | "exactActivities" | "exactSurface" | "exactPage"
+        "exactTime"
+            | "exactDelivery"
+            | "exactActivities"
+            | "exactSurface"
+            | "exactPage"
+            | exact_plan::PLACED_WIDGETS
     )
 }
 
@@ -171,6 +176,12 @@ pub fn first_string<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<&'a str> {
     Some(plan.str(StrId(u32::from_le_bytes(code[1..5].try_into().ok()?))))
 }
 
+/// The key in [`HostFacts::surfaces`] of the placed widgets of a `kind`. No surface has a space in
+/// its name.
+pub fn placed_widgets(kind: &str) -> String {
+    ["widget ", kind].concat()
+}
+
 /// Project one host-owned resource row against `facts`.
 pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
     if row.each.len != 0 {
@@ -183,6 +194,15 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactSurface" => {
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))
+        }
+        exact_plan::PLACED_WIDGETS => {
+            let widgets = facts
+                .surfaces
+                .get(&placed_widgets(literal_target(plan, row)?));
+            match widgets {
+                Some(json) => JsonReader::run(plan, Some(row.ty), json, Record::Placements, true),
+                None => zero(plan, row.ty),
+            }
         }
         _ => None,
     }
@@ -308,20 +328,29 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
 /// The answer of a host that keeps no activity. The host tells `linked` apart from it.
 const NO_ACTIVITIES: &str = r#"{"activities":[],"frequentPushesEnabled":false,"pushToStartActivities":[],"pushToStartToken":null}"#;
 
-/// Whether the JSON gives every field of `exactActivities()` that the plan declares.
-pub fn admits_activities(plan: &Plan, json: &str) -> bool {
-    let facts = HostFacts {
-        activities_json: Some(json.into()),
-        ..HostFacts::default()
+/// Whether the JSON gives every field of `exactActivities()` or `placedWidgets(…)` that the plan
+/// declares.
+pub fn admits_answer(plan: &Plan, source: &str, json: &str) -> bool {
+    let record = match source {
+        "exactActivities" => Record::Activities(false),
+        exact_plan::PLACED_WIDGETS => Record::Placements,
+        _ => return false,
     };
-    (plan.resources.iter())
-        .filter(|row| plan.str(row.source) == "exactActivities")
-        .all(|row| project_activities(plan, row.ty, &facts).is_some())
+    plan.resources
+        .iter()
+        .filter(|row| plan.str(row.source) == source)
+        .all(|row| JsonReader::run(plan, Some(row.ty), json, record, false).is_some())
 }
 
 fn project_activities(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     let text = facts.activities_json.as_deref().unwrap_or(NO_ACTIVITIES);
-    JsonReader::run(plan, Some(ty), text, Some(facts.activities_linked), true)
+    JsonReader::run(
+        plan,
+        Some(ty),
+        text,
+        Record::Activities(facts.activities_linked),
+        true,
+    )
 }
 
 fn project_surface(plan: &Plan, ty: TypesId, text: Option<&str>) -> Option<Value> {
@@ -330,8 +359,15 @@ fn project_surface(plan: &Plan, ty: TypesId, text: Option<&str>) -> Option<Value
     }
     match text {
         None => zero(plan, ty),
-        Some(text) => JsonReader::run(plan, Some(ty), text, None, true),
+        Some(text) => JsonReader::run(plan, Some(ty), text, Record::Surface, true),
     }
+}
+
+#[derive(Clone, Copy)]
+enum Record {
+    Surface,
+    Activities(bool),
+    Placements,
 }
 
 struct JsonReader<'a> {
@@ -339,8 +375,7 @@ struct JsonReader<'a> {
     text: &'a str,
     bytes: &'a [u8],
     at: usize,
-    /// Activity records require every field. Only the host supplies root linkage.
-    linked: Option<bool>,
+    record: Record,
     build: bool,
     scratch: String,
     items: Vec<Value>,
@@ -351,7 +386,7 @@ impl<'a> JsonReader<'a> {
         plan: &'a Plan,
         ty: Option<TypesId>,
         text: &'a str,
-        linked: Option<bool>,
+        record: Record,
         build: bool,
     ) -> Option<Value> {
         let mut r = Self {
@@ -359,7 +394,7 @@ impl<'a> JsonReader<'a> {
             text,
             bytes: text.as_bytes(),
             at: 0,
-            linked,
+            record,
             build,
             scratch: String::new(),
             items: Vec::new(),
@@ -501,10 +536,12 @@ impl<'a> JsonReader<'a> {
             *hint = pos + 1;
             Some(pos)
         };
-        let linked = self
-            .linked
-            .filter(|_| json_depth == 0)
-            .and_then(|val| find_field("linked", &mut 0).map(|i| (i, val)));
+        let linked = match self.record {
+            Record::Activities(val) if json_depth == 0 => {
+                find_field("linked", &mut 0).map(|i| (i, val))
+            }
+            _ => None,
+        };
         if let Some((i, val)) = linked {
             if self.plan.type_(fields[i].ty).kind != TypeKind::Bool {
                 return None;
@@ -564,7 +601,9 @@ impl<'a> JsonReader<'a> {
                 }
             }
         }
-        if seen < fields.len() && (self.linked.is_some() || type_depth == MAX_JSON_DEPTH) {
+        if seen < fields.len()
+            && (!matches!(self.record, Record::Surface) || type_depth == MAX_JSON_DEPTH)
+        {
             return None;
         }
         if !self.build || ty.is_none() {

@@ -35,6 +35,8 @@ pub(crate) enum Attachment {
     Capture,
     Hover,
     Pointer,
+    /// A pointer event of every pointer, for an action that reads `isPrimary`.
+    EveryPointer,
     Frame,
     Resize,
     Edge,
@@ -317,6 +319,13 @@ pub(crate) fn on_node(
             row.attachment = Attachment::Clipboard;
         }
     }
+    if row.attachment == Attachment::Pointer
+        && (node.handlers.iter())
+            .map(|id| plan.handler(id))
+            .any(|h| h.event == kind && plan.reads_primary(h))
+    {
+        row.attachment = Attachment::EveryPointer;
+    }
     if kind == EventKind::Copy {
         if !is_field(&node) && !takes_focus(plan, id) {
             return Err(
@@ -451,11 +460,31 @@ pub(crate) fn parameters(
         };
         return Ok((String::new(), capture));
     }
+    let last = plan.action(h.action).params.iter().last();
+    if count == 1 && last.is_some_and(|p| plan.is_text_range(plan.param(p).ty)) {
+        let value = crate::text_ranges::PAYLOAD;
+        return Ok((format!("const p{authored}={value};"), String::new()));
+    }
     let offsets = count > 0 && plan.reads_mouse_offsets(h);
+    let record = match h.event {
+        EventKind::Press => "MouseEvent",
+        kind if keyboard(kind) => "KeyboardEvent",
+        _ => "",
+    };
+    let extra = optional_fields(plan, record);
     let prefix = arguments(row, count, window, offsets)?
         .iter()
         .enumerate()
-        .map(|(i, v)| format!("const p{}={v};", authored + i))
+        .map(
+            |(i, v)| match v.strip_suffix(']').filter(|_| !extra.is_empty()) {
+                // Without a reader of the local point, its two places are empty.
+                Some(fields) => {
+                    let point = pick(record == "MouseEvent" && !offsets, ",0,0");
+                    format!("const p{}={fields}{point}{extra}];", authored + i)
+                }
+                None => format!("const p{}={v};", authored + i),
+            },
+        )
         .collect();
     Ok((prefix, String::new()))
 }
@@ -628,6 +657,17 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
         && plan.nodes.iter().any(|node| source_selection(plan, &node))
 }
 
+/// Whether a text that reports its selection can draw tables.
+pub(crate) fn selects_tables(plan: &Plan) -> bool {
+    let selection = EventKind::Selectionchange;
+    plan.handlers.iter().any(|h| h.event == selection)
+        && plan.nodes.iter().any(|node| {
+            handles(plan, &node, selection)
+                && (node.bindings.iter())
+                    .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-tables"))
+        })
+}
+
 /// Whether the plan has a `select multiple`. One on another route counts: a page can open that
 /// route in place, with the event runtime it has.
 pub(crate) fn chooses_several(plan: &Plan) -> bool {
@@ -715,11 +755,45 @@ pub(crate) fn hold_point(offsets: bool) -> String {
     })
 }
 
-pub(crate) fn replay_click(mouse: bool, offsets: bool) -> &'static str {
-    if offsets {
-        return "dispatchEvent(Object.assign(new MouseEvent('click',e),{_point:e._point}))";
+/// `source` keeps the click that the reader made, which a new event cannot repeat in full.
+pub(crate) fn replay_click(mouse: bool, offsets: bool, source: bool) -> &'static str {
+    match (mouse, offsets, source) {
+        (_, true, true) => {
+            "dispatchEvent(Object.assign(new MouseEvent('click',e),{_point:e._point,_source:e}))"
+        }
+        (_, true, false) => {
+            "dispatchEvent(Object.assign(new MouseEvent('click',e),{_point:e._point}))"
+        }
+        (_, false, true) => "dispatchEvent(Object.assign(new MouseEvent('click',e),{_source:e}))",
+        (true, false, false) => "dispatchEvent(new MouseEvent('click',e))",
+        (false, false, false) => "click()",
     }
-    choose(mouse, "dispatchEvent(new MouseEvent('click',e))", "click()")
+}
+
+pub(crate) fn reads_click_source(plan: &Plan) -> bool {
+    plan.optional_fields("MouseEvent")
+        .any(|field| field != "defaultPrevented")
+}
+
+/// The fields of an event record that only an app that reads them has, each after a comma.
+pub(crate) fn optional_fields(plan: &Plan, record: &str) -> String {
+    let source = choose(record == "MouseEvent", "(e._source??e)", "e");
+    let fields = plan.optional_fields(record).filter_map(|field| {
+        Some(match field {
+            // The templates of the pointer payload write these.
+            "isPrimary" | "characterRange" => return None,
+            "target" if record == "KeyboardEvent" => ",e.target.id??''".into(),
+            // A label is an element of its own, which the author cannot name.
+            "target" => format!(",{source}.target.closest?.('[id]')?.id??''"),
+            "defaultPrevented" => ",e.defaultPrevented".into(),
+            // Some browsers send a plain `MouseEvent` for a click.
+            "pointerType" => format!(",{source}.pointerType??(e.detail?'mouse':'')"),
+            "width" | "height" => format!(",e.{field}??1"),
+            "movementX" | "movementY" => format!(",e.{field}"),
+            modifier => format!(",{source}.{modifier}"),
+        })
+    });
+    fields.collect()
 }
 
 pub(crate) fn menu_record(plan: &Plan, handler: &HandlersRow) -> bool {
@@ -795,9 +869,13 @@ pub(crate) fn runtime_for_plan(
             source_selection: selects_source(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
+            tables: selects_tables(plan),
+            ranges: crate::text_ranges::commits(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             primary: plan.names_primary(),
+            pointer_fields: optional_fields(plan, "PointerEvent"),
+            every_pointer: plan.handlers.iter().any(|h| plan.reads_primary(h)),
             paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
             drop_tokens: DropTokens::of(plan),
@@ -853,11 +931,13 @@ fn runtime_for(
         let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
         let payload = select_template(&payload, "character", hooks.character);
-        removal.push_str(&select_template(&payload, "primary", hooks.primary));
+        let payload = select_template(&payload, "primary", hooks.primary);
+        removal.push_str(&payload.replace("/*optional*/", &hooks.pointer_fields));
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     if pointers {
-        removal.push_str(&compact_script(include_str!("pointer.js")));
+        let script = select_template(include_str!("pointer.js"), "every", hooks.every_pointer);
+        removal.push_str(&compact_script(&script));
     }
     let ownership = retire && (routed || owned);
     if ownership {
@@ -1136,17 +1216,21 @@ fn runtime_for(
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
-        removal.push_str(&select_template(
+        let selection = select_template(
             include_str!("selection.js"),
             "source",
             hooks.source_selection,
-        ));
+        );
+        removal.push_str(&select_template(&selection, "range", hooks.ranges));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
-    removal.push_if(
-        selects || hooks.character,
-        include_str!("reader-selection.js"),
-    );
+    if selects || hooks.character {
+        removal.push_str(&select_template(
+            include_str!("reader-selection.js"),
+            "tables",
+            hooks.tables,
+        ));
+    }
     out.push_if(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
@@ -1196,10 +1280,13 @@ fn runtime_for(
         out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
         out.push_str("},{passive:true});return;}");
     }
-    out.push_if(
-        pointers,
-        "if(row.event[1]==='Pointer'){attachPointer(n,row.event[0],run);return;}",
-    );
+    if pointers {
+        out.push_str(choose(
+            hooks.every_pointer,
+            "if(/Pointer$/.test(row.event[1])){attachPointer(n,row.event[0],run,row.event[1]!=='Pointer');return;}",
+            "if(row.event[1]==='Pointer'){attachPointer(n,row.event[0],run);return;}",
+        ));
+    }
     if window {
         // A detached document can miss the row retirement walk.
         out.push_str("if(row.event[1]==='Window'){const type=row.event[0],h=e=>n.isConnected?run(e):n._offWindow();n._offWindow=()=>removeEventListener(type,h);addEventListener(type,h);return;}");

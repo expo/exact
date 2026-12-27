@@ -43,6 +43,9 @@ After a change to `canonical.wgsl`, the Linux tests name the new digest for
 software driver: run `EXACT_CANONICAL_WRITE=1` with the filter `every_device`, and look at the
 difference before you commit it.
 
+`checks/scroll/` holds two programs that scroll one list in a Mac window, drawn by this renderer and
+by AppKit, to compare what each costs.
+
 `text/tests/widths.tsv` holds a browser's widths. To measure them again, open `text/tests/widths.html`
 in Chrome with `--allow-file-access-from-files --font-render-hinting=none
 --force-device-scale-factor=4`, and copy the rows it writes.

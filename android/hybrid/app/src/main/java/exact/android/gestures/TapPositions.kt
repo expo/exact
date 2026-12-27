@@ -7,7 +7,7 @@ internal fun GestureController.pressSample(canvas: ExactCanvasView, event: Motio
     val local = event.getX(index) / density to event.getY(index) / density
     val point = scene.tapPositions(longArrayOf(id.toLong()), canvasRoot, local.first, local.second, ::transformFor)
     val (x, y) = canvas.pagePoint(local.first, local.second)
-    val release = "$x,$y,${event.heldKeys},$detail"
+    val release = "$x,$y,${event.heldKeys or event.pressFacts(index)},$detail"
     if (point.isEmpty()) return release
     return "$release,${Double.fromBits(point[1])},${Double.fromBits(point[2])}"
 }

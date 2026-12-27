@@ -113,6 +113,18 @@ pub fn compile_applier_probe(
             "a taller port did not place its field again",
         ),
         (
+            "style_moved_box",
+            "emptyBox(n.node) || view.superview",
+            "view.superview",
+            "a box that only moved was styled again",
+        ),
+        (
+            "style_moved_box_after_removal",
+            "(removed.isEmpty || emptyBox(id))",
+            "removed.isEmpty",
+            "a removal styled a box that only moved again",
+        ),
+        (
             "leaf_rows_only",
             "sameChildren, let view = views[n.node]",
             "oldKids.isEmpty, sameChildren, let view = views[n.node]",

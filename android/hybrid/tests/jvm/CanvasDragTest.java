@@ -125,7 +125,7 @@ abstract class CanvasDragTest {
         owner(ACTION_DOWN, 300);
         list.setParentId(4);
         owner(ACTION_UP, 300);
-        expect(presses.equals(List.of("120.0,400.0,0,1,68.0,244.0", "120.0,400.0,0,2")),
+        expect(presses.equals(List.of("120.0,400.0,16,1,68.0,244.0", "120.0,400.0,16,2")),
                 "sheet and reparented press samples " + presses);
     }
 
@@ -147,9 +147,9 @@ abstract class CanvasDragTest {
         expect(canvas.onTouchEvent(up), "modified release");
         up.recycle();
         // An empty payload follows the ordinary press path, which supplies the zero record.
-        String first = "80.0,300.0,0,1,68.0,244.0";
-        expect(presses.equals(List.of(first, "80.0,300.0,0,2,68.0,244.0", first, "",
-                "82.0,302.0,5,1,70.0,246.0")), "press samples " + presses);
+        String first = "80.0,300.0,16,1,68.0,244.0";
+        expect(presses.equals(List.of(first, "80.0,300.0,16,2,68.0,244.0", first, "",
+                "82.0,302.0,21,1,70.0,246.0")), "press samples " + presses);
     }
 
     void settled(float at) {

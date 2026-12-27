@@ -236,6 +236,23 @@ fn seeded_the_other_element_requires_a_presenter_that_names_it() {
 }
 
 #[test]
+fn seeded_a_field_of_a_press_requires_a_presenter_that_sends_it() {
+    use exact_linux_api::{describe, encode};
+    let root = tempfile::tempdir().unwrap();
+    let marked = |read: &str| {
+        let source = format!(
+            "component App\n  state seen = \"\"\n  action pressed(e: MouseEvent)\n    seen = `${{{read}}}`\n  view\n    button \"Go\" press=pressed\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let bytes = encode(&describe(root.path(), &plan, false).unwrap(), &plan).unwrap();
+        let marker = br#""event_facts":true,"#;
+        bytes.windows(marker.len()).any(|w| w == marker)
+    };
+    assert!(marked("e.pointerType") && marked("e.target"));
+    assert!(!marked("e.shiftKey"));
+}
+
+#[test]
 fn seeded_field_groups_require_a_capable_presenter() {
     use exact_linux_api::{decode, describe, encode};
     use sha2::{Digest, Sha256};
