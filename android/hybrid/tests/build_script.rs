@@ -1041,6 +1041,11 @@ echo "$f"
             "keyboard/KeySurface.kt",
         ),
         (
+            "FocusPairsStub.kt",
+            "has_focus_pairs",
+            "fields/FocusPairs.kt",
+        ),
+        (
             "ShortcutsStub.kt",
             "has_key_shortcuts",
             "keyboard/Shortcuts.kt",
