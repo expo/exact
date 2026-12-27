@@ -4,10 +4,9 @@ An app can draw a `canvas` in Rust with its own WGSL shaders: a meter, a wavefor
 terminal. You write a type that implements `Surface` and name it in `app.json`. The build
 compiles the shaders and links the type into the app.
 
-macOS, [Linux](#build-for-linux) and
+macOS, [Linux](#build-for-linux), [the web](#build-for-the-web) and
 [standalone iOS builds](../../../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app)
-have this today. `exact check` refuses `surfaces` for Android, the web and Windows. The trait may
-still change until an example terminal is built on it.
+have this today. `exact check` refuses `surfaces` for Android and Windows.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
 
@@ -119,12 +118,18 @@ impl Surface for Meter {
 }
 ```
 
-Run `exact check macos`, then `exact build macos`. For iOS, build from your Exact checkout,
-because `exact dev ios` and `exact build ios` use a host that cannot link your crate:
+Run `exact check macos`, then `exact build macos`.
+
+For iOS, install the CLI from an Exact checkout and run `exact dev ios` in the app's folder. It
+[links the whole app](../../../../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
+with your crate, at every build. An installed toolchain cannot link your crate, and neither can
+`exact build ios`. To build the app without starting it, run this in the checkout:
 
 ```sh
 cargo run --locked -p exact-apple-tool --bin exact-apple-tool -- build simulator core development --app ../meter/app.contract
 ```
+
+For the web, run `exact build web`. The page needs [a little more](#build-for-the-web).
 
 ### Build for Linux
 
@@ -174,7 +179,8 @@ All methods run on the surface's own thread. The state lives as long as the `can
 including while it is hidden, and nothing saves it.
 
 An `Err` ends the surface and leaves the rest of the app running. The reason goes to the action
-that `error=` names on the `canvas`, to the system log on iOS and to standard error on macOS and Linux:
+that `error=` names on the `canvas`, to the system log on iOS and to standard error on macOS and Linux.
+On the web a panic does the same:
 
 ```text
 canvas surface=meter(level=level) message=heard error=failed width=320 height=48
@@ -196,10 +202,24 @@ std::thread::spawn(move || {
 });
 ```
 
+A browser gives a surface no threads. There a [timer or a promise](#wake-from-a-timer-or-a-promise)
+wakes it.
+
 Many wakes before a frame give one `draw`. A wake during a `draw` gives one more, and a wake
 after the canvas is gone does nothing.
 
+The same handle tells the app what the thread heard, such as a new title or the end of the
+connection: `waker.send(text)` runs the action that `message=` names, as `cx.send` does. It asks
+for no `draw`, and it also arrives while the canvas is hidden.
+
+End the thread when the surface goes. The surface is dropped with its canvas, so a channel that
+it holds the other end of is enough: `recv_timeout` gives the thread its pace and answers
+`Disconnected` then.
+
 ## Draw a grid of text
+
+[`apps/surface-terminal`](../../../../apps/surface-terminal) is a whole app with such a grid: a
+thread writes its lines and titles, and you scroll through the last 10,000 and pinch for the size.
 
 `exact-gpu-cells` draws a terminal's or an editor's cells, so that you write no shader for
 them. Add it beside `exact-gpu-surface`, from `gpu/cells` in your Exact checkout. The
@@ -299,7 +319,7 @@ in its colours.
 |---|---|---|
 | In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number` or `Arg::string`, and the `canvas` passes all of them by name. |
 | In | `postMessage(text, "meter")` | An event, which arrives as `Input::Message`. Send it once the canvas is on the screen; a message sent earlier is dropped. |
-| Out | `cx.send(text)` | An event. Each text runs the action that `message=` names, in the order sent. |
+| Out | `cx.send(text)`, or `waker.send(text)` from another thread | An event. Each text runs the action that `message=` names, in the order sent. |
 | Out | `cx.publish(json)` | The current state: one JSON object of up to 64 KiB, which `exactSurface("meter")` reads. The app sees the newest object. |
 
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
@@ -323,6 +343,12 @@ A gesture that starts on the canvas is yours, also inside a page that scrolls. T
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
 sides, and `auto` both.
 
+In a browser the canvas hears keys while it has the focus, which a tap or Tab gives it. Tab also
+leaves it, and the browser keeps its own shortcuts, so do not count on a key with Control or Command.
+A pinch comes from two fingers, or from a trackpad in a browser that sends it as a wheel with
+`ctrlKey`; Safari on a Mac does not. A browser does not say which device scrolled, so there `w.precise`
+is a guess from the size of the step: a mouse wheel on a Mac or on a zoomed page counts as a trackpad.
+
 ## Say what the picture shows
 
 A screen reader reads the canvas's `aria-label`, then the text that you gave last with
@@ -330,7 +356,110 @@ A screen reader reads the canvas's `aria-label`, then the text that you gave las
 
 On Linux, the screen reader reads both when the canvas has no elements inside it.
 
-Mount one of these canvases at a time. Two at once have not been measured.
+## Show several at once
+
+On iOS and macOS, up to four of these canvases can run at a time, as the panes of a terminal. Each
+has its own thread and GPU device, and removing one leaves the others as they are. One more shows
+nothing, and its `error=` hears why:
+
+```text
+At most 4 app surfaces can be mounted at a time. Remove one before showing "terminal".
+```
+
+A canvas on a page behind the one in front still counts. Linux runs one at a time. On the web each
+canvas has a worker of its own, and several at once have not been tried.
+
+Canvases can share a name. Some things then belong to each canvas, and some to the name:
+
+| | |
+|---|---|
+| `surface=terminal(name=…)`, `message=`, `error=`, input | Each canvas has its own. |
+| `postMessage(text, "terminal")` | Every canvas of the name hears it. |
+| `exactSurface("terminal")` | One object: the newest that any of them published. |
+
+To speak to one pane alone, change its arguments. To hear from one, put its canvas in a component
+with an action of its own, as `apps/surface-terminal` does. To read two records, give one Rust type
+two names in `app.json`.
+
+On a Mac, a canvas hears keys after a click on it. While nothing has the focus, the one that was
+added first hears them.
+
+`apps/surface-terminal` measures itself: press Measure, and for a minute each canvas changes every cell of
+200 by 60 in each frame. Then it rests. This is a release build in the simulator of iOS 27.3, on a Mac
+mini with an M6:
+
+| Canvases | Frames of each in the minute | CPU time of the app in the minute | Memory of the app | CPU time in a minute at rest |
+|---|---|---|---|---|
+| 1 | 2,709 | 3.1 s | 18 MB | 0.0 s |
+| 2 | 2,690 | 5.4 s | 22 MB | 0.0 s |
+| 4 | 2,626 | 9.4 s | 28 MB | 0.0 s |
+
+The simulator itself skips a quarter of a display's 3,600 updates: a canvas with one changing cell drew
+2,775 frames. Measured against that, one canvas misses 2 % of the updates and each of four 5 %. At rest the
+whole app wakes two to five times in a minute. A phone with a 120 Hz display and a window on a Mac are not
+measured.
+
+## Build for the web
+
+`exact build web` compiles the crate to WebAssembly and puts it beside the page. It needs the Rust
+target once:
+
+```sh
+rustup target add wasm32-unknown-unknown
+```
+
+The surface runs in a worker of its own, which the page loads when the canvas first comes on the
+screen. The browser compiles the WGSL as you wrote it. `apps/surface-meter` adds 61 KB of compressed
+files to its page, of which its own crate and the Rust half of the host are 31 KB. The page must be a
+whole document that runs scripts: a build with `--embed` refuses `surfaces`.
+
+**Without WebGPU** the canvas stays empty, and `error=` hears
+`This browser has no WebGPU. Show another view from error=.` Browsers offer WebGPU on
+[secure pages](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API) alone: HTTPS or
+`localhost`.
+
+```text
+if failure == "":
+  canvas surface=meter(level=level) error=failed width=320 height=48
+else:
+  text `Level ${level}`
+```
+
+**Fonts:** `cx.glyphs()` draws with the browser's fonts and with each `font` of your Contract. A
+browser does not say that no font has a character, so such a character draws as the browser's box.
+
+### Wake from a timer or a promise
+
+`std::thread::spawn` fails in a browser. Call the browser with
+[wasm-bindgen](https://wasm-bindgen.github.io/wasm-bindgen/) instead, and wake the surface from the
+callback. Declare it for this target alone, because the crate also builds on your machine:
+
+```toml
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+```
+
+```rust
+#[cfg(target_arch = "wasm32")]
+fn later(waker: Waker) {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = setTimeout)]
+        fn set_timeout(run: JsValue, milliseconds: i32);
+    }
+    let run = Closure::once_into_js(move || {
+        // Store the new data where `draw` reads it, then ask for a frame.
+        waker.wake();
+    });
+    set_timeout(run, 50);
+}
+```
+
+A `WebSocket`'s `onmessage` and a future of `wasm-bindgen-futures` call `wake()` or `send(…)` in the same
+way. A
+crate that uses wasm-bindgen needs its tool in the version of your `Cargo.lock`; the build prints the
+command that installs it.
 
 ## Test without a GPU
 
@@ -365,4 +494,6 @@ that `device` makes everything again.
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |
+| `The app's surfaces use wasm-bindgen, whose tool did not run. …` | Run the `cargo install` command that the message ends with. |
+| `The app's surfaces did not build for the web. …` | Correct what Cargo printed above it, or install the Rust target. |
 | `Declare this shader in PIPELINES. …` | Move a shader made with raw commands into `PIPELINES`. An app holds no WGSL. |

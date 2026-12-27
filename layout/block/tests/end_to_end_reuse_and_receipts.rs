@@ -112,8 +112,8 @@ fn assert_matches_uncached(mut cached: CanonicalTree, uncached: CanonicalTree, s
         "uncached seed {seed}"
     );
     for (box_, expected) in cached.fragments.iter_mut().zip(&uncached.fragments) {
-        let mut asked = cached.spaces[box_.key.0 .0 as usize].clone();
-        let wanted = &uncached.spaces[expected.key.0 .0 as usize];
+        let mut asked = cached.spaces[box_.key.0.name().unwrap().0 as usize].clone();
+        let wanted = &uncached.spaces[expected.key.0.name().unwrap().0 as usize];
         if let (Available::MaxContent, Available::Definite(_)) =
             (asked.available[0], wanted.available[0])
         {

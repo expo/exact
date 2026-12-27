@@ -52,7 +52,9 @@ impl Configuration {
             *header += "bool exact_canvas_deadline(void *, double, double *, double *, ExactArmedDeadline **);\n";
             *header +=
                 "bool exact_canvas_wake(void *, const ExactArmedDeadline *, double, bool *);\n";
-            *swift += "let exact_session_deadline = exact_canvas_deadline\nlet exact_session_wake = exact_canvas_wake\n";
+            *header += "bool exact_canvas_present_frames(void *, double);\n";
+            *swift += "let exact_session_deadline = exact_canvas_deadline\nlet exact_session_wake = exact_canvas_wake\n\
+                       let exact_session_present_frames = exact_canvas_present_frames\n";
         }
     }
 
@@ -98,7 +100,7 @@ impl Configuration {
             || image_load
             || crate::selection::field_selection(plan)
             || crate::selection::marked_input(plan)
-            || crate::selection::composition_end(plan)
+            || crate::selection::composition(plan)
             || field_handles(Blur)
             || field_handles(Focus);
         Self {

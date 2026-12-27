@@ -43,11 +43,11 @@ impl LayoutJob {
         for answer in obs.questions.iter() {
             let solver = answer.solver();
             let question = match answer {
-                ObservedEntry::Box(CacheKind::Layout, _, space, _) => {
-                    QuestionKind::Layout(self.arena().space(*space))
+                ObservedEntry::Box(CacheKind::Layout, ..) => {
+                    QuestionKind::Layout(answer.space(self.arena()).unwrap())
                 }
-                ObservedEntry::Box(_, _, space, _) => {
-                    QuestionKind::Measure(self.arena().space(*space))
+                ObservedEntry::Box(..) => {
+                    QuestionKind::Measure(answer.space(self.arena()).unwrap())
                 }
                 ObservedEntry::Intrinsic(_, a) | ObservedEntry::Allows(_, a) => {
                     QuestionKind::Intrinsic(IntrinsicInput {

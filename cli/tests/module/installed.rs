@@ -137,6 +137,34 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
+fn seeded_window_capture_requires_its_own_grant_on_macos() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let manifest = app.join("app.json");
+    let mut doc = serde_json::json!({"app":{"id":"example.capture","name":"Capture"}});
+    fs::write(&manifest, doc.to_string()).unwrap();
+    let install = ["module", "install", "window-capture"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let page =
+        include_str!("../../../modules/schema/src/local/install/window-capture/example.contract");
+    assert!(include_str!("../../../modules/AUTHORING.md").contains(page));
+    fs::write(app.join("app.contract"), page).unwrap();
+    doc["packages"] = serde_json::json!(["local/window-capture"]);
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
+    doc["grants"] = serde_json::json!(["device.screen-capture"]);
+    fs::write(&manifest, doc.to_string()).unwrap();
+    let out = check("macos");
+    assert_ne!(out.verdict, Verdict::Pass);
+    assert!(format!("{:?}", out.findings).contains("device.window-capture"));
+    doc["grants"] = serde_json::json!(["device.window-capture"]);
+    fs::write(&manifest, doc.to_string()).unwrap();
+    let out = check("macos");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    assert_ne!(check("ios").verdict, Verdict::Pass);
+}
+
+#[test]
 fn seeded_a_desktop_app_moves_its_window_without_a_press() {
     use exact_module_schema::{local, Target};
     let tmp = tempfile::tempdir().unwrap();
@@ -428,6 +456,28 @@ fn seeded_the_capture_module_checks_for_windows_and_names_its_grant() {
     fs::write(app.join("app.json"), manifest.replace(shortcuts, &both)).unwrap();
     let (passed, said) = run("check windows");
     assert!(passed, "{said}");
+
+    // The guide says how its region goes over the stills.
+    let layer = include_str!("../../../host/windows/app/tests/fixtures/region.contract");
+    assert!(guide.contains(layer), "the guide has another region");
+    let region = layer.split_once("component Region").unwrap().1;
+    let still = " press=pick(d.left, d.top, size):";
+    let after = "            text `Pointer ";
+    assert_eq!(
+        (page.matches(still).count(), page.matches(after).count()),
+        (1, 1)
+    );
+    let page = page
+        .replace(
+            "              button position",
+            "              box position",
+        )
+        .replace(still, ":")
+        .replace(after, &format!("            Region(size=size)\n{after}"));
+    let page = format!("{page}\ncomponent Region{region}");
+    fs::write(app.join("app.contract"), page).unwrap();
+    let (passed, said) = run("check windows");
+    assert!(passed, "{said}");
 }
 
 #[test]
@@ -633,4 +683,166 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
         out.findings,
         out.result
     );
+}
+
+#[test]
+fn an_installed_microphone_checks_on_android_and_the_web() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
+    let run = |arguments: &str| {
+        let arguments: Vec<_> = arguments.split(' ').map(String::from).collect();
+        let out = exact_cli::run(&arguments, app);
+        let said = format!("{:?} {}", out.findings, out.result);
+        (out.verdict == Verdict::Pass, said)
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.clap","name":"Clap"},"android":{"permissions":["android.permission.RECORD_AUDIO"]}}"#,
+    );
+    write("samples.json", r#"["AAA="]"#);
+    for module in ["audio", "microphone"] {
+        let (passed, said) = run(&format!("module install {module}"));
+        assert!(passed, "{said}");
+    }
+    write(
+        "app.contract",
+        include_str!("../../../modules/schema/src/local/install/microphone/clap-along.contract"),
+    );
+    write(
+        "app.ts",
+        include_str!("../../../modules/schema/src/local/install/microphone/clap-along.ts"),
+    );
+    for host in ["android", "web"] {
+        let (passed, said) = run(&format!("check {host}"));
+        assert!(!passed && said.contains("media.microphone"), "{said}");
+    }
+    let manifest = fs::read_to_string(app.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["grants"] = serde_json::json!(["media.microphone"]);
+    write("app.json", &manifest.to_string());
+    for host in ["android", "web"] {
+        let (passed, said) = run(&format!("check {host}"));
+        assert!(passed, "{host}: {said}");
+    }
+    for (host, works) in [
+        ("ios", "On iOS, `local/midi` hears a keyboard"),
+        ("macos", "On macOS, `@exact/media` records a finished clip."),
+        ("windows", "This host has no microphone input."),
+        ("linux", "This host has no microphone input."),
+    ] {
+        let (passed, said) = run(&format!("check {host}"));
+        assert!(
+            !passed && said.contains("Remove `local/microphone`"),
+            "{host}: {said}"
+        );
+        assert!(
+            said.contains("has one for Android and the web"),
+            "{host}: {said}"
+        );
+        assert!(said.contains(works), "{host}: {said}");
+    }
+
+    // At 8000 samples in a second, the only loud one of these three comes 0.125 ms after the first.
+    write(
+        "app.test.contract",
+        r#"test "a clap gets its place in the take":
+  answer call "openMicrophone" with "granted"
+  answer call "scheduleSounds" with 1
+  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
+  answer call "readMicrophone" with {"samples": "AAAAAM3MTD8AAAAA", "sampleRate": 8000, "clockMs": 9812.25, "repeated": 0, "missed": 0, "state": "listening"}
+  tap "Play"
+  tap "Listen"
+  clock +50
+  expect text "status" == "listening"
+  expect tree missing "clap-0"
+  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
+  answer call "readMicrophone" with {"samples": "", "sampleRate": 8000, "clockMs": null, "repeated": 0, "missed": 5, "state": "paused"}
+  clock +50
+  expect text "clap-0" == "Clap at 512 ms"
+  expect tree missing "clap-1"
+  expect text "status" == "Samples missed: 5"
+  expect no failures
+"#,
+    );
+    let (passed, said) = run("test");
+    assert!(passed, "{said}");
+}
+
+#[test]
+fn installed_documents_edit_a_file_and_a_folder_on_android_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.editor","name":"Editor"}}"#,
+    );
+    let run = |words: &[&str]| {
+        let words: Vec<_> = words.iter().map(|w| w.to_string()).collect();
+        let out = exact_cli::run(&words, app);
+        let said = format!("{:?} {}", out.findings, out.result);
+        (out.verdict == Verdict::Pass, said)
+    };
+    let (passed, said) = run(&["module", "install", "documents"]);
+    assert!(passed, "{said}");
+    write(
+        "app.contract",
+        include_str!("../../../modules/schema/src/local/install/documents/editor.contract"),
+    );
+    let (passed, said) = run(&["check", "android"]);
+    assert!(!passed && said.contains("storage.documents"), "{said}");
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.editor","name":"Editor"},"packages":["local/documents"],"grants":["storage.documents"]}"#,
+    );
+    let (passed, said) = run(&["check", "android"]);
+    assert!(passed, "{said}");
+    for host in ["ios", "macos", "web", "linux", "windows"] {
+        let (passed, said) = run(&["check", host]);
+        let named = said.contains("contract-module-target-unsupported")
+            && said.contains("local/documents")
+            && said.contains(&format!("`{host}`"));
+        assert!(!passed && named, "{host}: {said}");
+    }
+
+    let document = |id: &str, folder: bool, access: &str| serde_json::json!({"id": id, "name": id, "mime": "", "folder": folder, "access": access, "size": null, "modifiedMs": null});
+    let note = document("note.md", false, "readwrite");
+    let gone = document("old.md", false, "none");
+    let notes = document("Notes", true, "readwrite");
+    write(
+        "app.test.contract",
+        &format!(
+            r#"test "a file is saved in place and a cancelled picker changes nothing":
+  answer call "keptDocuments" with [{gone}]
+  answer call "openDocuments" with [{note}]
+  answer call "readText" with "old"
+  clock +5
+  expect text "recent-0" == "Kept: old.md (none)"
+  tap "Open"
+  expect text "file" == "note.md (readwrite)"
+  expect state draft == "old"
+  answer call "writeText" with true
+  tap "Save"
+  expect text "status" == "Saved"
+  answer call "openDocuments" with []
+  tap "Open"
+  expect text "file" == "note.md (readwrite)"
+  expect no failures
+
+test "a folder is listed and kept":
+  answer call "keptDocuments" with []
+  answer call "openFolder" with [{notes}]
+  answer call "listFolder" with {{"documents": [{note}], "loading": false}}
+  answer call "keepDocument" with "full"
+  tap "Folder"
+  expect text "document-0" == "note.md"
+  tap "Keep folder"
+  expect text "kept" == "full"
+  expect no failures
+"#
+        ),
+    );
+    let (passed, said) = run(&["test"]);
+    assert!(passed, "{said}");
 }

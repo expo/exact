@@ -291,6 +291,23 @@ impl Lowerer<'_> {
                 handlers.push((EventKind::Change, self.bind_selection(a)?, vec![]));
                 return Ok(());
             }
+            "delete" if tag == "list" => {
+                if let Some(own) = siblings.iter().find(|a| a.name == "aria-selected") {
+                    return err(
+                        "lower-attr-tag",
+                        "The `bind` of this list says which rows are selected. Remove `aria-selected`.",
+                        own.span,
+                    );
+                }
+                let held = self.holds_selection(a, siblings, scope)?;
+                let (held, _) = self.typed_code(&held, scope, locals)?;
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::AccessibilitySelected,
+                    held,
+                    crate::IMPLIED,
+                ));
+                return self.handler(tag, "delete", None, a, scope, locals, handlers);
+            }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
             "-exact-sizing-titles" => {
                 self.sizing_titles = Some((a.clone(), false));
@@ -759,6 +776,22 @@ impl Lowerer<'_> {
                         sites.speak_as.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AppRegion {
+                    let boxed = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View);
+                    // A label and a pressable box take every press on them.
+                    let pressed = tag == "label" || siblings.iter().any(|b| b.name == "press");
+                    if !boxed || pressed || tag == "dialog" {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`app-region` moves the window by the empty space of a box, such as a `column`. Write it on the box around `{tag}`. A control and selectable text keep their own drag without it."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.app_region.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::AccessibilityActivationPoint {
                     if let Some(sites) = &mut self.sites {
                         sites.activation_point.get_or_insert(a.span);
@@ -826,6 +859,13 @@ impl Lowerer<'_> {
                     return err(
                         "lower-attr-tag",
                         format!("`{}` belongs on a text input or textarea", a.name),
+                        a.span,
+                    );
+                }
+                if prop == PropId::Alpha && tag != "video" {
+                    return err(
+                        "lower-attr-tag",
+                        "`alpha` belongs on a `source` in a `video`. For the opacity of an element, use `opacity`",
                         a.span,
                     );
                 }

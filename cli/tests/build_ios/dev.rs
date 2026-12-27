@@ -197,7 +197,7 @@ component App:
         );
         let said = check
             .iter()
-            .find(|f| f["fixes"].to_string().contains("exact-apple-tool"));
+            .find(|f| f["fixes"].to_string().contains("links this app whole"));
         assert_eq!(said.is_some(), !keys.is_empty(), "{check:?}");
         let Some(said) = said else { continue };
         let dev = findings(dev_ios(app, "missing").arg("--once"));

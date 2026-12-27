@@ -109,6 +109,14 @@ pub(crate) fn check_scene_wire(
     {
         return Err("Android plan, library and DEX disagree on the material backdrop. Rebuild the host for this plan.".into());
     }
+    let shapes = exact_vector::lower::binds_shapes(plan);
+    if shapes != has("EXACT_BOUND_SHAPES") || shapes != dex.contains("exact.android.BoundShapes") {
+        return Err("Android plan, library and DEX disagree on bound SVG shapes. Rebuild the host for this plan.".into());
+    }
+    let dashes = exact_vector::has_live_dashes(plan);
+    if dashes != has("EXACT_BOUND_DASHES") || dashes != dex.contains("exact.android.BoundDashes") {
+        return Err("Android plan, library and DEX disagree on bound SVG dashes. Rebuild the host for this plan.".into());
+    }
     Ok(())
 }
 

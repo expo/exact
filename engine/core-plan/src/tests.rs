@@ -786,6 +786,9 @@ component App:
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        if apple && crate::support::WRITING_SUGGESTIONS {
+            assert!(expected.insert("prop.writingSuggestions".into()));
+        }
         for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
             expected.remove(key);
             assert_eq!(lookup(key).is_some(), apple, "{key}");
@@ -888,6 +891,11 @@ fn image_errors_require_a_provider_and_an_image_target() {
     let mut driver = images;
     driver.property_mask |= IMAGE_ERRORS;
     let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
+    let file = source.replace(
+        "image \"https://example.com/photo.png\"",
+        "input type=\"file\" aria-label=\"Import\"",
+    );
+    let file = contract::compile(&file).unwrap();
     let canvas = source.replace("image \"", "canvas surface=meter() aria-label=\"");
     let canvas = contract::compile(&canvas).unwrap();
     for (host, links) in [
@@ -908,6 +916,9 @@ fn image_errors_require_a_provider_and_an_image_target() {
             Some(&1)
         );
         use AdmissionHost::{AppKit, Gtk, UIKit};
+        let refused = inspect(&file).missing;
+        assert_eq!(refused.contains_key("handlers.file-error"), host != Gtk);
+        assert!(!refused.contains_key("handlers.error-target"));
         let surfaces = matches!(host, UIKit | AppKit | Gtk);
         assert_eq!(
             inspect(&canvas)

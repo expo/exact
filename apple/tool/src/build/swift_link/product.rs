@@ -266,7 +266,7 @@ pub(super) fn link_and_finalize(
     let mut opts = publication::plist_options(
         ctx.identifier,
         &names.product,
-        !ctx.app_worlds.is_empty(),
+        !ctx.app_worlds.is_empty() || ctx.hooks.frame_timers,
         ctx.multiple_scenes,
         ctx.hooks.app_fonts.clone(),
         ctx.manifest,
@@ -348,6 +348,25 @@ impl Drop for SimulatorEntitlements {
             }
         }
     }
+}
+
+/// Link `args` as an app extension. Its process has to start in Foundation: without that
+/// entry point iOS ends a widget extension before it names its widgets.
+pub(in crate::build) fn link_extension(
+    args: &mut Vec<String>,
+    bundle: &Path,
+    simulator: bool,
+    entitlements: &exact_apple_stamp::plist::Entitlements,
+) -> Result<SimulatorEntitlements> {
+    args.extend(strings(&[
+        "-application-extension",
+        "-emit-executable",
+        "-Xlinker",
+        "-e",
+        "-Xlinker",
+        "_NSExtensionMain",
+    ]));
+    entitle_simulator(args, bundle, simulator, entitlements)
 }
 
 pub(in crate::build) fn entitle_simulator(

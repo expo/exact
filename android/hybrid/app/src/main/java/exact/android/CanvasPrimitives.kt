@@ -44,7 +44,8 @@ internal inline fun Canvas.drawLabel(
     val width = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
     var saved = -1
     // The ink of a line that fits can still reach past the box, as an italic letter's does.
-    if (node.animatingLayout || (node.cutsLine && (node.clipEnabled || overflows(width)))) {
+    val resizing = node.animatingLayout && (node.shownWidth != node.width || node.shownHeight != node.height)
+    if (resizing || (node.cutsLine && (node.clipEnabled || overflows(width)))) {
         saved = save()
         clipRect(0f, 0f, wPx, hPx)
     }
@@ -386,11 +387,13 @@ internal class CanvasPrimitives(
         if (node.clipEnabled && (hasRadius || !node.isScrollable)) clipChildren(canvas, node, wPx, hPx, hasRadius)
     }
 
+    /** Cuts to the clip box of [node], or to the inner edge of its borders after its last child has left. */
     fun clipChildren(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
-        val left = node.clipX * density
-        val top = node.clipY * density
-        val right = (node.clipX + node.shownClipW) * density
-        val bottom = (node.clipY + node.shownClipH) * density
+        val emptied = EXIT_MOTION && !node.clipEnabled
+        val left = (if (emptied) node.borderLeft else node.clipX) * density
+        val top = (if (emptied) node.borderTop else node.clipY) * density
+        val right = if (emptied) maxOf(left, wPx - node.borderRight * density) else (node.clipX + node.shownClipW) * density
+        val bottom = if (emptied) maxOf(top, hPx - node.borderBottom * density) else (node.clipY + node.shownClipH) * density
         if (!hasRadius || left >= right || top >= bottom) {
             canvas.clipRect(left, top, right, bottom)
             return
@@ -649,7 +652,7 @@ internal class CanvasPrimitives(
     ): StaticLayout {
         val widthInt = ceil(wPx).toInt().coerceAtLeast(1)
         val cached = node.cachedLayout
-        if (cached != null && node.cachedLayoutWidthPx == widthInt) {
+        if (cached != null && node.cachedLayoutWidthPx == widthInt && (!HOVER_LOOK || cached.showsInk(color))) {
             return cached
         }
         val drawPaint = (if (INLINE_ATOMS) node.atomPaint(measurer, color) else null) ?: measurer.drawPaintFor(node, color)

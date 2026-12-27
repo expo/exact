@@ -113,6 +113,8 @@ impl<
             http,
             #[cfg(feature = "loopback")]
             loopback: None,
+            #[cfg(feature = "event-streams")]
+            streams: None,
             #[cfg(feature = "copy-output")]
             copy: None,
             #[cfg(feature = "web-links")]
@@ -150,6 +152,8 @@ impl<
             across: HashMap::new(),
             #[cfg(feature = "pointing")]
             pointing: Default::default(),
+            #[cfg(feature = "pointer-events")]
+            mouse: Default::default(),
             #[cfg(feature = "follow-end")]
             follow: Default::default(),
             typed: HashMap::new(),
