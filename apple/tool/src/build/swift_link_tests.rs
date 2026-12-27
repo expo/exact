@@ -1104,14 +1104,17 @@ component App:
     };
     let selects = |source: &str| {
         let mut sources = Vec::new();
+        let plan = contract::compile(source).unwrap();
+        let mut own = super::core_product::Selected::of(&super::BuildAction::Link);
+        own.config.uikit.bar_menus = true;
         select_opt_in_hosts(
-            &contract::compile(source).unwrap(),
+            &plan,
             &super::root().join("apps/hello"),
             false,
             false,
             false,
             &mut sources,
-            &super::core_product::Selected::of(&super::BuildAction::Link),
+            &own,
         )
         .unwrap();
         ["TabMenus", "TabDrops", "TabContext"].map(|name| {

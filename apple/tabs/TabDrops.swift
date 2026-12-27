@@ -1,10 +1,9 @@
 import UIKit
 
-/// The tab that a drag is over, and where it was. UIKit does not say when the drag leaves it, but it
-/// lets go of the session when the drag ends.
+/// The tab that a drag is over, and where it was.
 private final class TabDrag {
   static let key = unsafeBitCast(TabDrag.self, to: UnsafeRawPointer.self)
-  weak var session: AnyObject?
+  weak var session: UIDropSession?
   let frame: CGRect
   let node: UInt32
   let generation: UInt32
@@ -95,5 +94,8 @@ extension TabBarHost {
 /// UIKit opens a tab that a drag rests on, and then again and again. A press on the shown tab would
 /// close the screens in it.
 @MainActor func dragRests(_ tabs: TabBarHost) -> Bool {
-  (objc_getAssociatedObject(tabs, TabDrag.key) as? TabDrag)?.session != nil
+  guard let drag = objc_getAssociatedObject(tabs, TabDrag.key) as? TabDrag,
+    let session = drag.session
+  else { return false }
+  return tabs.sessionView?.localItem(session) != nil
 }

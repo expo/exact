@@ -123,7 +123,15 @@ extension ExactMacAppDelegate {
     }
     resting.draggingLocation.x += 4
     expect(list.draggingUpdated(resting).isEmpty, "the next tab takes a card in the same place")
-    expect(!drop(resting), "the next tab takes the card of another")
+    let row = list.rect(ofRow: 1)
+    let blank = NSPoint(x: row.midX, y: row.maxY + 20)
+    expect(list.bounds.contains(blank) && list.row(at: blank) == -1, "no blank space below Stats")
+    resting.draggingLocation = list.convert(blank, to: nil)
+    expect(list.draggingUpdated(resting).isEmpty, "a blank space accepts a card")
+    resting.draggingLocation = center(1)
+    expect(list.draggingUpdated(resting) == .copy, "returning to Stats found no target")
+    expect(drop(resting), "Stats refused a card after the pointer returned")
+    hears(" got-c1-true", "library", "a drop after leaving the old row")
     let moving = drag(over: 1).drag
     test.press("remove")
     expect(list.numberOfRows == 3, "the tab is not back")

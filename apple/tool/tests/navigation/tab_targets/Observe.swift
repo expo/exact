@@ -113,5 +113,9 @@ final class Observe: XCTestCase {
     drag(app, to: "Review", hold: 4)
     hears(
       app, pad ? "review" : "library", pad ? "start enter review got-c1" : "start enter got-c1")
+    if pad {
+      tab(app, "Review").tap()
+      hears(app, "review", "start enter review got-c1 review")
+    }
   }
 }

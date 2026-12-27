@@ -827,6 +827,35 @@ fn a_tab_can_open_a_menu_and_run_an_action_on_a_hold() {
 }
 
 #[test]
+fn ios_16_warns_only_for_targets_in_native_tab_lists() {
+    let source = include_str!("../tests/navigation/tab_targets/app.contract");
+    let review = source
+        .lines()
+        .find(|line| line.contains("dragenter="))
+        .unwrap();
+    let prefix = review.split(" contextmenu=").next().unwrap();
+    let warnings = |line: &str| {
+        let (_dir, plan) = compile_ios_plan(&source.replace(review, &format!("{prefix} {line}:")));
+        crate::admit::unplaced_tabs(&plan, None).len()
+    };
+    let other = warnings("");
+    for event in ["dragenter", "dragover", "dragleave"] {
+        assert_eq!(warnings(&format!("{event}=enter")), other + 1, "{event}");
+    }
+}
+
+#[test]
+fn ios_16_skips_drawn_tabs_beside_a_native_bar() {
+    let source = include_str!("../tests/navigation/tab_menu.contract");
+    let drawn = r#"row role="tablist" appearance="none":
+        button "First" role="tab" aria-selected=true press=settings contextPopover="options"
+        button "Second" role="tab" aria-selected=false press=settings
+      text result"#;
+    let (_dir, plan) = compile_ios_plan(&source.replace("text result", drawn));
+    assert_eq!(crate::admit::unplaced_tabs(&plan, None).len(), 1);
+}
+
+#[test]
 fn each_row_can_open_its_own_menu() {
     let source = r#"component App:
   state saved = ""

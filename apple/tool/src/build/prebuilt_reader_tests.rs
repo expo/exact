@@ -323,3 +323,47 @@ fn unrelated_apps_share_only_the_files_that_every_app_links() {
     let every = crate::ratchets::LINKED.map(|file| format!("apple/{file}"));
     assert_eq!(shared, BTreeSet::from(every));
 }
+
+#[test]
+fn tab_menu_readers_follow_the_presentation_and_action() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let readers = |contract: &str| {
+        fs::write(&source, contract).unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        ["swift/ButtonMenu", "swift/LinkMenu", "tabs/TabMenus"]
+            .map(|file| linked.names.contains(&format!("apple/{file}.swift")))
+    };
+    let native = include_str!("../../tests/navigation/tab_menu.contract");
+    let drawn = native.replace(
+        r#"toolbarPlacement="sidebar-adaptable""#,
+        r#"appearance="none""#,
+    );
+    let both = drawn.replace("contextPopover=", "contextmenu=settings contextPopover=");
+    assert_eq!(readers(native), [true; 3]);
+    assert_eq!(readers(&drawn), [true, false, false]);
+    assert_eq!(readers(&both), [true, true, false]);
+
+    let empty = native
+        .replace(r#"contextPopover="options""#, r#"contextPopover="""#)
+        .lines()
+        .filter(|line| !line.contains("popover"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(readers(&empty), [false; 3]);
+
+    let template = Linked::of(
+        BuildAction::LinkOwn(Own::DynamicCore),
+        Options::development(false),
+        &root().join("apple/development/app.contract"),
+        &Included::new(),
+    )
+    .unwrap();
+    for file in ["swift/ButtonMenu", "swift/LinkMenu", "tabs/TabMenus"] {
+        assert!(
+            template.names.contains(&format!("apple/{file}.swift")),
+            "{file}"
+        );
+    }
+}

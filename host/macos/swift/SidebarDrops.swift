@@ -54,16 +54,17 @@ extension MacTabList {
   _ host: SessionView, _ point: NSPoint, _ root: NSView, _ scene: Snapshot,
   _ item: LocalLinkTransfer, commit: Bool
 ) -> DropPath? {
-  guard root === host, let sidebar = host.window?.contentViewController as? MacTabSidebar,
-    let tab = sidebar.target(at: point)
+  guard root === host, let sidebar = host.window?.contentViewController as? MacTabSidebar
   else { return nil }
-  var path = DropPath(hitRoot: true)
   let list = sidebar.list
+  let tab = sidebar.target(at: point)
   var aim = objc_getAssociatedObject(list, SidebarAim.key) as? SidebarAim
   if !commit, aim?.item !== item || aim?.row.contains(list.convert(point, from: nil)) != true {
-    aim = SidebarAim(item, tab.row, tab.node, tab.generation)
+    aim = tab.map { SidebarAim(item, $0.row, $0.node, $0.generation) }
     objc_setAssociatedObject(list, SidebarAim.key, aim, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
+  guard let tab else { return nil }
+  var path = DropPath(hitRoot: true)
   guard aim?.item === item, aim?.node == tab.node, aim?.generation == tab.generation
   else { return path }
   path.include(tab.node, scene, item, client: root.convert(point, from: nil)) { tab.offset }

@@ -221,39 +221,54 @@ fn is_tab(plan: &Plan, node: &NodesRow) -> bool {
     })
 }
 
-fn any_tab(plan: &Plan, test: impl Fn(&NodesRow) -> bool) -> bool {
-    plan.nodes
-        .iter()
-        .any(|node| is_tab(plan, &node) && test(&node))
+fn menu(plan: &Plan, node: &NodesRow) -> bool {
+    crate::admit::last_prop(plan, node, PropId::ContextPopover)
+        .is_some_and(|b| !exact_apple_stamp::popovers::all_closed_words(plan, &b, str::is_empty))
+}
+
+fn drop_target(plan: &Plan, node: &NodesRow) -> bool {
+    use EventKind::{Dragenter, Dragleave, Dragover};
+    has_prop(plan, node, PropId::DropAccept)
+        || [Dragenter, Dragover, Dragleave]
+            .iter()
+            .any(|&event| handles(plan, node, event))
+}
+
+fn tabs(plan: &Plan) -> impl Iterator<Item = (NodesId, NodesRow)> + '_ {
+    plan.nodes.iter().enumerate().filter_map(|(i, node)| {
+        let id = NodesId(i as u32);
+        (is_tab(plan, &node) && !crate::admit::inactive_site(plan, id)).then_some((id, node))
+    })
+}
+
+fn in_bar(plan: &Plan, node: &NodesRow) -> bool {
+    enclosing_row(plan, node)
+        .is_some_and(|parent| exact_core_link::select_tab_bars(plan, true, |bar| bar == parent).bar)
 }
 
 pub fn tab_menus(plan: &Plan) -> bool {
-    any_tab(plan, |node| has_prop(plan, node, PropId::ContextPopover))
+    tabs(plan).any(|(_, node)| menu(plan, &node) && in_bar(plan, &node))
+}
+
+/// A drawn tab with an action needs the same menu provider as a link.
+pub(crate) fn tab_menu_actions(plan: &Plan) -> bool {
+    tabs(plan).any(|(_, node)| menu(plan, &node) && handles(plan, &node, EventKind::Contextmenu))
 }
 
 pub fn tab_contexts(plan: &Plan) -> bool {
-    any_tab(plan, |node| handles(plan, node, EventKind::Contextmenu))
+    tabs(plan).any(|(_, node)| handles(plan, &node, EventKind::Contextmenu) && in_bar(plan, &node))
 }
 
 pub fn tab_drops(plan: &Plan) -> bool {
-    use EventKind::{Dragenter, Dragleave, Dragover};
-    any_tab(plan, |node| {
-        has_prop(plan, node, PropId::DropAccept)
-            || [Dragenter, Dragover, Dragleave]
-                .iter()
-                .any(|&event| handles(plan, node, event))
-    })
+    tabs(plan).any(|(_, node)| drop_target(plan, &node) && in_bar(plan, &node))
 }
 
 /// The tabs that open a menu, hear a long press or take a drop.
 pub(crate) fn tab_targets(plan: &Plan) -> impl Iterator<Item = NodesId> + '_ {
-    (0..plan.nodes.iter().count() as u32)
-        .map(NodesId)
-        .filter(|&id| {
-            let node = plan.node(id);
-            is_tab(plan, &node)
-                && (has_prop(plan, &node, PropId::ContextPopover)
-                    || has_prop(plan, &node, PropId::DropAccept)
-                    || handles(plan, &node, EventKind::Contextmenu))
-        })
+    tabs(plan).filter_map(|(id, node)| {
+        let target = menu(plan, &node)
+            || drop_target(plan, &node)
+            || handles(plan, &node, EventKind::Contextmenu);
+        (target && in_bar(plan, &node)).then_some(id)
+    })
 }

@@ -949,10 +949,10 @@ pub fn unplaced_tabs(
     let oldest = manifest
         .and_then(|m| exact_apple_stamp::plist::minimum_os(m, Some("16.0")).ok())
         .unwrap_or("16.0".into());
-    if oldest.split('.').next() != Some("16") || !link::plan_uses_native_tab_bar(plan) {
+    if oldest.split('.').next() != Some("16") {
         return Vec::new();
     }
-    let text = "On iOS 16 this tab opens no menu, runs no `contextmenu` action and takes no drop. iOS 17 and later do all three. Set `host.ios.minimumOS` to \"17.0\" in app.json to leave iOS 16 out, or offer the action in the page too.";
+    let text = "On iOS 16 the native tab bar cannot locate this tab for `contextPopover`, `contextmenu` or drag and drop. UIKit reports tab positions from iOS 17. Set `host.ios.minimumOS` to \"17.0\" in app.json to leave iOS 16 out, or offer the action in the page too.";
     selection::tab_targets(plan)
         .map(|node| (AdmissionSite::Node(node), text.to_owned()))
         .collect()
