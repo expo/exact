@@ -10,6 +10,8 @@ private struct MacGroupStop: Hashable {
 }
 
 @MainActor struct MacKeyGroups {
+  static let enabled = true
+
   private struct Cell {
     /// The sides of a grid's cell in the window when the group was read.
     var sides: ClosedRange<CGFloat> = 0...0
@@ -103,9 +105,10 @@ private struct MacGroupStop: Hashable {
     guard !groups.isEmpty else { return false }
     let focus = host.activeFocusedMacNodeId().flatMap { Self.stop(scene, $0) }
     let owner = focus.flatMap { owners[$0] }
-    if let focus, let owner { return groups[owner]?.stop != focus }
-    return groups.values.contains {
-      Self.selected($0, scene).map { [stop = $0.stop] in $0 != stop } ?? false
+    if let focus, let owner, groups[owner]?.stop != focus { return true }
+    return groups.values.contains { group in
+      guard group.id != owner, let selected = Self.selected(group, scene) else { return false }
+      return selected != group.stop
     }
   }
 
@@ -142,22 +145,21 @@ private struct MacGroupStop: Hashable {
     // An action that hears the keys supplies them for the group.
     var supplied = Set<UInt32>()
     for id in host.keyListeners.order where scene.node(id)?.kind != SceneKind.field.rawValue {
-      var at: UInt32? = id
-      while let next = at {
-        supplied.insert(next)
-        at = UInt32(exactly: scene.parent(next))
-      }
+      if let owner = place(id).group { supplied.insert(owner) }
     }
     var found: [UInt32: (group: Group, rows: [UInt32: Int], cells: [UInt32: Int])] = [:]
     for id in scene.order {
       let at = place(id)
       guard let owner = at.group, id != owner, !supplied.contains(owner),
         let node = scene.node(id), takes(node), !isAppToolbarChromeNode(scene, id),
-        !scene.isAccessibilityHidden(id),
-        let view = shown(id)
+        shown(id) != nil
       else { continue }
       let grid = scene.role(owner) == .grid
       if grid && at.cell == nil { continue }
+      // A hidden member stays out of the Tab loop as well as the arrow order.
+      let stop = MacGroupStop(id: id, generation: node.generation)
+      owners[stop] = owner
+      if scene.isAccessibilityHidden(id) { continue }
       var entry = found[owner] ?? (Group(id: owner, grid: grid), [:], [:])
       let (row, cell) = (grid ? at.row! : owner, grid ? at.cell! : id)
       let line = entry.rows[row] ?? entry.group.rows.count
@@ -166,17 +168,20 @@ private struct MacGroupStop: Hashable {
       if index == entry.group.rows[line].count {
         var made = Cell()
         if grid {
-          let box = host.views[cell] ?? view
-          let frame = box.convert(box.bounds, to: nil)
+          let frame: CGRect
+          if let box = host.views[cell] {
+            frame = box.convert(box.bounds, to: nil)
+          } else {
+            let (parent, rect, origin, grid) = host.placement(cell, in: scene)
+            frame = parent.convert(grid.snapRect(rect, origin: origin, in: parent), to: nil)
+          }
           made.sides = frame.minX...max(frame.minX, frame.maxX)
         }
         entry.group.rows[line].append(made)
       }
       (entry.rows[row], entry.cells[cell]) = (line, index)
-      let stop = MacGroupStop(id: id, generation: node.generation)
       entry.group.rows[line][index].stops.append(stop)
       if let rank = macTabRank(scene, id), rank >= 0 { entry.group.asked = true }
-      owners[stop] = owner
       found[owner] = entry
     }
     let focus = host.activeFocusedMacNodeId().flatMap { Self.stop(scene, $0) }

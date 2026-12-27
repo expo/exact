@@ -3,6 +3,7 @@ component App:
   state heard = ""
   state query = ""
   state day = 4
+  state hidden = false
   state locked = false
   state checked = false
   state tools = ["bold", "italic", "code"]
@@ -19,6 +20,8 @@ component App:
     tools = tools.filter(tool => tool != name)
   action cut(row: number):
     rows = rows.filter(other => other != row)
+  action hide:
+    hidden = !hidden
   action lock:
     locked = true
   view:
@@ -53,12 +56,21 @@ component App:
           row role="row" gap=4:
             text `File ${row}` role="gridcell" width=60
             row role="gridcell" gap=4 width=160:
-              button "Open" testId=`open-${row}` press=say(`open ${row}`)
+              button "Open" width=(row == 2 ? 108 : 40) testId=`open-${row}` press=say(`open ${row}`)
               button "Cut" testId=`cut-${row}` press=cut(row)
       row role="toolbar" aria-label="Own" keydown=own gap=4:
         button "First" testId="first" press=say("first")
         button "Second" testId="second" press=say("second")
       button "After" testId="after" press=say("after")
+      row role="toolbar" aria-label="Outer":
+        button "Start" testId="outer" press=say("outer")
+        row role="toolbar" aria-label="Inner" keydown=own:
+          button "Inside" testId="inside" press=say("inside")
+        button "End" testId="outside" press=say("outside")
+      row role="toolbar" aria-label="Visibility":
+        button "Toggle" testId="toggle" press=hide
+        button "Extra" testId="extra" aria-hidden=hidden press=say("extra")
+        button "Last" testId="last" press=say("last")
       button "Options" commandfor="sheet" command="show-modal" testId="options"
       dialog id="sheet" aria-label="Options" width=300 height=120:
         row role="toolbar" aria-label="Align" gap=4:

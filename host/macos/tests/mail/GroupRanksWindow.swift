@@ -31,6 +31,8 @@ extension ExactMacAppDelegate {
     if NSApp.isFullKeyboardAccessEnabled { key("\t", 48, "one") }
     key("\t", 48, "two")
     key(String(NSEvent.SpecialKey.rightArrow.unicodeScalar), 124, "three")
+    key("\t", 48, "check")
+    key("\t", 48, "toggle")
     key("\t", 48, "after")
     if !failures.isEmpty { fatalError(failures.joined(separator: "\n")) }
   }

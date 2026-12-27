@@ -233,6 +233,7 @@ final class SessionView: NSView {
 
 func macTabRank(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
 struct MacKeyGroups {
+  static let enabled = false
   func asked(_: UInt32, _: Snapshot) -> Bool? { nil }
   static func move(_: NSEvent, _: SessionView?, in _: NSWindow?) -> Bool { false }
   static func hold(_: SessionView) -> Never? { nil }

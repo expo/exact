@@ -341,6 +341,7 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 "#,
         include_str!("../swift/GroupKeys.swift")
     ] else r#"struct MacKeyGroups {
+  static let enabled = false
   struct Held {}
   @inline(__always) func moved(_: SessionView, _: Snapshot) -> Bool { false }
   @inline(__always) func rank(_: UInt32, _: Snapshot) -> Int64? { nil }

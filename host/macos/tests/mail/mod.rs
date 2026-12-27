@@ -993,6 +993,12 @@ fn a_tabindex_makes_a_group_a_stop_without_keyboard_navigation() {
       row role="toolbar" aria-label="Asked":
         button "Two" testId="two" tabindex=-1 press=say("two")
         button "Three" testId="three" tabindex=0 press=say("three")
+      row role="toolbar" aria-label="Check":
+        input type="checkbox" checked=false aria-label="Check" testId="check"
+        button "More" tabindex=0 press=say("more")
+      row role="toolbar" aria-label="Switch":
+        input type="checkbox" switch checked=false aria-label="Switch" testId="toggle"
+        button "Other" tabindex=0 press=say("other")
       button "After" testId="after" tabindex=0 press=say("after")
 "#;
     exercise_list_fixture(

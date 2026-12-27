@@ -394,7 +394,9 @@ extension SessionView {
       }
       // Listeners and menus still need every descendant. Reparented or resnapped
       // views and owners of changed rows take the full configuration path.
-      if !inertRoots.isEmpty { focusTopologyChanged = true }
+      if !inertRoots.isEmpty || (MacKeyGroups.enabled && !accessibilityRoots.isEmpty) {
+        focusTopologyChanged = true
+      }
       if inertRoots.isEmpty && accessibilityRoots.isEmpty {
         touched = set
       } else {

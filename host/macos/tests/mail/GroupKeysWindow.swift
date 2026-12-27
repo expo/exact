@@ -117,6 +117,10 @@ extension ExactMacAppDelegate {
     tab("open-1")
     tab("day-4", back: true)
     walk([("right", "day-6")])
+    tab("open-1")
+    tab("day-4", back: true)
+    focus("day-4")
+    walk([("right", "day-6")])
     key(" ", 49)
     settle {
       host.snapshot.map { ($0.row(find("day-6")!, .authored) as ExactSceneAuthored?)?.state ?? 0 }
@@ -150,6 +154,17 @@ extension ExactMacAppDelegate {
     focus("first")
     walk([("right", "first")])
     said("own ArrowRight", "heard")
+
+    focus("outer")
+    walk([("right", "outside"), ("right", "outer")])
+    focus("toggle")
+    for hidden in [true, false] {
+      key(" ", 49)
+      settle { host.snapshot?.isAccessibilityHidden(find("extra")!) == hidden }
+      walk([("right", hidden ? "last" : "extra"), ("home", "toggle")])
+      tab("options")
+      tab("toggle", back: true)
+    }
 
     // A row that scrolls out of a virtualized grid hands on the focus, not the scroll position.
     focus("line-0")

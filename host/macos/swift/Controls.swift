@@ -1,10 +1,14 @@
 import AppKit
 import QuartzCore
 
+// FormControls supplies the overload for native group members.
+@inline(__always) private func macGroupTabStop<T>(_: T) -> Bool { false }
+
 extension NSControl {
   /// AppKit leaves each control without text to the system's Keyboard Navigation setting.
   var isMacTabStop: Bool {
-    macKeyboardNavigation && isEnabled && window != nil && !isHiddenOrHasHiddenAncestor
+    (macKeyboardNavigation || macGroupTabStop(self)) && isEnabled && window != nil
+      && !isHiddenOrHasHiddenAncestor
   }
 }
 
