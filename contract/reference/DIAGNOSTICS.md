@@ -9367,7 +9367,7 @@ component App:
 
 ```text
 A password field gives no `TextRange`, because the range would lead back to the secret. Let the person edit the field.
-`TextRange` requires iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
+`TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
 ```
 
 ### `lower-theme-name`

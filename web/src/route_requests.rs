@@ -533,6 +533,8 @@ pub(crate) struct Transport {
     pub command_answers: bool,
     /// Whether a mutation takes the outcome of a `share`.
     pub shares: bool,
+    /// Whether a mutation checks or replaces a range of a field.
+    pub ranges: bool,
     pub timeouts: bool,
 }
 
@@ -881,6 +883,14 @@ pub(crate) fn wire_transport(
     } else {
         factory
     };
+    let range_factory;
+    let factory = if transport.ranges {
+        let source = exact_plan::COMMIT_TEXT_RANGE;
+        range_factory = format!("source==='{source}'?{{range:args}}:{factory}");
+        &range_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else if transport.direct {
@@ -975,6 +985,12 @@ pub(crate) fn wire_transport(
     let (send, decode) = if transport.shares {
         (format!("if(entry.request.share){{shareStart(entry);continue;}}{send}"),
          format!("if(entry.request.share)return reply.kind?{{failure:['refused','share: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
+    let (send, decode) = if transport.ranges {
+        (format!("if(entry.request.range){{rangeStart(entry);continue;}}{send}"),
+         format!("if(entry.request.range)return reply.kind?{{failure:['refused','commitTextRange: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
     } else {
         (send, decode)
     };

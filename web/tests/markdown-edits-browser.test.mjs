@@ -1,4 +1,4 @@
-// Drags and deletions in a styled Markdown field, and selections of its tables.
+// Drags, deletions, table selections and saved ranges in fields of the web.
 import {afterAll, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -169,4 +169,156 @@ test.each(engines)('%s: a selection across a table reads as its copied text',eng
       expect(own).toBe(text);
       await page.waitForFunction(text=>document.querySelector('[data-testid=picked]').textContent===text,text);
     }
+  }),30000);
+
+const ranges=`component App:
+  state shown = true
+  state note = ""
+  state line = ""
+  state styled = ""
+  state ticks = 0
+  state latest: TextRange? = none
+  state saved: TextRange? = none
+  state locked = false
+  mutation result as shape RangeResult
+  action remember(range: TextRange):
+    latest = some(range)
+  action save:
+    saved = latest
+  action check:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement=none)
+      none:
+        ticks = ticks
+  action insert(words: string):
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement=some(words))
+      none:
+        ticks = ticks
+  action rewrite:
+    note = "tan blue"
+  action toggle:
+    shown = !shown
+  action lock:
+    locked = !locked
+  action tick:
+    ticks = ticks + 1
+  task clock mount:
+    every(50, tick)
+  view:
+    column:
+      if shown:
+        textarea aria-label="Note" bind=note selectionchange=remember maxlength=9 readonly=locked
+        input aria-label="Line" bind=line selectionchange=remember
+        textarea aria-label="Styled" markup="markdown" bind=styled selectionchange=remember
+      button "Save" press=save
+      button "Check" press=check
+      button "Insert" press=insert("green\\nsea")
+      button "Remove" press=insert("")
+      button "Rewrite" press=rewrite
+      button "Toggle" press=toggle
+      button "Lock" press=lock
+      text ticks.toString() testId="ticks"
+      text \`\${latest?.start ?? -1}-\${latest?.end ?? -1}\` testId="latest"
+      text \`\${result?.status ?? "none"} \${result?.range?.start ?? -1}-\${result?.range?.end ?? -1}\` testId="result"
+`;
+test.each(engines)('%s: a saved range is checked against the live text and replaced with one Undo',engine=>
+  withPage(engine,ranges,async page=>{
+    const shows=(id,text)=>page.waitForFunction(([id,text])=>
+      document.querySelector('[data-testid='+id+']').textContent===text,[id,text]);
+    // A click by script leaves the focus where it is.
+    const press=name=>page.getByRole('button',{name}).evaluate(n=>n.click());
+    const count=()=>page.getByTestId('ticks').textContent().then(Number);
+    async function save(name,value,start,end){
+      const field=page.getByLabel(name);
+      await put(field,value,start,start);
+      await field.evaluate((n,[a,b])=>n.setSelectionRange(a,b),[start,end]);
+      await shows('latest',start+'-'+end);
+      await press('Save');
+      return field;
+    }
+    for(const name of ['Note','Styled']){
+      const field=await save(name,'red blue',0,3);
+      const before=await count();
+      await page.waitForFunction(before=>Number(document.querySelector('[data-testid=ticks]').textContent)>before,before);
+      await field.evaluate(n=>n.blur());
+      await press('Check');
+      await shows('result','current 0-3');
+      // The field keeps its text, its selection and the focus of the page.
+      expect(await field.evaluate(n=>[n.value,document.activeElement===n])).toEqual(['red blue',false]);
+      // The same length, and then the same text again.
+      await field.focus();
+      await page.keyboard.type('tan');
+      await press('Insert');
+      await shows('result','stale -1--1');
+      expect((await state(field))[0]).toBe('tan blue');
+      await save(name,'red blue',0,3);
+      await page.keyboard.type('r');
+      await page.keyboard.press('ControlOrMeta+z');
+      expect((await state(field))[0]).toBe('red blue');
+      await press('Check');
+      await shows('result','stale -1--1');
+
+      await save(name,'red blue',0,3);
+      await press('Insert');
+      await shows('result','applied 0-9');
+      expect(await state(field)).toEqual(['green\nsea blue',9,9]);
+      await field.focus();
+      await page.keyboard.press('ControlOrMeta+z');
+      expect((await state(field))[0]).toBe('red blue');
+      // Another selection stays on its text.
+      await save(name,'red blue',0,4);
+      await field.evaluate(n=>n.setSelectionRange(5,8));
+      await shows('latest','5-8');
+      await press('Remove');
+      await shows('result','applied 0-0');
+      expect(await state(field)).toEqual(['blue',1,4]);
+      await page.keyboard.press('ControlOrMeta+z');
+      expect((await state(field))[0]).toBe('red blue');
+    }
+    const line=await save('Line','a 😀 b',2,4);
+    await page.getByLabel('Note').focus();
+    await press('Insert');
+    await shows('result','applied 2-10');
+    expect(await line.inputValue()).toBe('a greensea b');
+    expect(await page.evaluate(()=>document.activeElement.ariaLabel)).toBe('Note');
+    await save('Line','a 😀 b',3,4);
+    await press('Insert');
+    await shows('result','invalid -1--1');
+
+    const note=await save('Note','red blue',0,3);
+    if(engine==='chromium'){
+      // Marked text stays, and the composition ends the range.
+      const cdp=await page.context().newCDPSession(page);
+      await cdp.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+      await press('Insert');
+      await shows('result','composing -1--1');
+      expect(await note.inputValue()).toBe('に blue');
+      await cdp.send('Input.insertText',{text:'red'});
+      expect(await note.inputValue()).toBe('red blue');
+      await press('Insert');
+      await shows('result','stale -1--1');
+      await save('Note','red blue',0,3);
+    }
+    await press('Lock');
+    await press('Insert');
+    await shows('result','readonly -1--1');
+    await press('Lock');
+    await press('Check');
+    await shows('result','current 0-3');
+    // The app writes text of the same length.
+    await press('Rewrite');
+    await press('Check');
+    await shows('result','stale -1--1');
+    // A new field with the same text.
+    await save('Note','red blue',0,3);
+    await press('Toggle');
+    await note.waitFor({state:'detached'});
+    await press('Toggle');
+    await note.waitFor();
+    expect(await note.inputValue()).toBe('red blue');
+    await press('Check');
+    await shows('result','stale -1--1');
   }),30000);

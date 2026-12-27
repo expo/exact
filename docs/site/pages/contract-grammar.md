@@ -1603,7 +1603,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
-| `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | iOS, macOS |
+| `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
@@ -2154,7 +2154,7 @@ An edit after the answer arrives as `input`, so set `ready` to false there if th
 
 #### Replace a range later
 
-`setRangeText` replaces whatever the field holds when the command runs. A transcript or a translation arrives later, when the person can have changed the text. On iOS and macOS, take the selection as a `TextRange` and send it back with the answer:
+`setRangeText` replaces whatever the field holds when the command runs. A transcript or a translation arrives later, when the person can have changed the text. On the web, iOS and macOS, take the selection as a `TextRange` and send it back with the answer:
 
 ```contract
 component App:
@@ -2194,7 +2194,7 @@ A range ends with any edit, with a composition, with Undo, with a write by the a
 
 A field cannot see that another record with the same text took its place. Draw the field in a keyed row, also when there is only one: `for card in [current] key=card.id:`. The other record then has a field of its own, and the range ends.
 
-The field’s `maxlength` limits the person, not this text. An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. A password field gives no range.
+The field’s `maxlength` limits the person, not this text. An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. On the web the field has the focus for the moment of the insertion, so its `focus` and `blur` run. A password field gives no range.
 
 ### Text and the clipboard
 

@@ -447,6 +447,11 @@ pub(crate) fn parameters(
         };
         return Ok((String::new(), capture));
     }
+    let last = plan.action(h.action).params.iter().last();
+    if count == 1 && last.is_some_and(|p| plan.is_text_range(plan.param(p).ty)) {
+        let value = crate::text_ranges::PAYLOAD;
+        return Ok((format!("const p{authored}={value};"), String::new()));
+    }
     let offsets = count > 0 && plan.reads_mouse_offsets(h);
     let prefix = arguments(row, count, window, offsets)?
         .iter()
@@ -797,6 +802,7 @@ pub(crate) fn runtime_for_plan(
             choices: chooses_several(plan),
             field_press: presses_field(plan),
             tables: selects_tables(plan),
+            ranges: crate::text_ranges::commits(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             primary: plan.names_primary(),
@@ -1138,11 +1144,12 @@ fn runtime_for(
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
-        removal.push_str(&select_template(
+        let selection = select_template(
             include_str!("selection.js"),
             "source",
             hooks.source_selection,
-        ));
+        );
+        removal.push_str(&select_template(&selection, "range", hooks.ranges));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
     if selects || hooks.character {

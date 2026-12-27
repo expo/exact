@@ -565,6 +565,10 @@ pub(super) fn lower_ops(
                             None => pick(plan.has_send_keys(), "undefined,").into(),
                         };
                         statements.push_str(&format!("moduleSend({key}{id},{call});"));
+                    } else if crate::text_ranges::sent(plan, i) {
+                        let args = args.join(",");
+                        statements
+                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
                     } else if crate::outbound::sent(plan, i) {
                         let data = crate::outbound::data(plan, &args)?;
                         // A test can read each argument that the app sent, also one that the

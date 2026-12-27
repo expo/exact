@@ -1727,9 +1727,9 @@ field with `multiple` and a field whose `type` is not a literal take no action. 
 ## text-range: replace the text that a late answer belongs to, and learn what a field selected
 names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
-On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
-and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
-the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
+On the web, iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has
+`start` and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain
+field, or the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
 
 `commitTextRange(range=saved, replacement=some(text))` replaces the range if it still belongs to the
 field's text, as one step of the system's Undo. The answer is a `RangeResult` with a `status` and
