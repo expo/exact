@@ -2006,7 +2006,10 @@ a quarter of a page point moves a full pixel and must settle.
 For a trackpad swipe, pass the starting offset to the shared Apple
 snap solver even when momentum ends at the edge. The first intervening
 `scroll-snap-stop="always"` wins on each axis (LLP 1172.002).
-A scripted jump has no swipe origin and can cross these stops.
+Glide from the actual clip position to that absolute stop. If the clip
+is still beyond the edge, applying the same distance from the edge
+would count the overshoot twice. A scripted jump has no swipe origin
+and can cross these stops.
 
 The worker and main-thread scroll action tests
 check separate strips, ties, removed and resized targets, intervals

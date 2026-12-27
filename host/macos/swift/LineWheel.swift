@@ -17,6 +17,10 @@ struct MacWheelAxis {
 
   mutating func turn(_ points: CGFloat, limit: CGFloat, pixel: CGFloat, now: Double, late: Double) {
     let next = min(limit, max(0, min(limit, target) + points))
+    turn(to: next, pixel: pixel, now: now, late: late)
+  }
+
+  mutating func turn(to next: CGFloat, pixel: CGFloat, now: Double, late: Double = 0) {
     guard next != target else { return }
     // Retarget at the event time, preserving velocity between display frames.
     let eventTime = now - late
@@ -104,14 +108,17 @@ struct MacWheelAxis {
     return run(retarget(event.macWheelPoints, at: CACurrentMediaTime(), late: late))
   }
 
-  /// Moves to a scroll position. Returns the time until it arrives.
+  /// The clip can still be past the edge. A wheel delta counts from the edge,
+  /// but a snap travels from the actual clip position to an absolute stop.
   func glide(to position: CGPoint) -> Double {
     guard let clip = view?.contentView else { return 0 }
-    let unit = clip.convert(CGSize(width: 1, height: 1), from: nil)
-    let now = clip.scrollPosition
-    let delta = CGPoint(
-      x: (position.x - now.x) / unit.width, y: (position.y - now.y) / unit.height)
-    return run(retarget(delta, at: CACurrentMediaTime(), late: 0))
+    last = clip.scrollPosition
+    (x, y) = (MacWheelAxis(last.x), MacWheelAxis(last.y))
+    let now = CACurrentMediaTime()
+    let pixel = clip.scrollPixel
+    x.turn(to: position.x, pixel: pixel, now: now)
+    y.turn(to: position.y, pixel: pixel, now: now)
+    return run(max(x.end, y.end) - now)
   }
 
   private func run(_ remaining: Double) -> Double {
