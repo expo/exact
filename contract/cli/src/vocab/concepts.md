@@ -273,10 +273,9 @@ test "a course is picked"
 - In a test or a drive, `type` picks an option by its `value`; a tap does not open the menu.
 - An option whose `value` is `""` stands for none chosen ("None", "Choose…"). Two to five
   short options are a `choice` (a segmented control).
-- On the web, iOS and macOS, `optgroup label="Installed"` around some of the options puts them
-  under a heading in the menu, and its `disabled` disables them all. A second `text` in an
-  option stands under its title in the menu (on the web, beside it), and the option then needs
-  a `value`. The other hosts refuse both.
+- `optgroup label="Installed"` around some of the options puts them under a heading in the
+  menu, and its `disabled` disables them all. A second `text` in an option stands under its
+  title in the menu (on Windows, beside it), and the option then needs a `value`.
 - A `select` is no wider than what holds it (an implied `max-width: 100%`), however long its
   options. Beside a label in a row it keeps its width until the row is full: let the row
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
@@ -584,10 +583,11 @@ component App
 ```
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts the state from its declared value; keep data that must survive in
-  a source (`contract vocab files-and-grants`). Only the root's state
-  persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
-  keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
+  record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
+  web) is not saved, and only the log says so: bound a list. Keep data that must survive in
+  a source (`contract vocab files-and-grants`). Only the root's state persists. A test's
+  `reload` relaunches on the same store; so does a drive with `--storage s1` (on the web,
+  with `--keep-storage` too).
 
 More: `contract vocab persisted-setting`
 
