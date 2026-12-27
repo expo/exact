@@ -401,11 +401,24 @@ Keep the button horizontal. On iOS, `exact check` refuses a pull-down opener wit
 To switch to an icon in a narrow row, use the same boolean for the indicator and the button's content. Make one `if` the button's only child, with the icon in one branch and the text in the other. You can negate the name with `!`. For a compound condition, derive a boolean first. Omit `-exact-sizing-titles` when the symbol changes. Give the button a name that works at either width.
 
 ```contract
-button aria-label="Group by" popovertarget="choices" -exact-menu-indicator=(compact ? "hidden" : "visible"):
-  if compact:
-    image "symbol:sf/square.stack"
-  else:
-    text "Frequency"
+component App:
+  state compact = false
+  state group = "Frequency"
+  action pick(value: string):
+    group = value
+  action resize:
+    compact = !compact
+  view:
+    column gap=8:
+      button "Change width" press=resize
+      button aria-label="Group by" popovertarget="choices" -exact-menu-indicator=(compact ? "hidden" : "visible"):
+        if compact:
+          image "symbol:sf/square.stack"
+        else:
+          text group
+      column id="choices" popover="auto" role="menu":
+        button "Frequency" press=pick("Frequency") popovertarget="choices" popovertargetaction="hide"
+        button "Date" press=pick("Date") popovertarget="choices" popovertargetaction="hide"
 ```
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
@@ -479,9 +492,54 @@ component App:
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements and on [tabs](#open-a-menu-from-a-tab). On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
+
+### Open a menu from a tab
+
+A tab of a [native tab bar or sidebar](navigation.md#tabs) keeps its `press` action and names a menu in `contextPopover`:
+
+```contract
+routes nav:
+  tab library "/" Library
+  tab review "/review" Review
+
+component App:
+  state result = ""
+  action pick(name: string):
+    nav = select(nav, name)
+  action settings:
+    result = "Review settings"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
+      text result
+      column flex=1 min-height=0 position="relative":
+        outlet
+      column id="options" popover="auto" role="menu":
+        button "Settings" press=settings popovertarget="options" popovertargetaction="hide"
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") contextPopover="options":
+          image "symbol:star"
+          text "Review"
+
+component Library:
+  view:
+    text "Library"
+
+component Review:
+  view:
+    text "Review"
+```
+
+A long press on **Review**, or a secondary click on an iPad with a pointer, opens the menu. In the sidebar of a Mac window a right click or a Control-click does. The selected tab stays. A tap or a click opens the tab as before.
+
+A `contextmenu` action on the tab runs before its menu opens. It also runs on a tab without a menu. `offsetX` and `offsetY` count from the corner of the tab in the bar or in the sidebar.
+
+On iOS 16 the native tab bar opens no menu and runs no `contextmenu` action because UIKit does not report tab positions. `exact check ios` warns about these tabs until you set `host.ios.minimumOS` to `"17.0"` or later. A tab list drawn with `appearance="none"` can still open a menu. The **More** button and the tabs it lists have no tab menu.
 
 ### Open a submenu
 
@@ -1169,7 +1227,7 @@ component Queue:
 ```
 
 - iOS, macOS and Android draw the swipe. The web, Linux and Windows refuse `delete` on a card, so give it a visible Delete button there instead.
-- Swipe a card a little to show Delete. On iOS and macOS, a full swipe deletes, showing Delete on one card closes the other, and VoiceOver offers Delete as an action of the card.
+- Swipe a card a little to show Delete. Showing Delete on one card closes the other. On iOS and macOS, a full swipe deletes, and VoiceOver offers Delete as an action of the card.
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
 - `disabled=true` beside `delete` turns only Delete off.
@@ -1201,7 +1259,7 @@ component App:
 - A row that leaves while it is open says that it closed, so `open` does not keep the name of a row that is gone.
 - On iOS and macOS the same `toggle` works on a `scroll` with `swipeLeading` or `swipeTrailing` actions of your own. It does not say which side opened.
 - On iOS and macOS a tap elsewhere, a choice and another row that opens all close a card or a row with actions of your own. Delete in a list stays open until the person drags the row back, the app closes it or the row leaves. In a grouped list on iOS the next sideways drag closes it too.
-- On Android a row stays open until the person drags it back, the app closes it or it leaves, so two rows can be open at once.
+- On Android a row closes when the person drags it back, drags another row or taps elsewhere, when the app closes it or when it leaves. A tap on its Delete leaves it open until the row leaves or the app closes it.
 - The web, Linux and Windows have no swipe actions and refuse this `toggle` in `exact check`.
 
 ### Lay out a row's title and value
@@ -1643,6 +1701,15 @@ Set the list and row heights to at least 44. Put the 44 by 44 grip first and the
 
 The action receives `none` after the last row with a grip, even when “Add…” or another section follows. Both `from` and `to` are `"choices"`. Leave `virtualized` and `reorderGroup` unset.
 
+### Drop on a tab
+
+A tab with `dropAccept` and `drop` takes a drag from the same app in a [native tab bar or sidebar](navigation.md#tabs) of iOS and macOS. Add `dropAccept="x-exact/card" drop=receive` to the **Review** tab of the [example above](#open-a-menu-from-a-tab) and a card can be dropped on it.
+
+The action gets the same `DragEvent` as from any other target, and runs once. A drag that leaves the tab or is cancelled runs no `drop`. If a tab disappears under a drag, move the pointer out of its old row and onto the new target before releasing. Releasing alone cannot redirect the drop.
+
+- On iPadOS 18 or later, the system opens a tab when a drag rests on it. The tab’s `press` action runs once and the drop still arrives.
+- The **More** button takes no drop for the tabs it lists. On iOS 16 the native tab bar receives no drag events. `exact check ios` warns even if a tab listens only for `dragenter`, `dragover` or `dragleave`.
+
 ### Reorder a grid of tiles
 
 On Android and the web, people can drag a tile to another place in a grid. The other hosts refuse the grid when you check the app.
@@ -1678,9 +1745,9 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
-| `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | On a range |
-| `pointermove` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
-| `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Refused | Refused | Refused | On a range |
+| `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | [Yes](#track-one-hold) | On a range |
+| `pointermove` | With a `PointerEvent` | Yes | Refused | Yes | [While held](#track-one-hold) | Refused |
+| `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Refused | Refused | [Yes](#track-one-hold) | On a range |
 | `wheel` | With a `WheelEvent` | Yes | Refused | Yes | Refused | Refused |
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
@@ -1811,17 +1878,55 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 ### Track one hold
 
-On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. `e.isPrimary` is therefore true in these three handlers.
+On the web and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. `e.isPrimary` is therefore true in these three handlers.
 
-An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS and Windows, only the innermost element with a pointer handler hears a press.
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, Windows and Android, only the innermost element with a pointer handler hears a press.
 
 To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
 Use `pointerup` to clear the hold and `press` to activate the button. A tap sends `pointerup` followed by `press`. If the browser interrupts a captured touch, the button gets `pointerup` without `press`. In both cases, `e.buttons` is zero on `pointerup`.
 
-To tell an interruption from a release, add `pointercancel` on the web and Windows, or on [a range on Linux](controls.md#sliders-and-progress). The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
+To tell an interruption from a release, add `pointercancel` on the web, Android and Windows, or on [a range on Linux](controls.md#sliders-and-progress). The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
 
 On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
+
+On Android, an element with one of the four events hears a finger, a pen or the main button of a mouse. It keeps the pointer until the end, also outside its bounds. `e.pointerType` is `"touch"`, `"pen"` or `"mouse"`, and `e.pressure` is 0.5 on a screen that can't measure it. `pointermove` comes only during a hold, when the point has changed. Android gathers the moves of a frame, so you usually get one for each frame, with its last point.
+
+A hold on Android ends with `pointercancel`, and no `press` follows, when:
+
+- The finger moves more than a few points, in any direction, and the page or a list around the element can scroll. To keep a finger that moves sideways, set `touch-action="pan-y"` on the element. To keep every finger and hold the page still, set `touch-action="none"`.
+- A dialog or a sheet opens, or the person leaves the app or goes back.
+- A long press opens a `contextmenu` or selects text.
+- The app disables or hides the element, or another page covers it.
+
+As on the web, a `pan` or a `gesture` shares the finger with the elements in it: a drag ends their hold with `pointerup` and without a `press`.
+
+An element that an `if` removes during a hold hears nothing more, so end the hold in the action that removes it. A text field, an `iframe`, a native view and a `text` inside another `text` send no pointer events there, and `exact check` refuses the handlers on them. TalkBack and a keyboard send only `press`.
+
+This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on the web, Android and Windows:
+
+```contract
+component Record:
+  state recording = false
+  state status = "Hold to talk"
+  action start(e: PointerEvent):
+    recording = true
+    status = "Recording"
+  action send(e: PointerEvent):
+    recording = false
+    status = "Sent"
+  action discard(e: PointerEvent):
+    recording = false
+    status = "Discarded"
+  action openChat:
+    status = "Chat open"
+  view:
+    column:
+      button "Talk" pointerdown=start pointerup=send pointercancel=discard press=openChat
+      text status
+```
+
+The next example follows the finger and also works on macOS, which refuses `pointercancel`:
 
 ```contract
 component Talk:

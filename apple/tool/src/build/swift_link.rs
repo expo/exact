@@ -549,6 +549,18 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(sidebar, "tabs/SidebarTabs");
     let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
     sources.swift(inert, "tabs/InertTabs");
+    let menus = hooks.native_tab_bar
+        && (reloadable || own.config.uikit.bar_menus && selection::tab_menus(plan));
+    sources.swift(menus, "tabs/TabMenus");
+    sources.sidebar_delegate(menus);
+    let context = hooks.native_tab_bar && (reloadable || selection::tab_contexts(plan));
+    let drops = hooks.native_tab_bar
+        && (reloadable
+            || selection::hrefs(plan)
+                && selection::local_drops(plan)
+                && selection::tab_drops(plan));
+    sources.swift(drops, "tabs/TabDrops");
+    sources.swift(menus || context || drops, "tabs/TabContext");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
     sources.swift(hooks.font_lines, "fonts/NormalBox");
     sources.swift(hooks.font_lines, "fonts/NormalLine");

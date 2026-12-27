@@ -1221,6 +1221,12 @@ fn check_report(
         {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
+        // Another command that runs this check has no such argument.
+        let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
+        let admitted = host == "ios" && !findings.iter().any(is_error);
+        if let Some(pack) = pack.filter(|_| admitted && request.verb == "check") {
+            findings.extend(super::release::check_host_pack(request, app_dir, pack));
+        }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {
@@ -1240,6 +1246,8 @@ fn check_report(
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
                 warned.extend(ios::development_styles(&plan, false));
+                let manifest = map.admitted_manifest().map(|(m, _)| m);
+                warned.extend(ios::unplaced_tabs(&plan, manifest));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = contract::by_message(warned).into_iter();

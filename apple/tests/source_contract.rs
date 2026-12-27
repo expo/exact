@@ -1007,4 +1007,18 @@ fn activity_observation_follows_the_session() {
     let cancel = part(bridge, "func dispose() {", "\n  }");
     assert!(cancel.contains("for task in following { task.cancel() }"));
     assert!(cancel.contains("for tasks in followed.values { for task in tasks { task.cancel() } }"));
+    let start = part(bridge, "private func start(", "\n  }");
+    assert!(start.contains("pushed.contains(entry.kind) ? .token : nil"));
+    assert!(start.contains("pushType: pushType"));
+    let follow = part(bridge, "private func follow(", "\n  }");
+    let pushed = part(
+        follow,
+        "if pushed.contains(activity.attributes.kind)",
+        "\n    }",
+    );
+    assert!(pushed.contains("followed[activity.id]?.append("));
+    assert!(pushed.contains("activity.pushTokenUpdates"));
+    let row = part(bridge, "private func row(", "\n  }");
+    assert!(row.contains("!status.finished"));
+    assert!(row.contains("tokens[activity.id] ?? activity.pushToken"));
 }

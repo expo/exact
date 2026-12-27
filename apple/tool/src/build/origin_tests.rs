@@ -157,7 +157,7 @@ fn frame_health_refuses_shared_and_reference_hosts_before_compiling() {
     for (action, reference) in [
         (BuildAction::Link, true),
         (BuildAction::LinkOwn(core_product::Own::DynamicCore), false),
-        (BuildAction::ModuleHost(&app.0), false),
+        (BuildAction::ModuleHost(&app.0, false), false),
     ] {
         let err = Options {
             reference,
