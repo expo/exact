@@ -470,6 +470,8 @@ export async function engine({
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
             } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
               /*surface{*/for (const p in targetEl.$live) if (targetEl.$live[p][0] === ev.programId) delete targetEl.$live[p];
+              // The release action can write the style again. With reduced motion the final value takes effect at once.
+              if (targetEl.$eases && preference?.matches) queueMicrotask(() => stopTransition(targetEl, ev.property));
               /*}else{*//*}surface*/
               if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
                 applyLiveProp(targetEl, ev.property, [0, 1, 2, 3].map(i => w.m_scratch(i)));

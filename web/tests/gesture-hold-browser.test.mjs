@@ -105,6 +105,22 @@ for (const engine of ['chromium', 'firefox']) test(engine + ': a height drag sta
   }
 }, engine));
 
+test('reduced motion returns a swipe and a sheet to rest without a CSS transition', () => withPage(async page => {
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  for (const [id, dx, dy] of [['plain', 1, 0], ['eased', 0, 1]]) {
+    const element = page.getByTestId(id), box = await element.boundingBox();
+    const x = box.x + 40, y = box.y + 30;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const delta of [6, 56]) await page.mouse.move(x + dx * delta, y + dy * delta);
+    const held = await element.boundingBox();
+    expect(id === 'plain' ? held.x - box.x : held.height - box.height).toBe(50);
+    await page.mouse.up();
+    expect(await element.boundingBox()).toEqual(box);
+    expect(await element.evaluate(el => el.getAnimations().length)).toBe(0);
+  }
+}));
+
 test('a hold stops the transitions of what it moves and a release restores them', () => withPage(async page => {
   // The gesture's own spring takes the card back, and no transition moves it again afterwards.
   const card = page.getByTestId('plain'), at = await card.boundingBox();
