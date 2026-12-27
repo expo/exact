@@ -27,6 +27,14 @@ pub fn routes_keys(p: &Plan) -> bool {
         .next()
         .is_some()
         || any_command(p, |name, _| name == "stopPropagation")
+        || crate::text_fields(p).any(|field| {
+            [EventKind::Key, EventKind::Keyup]
+                .into_iter()
+                .any(|event| crate::handles(p, &field, event))
+                || crate::native_tables::listeners(p, EventKind::Keycapture)
+                    .next()
+                    .is_some()
+        })
 }
 
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.

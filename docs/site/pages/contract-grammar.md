@@ -1696,7 +1696,7 @@ On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 
-Android sends them only from a focused `canvas` or `view` with `tabindex` and `keydown` or `keyup`. Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard). On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
+Android sends them only from a focused text field, `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard). On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
 
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
 

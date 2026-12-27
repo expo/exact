@@ -10,6 +10,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import java.text.BreakIterator
 
 internal const val KEY_SURFACES = true
@@ -60,7 +61,7 @@ open class KeyOwner : ExitOwner() {
     internal var accent = 0
 
     /** Sends a press to [node]. Returns false for a key that Android can turn into another one. */
-    internal fun pressKey(canvas: ExactCanvasView, node: SceneNode, event: KeyEvent): Boolean {
+    internal fun pressKey(canvas: ExactCanvasView, node: SceneNode, event: KeyEvent, composing: Boolean = false): Boolean {
         val name = keyOf(event) ?: return false
         val old = heldKeys[event.keyCode]
         if (old != null && (event.repeatCount == 0 || old.node != node.id || old.generation != node.generation)) {
@@ -68,7 +69,7 @@ open class KeyOwner : ExitOwner() {
         }
         val key = HeldKey(canvas, node.id, node.generation, name, codeOf(event.keyCode))
         heldKeys[event.keyCode] = key
-        canvas.sendKey(node.id, event.modifiers() + name, key.code, event.repeatCount > 0)
+        canvas.sendKey(node.id, event.modifiers() + name, key.code, event.repeatCount > 0, composing)
         return true
     }
 
@@ -85,6 +86,26 @@ open class KeyOwner : ExitOwner() {
         val key = heldKeys.remove(code) ?: return
         if ((this as SceneState).nodes[key.node]?.generation != key.generation) return
         key.canvas.commitGesture(key.node, KEY, "$modifiers${key.name}\n${key.code}\nfalse\nfalse$RELEASED")
+    }
+}
+
+/** An editor that lets the page hear a hardware key before the software keyboard and the editor use it. */
+internal open class KeyEditText(context: Context) : EditText(context) {
+    var onKey: ((KeyEvent) -> Unit)? = null
+
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        onKey?.invoke(event)
+        return super.dispatchKeyEventPreIme(event)
+    }
+}
+
+internal fun KeyEditText.hearKeys(canvas: ExactCanvasView, id: Int) {
+    onKey = { event ->
+        val node = canvas.scene.nodes[id]
+        if (event.action != KeyEvent.ACTION_DOWN) canvas.scene.releaseKey(event)
+        else if (node != null && node.flags and (FLAG_KEYS or FLAG_DISABLED) == FLAG_KEYS && !node.inert && !event.isAndroids) {
+            canvas.scene.pressKey(canvas, node, event, BaseInputConnection.getComposingSpanStart(text) >= 0)
+        }
     }
 }
 
@@ -315,8 +336,8 @@ internal class KeyFocus(private val view: KeyCanvas) {
 }
 
 private fun ExactCanvasView.sendKey(
-    id: Int, key: String, code: String = "", repeats: Boolean = false, end: String = "",
-) = commitGesture(id, KEY, "$key\n$code\n$repeats\nfalse$end")
+    id: Int, key: String, code: String = "", repeats: Boolean = false, composing: Boolean = false, end: String = "",
+) = commitGesture(id, KEY, "$key\n$code\n$repeats\n$composing$end")
 
 /** Android keeps the volume keys, Back and the like for itself. */
 private val KeyEvent.isAndroids get() = isSystem || keyCode == KeyEvent.KEYCODE_BACK

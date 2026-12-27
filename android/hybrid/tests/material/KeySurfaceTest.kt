@@ -234,6 +234,42 @@ class KeySurfaceTest {
         )
     }
 
+    @Test fun aFieldHearsAHardwareKeyBeforeItTypes() {
+        val field = scene.nodes.getValue(4)
+        edit.requestFocus()
+        press(KEYCODE_A)
+        release(KEYCODE_A)
+        expect("a field without a handler")
+        assertEquals(listOf("a"), typed)
+        field.flags = 1 shl 14
+        for (repeat in 0..1) press(KEYCODE_B, repeat = repeat)
+        release(KEYCODE_B)
+        expect("a held key", "4 b|KeyB|false|false", "4 b|KeyB|true|false", "4 b|KeyB|false|false|up")
+        assertEquals("the field types it too", "abb", typed.last())
+        press(KEYCODE_DPAD_UP)
+        press(KEYCODE_C)
+        canvas.focusKeys(3)
+        release(KEYCODE_C)
+        release(KEYCODE_DPAD_UP)
+        expect(
+            "a release after the focus moved", "4 ArrowUp|ArrowUp|false|false", "4 c|KeyC|false|false",
+            "4 c|KeyC|false|false|up", "4 ArrowUp|ArrowUp|false|false|up",
+        )
+        edit.requestFocus()
+        val keyboard = edit.onCreateInputConnection(EditorInfo())!!
+        keyboard.commitText("x", 1)
+        keyboard.sendKeyEvent(KeyEvent(ACTION_DOWN, KEYCODE_DEL))
+        expect("software keys")
+        keyboard.setComposingText("に", 1)
+        press(KEYCODE_A)
+        release(KEYCODE_A)
+        expect("while the keyboard composes", "4 a|KeyA|false|true", "4 a|KeyA|false|false|up")
+        press(KEYCODE_BACK)
+        field.flags = field.flags or FLAG_DISABLED
+        press(KEYCODE_A)
+        expect("Back, and a disabled field")
+    }
+
     @Test fun systemKeysStayWithAndroid() {
         canvas.focusKeys(2)
         for (key in listOf(KEYCODE_VOLUME_UP, KEYCODE_MENU, KEYCODE_BACK)) canvas.dispatchKeyEvent(KeyEvent(ACTION_DOWN, key))

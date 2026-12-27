@@ -1062,13 +1062,17 @@ fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
         ("canvas tabindex=0", (false, false)),
         (
             "input keydown=hear tabindex=0 inputmode=\"text\" aria-label=\"A\"",
-            (false, false),
+            (true, false),
         ),
         ("input aria-label=\"A\"", (false, false)),
         ("canvas tabindex=0 keyup=hear", (true, false)),
         (
             "column keydown=hear:\n        input aria-label=\"A\"",
             (false, false),
+        ),
+        (
+            "column keycapture=hear:\n        input aria-label=\"A\"",
+            (true, false),
         ),
         (
             "input type=\"checkbox\" keydown=hear aria-label=\"A\"",

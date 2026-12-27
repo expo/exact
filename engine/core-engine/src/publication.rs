@@ -829,7 +829,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::flag::{DISABLED, FOCUSABLE};
                 (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
             });
-            crate::submit::key_flags(row, flags, own)
+            crate::submit::key_flags(self, core, row, flags, own)
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0

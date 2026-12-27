@@ -145,6 +145,10 @@ const FORM: &str = r#"component App:
     column:
       column keydown=note("outer") keyup=note("outer up "):
         view testId="hint" inert=covered tabindex=0 keydown=down keyup=up role="group" aria-label="Hint" height=20
+        input testId="name" keydown=down keyup=up aria-label="Name"
+        input testId="deaf" aria-label="Deaf"
+      column keycapture=note("capture ") keyup=note("around up "):
+        input testId="inside" aria-label="Inside"
       view testId="release" tabindex=0 keyup=up role="group" aria-label="Release" height=20
       view testId="passed" tabindex=-1 keydown=down role="group" aria-label="Passed" height=20
       button "Plain" testId="plain" press=pressed keyup=up
@@ -173,12 +177,20 @@ fn key(session: &mut Session, scene: &mut wire::Mirror, name: &str, key: &str) -
 }
 
 #[test]
-fn a_surface_hears_a_press_and_its_release() {
+fn a_field_and_a_surface_hear_a_press_and_its_release() {
     let (mut session, mut scene) = open(FORM);
     for (name, sent, heard) in [
         ("hint", " \nSpace\nfalse\nfalse", "+  outer  "),
         ("hint", " \nSpace\ntrue\nfalse", "+ * outer * "),
         ("hint", " \nSpace\nfalse\nfalse\nup", "-  outer up   "),
+        ("name", "a\nKeyA\nfalse\ntrue", "+a~ outera~ "),
+        (
+            "name",
+            "Control+a\nKeyA\nfalse\nfalse\nup",
+            "-a^ outer up ^a ",
+        ),
+        ("inside", "a\nKeyA\nfalse\nfalse", "capture a "),
+        ("inside", "a\nKeyA\nfalse\nfalse\nup", "around up a "),
         ("release", "a\nKeyA\nfalse\nfalse", ""),
         ("release", "a\nKeyA\nfalse\nfalse\nup", "-a "),
     ] {
@@ -195,6 +207,9 @@ fn the_scene_marks_each_element_that_a_key_goes_to() {
     let (_, scene) = open(FORM);
     for (name, hears, passed) in [
         ("hint", true, false),
+        ("name", true, false),
+        ("deaf", false, false),
+        ("inside", true, false),
         ("release", true, false),
         ("passed", true, true),
         ("plain", false, false),

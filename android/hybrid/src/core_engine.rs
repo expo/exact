@@ -206,7 +206,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         error
     } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
-        "a canvas or box with tabindex and keydown or keyup requires --cfg exact_native --cfg exact_key_routes"
+        "keydown, keyup or keycapture for a field, canvas or box requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {

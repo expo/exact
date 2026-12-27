@@ -112,9 +112,9 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 }
                 // TalkBack sends it the arrow keys.
                 EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
-                EventKind::Key => "sends `keydown` only to a `canvas` or `view` with `tabindex`, and to what is around it",
-                EventKind::Keycapture => "sends `keycapture` only around a `canvas` or `view` with `tabindex` and `keydown` or `keyup`",
-                EventKind::Keyup => "sends `keyup` only to a `canvas` or `view` with `tabindex`, and to what is around it",
+                EventKind::Key => "sends `keydown` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
+                EventKind::Keycapture => "sends `keycapture` only around a text field, or a `canvas` or `view` with `tabindex` and `keydown` or `keyup`",
+                EventKind::Keyup => "sends `keyup` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
                 _ => continue,
             };
             let site = AdmissionSite::Handler(NodesId(index as u32), id);
@@ -155,7 +155,7 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     uses
 }
 
-/// The key handlers on the way to and from each canvas or box that takes keys.
+/// The key handlers on the way to and from each field, canvas or box that takes keys.
 fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
     use EventKind::{Key, Keycapture, Keyup};
     let mut index = exact_core_plan::ComponentCache::default();
@@ -163,7 +163,7 @@ fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
     let bubbling = exact_core_plan::bubbling_keys(plan);
     let mut heard = BTreeSet::new();
     let surfaces = exact_core_plan::key_surfaces(plan, &[Key, Keyup]);
-    for target in surfaces {
+    for target in surfaces.chain(exact_core_plan::text_fields(plan)) {
         let around = mounts.ancestors(&target);
         let handlers: Vec<_> = (target.handlers.iter())
             .chain(around.iter().flat_map(|&id| plan.node(id).handlers.iter()))
