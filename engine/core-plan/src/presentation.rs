@@ -1174,6 +1174,9 @@ pub fn pan_start(dataset: &str, rtl: bool) -> u32 {
     else {
         return 0;
     };
+    if !px.is_finite() || px <= 0.0 {
+        return 0;
+    }
     let width = ((px.to_bits() + 64) >> 7).clamp(1, f32::MAX.to_bits() >> 7);
     (width << 8) | (edge << 6)
 }
@@ -1347,5 +1350,13 @@ pub fn append_caption(text: &mut String, raw: &str, space: u8) {
         } else if !text.is_empty() && !text.ends_with([' ', '\n']) {
             text.push(' ');
         }
+    }
+}
+
+#[test]
+fn pan_start_requires_a_positive_finite_distance() {
+    for length in ["0", "-5", "NaN", "inf"] {
+        let data = alloc::format!(r#"{{"exact-pan-start":"right {length}px"}}"#);
+        assert_eq!(pan_start(&data, false), 0, "{length}");
     }
 }

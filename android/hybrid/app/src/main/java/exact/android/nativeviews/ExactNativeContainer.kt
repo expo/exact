@@ -241,6 +241,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
     }
 
     fun cancelActiveTouch() {
+        handoff?.cancel()
         val cancel = MotionEvent.obtain(childDown ?: return)
         childDown = null
         childDisallowedIntercept = false
@@ -503,6 +504,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         }
         val action = ev.actionMasked
         if (action == MotionEvent.ACTION_CANCEL) {
+            handoff?.cancel()
             val wasActive = childDown != null
             childDown = null
             childDisallowedIntercept = false
@@ -546,6 +548,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             if (forward != null && handoff?.current() != false) {
                 handedOffToCanvas = true
                 val accepted = forward(ev)
+                handoff?.cancel()
                 if (!accepted) handedOffToCanvas = false
                 return accepted
             }
@@ -579,6 +582,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             }
         }
         if (action == MotionEvent.ACTION_UP) {
+            handoff?.cancel()
             childDown = null
             childDisallowedIntercept = false
         }

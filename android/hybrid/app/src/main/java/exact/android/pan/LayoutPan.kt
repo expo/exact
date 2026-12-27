@@ -86,16 +86,9 @@ internal fun CanvasHitResult.choosePan(scene: SceneState, root: Int, dx: Float, 
     }
 }
 
-internal fun hasLayoutPan(scene: SceneState, nodeId: Int, root: Int, dx: Float, dy: Float): Boolean {
-    val hit = CanvasHitResult(rootOverride = root)
-    var id = nodeId
-    for (depth in 0 until MAX_SCENE_DEPTH) {
-        val node = scene.nodes[id] ?: return false
-        hit.include(node)
-        if (id == root || node.parentId == 0 || node.isDialogRoot) break
-        id = node.parentId
-    }
-    return hit.choosePan(scene, root, dx, dy) != null
+// Keep the bands measured at DOWN when a publication moves the native view.
+internal fun CanvasHitResult.keepPanStart(down: CanvasHitResult) {
+    pans = down.pans
 }
 
 // NativeEvent tags from scene/tables/scene.json.

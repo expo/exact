@@ -78,7 +78,7 @@ private final class TestPan: LayoutPan {
       CGPoint(x: 20, y: 50), CGPoint(x: 80, y: 50),
       CGPoint(x: 50, y: 20), CGPoint(x: 50, y: 80),
     ].enumerated() {
-      for p in [point, CGPoint(x: 50, y: 50), CGPoint(x: -1, y: 10)] {
+      for p in [point, CGPoint(x: 50, y: 50), CGPoint(x: -0.25, y: 10)] {
         let box = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let pan = TestPan { _ in fatalError("touch-down sent a sample") }
         box.addGestureRecognizer(pan)
@@ -194,6 +194,9 @@ private final class TestPan: LayoutPan {
     handle.addGestureRecognizer(gate)
     gate.touchDown(CGPoint(x: 84, y: 155), on: handle)
     sample(.began, 86, 170)
+    let narrow = gate.policy | (Float(1).bitPattern << 1)
+    precondition(!ScrollPolicyPan.interruptsContact(gate.policy, narrow))
+    gate.policy = narrow
     sample(.changed, 88, 173)
     sample(.ended, 87, 177)
     gate.reset()

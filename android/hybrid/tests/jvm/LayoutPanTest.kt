@@ -292,9 +292,10 @@ internal fun testLayoutPan(pan: Int, release: Int, cancel: Int) {
     fun target(x: Float, y: Float) = hit().choosePan(scene, 0, x, y)
 
     val control = node(4, chart.id).apply { kind = KIND_NATIVE_VIEW }
-    check(hasLayoutPan(scene, control.id, 0, 30f, 2f))
-    check(!hasLayoutPan(scene, control.id, 0, 2f, -30f))
-    check(!hasLayoutPan(scene, control.id, control.id, 30f, 2f))
+    check(target(30f, 2f)?.id == chart.id)
+    check(target(2f, -30f) == null)
+    val isolated = hitTestScene(scene, control.id, { null }, 40f, 40f)
+    check(isolated.choosePan(scene, control.id, 30f, 2f) == null)
     chart.children = SceneNode.EMPTY_INTS
     scene.nodes.remove(control.id)
 

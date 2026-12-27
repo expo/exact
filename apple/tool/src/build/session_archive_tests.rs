@@ -183,6 +183,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             access_options: false,
             access_focus: false,
             press_detail: mask & 2048 != 0,
+            layout_pan: mask & 4096 != 0,
             apple_backdrop: false,
             modal_panels: false,
             popover_side: false,
@@ -281,6 +282,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             selected.context_events
         );
         assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
+        assert_eq!(
+            flags.contains("exact_layout_pan"),
+            selected.layout_pan || selected.development
+        );
         assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(flags.contains("exact_page"), selected.page);
@@ -367,6 +372,7 @@ fn resident_rust_flags_match_the_uikit_host() {
         let recipe = Recipe::new(kind);
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
+            assert!(flags.contains("exact_layout_pan"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
             assert!(flags.contains("exact_apple_markdown"));
             assert!(flags.contains("exact_apple_backdrop"));

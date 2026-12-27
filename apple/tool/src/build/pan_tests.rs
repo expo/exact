@@ -237,7 +237,20 @@ fn check_pan_links(view: &str, axis: bool, selection: bool) {
 
 #[test]
 fn layout_pan_selects_the_condition_reader() {
-    use crate::build::{core_archive_recipe, CoreArchivePlan};
+    use crate::build::{
+        canvas::{Configuration, Host},
+        core_archive_recipe, native_session, CoreArchivePlan, SessionArchive,
+    };
+    const CFG: &str = "exact_layout_pan";
+    let host = Host::Standalone {
+        declares_activities: false,
+        ibex_carrier: false,
+        app_http: false,
+        app_upload: false,
+        app_download: false,
+        app_secrets: false,
+    };
+    let reads = |args: &[String]| args.iter().any(|s| s.contains(CFG));
     for pan in [
         "",
         "pan=shift",
@@ -248,6 +261,19 @@ fn layout_pan_selects_the_condition_reader() {
         let plan = contract::compile(&format!(
             "component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    column {pan}:\n      text x.toString()\n"
         )).unwrap();
+        let expected = pan.contains('?') || pan.contains("-exact-pan-start");
+        let bindings = native_session::Host::default()
+            .layout_pan()
+            .transform()
+            .appearance()
+            .native_hints()
+            .emit(&plan)
+            .unwrap();
+        let session = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let session_args = session
+            .recipe("out", "aarch64-apple-ios", "rust-native", "session")
+            .2;
+        let config = Configuration::for_host(&plan, host);
         let mut archive = CoreArchivePlan {
             target: "aarch64-apple-ios".into(),
             catalogue: "rust-native".into(),
@@ -259,12 +285,50 @@ fn layout_pan_selects_the_condition_reader() {
             .unwrap();
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(
-            args.iter().any(|s| s.contains("exact_layout_pan")),
-            pan.contains('?') || pan.contains("-exact-pan-start")
+            [
+                bindings.required_cfgs.contains(&CFG),
+                reads(&session_args),
+                config.rust_flags(host, false).contains(CFG),
+                reads(&args),
+                crate::build::origin_product::target_flags(&archive).contains(&CFG),
+            ],
+            [expected; 5],
+            "{pan}"
         );
-        assert_eq!(
-            crate::build::origin_product::target_flags(&archive).contains(&"exact_layout_pan"),
-            pan.contains('?') || pan.contains("-exact-pan-start")
-        );
+    }
+    let archive = CoreArchivePlan {
+        development: true,
+        ..Default::default()
+    };
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    let config = Configuration::for_host(&plan, host);
+    let app = tempfile::tempdir().unwrap();
+    let dev = SessionArchive::for_plan(&plan, true, Some(app.path())).unwrap_or_default();
+    let dev_args = dev
+        .recipe("out", "aarch64-apple-ios", "rust-native", "session")
+        .2;
+    let resident = Host::Resident(crate::build::ResidentKind::Canvas);
+    let shared = Configuration::for_host(&plan, resident);
+    assert_eq!(
+        [
+            reads(&dev_args),
+            config.rust_flags(host, true).contains(CFG),
+            shared.rust_flags(resident, false).contains(CFG),
+            crate::build::origin_product::target_flags(&archive).contains(&CFG)
+        ],
+        [true; 4]
+    );
+}
+
+#[test]
+fn shared_archives_read_layout_pan_bands() {
+    use crate::build::{archive_recipes, prebuilt::Recipe};
+    assert!(Recipe::LIVE
+        .rust_flags(true, None)
+        .contains("exact_layout_pan"));
+    for args in archive_recipes(true) {
+        if args.iter().any(|s| s.contains("exact_native")) {
+            assert!(args.iter().any(|s| s.contains("exact_layout_pan")));
+        }
     }
 }

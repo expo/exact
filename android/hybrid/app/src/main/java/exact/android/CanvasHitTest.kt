@@ -67,8 +67,6 @@ internal class CanvasHitResult(
         return candidate.target(scene, rootOverride)?.takeIf { it.isScrollable }
     }
 
-    fun include(node: SceneNode) = include(node, 0f, 0f, node.shownHeight)
-
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode, x: Float, y: Float, height: Float) {
         if (HOVER_LOOK) over?.add(node.id)
@@ -296,11 +294,11 @@ private fun hitTestNode(
     val clipped = outside || cutByCorner ||
         node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
         (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.shownClipW || ny > node.clipY + node.shownClipH)
-    if (INLINE_ATOMS && !hovers && inside && !clipped && !node.inert && out.pressAtom(node, sx, sy, nx, ny)) {
+    if (INLINE_ATOMS && !hovers && inside && !clipped && !node.inert && out.pressAtom(node, sx, sy, nx, ny, effH)) {
         if (TEXT_SELECTION && scene.selectable(node)) out.textId = node.id
         return true
     }
-    if (INLINE_CONTROLS && inside && !clipped && out.pressInline(scene, node, sx, sy, nx, ny)) return true
+    if (INLINE_CONTROLS && inside && !clipped && out.pressInline(scene, node, sx, sy, nx, ny, effH)) return true
     val childX = if (node.isScrollable) nx + node.scrollX else nx
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
     val childY = ny + scrollY
