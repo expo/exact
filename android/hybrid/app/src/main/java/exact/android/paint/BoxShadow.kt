@@ -127,13 +127,11 @@ open class ShadowHost : StatusHost() {
         if (s.blur > 0f) {
             // Match CSS sigma (half the blur length) to Android's radius / sqrt(3) + 0.5.
             val radius = ((s.blur * p.density - 1f) * 0.8660254f).coerceAtLeast(0.01f)
-            // Android 10 takes an opaque shadow's alpha from the caster. The face
-            // clip hides the caster unless positive spread pushes it across the edge.
-            val shift = if (s.spread > 0f) w + 2 * edge else 0f
-            if (shift > 0f) {
-                canvas.clipRect(-edge, -edge, w + edge, h + edge)
-                path.offset(shift, 0f)
-            }
+            // Android 10 takes an opaque shadow's alpha from the caster. Keep the caster
+            // outside the clip, or its antialiased edge shows along a rounded face.
+            val shift = w + 2 * edge
+            canvas.clipRect(-edge, -edge, w + edge, h + edge)
+            path.offset(shift, 0f)
             paint.setShadowLayer(radius, x - shift, y, color)
         } else {
             paint.clearShadowLayer()

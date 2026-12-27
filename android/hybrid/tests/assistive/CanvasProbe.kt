@@ -1092,6 +1092,24 @@ private fun checkBoxClips(context: Context) {
         expectPixel(32, 32, Color.TRANSPARENT)
         expectPixel(if (inset) 72 else 56, 32, Color.TRANSPARENT)
     }
+    // On the side that the shadow leaves, the caster must not show along the rounded edge.
+    // The rows leave out the ink that an inset blur has at the top and bottom edges.
+    root.radiusTL = 16f
+    root.radiusTR = 16f
+    root.radiusBL = 16f
+    root.radiusBR = 16f
+    for (inset in listOf(false, true)) {
+        drawShadows(root, layer(Color.RED, x = 24f, blur = 6f, inset = inset))
+        val far = if (inset) px(44) until px(64) else 0 until px(12)
+        val stain = far.maxOf { x -> (px(11)..px(53)).maxOf { y -> Color.alpha(pixels.getPixel(x, y)) } }
+        check(stain == 0) { "The caster left alpha $stain on the far side, inset=$inset" }
+        val ink = Color.alpha(pixels.getPixel(px(if (inset) 12 else 72), px(32)))
+        check(ink == 255) { "The offset shadow has alpha $ink, inset=$inset" }
+    }
+    root.radiusTL = 0f
+    root.radiusTR = 0f
+    root.radiusBL = 0f
+    root.radiusBR = 0f
     // The first layer covers the second, and an opaque ink stays opaque inside its blur.
     drawShadows(root, layer(Color.RED, x = 16f, blur = 2f), layer(Color.BLUE, x = 16f, spread = 8f))
     expectPixel(32, 32, Color.TRANSPARENT)
