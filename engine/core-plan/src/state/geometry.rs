@@ -695,7 +695,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // A collection can reuse a slot for a different mounted view.
         if self.window_reader().is_some() {
             for (&slot, view) in views {
-                if view.measured.is_some()
+                if (view.measured.is_some() || view.guide.is_some())
                     && self.mount_stamp(&reader, slot) != Some(view.generation)
                 {
                     pending
@@ -733,6 +733,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             mask
         }
+        let of = |fields, view: &exact_core::layout_seam::driver::ViewRegions| {
+            requested(fields | u8::from(view.reads_guide) << 1, view.edges)
+        };
         let resources = self.geometry_samples();
         let views = self.core.layout_driver().and_then(|d| d.view_regions());
         let count = resources.map_or(0, |s| s.views.len());
@@ -740,16 +743,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             while let Some(req) = samples.views.get(*cursor) {
                 *cursor += 1;
                 if let Some(slot) = samples.entry(req.first)?.target {
-                    let edges = views.and_then(|v| v.get(&slot)).map_or(0, |r| r.edges);
-                    return Some((slot, requested(req.fields, edges)));
+                    let view = views.and_then(|v| v.get(&slot));
+                    return Some((slot, view.map_or(req.fields, |v| of(req.fields, v))));
                 }
             }
         }
         let start = SlotId::initial(u32::try_from(*cursor - count).ok()?);
         for (&slot, reader) in views?.range(start..) {
             *cursor = count + slot.slot as usize + 1;
-            if reader.edges != 0 && !resources.is_some_and(|s| s.view_targets.contains_key(&slot)) {
-                return Some((slot, requested(0, reader.edges)));
+            let fields = of(0, reader);
+            if fields != 0 && !resources.is_some_and(|s| s.view_targets.contains_key(&slot)) {
+                return Some((slot, fields));
             }
         }
         None
@@ -769,19 +773,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .layout_driver()
             .and_then(|d| d.view_regions())
             .and_then(|views| views.get(&slot))
-            .filter(|r| r.edges != 0)
+            .filter(|r| r.edges != 0 || r.reads_guide)
         {
+            let local = local.filter(|_| reader.edges != 0);
+            let guide = guide.filter(|_| reader.reads_guide);
             let pending = self.pending_views.as_ref().and_then(|p| p.get(&slot));
-            let (stamp, edges, old) = match pending {
-                Some(report) => (report.generation, report.edges, report.bands.as_ref()),
+            let (stamp, edges, old, old_guide) = match pending {
+                Some(report) => (
+                    report.generation,
+                    report.edges,
+                    report.bands.as_ref(),
+                    report.guide,
+                ),
                 None => (
                     reader.generation,
                     reader.measured_edges,
                     reader.measured.as_deref(),
+                    reader.guide,
                 ),
             };
             let missing = reader.edges & !edges != 0;
-            if (stamp != generation && old.is_some())
+            if (stamp != generation && (old.is_some() || old_guide.is_some()))
+                || old_guide != guide
                 || (missing && local.is_some())
                 || reader.changed(old, local.as_ref())
             {
@@ -789,6 +802,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     generation,
                     edges: if local.is_some() { reader.edges } else { 0 },
                     bands: local,
+                    guide,
                 };
                 self.pending_views
                     .get_or_insert_with(Default::default)
