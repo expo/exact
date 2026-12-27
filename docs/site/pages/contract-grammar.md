@@ -1604,7 +1604,7 @@ Linux refuses the `::slider-track` in this example. iOS, macOS and Android accep
 | --- | --- | --- | --- |
 | `::placeholder` | `input`, `textarea` | `color` | All five |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
-| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web |
+| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, Android, Linux (Linux draws the colour without the blur) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |

@@ -843,6 +843,7 @@ impl<
             artwork: self.artwork.as_deref(),
             #[cfg(feature = "dialogs")]
             actions: self.dialogs.actions,
+            plan: self.engine.plan(),
             #[cfg(feature = "places")]
             places: self.places,
             size: self.size,

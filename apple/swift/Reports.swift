@@ -137,6 +137,7 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    discardRevealTravel(scroll)
     #if SCROLL && VIEWPORT
       retireScrollInset(id, scroll, keepingDisplay: false)
     #endif
@@ -465,5 +466,6 @@ private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
 private func moveIntersections(_: some UIView, _: UInt32?) {}
 private func endRevealActive(_: some UIScrollView) -> Bool { false }
 private func interruptEndReveal(_: some UIScrollView) {}
+private func discardRevealTravel(_: some UIView) {}
 private func endRevealTravel(_: some UIScrollView) {}
 private func resetListSelection(_: some UIView) {}

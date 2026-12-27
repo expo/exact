@@ -74,3 +74,39 @@ fn a_changed_direction_publishes_the_scene_of_a_fixed_one() {
         assert_eq!(scene(control, true, true), ltr, "{control}");
     }
 }
+
+/// `with style` adds no element, so its text begins where text inside a box of that direction
+/// does. A direction that the text writes itself wins over both.
+#[test]
+fn a_text_in_a_styled_scope_starts_where_an_inheriting_one_does() {
+    let scene = |body: &str| {
+        let source = format!("component App:\n  view:\n    column width=300:\n{body}");
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        let tables = scene.tables();
+        let items = tables.items.iter();
+        let mut texts = items.filter(|i| i.node.kind == exact_scene::Kind::Text as u32);
+        let text = texts.next_back().unwrap().node;
+        let style = scene.row::<exact_scene::TextStyle>(text.node);
+        let rtl = text.flags & exact_scene::flag::LAYOUTRTL != 0;
+        (rtl, style.map(|(s, _)| s.alignment))
+    };
+    for text in [
+        r#"text "Plain" width=100"#,
+        r#"text "Plain" width=100 text-align="start""#,
+        r#"text "Plain" width=100 text-align="end""#,
+        r#"text "Plain" width=100 direction="ltr""#,
+        "button text-align=\"start\":\n          text \"Caption\"",
+    ] {
+        let inherited = scene(&format!("      view direction=\"rtl\":\n        {text}\n"));
+        let styled = scene(&format!(
+            "      with style(direction=\"rtl\"):\n        {text}\n"
+        ));
+        let own = text.contains("direction");
+        assert_eq!(inherited.0, !own, "{text}");
+        assert_eq!(styled, inherited, "{text}");
+    }
+}

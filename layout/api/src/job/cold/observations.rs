@@ -8,6 +8,8 @@ impl<T: LayoutTree> Asking<'_, T> {
         (layout, kind): (FragmentId, CacheKind),
         joins: Option<u64>,
     ) -> u64 {
+        let measures =
+            (kind == CacheKind::Measure).then(|| self.state.arena.with(layout, |f| f.node));
         // The records of a pass that waits name these boxes at a rollback. One applied here may
         // find its question answered before, and then saves nothing.
         let waits = self.state.deferred.collecting.is_some();
@@ -63,16 +65,19 @@ impl<T: LayoutTree> Asking<'_, T> {
             *asked = asked.saturating_add(leaves.count() as u32);
         }
         if let Some(root) = self.state.deferred.collecting {
+            debug_assert!(measures.is_none(), "a measuring run waits");
             self.keep_records(root, (layout, serial), base, records);
         } else {
-            self.apply_records(&records, shared);
+            self.apply_records(&records, shared, measures);
             records.clear();
             if records.capacity() <= 64 {
                 work.cold_obs.records = records;
             }
         }
         let mut bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
-        for (bnode, bfrag, bserial, rows) in bookmarks.drain(..) {
+        // The rows of a box that is only measured are of none of its layouts.
+        let laid_out = |mark: &(NodeKey, _, _, _)| measures != Some(mark.0);
+        for (bnode, bfrag, bserial, rows) in bookmarks.drain(..).filter(laid_out) {
             self.state.bookmarks.keep(
                 &self.state.arena,
                 bnode,
@@ -96,8 +101,14 @@ impl<T: LayoutTree> Asking<'_, T> {
             .is_some_and(|obs| obs.gaps())
     }
 
-    /// Records what the boxes of a cold pass asked.
-    pub(crate) fn apply_records(&mut self, records: &[ColdObs], shared: Shared<'_>) {
+    /// Records what the boxes of a cold pass asked. What `measures` asked stands beside the
+    /// questions of its layouts, as those of a measuring frame do.
+    pub(crate) fn apply_records(
+        &mut self,
+        records: &[ColdObs],
+        shared: Shared<'_>,
+        measures: Option<NodeKey>,
+    ) {
         let mut last_parent: Option<(NodeKey, Epoch)> = None;
         let mut gaps = Vec::new();
         // A later run's record of a height takes the place of an earlier one's.
@@ -114,14 +125,15 @@ impl<T: LayoutTree> Asking<'_, T> {
                 }
             };
             let joins = shared.with(rec.parent_run);
+            let measuring = measures == Some(rec.parent);
             let caller = Some(&Caller {
                 node: rec.parent,
                 solver: rec.parent_solver,
                 epoch: parent_epoch,
-                run: joins.unwrap_or(rec.parent_run),
+                run: joins.unwrap_or(if measuring { 0 } else { rec.parent_run }),
                 joined: joins.is_some(),
                 earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
-                measuring: false,
+                measuring,
             });
             let run = rec.child_run.map(NonZeroU64::get);
             let child_run = run.map(|run| shared.with(run).unwrap_or(run));

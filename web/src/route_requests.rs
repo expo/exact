@@ -706,6 +706,7 @@ pub(crate) fn startup_activation(
     scroll: bool,
     restore_controls: bool,
     cold_press: bool,
+    forget: &str,
     shared_media: bool,
     guards: &str,
     first: Option<&First>,
@@ -767,7 +768,7 @@ pub(crate) fn startup_activation(
         js.push_str(adoption);
         js.push_str("adoption=undefined;");
     }
-    let early = controls.activates_early() || cold_press;
+    let early = controls.activates_early() || controls.picks || cold_press;
     if early && development {
         js.push_str("if(globalThis.exactSessionCold){");
         controls.finish_adoption(js, cold_press, "true");
@@ -788,6 +789,8 @@ pub(crate) fn startup_activation(
         }
     }
     let replay = pick(replay_locals, "replaying=!!publishedLocals;");
+    // The cold patch takes the markup as it is. What a kept press changes must be written.
+    let written = pick(cold_patch && early, "coldPatch=false;");
     if controls.ordinary || !early {
         if after.is_empty() {
             js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
@@ -798,7 +801,10 @@ pub(crate) fn startup_activation(
         }
         js.push_if(cold_patch, "adoption=undefined;");
         js.push_str(replay);
-        js.push_if(early, "controlActivate();");
+        js.push_str(written);
+        if early {
+            controls.finish_adoption(js, cold_press, "verdict!=='Accepted'");
+        }
         js.push_if(restore_controls, "if(controlRestored)controlSnapshot();");
     } else {
         crate::control::admission::writer();
@@ -810,6 +816,7 @@ pub(crate) fn startup_activation(
             "if(!refused&&controlRestored)controlSnapshot();",
         );
         js.push_str(replay);
+        js.push_str(written);
         controls.finish_adoption(js, cold_press, "refused");
         js.push_str("if(refused)throw turn.error;");
     }
@@ -818,6 +825,8 @@ pub(crate) fn startup_activation(
     js.push_if(replay_locals, "replaying=false;publishedLocals=null;");
     js.push_if(scroll, "startupScroll=undefined;");
     js.push_if(restore_controls, "controlRestored=undefined;");
+    // A start that failed delivers nothing.
+    js.push_str(forget);
     js.push_if(launch, RETIRE_LAUNCH);
     js.push('}');
     js.push_str(tools);
@@ -825,6 +834,8 @@ pub(crate) fn startup_activation(
     js.push_if(development, "globalThis.exactSessionCold||");
     let call = js.len();
     js.push_str("!startupBoundary(activate))activate();");
+    // The recorder goes on until then.
+    js.push_if(!forget.is_empty(), "else r._late=1;");
     if scroll {
         js.push_str(concat!(
             "if(adoption){const x=scrollX,y=scrollY,nodes=Array.from(routeScrollers(),n=>[n,n.scrollLeft,n.scrollTop]);",
