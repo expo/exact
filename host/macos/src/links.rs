@@ -447,7 +447,11 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                     "void *, uint64_t, uint32_t, ExactNavigationClearance *" => "let exact_session_navigation_clearance";
             }
         } else {
-            let suffix = optional(commands, "_dialogs");
+            let suffix = if commands {
+                "_dialogs"
+            } else {
+                optional(selected.back_guards, "_back_guards")
+            };
             let entry = format!("{prefix}{create}{suffix}");
             header.push_str(&format!(
                 "void *{entry}(const uint8_t *, size_t, uint64_t, float, float, float, {measure}, void *);\n"
