@@ -1820,6 +1820,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. Web, iOS and macOS also take [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS and macOS need `pan` or a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. The record needs a matching `gesture`. |
+| `pinch`, `pinchrelease` | Any element | `scale: number`, `x: number`, `y: number` | | Web, Android, with a [`pinch(...)`](motion.md#pinch-a-grid-or-a-map) in the `gesture` |
 
 On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
 
