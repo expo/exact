@@ -267,7 +267,7 @@ internal class ExactVideoHost(
             val raw = ByteArray(slen)
             buf.get(raw)
             val payload = String(raw, StandardCharsets.UTF_8)
-            val src = if (VIDEO_PART) cutPart(nodeId, flags, payload) else payload
+            val src = cutPart(nodeId, flags, payload)
             val nextSpec = VideoSpec(flags, fit, src, volume, rate, position)
             val prevSpec = specs.put(nodeId, nextSpec)
             if (prevSpec == null) membershipChanged = true
@@ -283,6 +283,7 @@ internal class ExactVideoHost(
     }
 
     private fun cutPart(id: Int, flags: Int, payload: String): String {
+        if (!VIDEO_PART) return payload
         if (flags and FLAG_PART != 0) {
             return parts!!.getOrPut(id) { videoPart { bindings[id]?.let(::watchEnd) } }.take(payload)
         }
@@ -293,7 +294,8 @@ internal class ExactVideoHost(
     private fun partOf(binding: VideoBinding): VideoPart? = if (VIDEO_PART) parts!![binding.nodeId] else null
 
     /** Where playback stops: at the end of the part or of the file. */
-    private fun endOf(binding: VideoBinding, length: Int): Int = partOf(binding)?.end(length) ?: length
+    private fun endOf(binding: VideoBinding, length: Int): Int =
+        if (VIDEO_PART) partOf(binding)?.end(length) ?: length else length
 
     private fun VideoBinding.shows(next: VideoSpec) = spec.src == next.src && spec.bundled == next.bundled
 
@@ -342,7 +344,7 @@ internal class ExactVideoHost(
     }
 
     private fun seek(binding: VideoBinding, mp: MediaPlayer, ms: Int, mode: Int = MediaPlayer.SEEK_CLOSEST) {
-        val to = partOf(binding)?.within(ms, mp.duration) ?: ms
+        val to = if (VIDEO_PART) partOf(binding)?.within(ms, mp.duration) ?: ms else ms
         binding.completed = !binding.started && atEnd(ms, endOf(binding, mp.duration))
         go(binding, mp, to, mode)
         leavePoster(binding)
@@ -364,12 +366,13 @@ internal class ExactVideoHost(
     private fun begin(binding: VideoBinding, mp: MediaPlayer) {
         binding.completed = false
         binding.rewinds = true
-        val start = partOf(binding)?.start ?: 0
+        val start = if (VIDEO_PART) partOf(binding)?.start ?: 0 else 0
         go(binding, mp, start, if (start == 0) MediaPlayer.SEEK_PREVIOUS_SYNC else MediaPlayer.SEEK_CLOSEST)
     }
 
     /** The app set another part. */
     private fun changePart(binding: VideoBinding, mp: MediaPlayer, part: VideoPart, explicitResume: Boolean) {
+        if (!VIDEO_PART) return
         if (part.joins()) mp.isLooping = false
         if (!part.changed) return
         val plays = binding.started || held(binding) && !binding.ended && !explicitResume
@@ -386,6 +389,7 @@ internal class ExactVideoHost(
 
     /** Ends the part in time, or looks again when that can be near. */
     private fun watchEnd(binding: VideoBinding) {
+        if (!VIDEO_PART) return
         val part = partOf(binding) ?: return
         part.rest()
         val mp = binding.player ?: return
@@ -395,6 +399,7 @@ internal class ExactVideoHost(
     }
 
     private fun endPart(binding: VideoBinding, mp: MediaPlayer, part: VideoPart, stopped: Boolean = false) {
+        if (!VIDEO_PART) return
         val end = part.end(mp.duration)
         val joined = part.advance()
         if (joined != null && PLAYER_REPORTS) reports?.ends(binding.nodeId, end, goesOn = true)
@@ -424,7 +429,7 @@ internal class ExactVideoHost(
                 applyRate(binding, mp)
             }
         }
-        if (VIDEO_PART) watchEnd(binding)
+        watchEnd(binding)
     }
 
     private fun rebuildAncestors() {
@@ -963,7 +968,7 @@ internal class ExactVideoHost(
         if (!binding.started || binding.rewinds || binding.appliedRate == rate) return
         mp.playbackParams = mp.playbackParams.setSpeed(rate)
         binding.appliedRate = rate
-        if (VIDEO_PART) watchEnd(binding)
+        watchEnd(binding)
     }
 
     private fun syncStory(b: VideoBinding, mp: MediaPlayer) {
@@ -1008,7 +1013,7 @@ internal class ExactVideoHost(
         leavePoster(binding)
         if (PLAYER_REPORTS) reportState(binding.nodeId)
         applyRate(binding, mp)
-        if (VIDEO_PART) watchEnd(binding)
+        watchEnd(binding)
         if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
     }
 
@@ -1032,6 +1037,7 @@ internal class ExactVideoHost(
     private fun playhead(id: Int): Int? {
         val binding = bindings[id] ?: return savedPositions.at(id)?.positionMs
         val mp = binding.player?.takeIf { binding.prepared } ?: return null
+        if (!VIDEO_PART) return mp.currentPosition
         val part = partOf(binding) ?: return mp.currentPosition
         val end = part.end(mp.duration)
         // The clock can run past the end before the host hears of it.
@@ -1280,7 +1286,7 @@ internal class ExactVideoHost(
                     val plan = planPreparedPlayback(
                         paused = held(binding) || effectivePaused(binding),
                         loop = cur.loop,
-                        savedPositionMs = if (part == null) from else from?.let { part.within(it, durationMs) } ?: part.start,
+                        savedPositionMs = if (!VIDEO_PART || part == null) from else from?.let { part.within(it, durationMs) } ?: part.start,
                         savedCompleted = saved?.ended == true && !turned,
                         durationMs = durationMs,
                     )
