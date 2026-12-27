@@ -159,7 +159,7 @@ impl WatchApp {
             .pid
             .map_or_else(String::new, |pid| format!(" [pid {pid}]"));
         let mut line = format!("running {id} on {}{pid}", watch.name);
-        if !wanted.carried && !entry.sync.is_empty() {
+        if !wanted.carried && entry.syncs() {
             line += ", without the states of `watch.sync`, which this iPhone host does not send";
         }
         self.installed = Some(wanted);

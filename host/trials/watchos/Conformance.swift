@@ -17,9 +17,39 @@ nonisolated(unsafe) private var wrong = 0.0
   Date(timeIntervalSince1970: 1_700_000_000 + (elapsed + wrong) / 1000)
 }
 
+private func snapshots() throws {
+  let now = Date(timeIntervalSince1970: 1)
+  let values = ["finished": "[8,12]"]
+  let first = try WatchSnapshot.make(["finished": "[8]"], after: 0, now: now)
+  let last = WatchSnapshot.revision(first)
+  let later = try WatchSnapshot.make(values, after: last + 2, now: now)
+  let read = { (context: [String: Any], revision: Int) in
+    WatchSnapshot.read(context, names: ["finished"], after: revision)
+  }
+  let next = read(later, last)!
+  precondition(next.states == values && next.revision == last + 3)
+  precondition(read(first, next.revision) == nil && read(later, next.revision) == nil)
+  precondition(WatchSnapshot.read(later, names: ["routine"], after: 0) == nil)
+  // Reopen the saved context after an interrupted turn or a receiver reinstall.
+  let bytes = try PropertyListSerialization.data(
+    fromPropertyList: later, format: .binary, options: 0)
+  let saved = try PropertyListSerialization.propertyList(from: bytes, format: nil) as! [String: Any]
+  precondition(read(saved, 0)?.states == values)
+  let fresh = try WatchSnapshot.make(values, after: 0, now: now.addingTimeInterval(1))
+  precondition(read(fresh, next.revision) != nil)
+  do {
+    _ = try WatchSnapshot.make(
+      ["finished": String(repeating: "1", count: 65_536)], after: 0, now: now)
+    preconditionFailure("Sent an oversized snapshot")
+  } catch let error as WatchSnapshot.TooLarge {
+    precondition(error.bytes > 65_536)
+  }
+}
+
 @main
 enum Conformance {
   @MainActor static func main() async throws {
+    try snapshots()
     let plan = URL(fileURLWithPath: CommandLine.arguments[1])
     let driver = WatchDriver(plan: plan, measure: measure)
     let size = WatchSize(width: 184, height: 224, font: 17)

@@ -14,7 +14,7 @@ fn an_app_with_its_own_id_embeds_its_watch_app_and_links_the_declared_states() {
         let selected = own.select_watch(&action, &manifest);
         let (mut registry, mut sources) = (String::new(), Vec::new());
         own.link_watch_state(&mut registry, &mut sources);
-        assert_eq!(own.config.uikit.watch_state, sources.len() == 1);
+        assert_eq!(own.config.uikit.watch_state, sources.len() == 2);
         assert!(!own.config.uikit.watch_state || own.is_core());
         selected.map(|()| (own.watch.is_some(), registry))
     };
@@ -23,9 +23,14 @@ fn an_app_with_its_own_id_embeds_its_watch_app_and_links_the_declared_states() {
     let path = |core| BuildAction::LinkPath { core, out: None };
     for action in [BuildAction::LinkSimulatorApp, path(true), path(false)] {
         let (embeds, registry) = link(action, synced.clone()).unwrap();
-        let sends = r#"PhoneState(app: "dev.exact.workout", names: ["routine"])"#;
+        let sends = r#"PhoneState(app: "dev.exact.workout", names: ["routine"], receive: [])"#;
         assert!(embeds && registry.contains(sends), "{registry}");
     }
+    let back = serde_json::json!({"app":app,"watch":{"source":"watch.contract","component":"Workout","sync":{"watchState":["finished"]}}});
+    assert!(link(path(true), back)
+        .unwrap()
+        .1
+        .contains(r#"names: [], receive: ["finished"]"#));
     let alone = serde_json::json!({"watch": {"source": "watch.contract", "component": "Workout"}});
     let without = serde_json::json!({ "app": app });
     for (action, json, embeds) in [
