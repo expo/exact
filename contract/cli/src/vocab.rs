@@ -697,7 +697,7 @@ fn function_text(f: &Function) -> String {
 
 /// `exactMIDI()`, a reserved source (LLP 1125 D6), and what `sent` lists:
 /// the notes an app sends are listed whether or not an output is connected.
-const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
+const MIDI_SOURCE: &str = "reserved source that no host supplies yet, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
 /// The two words of a dial that changes while the app runs (LLP 1172.020 E3).
 const DIALS: &str = "`dial(\"hue\")` is the number of a dial that `app.forma` declares with `runtime`, in any expression; `setDial(\"hue\", value)`, an action statement, sets it within the dial's range and on a step. The colours that follow the dial change with it. Web, Linux, Android and Windows";
@@ -723,7 +723,7 @@ fn command_text(name: &str) -> String {
         "showPane" | "hidePane" => "; `showPane(route)` and `hidePane(route)` show and hide the list of a route with `split`",
         "copyImage" => r##"; `copyImage("#chart")` copies a picture of the mounted element with `id="chart"` on iOS and macOS. Declare `clipboard.write` in app.json"##,
         "copyText" => "; declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit on iOS, macOS, Android and web",
-        "requestMIDIAccess" | "sendMIDI" => "; `sendMIDI` to an output that is not connected drops the message; to `\"\"`, no output, it reaches no device and `exactMIDI().sent` lists it, with no access needed (`contract vocab exactMIDI`); MIDI answers only under the grant `device.midi purpose.midi` (a line of app.ts's `export const grants`), whose second word is a strings key: `\"purpose.midi\": \"…\"` in strings/en.json, the text the person is shown when asked",
+        "requestMIDIAccess" | "sendMIDI" => "; no host runs the built-in MIDI yet, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`",
         "motion" => "; `motion(transition=\"none\")` shows every change that this action makes at once: no `transition` or `-exact-layout-transition` plays, on any element. A transition that already runs on something else goes on, and the next action plays its transitions as usual. Web and Android. `motion(\"card\", then=advance)` runs `action advance` once when the element with `id=\"card\"` has finished what this action makes it play: transitions, a finite animation, a layout change or its exit. It runs right after the action when nothing plays, and never when another action turns the motion around. Web",
         "setRangeText" =>"; `setRangeText(id, text[, start, end[, selectionMode]])`: web/macOS/iOS/Linux plain text field replacement, and on web/macOS/iOS the Markdown editor's, over its source; UTF-16 offsets, selectionMode preserve (default), select, start or end; one input (InputEvent.inputType insertReplacementText); no undo step on a plain field, one undo step each on the Markdown editor (LLP 1045 D1). Markdown on Linux, Windows, Android and terminal are not supported yet (LLP 1069.001)",
         "format" => "; `format(id, command[, value])` edits a `textarea markup=\"markdown\"` at its selection as one undo step, on web, iOS and macOS. The commands are `bold`, `italic`, `strike`, `code`, `link` (value: the address), `heading` (value: `\"1\"` to `\"6\"`), `bullet`, `ordered`, `task`, `toggleTask`, `quote`, `codeblock`, `footnote`, `figure` (value: the address), `indent` and `outdent`. Write `\"moveBlockUp\"` or `\"moveBlockDown\"` as a literal to move the whole block at the selection of the focused field",
@@ -765,6 +765,9 @@ fn kind(a: &AttrTarget) -> &'static str {
 }
 
 fn prop_type(p: PropId) -> String {
+    if p == PropId::DeferredGestureEdges {
+        return "string literal".into();
+    }
     if p == PropId::Atoms {
         return "a literal list of `atom` names: `atoms=\"citation mention\"`".into();
     }

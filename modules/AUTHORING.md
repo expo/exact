@@ -1250,8 +1250,21 @@ Declare types above `module:` and members below it. Write each member on
 one line. Only a list of arguments in parentheses can continue on the lines
 below.
 
+Name a fixed set of choices with an `enum` beside the types, and use the name
+in arguments, results and records:
+
+```text
+enum Mode = "read-only" | "write"
+
+module:
+  async open(path: string, mode: Mode) -> Mode
+```
+
+The compiler refuses a call or a `match` that names another choice. An app
+imports the name with the operation, as in `use open, Mode from "local/meter"`.
+
 A declaration describes all the members the provider must implement.
-Keep helper functions private. Import a shared record with
+Keep helper functions private. Import a shared record or enum with
 `use Reading from "local/meter"` in another declaration. Both packages
 must be listed. An import used only for its type brings in no provider.
 
@@ -1338,6 +1351,18 @@ The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
 `failure(value)`. The app can show or log the reason, so put no token or address
 in it. Any other exception gives the message `Android module operation failed`
 and no code of its own.
+
+On the web, an operation can throw an error with a `code` of 1 to 64 printable
+ASCII characters and no space, as in
+`throw Object.assign(new Error("The meter is off"), { code: "Unavailable" })`.
+When Contract calls the operation, it reads the `code` and `message` from
+`failure(value)`. If the error has no valid code, Contract reads the code
+`refused` and the same message. When `app.ts` awaits the operation, it can
+catch the original error. If it lets the rejection through without a valid
+`code`, Contract reads `error`.
+
+The app can show or log the message of any error that a web module throws, so
+put no token or address in it.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
@@ -1605,11 +1630,14 @@ call received. Releasing a pick prevents new reads, lets a running
 `withFile` finish and leaves other picks available for retry. Exact removes
 the selection directory after the last release or when the session closes.
 
-On macOS, the same calls work for Finder drops on a view with
-`dropAccept="x-exact/file"`. Pass the `path` of a file in the drop action’s
-`e.files`. `exact check macos` refuses `requires fs.write`. On iOS,
-`removeFile` requires both `requires fs.write` in the module and
-`"fs.write app:/tmp"` in `app.json`.
+On iOS and macOS, the same calls work for regular files that a view with
+`dropAccept="x-exact/file"` receives from another app, such as Files on iOS or
+Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
+
+`exact check macos` refuses `requires fs.write`. On macOS, use
+`releasePickedFile` with `requires fs.read` instead. On iOS, `removeFile`
+requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
+`app.json`.
 
 ### Keep 64-bit IDs and revisions exact
 
@@ -2033,8 +2061,9 @@ directory first. On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no enums. Only Linux and
-Windows take lists and optional values as arguments.
+`type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
+`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux and Windows take lists
+and optional values as arguments.
 
 On iOS, macOS and Android, `bytes` can also be an argument, a result, or part
 of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust

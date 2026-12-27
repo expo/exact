@@ -461,7 +461,9 @@ pub(crate) fn local(
             inner = t;
         }
         let shape = match inner {
-            TypeRef::Named { name } => Some(name),
+            TypeRef::Named { name } if !declaration["enums"][name.as_str()].is_array() => {
+                Some(name)
+            }
             TypeRef::Id { entity } if declaration["shapes"].get(entity.as_str()).is_some() => {
                 Some(entity)
             }
