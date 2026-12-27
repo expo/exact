@@ -626,11 +626,11 @@ pub fn breaks_at_content_height(
     tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, 7, find)
 }
 
-/// Whether the height of `node`, once definite, can widen a box with a ratio in it, or give a grid
-/// more rows and so fewer columns. Rows, grids and columns pass their height on, a column only to
-/// its rows and grids and to an item whose own height reads it. A block passes on none. With
-/// `laid_out`, in the layout of `node`, where a grid's width can be given. `arena` keeps the
-/// answers.
+/// Whether the height of `node`, once definite, can widen a box with a ratio in it, give the
+/// percentage heights in one another base, or give a grid more rows and so fewer columns. Rows,
+/// grids and columns pass their height on, a column only to its rows and grids and to an item
+/// whose own height reads it. A block passes on none. With `laid_out`, in the layout of `node`,
+/// where a grid's width can be given. `arena` keeps the answers.
 pub fn stretches_a_ratio(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -674,6 +674,11 @@ pub fn stretches_a_ratio(
                 && (!cs.flex_basis.is_auto()
                     || cs.flex_shrink != 0. && cs.automatic_content_minimum(0)))
     };
+    // Percentages in the content take the height from the ratio, until the item is stretched to a
+    // height that is given.
+    let refills = |child: NodeKey, cs: &BoxStyle| {
+        cs.aspect_ratio.is_some() && tree.deps(child).reads_basis(1, false)
+    };
     let widens = |&child: &NodeKey| {
         let cs = tree.style(child);
         let ratio = || cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced();
@@ -682,6 +687,7 @@ pub fn stretches_a_ratio(
             && cs.display != Display::None
             && (cs.size[1].is_auto() || reads())
             && (ratio() && !keeps_width(cs) && (!column || reads())
+                || !column && refills(child, cs)
                 || stretches_a_ratio(tree, arena, child, false))
     };
     let find = || info.children.iter().any(widens);

@@ -128,6 +128,18 @@ fn a_list_of_each_style_is_accepted() {
     }
 }
 
+#[test]
+fn only_a_slider_takes_suggestions() {
+    let input = |attributes: &str| {
+        view(&format!(
+            "input {attributes} list=\"goals\" aria-label=\"Goal\"\n      datalist id=\"goals\":\n        option \"20\""
+        ))
+    };
+    assert_eq!(refused(&input("type=\"range\"")), "");
+    let field = "Windows does not support the property List yet.";
+    assert_eq!(refused(&input("")), field);
+}
+
 /// Each construct used to be accepted without being performed.
 /// A page that names the element it grows out of opens as usual here.
 #[test]

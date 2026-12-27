@@ -446,7 +446,7 @@ component About:
 
 ### `exact check` passes and a control is missing
 
-A host can accept a control that it doesn't draw yet, as Linux does with `input type="color"`. `exact check` without a host checks only the language. Run it for each host you ship, such as `exact check linux`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
+`exact check` without a host checks only the language, and a host can refuse a control, as Windows does with `input type="color"`. Run it for each host you ship, such as `exact check linux`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
 
 ### A browser test reports `unknown`
 
