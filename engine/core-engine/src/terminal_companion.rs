@@ -232,7 +232,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            if negative_tab_index(row) != prev.negative_tab_index
+            if carried_int(row, PropId::TabIndex) != prev.tab_index
                 || carried_bool(row, PropId::RetainFocus) != prev.retain_focus
                 || carried_str(row, PropId::Dataset) != prev.dataset
                 || menu_action(row).as_ref().map(|(t, h)| (t, *h))

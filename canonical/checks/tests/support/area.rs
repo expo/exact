@@ -1,6 +1,7 @@
-//! Quads drawn on the CPU by the exact area each covers of a pixel, in f64: what the
-//! shader approximates. Nothing here is shared with the shader.
-use exact_canonical::{Quad, Shape};
+//! Items drawn on the CPU by the exact area each covers of a pixel, in f64: what the
+//! shader approximates. Nothing here is shared with the shader or the atlas.
+use exact_canonical::{Item, Shape};
+use exact_canonical_text::rasterize;
 
 /// Rows a pixel is cut into. Across a row the area is exact.
 const ROWS: u32 = 256;
@@ -43,41 +44,65 @@ pub fn covered(shape: &Shape, x: u32, y: u32) -> f64 {
     (0..ROWS).map(row).sum::<f64>() / f64::from(ROWS) * (end - start)
 }
 
-/// The page, blended a quad at a time into 8-bit channels, as a GPU's target holds it.
-pub fn draw(width: u32, height: u32, page: [u8; 3], quads: &[Quad]) -> Vec<u8> {
-    let mut out = [page[0], page[1], page[2], 255].repeat((width * height) as usize);
-    for quad in quads {
-        let clip = Shape {
-            edges: quad.clip,
-            ..Shape::default()
+/// What an item covers of each pixel it reaches, inside its clip.
+fn covers(item: &Item, width: u32, height: u32) -> Vec<((u32, u32), f64)> {
+    let part =
+        |clip: [f32; 4], [left, top, right, bottom]: [f64; 4], ink: &dyn Fn(u32, u32) -> f64| {
+            let clip = Shape {
+                edges: clip,
+                ..Shape::default()
+            };
+            let across = left.max(0.) as u32..(right.ceil().max(0.) as u32).min(width);
+            let down = top.max(0.) as u32..(bottom.ceil().max(0.) as u32).min(height);
+            down.flat_map(|y| across.clone().map(move |x| (x, y)))
+                .map(|(x, y)| ((x, y), ink(x, y) * covered(&clip, x, y)))
+                .collect()
         };
-        for y in 0..height {
-            for x in 0..width {
-                let shape = covered(&quad.outer, x, y) - covered(&quad.hole, x, y);
-                let alpha = f64::from(quad.colour[3]) / 255. * shape * covered(&clip, x, y);
-                let pixel = &mut out[((y * width + x) * 4) as usize..][..4];
-                for (channel, colour) in
-                    pixel
-                        .iter_mut()
-                        .zip([quad.colour[0], quad.colour[1], quad.colour[2], 255])
-                {
-                    let mixed = f64::from(*channel) * (1. - alpha) + f64::from(colour) * alpha;
-                    *channel = mixed.round() as u8;
-                }
+    match item {
+        Item::Quad(quad) => part(quad.clip, quad.outer.edges.map(f64::from), &|x, y| {
+            covered(&quad.outer, x, y) - covered(&quad.hole, x, y)
+        }),
+        Item::Glyph(glyph) => {
+            let mask = rasterize(&glyph.key).unwrap_or_default();
+            let [left, top] = [glyph.origin[0] + mask.left, glyph.origin[1] + mask.top];
+            let (right, bottom) = (left + mask.width as i32, top + mask.height as i32);
+            part(
+                glyph.clip,
+                [left, top, right, bottom].map(f64::from),
+                &|x, y| {
+                    let (x, y) = ((x as i32 - left) as u32, (y as i32 - top) as u32);
+                    f64::from(mask.coverage[(y * mask.width + x) as usize]) / 255.
+                },
+            )
+        }
+    }
+}
+
+/// The page, blended an item at a time into 8-bit channels, as a GPU's target holds it.
+pub fn draw(width: u32, height: u32, page: [u8; 3], items: &[Item]) -> Vec<u8> {
+    let mut out = [page[0], page[1], page[2], 255].repeat((width * height) as usize);
+    for item in items {
+        let colour = match item {
+            Item::Quad(quad) => quad.colour,
+            Item::Glyph(glyph) => glyph.colour,
+        };
+        for ((x, y), part) in covers(item, width, height) {
+            let alpha = f64::from(colour[3]) / 255. * part;
+            let pixel = &mut out[((y * width + x) * 4) as usize..][..4];
+            for (channel, colour) in pixel.iter_mut().zip([colour[0], colour[1], colour[2], 255]) {
+                let mixed = f64::from(*channel) * (1. - alpha) + f64::from(colour) * alpha;
+                *channel = mixed.round() as u8;
             }
         }
     }
     out
 }
 
-/// Whether an edge of a quad or of its clip passes through the pixel.
-pub fn on_an_edge(quads: &[Quad], x: u32, y: u32) -> bool {
-    let partly = |shape: &Shape| (1e-6..1. - 1e-6).contains(&covered(shape, x, y));
-    quads.iter().any(|quad| {
-        let clip = Shape {
-            edges: quad.clip,
-            ..Shape::default()
-        };
-        partly(&quad.outer) || partly(&quad.hole) || partly(&clip)
-    })
+/// The pixels, row by row, through which an edge of an item or of its clip passes.
+pub fn edges(width: u32, height: u32, items: &[Item]) -> Vec<bool> {
+    let mut out = vec![false; (width * height) as usize];
+    for ((x, y), part) in items.iter().flat_map(|item| covers(item, width, height)) {
+        out[(y * width + x) as usize] |= (1e-6..1. - 1e-6).contains(&part);
+    }
+    out
 }

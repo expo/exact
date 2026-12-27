@@ -873,3 +873,22 @@ impl Held {
         }
     }
 }
+
+/// # Safety
+/// The snapshot is live and both outputs are writable.
+#[cfg(all(exact_native, exact_slider_limits))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_slider_limits(
+    raw: *const c_void,
+    node: u32,
+    low: *mut f32,
+    high: *mut f32,
+) -> bool {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let Some((limits, _)) = scene.row::<exact_scene::SliderLimits>(node) else {
+        return false;
+    };
+    *low = limits.min;
+    *high = limits.max;
+    true
+}

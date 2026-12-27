@@ -273,7 +273,8 @@ pub struct TerminalNodeMeta {
     pub sticky: bool,
     pub has_key: bool,
     pub has_submit: bool,
-    pub negative_tab_index: bool,
+    /// The authored `tabindex`.
+    pub tab_index: Option<i64>,
     pub retain_focus: bool,
     pub border_style: [u8; 4],
     pub opacity: f32,
@@ -340,6 +341,11 @@ impl TerminalNodeMeta {
     /// The field's `maxlength` in UTF-16 units.
     pub fn maxlength(&self) -> Option<u32> {
         self.preferences.as_ref()?.max_length
+    }
+
+    /// Whether Tab passes the element. A press and `focus()` still reach it.
+    pub fn negative_tab_index(&self) -> bool {
+        self.tab_index.is_some_and(|n| n < 0)
     }
 
     /// An opaque box omitted from a sparse display.
@@ -472,10 +478,6 @@ pub(super) fn carried_int(row: &TextNode, prop: PropId) -> Option<i64> {
     }
 }
 
-pub(super) fn negative_tab_index(row: &TextNode) -> bool {
-    carried_int(row, PropId::TabIndex).is_some_and(|n| n < 0)
-}
-
 #[cfg(feature = "desktop-audio")]
 pub(super) fn audio_rate(row: &TextNode) -> Option<f64> {
     use exact_core::scene_delta::columns::Value;
@@ -560,7 +562,7 @@ pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> b
     meta.height_drag = carried_str(row, PropId::HeightDragFor).is_some();
     meta.head_title = carried_str(row, PropId::HeadTitle);
     meta.aria_keyshortcuts = carried_str(row, PropId::AccessibilityKeyShortcuts);
-    meta.negative_tab_index = negative_tab_index(row);
+    meta.tab_index = carried_int(row, PropId::TabIndex);
     meta.retain_focus = carried_bool(row, PropId::RetainFocus);
     meta.aria_busy = carried_bool(row, PropId::AccessibilityBusy);
     meta.markup_markdown = carried::markdown_in(Some(set.as_ref()));
