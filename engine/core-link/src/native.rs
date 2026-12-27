@@ -516,9 +516,13 @@ pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
         .any(|row| exact_core_plan::clipboard_module(plan, row))
     {
         "Some(exact_core_plan::admit_clipboard::<true>)"
-    } else if plan.strings.iter().any(|name| name == "copyText")
-        && plan.module_named("copyText").is_none()
-        && exact_core_plan::any_command(plan, |name, argc| name == "copyText" && argc == 1)
+    } else if ["copyText", exact_core_plan::COPY_IMAGE]
+        .iter()
+        .any(|&command| {
+            plan.strings.iter().any(|name| name == command)
+                && plan.module_named(command).is_none()
+                && exact_core_plan::any_command(plan, |name, argc| name == command && argc == 1)
+        })
     {
         "Some(exact_core_plan::admit_clipboard::<false>)"
     } else {
@@ -546,7 +550,14 @@ pub fn clipboard_writer(
         .flatten()
         .any(|v| v.as_str() == Some("clipboard.write"));
     if !granted {
-        return Err("copyText(text) requires the clipboard.write grant in app.json".into());
+        let command = if exact_core_plan::copy_image_required(plan) {
+            "copyImage"
+        } else {
+            "copyText(text)"
+        };
+        return Err(format!(
+            "{command} requires the clipboard.write grant in app.json"
+        ));
     }
     Ok(true)
 }

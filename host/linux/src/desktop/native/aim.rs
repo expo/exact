@@ -467,5 +467,28 @@ pub(in super::super) fn place(
         meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
     };
     let border = [local.x() - bounds.x(), local.y() - bounds.y()];
-    Some(held.release([client.x(), client.y()], Some(border), detail))
+    let mut release = held.release([client.x(), client.y()], Some(border), detail);
+    release.modifiers |= pointer(event) << 4 | locks(event);
+    Some(release)
+}
+
+fn pointer(event: &gdk::Event) -> u8 {
+    use exact_engine_api::PointerType::{Mouse, Pen, Touch};
+    use gdk::EventType::{TouchBegin, TouchEnd};
+    let tool = event.device_tool().map(|tool| tool.tool_type());
+    (match (event.event_type(), tool) {
+        (TouchBegin | TouchEnd, _) => Touch,
+        (_, None | Some(gdk::DeviceToolType::Mouse)) => Mouse,
+        _ => Pen,
+    }) as u8
+}
+
+/// The lock keys that are on, as an event record has them.
+pub(in super::super) fn locks(event: &gdk::Event) -> u8 {
+    use exact_core_plan::{CAPS_LOCK, NUM_LOCK};
+    let keyboard = event.seat().and_then(|seat| seat.keyboard());
+    keyboard.map_or(0, |keys| {
+        let caps = if keys.is_caps_locked() { CAPS_LOCK } else { 0 };
+        caps | if keys.is_num_locked() { NUM_LOCK } else { 0 }
+    })
 }

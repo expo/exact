@@ -442,6 +442,7 @@ struct FoldApplierProbeMain {
     checkReadingPosition(check)
     checkFlatRows(check)
     checkContainerRows(check)
+    checkMovedBoxes(check)
     guard #available(iOS 27.1, *) else {
       print("FOLD_APPLIER_SKIPPED_PRE_27_1")
       exit(0)
@@ -1011,6 +1012,54 @@ struct FoldApplierProbeMain {
     place(2, top: 98, left: 84, edit: true)
     check(group.accessibilityLabel == "Edited caption", "translated group kept a stale name")
     print("CONTAINER_ROWS_PASSED")
+  }
+
+  private static func checkMovedBoxes(_ check: (Bool, String) -> Void) {
+    let field = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 669))
+    field.snapshot = Snapshot()
+    // Box 2 is not a scroller. Box 10 holds box 20, and the others hold nothing.
+    func place(
+      _ rev: UInt64, x: Float, width: Float = 10, flags: UInt32 = 0, gone: UInt64? = nil
+    ) {
+      let change = SceneRevision()
+      change.header = ExactSceneHeader(revision: rev, whole: rev == 1 ? 1 : 0, roots: 1)
+      change.children = [2, 20, 10, 11, 12, 13]
+      if rev == 1 || gone != nil {
+        let count: UInt32 = gone == nil ? 4 : 3
+        change.nodes = [
+          ExactSceneNode(
+            node: 2, children_offset: 2, children_count: count, width: 390, height: 669)
+        ]
+      }
+      if rev == 1 {
+        change.nodes += [
+          ExactSceneNode(node: 20, width: 4, height: 4),
+          ExactSceneNode(node: 13, y: 60, width: 10, height: 10),
+        ]
+      }
+      if let gone {
+        change.removals = [ExactSceneRemoval(table: SceneTable.node.rawValue, key: gone)]
+      }
+      change.nodes += [
+        ExactSceneNode(
+          node: 10, children_offset: 1, children_count: 1, x: x, width: 10, height: 10),
+        ExactSceneNode(node: 11, x: x, y: 20, width: 10, height: 10),
+        ExactSceneNode(node: 12, flags: flags, x: x, y: 40, width: width, height: 10),
+      ]
+      field.updates.removeAll()
+      _ = try! field.apply(change)
+    }
+    place(1, x: 0)
+    place(2, x: 30)
+    check(field.views[11]?.frame.minX == 30, "a moved box stayed behind")
+    check(field.updates == [10], "a box that only moved was styled again")
+    place(3, x: 45, gone: 13)
+    check(field.updates == [2, 10], "a removal styled a box that only moved again")
+    place(4, x: 60, width: 14)
+    check(field.updates == [10, 12], "a resized box needs its style")
+    place(5, x: 90, width: 14, flags: SceneFlag.disabled)
+    check(field.updates == [10, 12], "a box with new flags needs an update")
+    print("MOVED_BOXES_PASSED")
   }
 
   private static func checkFlatRows(_ check: (Bool, String) -> Void) {

@@ -209,6 +209,8 @@ where
     pub(crate) id: u128,
     pub(crate) config: DoorConfig,
     pub(crate) windows: W,
+    #[cfg(exact_root_settings)]
+    settings: Option<crate::windows::OpenSettings>,
     directories: Directories<D>,
     pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     /// The inner plan: the shapes of the account sources' rows.
@@ -344,7 +346,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         let opened = match &mut self.stage {
             Stage::Inside(started, key) => {
                 let kept = read_account_kept(&self.config.base, key);
-                let account = Account { key, kept: &kept };
+                let account = Account {
+                    key,
+                    kept: &kept,
+                    #[cfg(exact_root_settings)]
+                    settings: self.settings,
+                };
                 self.windows.inside(&mut started.engine, &select, &account)
             }
             Stage::Outside(engines, _) => {
@@ -480,6 +487,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             name: opened.declaration().name.clone(),
             config,
             windows,
+            #[cfg(exact_root_settings)]
+            settings: None,
             directories,
             wake,
             live: Arc::new(AtomicU64::new(0)),
@@ -506,6 +515,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         };
         door.stage = door.enter_stage();
         Ok(door)
+    }
+
+    /// Select a store for each partition before pumping or opening any windows.
+    #[cfg(exact_root_settings)]
+    pub fn set_account_settings(&mut self, open: crate::windows::OpenSettings) {
+        self.settings = Some(open);
     }
 
     pub fn snapshot(&self) -> &AccountSnapshot {
@@ -1131,6 +1146,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let fence = self.fence();
         let mut started = started.with_door(move |writer| Fenced::new(writer, fence));
         let account = Account {
+            #[cfg(exact_root_settings)]
+            settings: self.settings,
             kept: &read_account_kept(&self.config.base, &key),
             key: &key,
         };
