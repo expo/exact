@@ -237,7 +237,7 @@ would bring the games' session with it.
 
 ## 6. Several surfaces
 
-**D18. Up to four surfaces run in a session on iOS and macOS, each with its own device and thread.**
+**D18. Up to four surfaces run in a session on iOS, macOS and Windows, each with its own device and thread.**
 The view that would be the fifth ends with a reason that names it, and `error=` hears it. It does not
 start when another leaves, as no ended surface does. The host counts the running surfaces among the
 session's views, so nothing is process-wide. Linux runs one, and a browser gives each canvas a worker

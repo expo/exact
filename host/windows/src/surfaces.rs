@@ -63,6 +63,7 @@ struct Live {
     keys: Vec<&'static str>,
     pans: u32,
     pending: bool,
+    ended: bool,
 }
 
 impl Drop for Live {
@@ -102,6 +103,7 @@ impl Live {
             last: None,
             keys: Vec::new(),
             pending: false,
+            ended: false,
         };
         (live, out)
     }
@@ -129,6 +131,7 @@ impl Live {
 }
 
 pub(super) struct Canvases {
+    minimized: bool,
     live: Vec<Live>,
     wake: Wake,
 }
@@ -136,6 +139,7 @@ pub(super) struct Canvases {
 impl Canvases {
     pub fn new(wake: Wake) -> Self {
         Self {
+            minimized: false,
             live: Vec::new(),
             wake,
         }
@@ -168,6 +172,7 @@ impl Canvases {
                         &message.text,
                     )?,
                     Said::Failed(why) => {
+                        live.ended = true;
                         live.inbox.close();
                         eprintln!("exact: surface {}: {why}", live.name);
                         host.surface_engine()
@@ -218,13 +223,24 @@ impl Canvases {
                     .map_err(|e| e.to_string())?
                     .with_file_name("surface.dll");
                 let worker = live.inbox.clone();
-                std::thread::Builder::new()
-                    .spawn(move || thread::run(&file, || Ok(()), worker, out))
-                    .map_err(|e| e.to_string())?;
+                if self.live.iter().filter(|l| !l.ended).count() >= 4 {
+                    out.say(Said::Failed(format!(
+                        "At most 4 app surfaces can be mounted at a time. Remove one before showing {:?}.",
+                        live.name
+                    )));
+                } else {
+                    std::thread::Builder::new()
+                        .spawn(move || thread::run(&file, || Ok(()), worker, out))
+                        .map_err(|e| e.to_string())?;
+                }
                 self.live.push(live);
                 self.live.last_mut().unwrap()
             };
-            let visible = place.filter(|c| !c.rect.intersect(c.clip).is_empty());
+            let visible = place.filter(|c| !self.minimized && !c.rect.intersect(c.clip).is_empty());
+            if live.shown && visible.is_none() {
+                live.leave(live.captured);
+                live.focus(false);
+            }
             if live.shown != visible.is_some() {
                 live.shown = visible.is_some();
                 live.inbox.push(Pass::Show(live.shown));
@@ -269,6 +285,10 @@ impl Canvases {
             Input::Up(x, y) => (x, y, 2, Default::default(), None),
             Input::Wheel(x, y, d) => (x, y, 255, Default::default(), Some([0., d])),
             Input::Pan(x, y, d) => (x, y, 255, Default::default(), Some([d, 0.])),
+            Input::Size(w, h) | Input::Resize((w, h), _) => {
+                self.minimized = w == 0 || h == 0;
+                return false;
+            }
             Input::Leave | Input::Cancel | Input::BlurCanvas => {
                 if matches!(input, Input::BlurCanvas) && self.live.iter().any(|l| l.focused) {
                     host.set_focus(None);
@@ -406,6 +426,39 @@ mod tests {
     use crate::Display;
 
     #[test]
+    fn a_fifth_canvas_reports_the_limit_without_opening_a_device() {
+        let row =
+            "      canvas surface=meter() error=failed width=10 height=10 aria-label=\"Meter\"\n";
+        let source = format!(
+            r#"component App:
+  state reason = ""
+  action failed(why: string):
+    reason = why
+  view:
+    column:
+{}      text reason testId="reason"
+"#,
+            row.repeat(5)
+        );
+        let mut page = Display::boot(contract::compile(&source).unwrap(), (100, 100), 96).unwrap();
+        for (node, generation, name, args) in page
+            .host
+            .surface_engine()
+            .shown_surfaces()
+            .into_iter()
+            .take(4)
+        {
+            let (live, _) = Live::mount(node, generation, name, args, 0, Arc::new(|| {}));
+            page.view.surfaces.live.push(live);
+        }
+        for input in [Input::Expose, Input::Tick] {
+            page.dispatch(input, |frame, _| Ok(frame)).unwrap();
+        }
+        assert!(page.host.text("reason").unwrap().contains("At most 4"));
+        assert!(page.view.surfaces.live[4].ended);
+    }
+
+    #[test]
     fn two_canvases_keep_their_pixels_and_input_apart() {
         let plan = contract::compile(
             r#"component App:
@@ -473,6 +526,12 @@ mod tests {
         assert_eq!((down.phase, down.at, up.phase), (0, [5., 5.], 2));
         assert_eq!(wheel.delta, [0., 48.]);
         assert_eq!(message, "again");
+        page.dispatch(Input::Size(0, 0), draw).unwrap();
+        page.dispatch(Input::Size(100, 100), draw).unwrap();
+        assert!(matches!(
+            page.view.surfaces.live[0].inbox.inputs().as_slice(),
+            [Pass::Show(false), Pass::Show(true)]
+        ));
         outputs[1].say(Said::Failed("device lost".into()));
         page.dispatch(Input::Tick, draw).unwrap();
         page.dispatch(Input::Physical(code, true), draw).unwrap();

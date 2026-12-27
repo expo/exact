@@ -372,7 +372,7 @@ On Linux, the screen reader reads both when the canvas has no elements inside it
 
 ## Show several at once
 
-On iOS and macOS, up to four of these canvases can run at a time, as the panes of a terminal. Each
+On iOS, macOS and Windows, up to four of these canvases can run at a time, as the panes of a terminal. Each
 has its own thread and GPU device, and removing one leaves the others as they are. One more shows
 nothing, and its `error=` hears why:
 
