@@ -260,15 +260,22 @@ fn terms_near_the_largest_number_match_the_full_engine() {
     let plan = include_bytes!(concat!(env!("OUT_DIR"), "/extreme-math.plan"));
     let plan = Plan::decode(plan).unwrap();
     let presses = ["small", "huge", "negative", "small"];
-    let ids = ["inset", "ordered", "clamped", "undefined"];
+    let ids = [
+        "inset",
+        "ordered",
+        "clamped",
+        "undefined",
+        "between",
+        "both",
+    ];
     let top = |scene: &Snapshot, node| scene.item(node).unwrap().node.y;
     const LARGEST: f32 = 33554432.;
     let expected = [
-        [16., 0., 40., 0.],
-        [4., 0., 40., 0.],
-        [LARGEST, LARGEST, 40., 0.],
-        [4., 0., 1., 0.],
-        [4., 0., 40., 0.],
+        [16., 0., 40., 0., 0., 23.],
+        [4., 0., 40., 0., 0., 10.],
+        [LARGEST, LARGEST, 40., 0., 0., LARGEST],
+        [4., 0., 1., 0., 0., 0.],
+        [4., 0., 40., 0., 0., 10.],
     ];
     let full = CoreEngine::new(&plan, 7, measured()).unwrap();
     assert_eq!(trace(full, &presses, &ids, top), expected);

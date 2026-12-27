@@ -276,7 +276,6 @@ impl Node {
         })
     }
 
-    /// Whether a node anywhere in it satisfies `f`.
     /// The live numbers of a template.
     fn inputs(&self) -> usize {
         match self {
@@ -285,6 +284,7 @@ impl Node {
         }
     }
 
+    /// Whether a node anywhere in it satisfies `f`.
     fn any(&self, f: &dyn Fn(&Node) -> bool) -> bool {
         f(self) || self.children().any(|c| c.any(f))
     }
@@ -885,32 +885,24 @@ mod tests {
     fn a_template_of_two_numbers_joins_the_terms_of_one_sum() {
         let input = |unit| Node::Env(EnvTerm::Input(unit));
         let read = |pieces: &[&str]| length_template(StyleId::Width, pieces);
+        let live = |sign| (sign, true);
         assert_eq!(
             read(&["calc(", "px - ", "px)"]),
-            Some((input(Unit::Px), true))
+            Some((input(Unit::Px), vec![live(1.), live(-1.)]))
         );
-        // The first number carries the sign of both.
         assert_eq!(
             read(&["calc(100% - ", "px - ", "px)"]),
             Some((
-                Node::Sum(vec![
-                    Node::Value(100., Unit::Percent),
-                    Node::Negate(Box::new(input(Unit::Px)))
-                ]),
-                false
+                Node::Sum(vec![Node::Value(100., Unit::Percent), input(Unit::Px)]),
+                vec![live(-1.), live(-1.)]
             ))
         );
+        // The values between and around the numbers are added in the order written.
         assert_eq!(
-            read(&["max(4px, (8px - ", "px) + ", "px)"]),
+            read(&["max(4px, (8px - ", "px) - 2px + ", "px + 1px)"]),
             Some((
-                Node::Max(vec![
-                    Node::Value(4., Unit::Px),
-                    Node::Sum(vec![
-                        Node::Value(8., Unit::Px),
-                        Node::Negate(Box::new(input(Unit::Px)))
-                    ])
-                ]),
-                true
+                Node::Max(vec![Node::Value(4., Unit::Px), input(Unit::Px)]),
+                vec![(8., false), live(-1.), (-2., false), live(1.), (1., false)]
             ))
         );
         for pieces in [
@@ -919,6 +911,8 @@ mod tests {
             ["max(", "px, ", "px)"],
             ["calc(", "", "px)"],
             ["calc(", "px + 1", "px)"],
+            // Parentheses add the second number to the 8px first.
+            ["calc(", "px + (8px + ", "px))"],
         ] {
             assert_eq!(read(&pieces), None, "{pieces:?}");
         }

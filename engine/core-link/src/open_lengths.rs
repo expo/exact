@@ -16,8 +16,8 @@ pub(crate) struct OpenLengths<'a> {
 pub(crate) struct Term {
     /// The text before, between and after the numbers.
     pub pieces: Vec<String>,
-    /// Whether the calculation takes the difference of two numbers rather than their sum.
-    pub subtracts: bool,
+    /// The sum that holds two numbers, for `exact_core_plan::math_px_sum`.
+    pub sum: Vec<(f64, bool)>,
     pub source: math::Source,
 }
 
@@ -84,12 +84,12 @@ pub(crate) fn open_lengths<'a>(
         if id != StyleId::FontSize {
             math::link_segments();
         }
-        let (tree, subtracts) = calc::length_template(id, pieces).filter(|_| live)?;
+        let (tree, sum) = calc::length_template(id, pieces).filter(|_| live)?;
         let source = math::Source::Template(tree);
         source.lower(&mut Vec::new())?;
         Some(Term {
             pieces: pieces.iter().map(|piece| piece.to_string()).collect(),
-            subtracts,
+            sum,
             source,
         })
     };

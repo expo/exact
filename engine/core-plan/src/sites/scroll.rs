@@ -89,8 +89,11 @@ pub(crate) fn clip_choice(p: &Plan, n: &NodesRow) -> bool {
         }
         let known = if bound_overflow(p, &b) {
             computed = true;
-            crate::code::closed_values(p, &b, |v| v.as_str().is_some_and(clips).then_some(()))
-                .is_some()
+            // A saved or late string can hold a word that the app never writes.
+            crate::code::binding_closed_values(p, &b, |v| {
+                v.as_str().is_some_and(clips).then_some(())
+            })
+            .is_some()
         } else {
             b.direct_text(p).is_some_and(clips)
         };

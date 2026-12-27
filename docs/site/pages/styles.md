@@ -61,7 +61,7 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
-A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`.
+A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
 
 ### Size a component where it is used
 
@@ -891,9 +891,9 @@ The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${ga
 
 To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
 
-Two changing numbers in one unit can be added or subtracted, as in `` width=`calc(50% - ${gap}px - ${inset}px)` ``.
+Two changing numbers can be added or subtracted if both are in `px`, `rem`, `%` or the same viewport or container unit, as in `` width=`calc(50% - ${gap}px - ${inset}px)` ``.
 
-**Limits.** A calculation holds one changing number, or two that one sum adds in the same unit. Combine others inside one slot, as in `` width=`calc(50% - ${gap + inset + edge}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+**Limits.** A calculation holds one changing number, or two that one sum adds in one of those units. Combine others inside one slot, as in `` width=`calc(50% - ${gap + inset + edge}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
 
 ## SwiftUI's spacing
 

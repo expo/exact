@@ -697,6 +697,14 @@ fn a_native_host_names_the_overflow_that_a_state_cannot_choose() {
             );
             assert!(refused.message.contains(&fix), "{command}: {refused:?}");
         }
+        // What scrolls already needs no other scroll around it.
+        let scroll =
+            app("auto").replace("view height=20 overflow=", "scroll height=20 overflow-x=");
+        let refused = finding(&run_app(command, &scroll), "style-binding.computed")
+            .unwrap()
+            .message
+            .clone();
+        assert!(!refused.contains("in a `scroll`"), "{command}: {refused}");
     }
 }
 

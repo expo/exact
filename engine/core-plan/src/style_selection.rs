@@ -126,9 +126,13 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
                 .iter()
                 .any(|o| o != id && p.binding(o).is_style(StyleId::Display));
         let local = local_display::<OPTIONAL>(p, &p.binding(id), column);
-        // Only a terminal carries a keyword from another plan.
-        let carried = column == Some(StyleColumn::Terminal) && !local;
-        if alone && !carried && paragraph(p, NodesId(index as u32)) {
+        // A terminal carries a keyword from another plan, and a saved or late string can hold one
+        // that the app never writes.
+        let foreign = column == Some(StyleColumn::Terminal) && !local
+            || crate::code::value_expr(p, &p.binding(id))
+                .and_then(|expr| crate::direct(&p.code_at(expr), exact_plan::Opcode::LoadSlot))
+                .is_some_and(|slot| crate::code::external_slot(p, exact_plan::SlotsId(slot)));
+        if alone && !foreign && paragraph(p, NodesId(index as u32)) {
             continue;
         }
         let safe = alone && node.node_type == NodeType::View as u8 && local && flow_box(p, &node);

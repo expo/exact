@@ -180,9 +180,20 @@ const GRID_REPAIR: &str = r#"Write one literal track list, which can fit its col
 fn overflow_repair(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<String> {
     use exact_core_plan::BindingKey;
     let mut scrolls = BTreeSet::new();
+    let in_scroll = |id| {
+        plan.nodes.iter().any(|node| {
+            exact_schema::NodeType::from_wire(node.node_type)
+                .is_some_and(exact_schema::NodeType::scrolls_by_default)
+                && node.bindings.iter().any(|bound| bound == id)
+        })
+    };
     for site in sites {
-        let binding = site.binding(plan)?;
-        if !matches!(binding.style_id()?, StyleId::OverflowX | StyleId::OverflowY) {
+        let (AdmissionSite::Binding(id) | AdmissionSite::NodeBinding(_, id)) = *site else {
+            return None;
+        };
+        let binding = plan.binding(id);
+        let overflow = matches!(binding.style_id()?, StyleId::OverflowX | StyleId::OverflowY);
+        if !overflow || in_scroll(id) {
             return None;
         }
         exact_core_plan::binding_closed_values(plan, &binding, |value| {

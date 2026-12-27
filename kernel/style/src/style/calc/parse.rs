@@ -154,8 +154,10 @@ pub(crate) fn font_length(text: &str, id: crate::StyleId) -> Option<super::Compa
 /// Parse a length between one or two interpolated CSS numbers, so that they take part in
 /// dimensional checks and stay live through simplification. Only a complete token at a join can
 /// supply an input. Two numbers must be terms of one sum in one unit: the tree then keeps one input
-/// for both, and the second result is whether that input is their difference.
-pub fn length_template(id: crate::StyleId, pieces: &[&str]) -> Option<(Node, bool)> {
+/// for both, and the second result has the terms that this input adds up, as
+/// [`join_inputs`](super::simplify::join_inputs) gives them.
+#[allow(clippy::type_complexity)]
+pub fn length_template(id: crate::StyleId, pieces: &[&str]) -> Option<(Node, Vec<(f64, bool)>)> {
     let text = pieces.join("0");
     let mut at = 0;
     let inputs: Vec<usize> = pieces[..pieces.len().checked_sub(1)?]
@@ -171,12 +173,12 @@ pub fn length_template(id: crate::StyleId, pieces: &[&str]) -> Option<(Node, boo
     } else {
         super::simplify::simplify(parse_tree(&text, true, Mode::Owner, &inputs).ok()?)
     };
-    let subtracts = match (tree.inputs(), inputs.len()) {
-        (1, 1) => false,
+    let terms = match (tree.inputs(), inputs.len()) {
+        (1, 1) => Vec::new(),
         (2, 2) => super::simplify::join_inputs(&mut tree)?,
         _ => return None,
     };
-    Some((tree, subtracts))
+    Some((tree, terms))
 }
 
 fn font_tree(text: &str, id: crate::StyleId, inputs: &[usize]) -> Option<Node> {

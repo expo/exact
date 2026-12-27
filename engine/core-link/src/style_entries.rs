@@ -617,7 +617,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                     }
                     for style::Term {
                         pieces,
-                        subtracts,
+                        sum,
                         source,
                     } in lengths.terms
                     {
@@ -637,7 +637,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         let root = u16::try_from(link_math(source, &mut insets)?).ok()?;
                         let read = match &pieces[..] {
                             [prefix, between, suffix] => format!(
-                                "math_px_sum(v, {prefix:?}, {between:?}, {suffix:?}, {subtracts})"
+                                "math_px_sum(v, {prefix:?}, {between:?}, {suffix:?}, &{sum:?})"
                             ),
                             [prefix, suffix] => format!("math_px(v, {prefix:?}, {suffix:?})"),
                             _ => return None,
@@ -665,7 +665,12 @@ pub(super) fn style_entries<const EMIT: bool>(
         if id == StyleId::Display {
             let block = forms.iter().any(|(v, _)| v.as_str() == Some("block"));
             bound_block |= block;
-            bound_display |= !block;
+            // The flow check covers a panel's guard. A text's needs the scope reader.
+            let text = |n: exact_plan::NodesRow| {
+                n.node_type == exact_kernel_style::NodeType::Text as u8
+                    && n.bindings.iter().any(|id| id == binding)
+            };
+            bound_display |= !block || p.nodes.iter().any(text);
         }
         if id == StyleId::Filter {
             indirect_filter |= paint::direct_filter_calls(p, &b).is_none();

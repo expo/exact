@@ -1230,9 +1230,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 let grid = style_selection::grid_binding(&b);
                 let display = b.id == StyleId::Display as u16;
                 let filter = SELECT & GUARD_CALLS != 0 && b.id == StyleId::Filter as u16;
-                // The block reader checks its own narrower set of root guards and theme names.
+                // The block reader checks its own narrower set of root guards and theme names
+                // for a panel. A text takes any guard that its frame can read.
                 if (display || filter)
-                    && checked.block_choice.is_none()
+                    && (checked.block_choice.is_none() || n.node_type == NodeType::Text as u8)
                     && ((checked.themed_display && in_region(n))
                         || !display_scope.is_some_and(|check| {
                             let key = (u128::from(filter) << 96)

@@ -210,57 +210,66 @@ fn settle(children: &mut Vec<Node>) {
     children.insert(first, node);
 }
 
-/// The live terms that a sum adds, in order: their units, and whether each is subtracted.
-fn live_terms(node: &Node, terms: &mut Vec<(Unit, bool)>) {
-    let input = |n: &Node| match n {
-        Node::Env(EnvTerm::Input(unit)) => Some(*unit),
-        _ => None,
-    };
-    match node {
-        Node::Sum(c) => c.iter().for_each(|c| live_terms(c, terms)),
-        Node::Negate(c) => terms.extend(input(c).map(|unit| (unit, true))),
-        n => terms.extend(input(n).map(|unit| (unit, false))),
-    }
-}
-
-/// Let the first of two live terms of one sum stand for both. Returns whether it is their
-/// difference, or `None` if no sum adds the two in one unit.
-pub(super) fn join_inputs(node: &mut Node) -> Option<bool> {
-    let mut terms = Vec::new();
-    live_terms(node, &mut terms);
-    if let [(first, a), (second, b)] = terms[..] {
-        if first != second {
-            return None;
-        }
-        drop_last_input(node);
-        return Some(a != b);
-    }
-    match node {
+/// Let one input stand for the sum of two live terms and the values written in their unit.
+/// Returns that sum in source order, each term as a written value (`false`) or the sign of a
+/// live one (`true`). `None` if no sum adds the two in one unit.
+pub(super) fn join_inputs(node: &mut Node) -> Option<Vec<(f64, bool)>> {
+    let both = |n: &&mut Node| n.inputs() == 2;
+    let inner = match node {
         Node::Value(..) | Node::Env(..) => None,
-        Node::Sum(c) | Node::Product(c) | Node::Min(c) | Node::Max(c) => {
-            c.iter_mut().find_map(join_inputs)
+        Node::Sum(c) | Node::Product(c) | Node::Min(c) | Node::Max(c) => c.iter_mut().find(both),
+        Node::Negate(c) | Node::Invert(c) => Some(&mut **c).filter(both),
+        Node::Clamp(c) => c.iter_mut().flatten().find(both),
+    };
+    if let Some(inner) = inner {
+        return join_inputs(inner);
+    }
+    let Node::Sum(children) = node else {
+        return None;
+    };
+    let unit = children.iter().find_map(live_unit)?;
+    let (mut terms, mut rest, mut at) = (Vec::new(), Vec::new(), None);
+    for child in std::mem::take(children) {
+        if sum_term(&child, unit, &mut terms) {
+            at.get_or_insert(rest.len());
+        } else {
+            rest.push(child);
         }
-        Node::Negate(c) | Node::Invert(c) => join_inputs(c),
-        Node::Clamp(c) => c.iter_mut().flatten().find_map(join_inputs),
+    }
+    let live = terms.iter().filter(|(_, live)| *live).count();
+    if live != 2 || !terms.iter().all(|(value, _)| value.is_finite()) {
+        return None;
+    }
+    rest.insert(at?, Node::Env(EnvTerm::Input(unit)));
+    *node = if rest.len() == 1 {
+        rest.pop().expect("one child")
+    } else {
+        Node::Sum(rest)
+    };
+    Some(terms)
+}
+
+fn live_unit(node: &Node) -> Option<Unit> {
+    match node {
+        Node::Env(EnvTerm::Input(unit)) => Some(*unit),
+        Node::Negate(c) => live_unit(c),
+        Node::Sum(c) => c.iter().find_map(live_unit),
+        _ => None,
     }
 }
 
-fn drop_last_input(node: &mut Node) {
-    let Node::Sum(children) = node else { return };
-    let mut terms = Vec::new();
-    let last = children.iter().rposition(|c| {
-        live_terms(c, &mut terms);
-        !terms.is_empty()
-    });
-    let Some(last) = last else { return };
-    if matches!(children[last], Node::Sum(_)) {
-        drop_last_input(&mut children[last]);
-    } else {
-        children.remove(last);
-    }
-    if children.len() == 1 {
-        *node = children.pop().expect("one child");
-    }
+/// Add `node` to the terms of `unit` if a sum can add it from left to right. A nested sum is
+/// added before what surrounds it, so it can only come first.
+fn sum_term(node: &Node, unit: Unit, terms: &mut Vec<(f64, bool)>) -> bool {
+    let term = match node {
+        Node::Value(value, u) if *u == unit => (*value, false),
+        Node::Env(EnvTerm::Input(u)) if *u == unit => (1., true),
+        Node::Negate(c) if matches!(**c, Node::Env(EnvTerm::Input(u)) if u == unit) => (-1., true),
+        Node::Sum(c) if terms.is_empty() => return c.iter().all(|c| sum_term(c, unit, terms)),
+        _ => return false,
+    };
+    terms.push(term);
+    true
 }
 
 /// A Sum node: its sums' children taken in, its values of one unit added
