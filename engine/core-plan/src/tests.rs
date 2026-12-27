@@ -770,7 +770,7 @@ component App:
             }
         }
         let stop = "style.scroll_snap_stop";
-        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
+        if apple || host == AdmissionHost::AndroidCanvas {
             assert_eq!(
                 lookup(stop),
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
