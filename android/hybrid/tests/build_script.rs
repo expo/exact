@@ -1016,6 +1016,11 @@ echo "$f"
             "scroll/ScrollDrags.kt",
         ),
         (
+            "TileReorderStub.kt",
+            "has_tile_reorder",
+            "gestures/TileReorder.kt",
+        ),
+        (
             "SnapChangesStub.kt",
             "has_snap_changes",
             "scroll/SnapChanges.kt",

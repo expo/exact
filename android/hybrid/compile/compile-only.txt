@@ -92,6 +92,7 @@ TextDecorationKt.class
 TextDecorationStubKt.class
 TextLanguageStubKt.class
 TextSelectionStubKt.class
+TileReorderStubKt.class
 TimePickerStubKt.class
 TogglesStubKt.class
 VerticalInputStubKt.class
