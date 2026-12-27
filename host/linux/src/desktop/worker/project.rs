@@ -239,6 +239,7 @@ pub(super) fn project<const MOTION: bool>(
             in_dialog = true;
             if top == Some(node) {
                 dialog = Some(Modal {
+                    veil: paint::veil(&host.view, node, palette),
                     material: material(palette, &meta),
                     radius: scene
                         .row::<exact_scene::Paint>(node)

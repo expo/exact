@@ -150,47 +150,6 @@ impl InlineChanges {
 }
 
 impl LayoutSeam {
-    fn shifted(
-        &mut self,
-        id: SlotId,
-        mask: u8,
-        journal: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<(), CoreFault> {
-        let row = self.row(id)?;
-        let mut style = row.style.get().clone();
-        for (index, property) in [
-            StylePropId::TOP,
-            StylePropId::RIGHT,
-            StylePropId::BOTTOM,
-            StylePropId::LEFT,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if mask & (1 << index) != 0 {
-                let Some(StyleOperand::Value(value)) = row.inline.get(property) else {
-                    return Err(CoreFault::MalformedStyle);
-                };
-                style.apply(property, value, 0.)?;
-            }
-        }
-        if style.insets == row.style.get().insets {
-            return Ok(());
-        }
-        // These four lengths neither inherit nor feed another property.
-        // Store the new style on the box and leave its subscribers alone.
-        self.clear_mount_memo();
-        let retained = match driver.as_mut() {
-            Some(d) => d.set_and_retain_style(id, &style)?,
-            None => None,
-        };
-        let ready = Shared(self.pool.put(StoredStyle::new(style, retained)?)?);
-        self.edit(id, journal)?.style = ready;
-        self.needs_flush = true;
-        self.sync_paragraph_runs(id, None, journal, driver)
-    }
-
     /// Share identical non-empty inline declarations between a repeated row and its peer.
     pub(crate) fn share_inline_style(&mut self, id: SlotId, peer: SlotId) {
         if id == peer || id.slot == peer.slot {

@@ -50,7 +50,7 @@ impl SingleProgram {
             self.bounds = swipe.bounds;
             self.release = swipe.release;
             for (cue, at) in self.haptics.iter_mut().zip(swipe.haptics) {
-                cue.value = at.value;
+                (cue.value, cue.hysteresis) = (at.value, at.hysteresis);
             }
         }
     }

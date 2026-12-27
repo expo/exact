@@ -33,14 +33,8 @@ pub const LEASE_FILE: &str = "lease";
 /// A flight's lock file prefix/suffix under the lease root, `.<app>.<service>.flight-<name>~`:
 /// kept outside the lease directory so moving the lease directory never splits a held flight.
 pub const FLIGHT_FILE: [&str; 2] = [".flight-", "~"];
-/// The record the store adds in the account's service once it has held a lease. An item that
-/// exists answers `errSecInteractionNotAllowed` before first unlock; a missing one may answer
-/// absent, so this record (alongside the persisted `auth.session` record) tells a locked device
-/// from an ordinary refusal of the lease.
+/// The record that confirms the credential service is readable after first unlock.
 pub const LEASE_MARK: &str = "lease.mark";
-/// The persisted OAuth session record checked alongside [`LEASE_MARK`] if the lease directory is
-/// refused before first unlock even when no mark was written yet.
-const SESSION_RECORD: &str = "auth.session";
 
 /// The lease directory for `app_id`'s `service`: the namespace names it, so two handles on one
 /// namespace under one root lock one directory.
@@ -187,7 +181,8 @@ impl<S: SecOps> KeychainBackend<S> {
             open_lease_file(&self.lease.join(LEASE_FILE))
                 .and_then(|file| keep_readable(&file))
                 .map_err(|e| self.refused(e, "keep the credential lease file"))?;
-            self.mark();
+            self.mark()
+                .map_err(|status| refusal(status, "check", LEASE_MARK))?;
             return Ok(KeychainLease {
                 store: self,
                 _anchor: anchor,
@@ -204,40 +199,35 @@ impl<S: SecOps> KeychainBackend<S> {
         open_lease_directory(&self.lease).map_err(|e| self.refused(e, "open the credential lease"))
     }
 
-    /// What a refusal to open the lease means: before first unlock when data protection refused
-    /// it and either the store's own mark or a persisted `auth.session` answers so; an ordinary
-    /// failure otherwise.
+    // An empty Keychain reads as missing even before first unlock. Probing a denied
+    // directory can therefore leave a lease mark on an unlocked device.
     fn refused(&self, error: io::Error, what: &str) -> SecretError {
         let message = format!("{what}: {error}");
-        let is_locked = |account| {
-            self.ops.copy(Item {
-                service: &self.credentials,
-                account,
-            }) == Err(INTERACTION_NOT_ALLOWED)
-        };
-        match error.kind() {
-            ErrorKind::PermissionDenied if is_locked(LEASE_MARK) || is_locked(SESSION_RECORD) => {
-                SecretError::UnavailableBeforeFirstUnlock(message)
-            }
-            _ => SecretError::Io(message),
+        if error.kind() == ErrorKind::PermissionDenied
+            && self.probe() == Err(INTERACTION_NOT_ALLOWED)
+        {
+            return SecretError::UnavailableBeforeFirstUnlock(message);
         }
+        SecretError::Io(message)
     }
 
-    /// Adds the lease mark once per handle. A mark that cannot be added only leaves a later
-    /// refusal of the lease read as an ordinary failure.
-    fn mark(&self) {
-        if self.marked.load(Ordering::Relaxed) {
-            return;
+    fn probe(&self) -> Result<(), i32> {
+        exact_apple_keychain::unlocked(
+            &self.ops,
+            Item {
+                service: &self.credentials,
+                account: LEASE_MARK,
+            },
+        )
+    }
+
+    /// After first unlock the service stays readable until the next boot.
+    fn mark(&self) -> Result<(), i32> {
+        if !self.marked.load(Ordering::Relaxed) {
+            self.probe()?;
+            self.marked.store(true, Ordering::Relaxed);
         }
-        let mark = Item {
-            service: &self.credentials,
-            account: LEASE_MARK,
-        };
-        let marked = match self.ops.copy(mark) {
-            Err(ITEM_NOT_FOUND) => matches!(self.ops.add(mark, b"1"), Ok(()) | Err(DUPLICATE_ITEM)),
-            copied => copied.is_ok(),
-        };
-        self.marked.store(marked, Ordering::Relaxed);
+        Ok(())
     }
 
     fn item<'a>(service: &'a str, name: &'a str) -> Result<Item<'a>, SecretError> {

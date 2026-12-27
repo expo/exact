@@ -178,6 +178,53 @@ fn markdown_block_moves_need_a_web_or_apple_entry() {
 }
 
 #[test]
+fn grapheme_boundary_needs_an_apple_text_limit() {
+    let check = |host: &str, field: &str| {
+        let source = format!(
+            r#"component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  view:
+    {field} placeholder="Draft" aria-label="Draft" value=draft input=edit -exact-maxlength-boundary="grapheme"
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        )
+        .0
+        .findings
+    };
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let errors = check(host, "textarea maxlength=2");
+        if matches!(host, "ios" | "macos") {
+            assert!(errors.is_empty(), "{host} {errors:?}");
+        } else {
+            assert!(
+                errors
+                    .iter()
+                    .any(|f| f.message.contains("Remove `-exact-maxlength-boundary`")),
+                "{host} {errors:?}"
+            );
+        }
+    }
+    for field in [
+        "input",
+        "input type=\"number\" maxlength=2",
+        "input type=\"email\" multiple=true maxlength=2",
+    ] {
+        let errors = check("ios", field);
+        assert!(
+            errors
+                .iter()
+                .any(|f| f.message.contains("-exact-maxlength-boundary")),
+            "{field} {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn block_handles_need_a_host_that_offers_the_moves() {
     let source = br#"component App:
   state body = "top"

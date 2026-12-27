@@ -188,6 +188,7 @@ impl std::fmt::Display for Span {
 /// `syntax-call-ambiguous`).
 pub const HOST_COMMANDS: &[&str] = &[
     "blur",
+    "copyImage",
     "copyText",
     "deliveryActivate",
     "deliveryCheck",
