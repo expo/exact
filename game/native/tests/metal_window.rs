@@ -655,18 +655,21 @@ mod window {
     fn snapshot(main: &mut Main, bundle: &[u8]) -> Check {
         let mut three = Three::new(main, &drift_options(), bundle, None)?;
         three.draw(main, "first present")?;
-        let snapshots = three
-            .screen
-            .borrow()
-            .screen()
-            .metal
-            .device()
-            .memory()
-            .snapshots;
-        ensure!(
-            snapshots == 0,
-            "a window-sized present retained {snapshots} snapshot bytes"
-        );
+        #[cfg(debug_assertions)]
+        {
+            let snapshots = three
+                .screen
+                .borrow()
+                .screen()
+                .metal
+                .device()
+                .memory()
+                .snapshots;
+            ensure!(
+                snapshots == 0,
+                "a window-sized present retained {snapshots} snapshot bytes"
+            );
+        }
         Ok(())
     }
 
