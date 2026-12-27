@@ -15,6 +15,7 @@ use exact_kernel_style::{PropId, StyleCodec, StyleId};
 /// A prop's literal value grammar, shared by its refusal and `contract vocab`.
 pub fn accepts(prop: PropId) -> Option<&'static str> {
     match prop {
+        PropId::DeferredGestureEdges => Some(r#""none" or a space-separated list of distinct physical edges (top, left, bottom, right)"#),
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
@@ -31,6 +32,9 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
+        "-exact-defer-system-gestures" => Some(
+            "iOS only. The active controller asks the system to defer gestures on these edges. Use `none` to cancel an ancestor's request.",
+        ),
         "-exact-type-select" => Some(
             "On a macOS workspace table's selection button, `-exact-type-select=w.reading` supplies the string AppKit matches when typing. The cell text and accessible name stay unchanged. An empty or omitted reading uses column text.",
         ),
