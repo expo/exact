@@ -266,6 +266,7 @@ fn an_app_whose_link_reads_further_is_linked_each_time() {
         sync: Vec::new(),
     });
     let further = |name: &str| Further {
+        canonical: name == "the canonical renderer",
         canvas: name == "canvas",
         queries: name == "query",
         served: name == "collection",
