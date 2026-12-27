@@ -1604,9 +1604,11 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "dunce",
+ "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
+ "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-loader",
