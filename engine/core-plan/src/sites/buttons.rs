@@ -153,8 +153,15 @@ pub fn needs_button_face(p: &Plan, active_style: impl Fn(&BindingsRow) -> bool) 
 
 /// Whether the title of a native button can shrink to its box.
 pub fn shrinking_titles(p: &Plan) -> bool {
+    use exact_core::style_ir::{literal, StylePropId, StyleValue};
+    let full_size = |v: exact_plan::Value| {
+        let fit = literal::value(StylePropId::TEXT_FIT, literal::Literal::Str(v.as_str()?));
+        (fit == Some(StyleValue::Factor(100_f32.to_bits()))).then_some(())
+    };
     let shrinks = |node: &NodesRow| {
-        node_bindings(p, node).any(|b| b.is_style(StyleId::Fit) && !never_shrinks(p, &b))
+        node_bindings(p, node).any(|b| {
+            b.is_style(StyleId::Fit) && crate::binding_closed_values(p, &b, full_size).is_none()
+        })
     };
     let buttons: Vec<_> = p.nodes.iter().map(|node| button(p, &node)).collect();
     let own = |(node, native): (NodesRow, &bool)| *native && shrinks(&node);
@@ -170,7 +177,8 @@ pub fn shrinking_titles(p: &Plan) -> bool {
 /// UIKit and AppKit can shrink. Neither shrinks a title over a subtitle.
 #[cfg(exact_text_fit)]
 pub(crate) fn shrinks_title(p: &Plan, id: NodesId) -> bool {
-    let owner = if button(p, &p.node(id)) {
+    let target = p.node(id);
+    let owner = if button(p, &target) {
         id
     } else {
         match enclosing(p, id) {
@@ -191,16 +199,24 @@ pub(crate) fn shrinks_title(p: &Plan, id: NodesId) -> bool {
     let stacks = node_bindings(p, &node).any(|b| {
         written_style(&b) == Some(StyleId::FlexDirection) && b.direct_text(p) != Some("row")
     });
-    let mut titles = 0;
+    // Two captions can appear together unless they take different arms of the same choice.
+    let arms = |arm| core::iter::successors(arm, |&a| p.region(p.arm(a).region).arm);
+    let alternatives =
+        |a, b| arms(a).any(|x| arms(b).any(|y| x != y && p.arm(x).region == p.arm(y).region));
+    let mut titles = Vec::new();
     let mut cache = Default::default();
     let refused = any_button_child(&crate::Mounts::new(p, &mut cache), |at, child, _| {
         if at != owner.0 as usize || child.node_type != NodeType::Text as u8 {
             return false;
         }
-        titles += 1;
-        one_line(child).or(own) != Some(true) || stacks && titles > 1
+        // In a row the first caption sets the style of the joined title.
+        if (stacks || *child == target) && titles.iter().any(|&a| !alternatives(a, child.arm)) {
+            return true;
+        }
+        titles.push(child.arm);
+        one_line(child).or(own) != Some(true)
     });
-    titles > 0 && !refused
+    !titles.is_empty() && !refused
 }
 
 /// Which native buttons qualify for pre-captured `ButtonMetrics` (LLP 1258.004).

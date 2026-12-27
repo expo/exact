@@ -508,24 +508,58 @@ fn a_native_button_tells_its_host_how_far_its_title_shrinks() {
         text "None" text-fit="none"
       button testId="plain" buttonStyle="bordered" white-space="nowrap":
         text "Plain"
+      button testId="stack" buttonStyle="bordered" white-space="nowrap" flex-direction="column":
+        image "symbol:search"
+        if on:
+          text "A" text-fit="shrink 75%"
+        else:
+          text "B" text-fit="shrink 60%"
 "#,
     )
     .unwrap();
     let scales = |engine: &mut CoreEngine, scene: &Snapshot| {
-        ["own", "text", "none", "plain"].map(|id| {
+        ["own", "text", "none", "plain", "stack"].map(|id| {
             let node = find(engine, id).unwrap();
             let face = scene.row::<exact_scene::ButtonFace>(node).unwrap().0;
             face.title_scale
         })
     };
-    assert_eq!(scales(&mut engine, &scene), [0.75, 0.5, 0., 0.]);
-    for expected in [[0.; 4], [0.75, 0.5, 0., 0.]] {
+    let initial = [0.75, 0.5, 0., 0., 0.75];
+    assert_eq!(scales(&mut engine, &scene), initial);
+    for expected in [[0., 0., 0., 0., 0.6], initial] {
         let node = find(&mut engine, "own").unwrap();
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
         present(&mut engine, &mut scene);
         assert_eq!(scales(&mut engine, &scene), expected);
     }
+}
+
+#[test]
+fn a_stacked_button_can_shrink_alternative_titles() {
+    let source = r#"component App:
+  state on = true
+  state picked = some(1)
+  action flip:
+    on = !on
+  view:
+    button press=flip buttonStyle="bordered" flex-direction="column" white-space="nowrap" text-fit="shrink 75%":
+      image "symbol:search"
+      if on:
+        text "A"
+      else:
+        match picked:
+          some(day):
+            text "B"
+          none:
+            text "C"
+"#;
+    open_ios(source).unwrap();
+    let subtitle = source.replace("text \"B\"", "text \"B\"\n            text \"Subtitle\"");
+    assert!(open_ios(&subtitle)
+        .err()
+        .unwrap()
+        .contains("value.style.fit"));
 }
 
 #[test]
@@ -542,6 +576,11 @@ fn ios_shrinks_a_native_title_only_on_one_line_of_its_own() {
         (title(fit, line), true),
         (title("", &format!("{line} {fit}")), true),
         (two.clone(), true),
+        (format!("{}\n      text \"B\"", title(line, fit)), true),
+        (
+            format!("{}\n      text \"B\" {fit}", title(line, "")),
+            false,
+        ),
         // UIKit wraps a title that does not ask for one line, and does not shrink it.
         (title(fit, ""), false),
         (title("", fit), false),
@@ -573,6 +612,11 @@ fn ios_shrinks_a_native_title_only_on_one_line_of_its_own() {
 fn only_a_named_look_links_a_shrinking_title() {
     let fit = r#"white-space="nowrap" text-fit="shrink 75%""#;
     let look = r#"buttonStyle="bordered""#;
+    let choice = |floor| {
+        format!(
+            r#"button "A" {look} press=flip white-space="nowrap" text-fit=(on ? "none" : "shrink {floor}%")"#
+        )
+    };
     for (view, native, links) in [
         (format!(r#"button "A" {fit}"#), false, false),
         (format!("button:\n      text \"A\" {fit}"), false, false),
@@ -585,12 +629,19 @@ fn only_a_named_look_links_a_shrinking_title() {
         ),
         (format!(r#"button "A" text-fit="none" {look}"#), true, false),
         (
+            format!(r#"button "A" {look} {fit}"#).replace("75%", "100%"),
+            true,
+            false,
+        ),
+        (choice(100), true, false),
+        (choice(75), true, true),
+        (
             format!("button \"A\" {look}\n    text \"B\" {fit}"),
             true,
             false,
         ),
     ] {
-        let source = format!("component App:\n  view:\n   column:\n    {view}\n");
+        let source = format!("component App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n   column:\n    {view}\n");
         let plan = contract::compile(&source).unwrap();
         let buttons = plan
             .nodes

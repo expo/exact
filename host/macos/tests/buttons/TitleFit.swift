@@ -77,10 +77,13 @@ extension ExactMacAppDelegate {
       let kept = title("kept")
       check(abs(kept.height - whole[0].height) < 1, "\(step): \(kept) shrinks without `text-fit`")
       if step == 2 {
+        let child = title("child")
         check(title("choice") == title("title"), "a choice of `text-fit` does not shrink")
         press("keep")
+        check(title("child").height > child.height, "the child stays small at `none`")
         check(title("choice") == kept, "`none` does not restore the size")
         press("keep")
+        check(title("child") == child, "the child does not shrink again")
         check(title("choice") == title("title"), "the title does not shrink again")
       }
       press("next")

@@ -150,7 +150,9 @@ component App:
       button "Japanese dictionary" press=show buttonStyle="bordered" width=150 white-space="nowrap" text-fit="shrink 75%"
 ```
 
-The title takes the largest size that fits, down to 75% of its font size, and its own size again when the button widens. The button's height and a symbol beside the title keep their size. `text-fit` can also stand on the button's `text`. `exact check` refuses it on iOS and macOS for a title with a second `text` below it, and on Android, Linux and Windows for every native button. For those hosts, put a `text` with `text-fit` in a `button appearance="none"`.
+The title takes the largest size that fits, down to 75% of its font size. It returns to full size when the button widens. The button’s height and the size of a symbol beside the title stay the same.
+
+You can put `text-fit` on the button or its first `text`. Two texts in a row share one title, so put `text-fit` on the button to shrink both words together. A symbol above or below the title also works when an `if` or `match` chooses the title. On iOS and macOS, `exact check` refuses a shrinking title with a subtitle. On Android, Linux and Windows, put a `text` with `text-fit` in a `button appearance="none"`.
 
 In a browser that supports `text-fit`, a title without a symbol shrinks too. Past the limit it runs over the edge of the button, and the button loses a little height as the title shrinks. A title beside a symbol keeps its size.
 

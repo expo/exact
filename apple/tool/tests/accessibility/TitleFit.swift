@@ -78,11 +78,20 @@ final class Observe: XCTestCase {
       XCTAssertEqual(kept, whole[0].title.height, accuracy: 0.67, "\(step) without `text-fit`")
       if step == 2 {
         let choice = app.buttons["choice"]
+        let child = app.buttons["child"]
+        let childHeight = ink(child).title.height
         let small = ink(choice).title.height
         XCTAssertEqual(small, ink(button).title.height, accuracy: 0.34)
         app.buttons["keep"].tap()
+        XCTAssertEqual(button.label, "Japanese dictionaries")
+        XCTAssertEqual(
+          ink(button).title.height, small, accuracy: 0.34, "a new title lost its floor")
+        let restored = ink(child).title.height
+        print("TitleFit child \(childHeight) restored \(restored)")
+        XCTAssertGreaterThan(restored, childHeight + 1)
         XCTAssertEqual(ink(choice).title.height, kept, accuracy: 0.34, "`none` stays small")
         app.buttons["keep"].tap()
+        XCTAssertEqual(ink(child).title.height, childHeight, accuracy: 0.34)
         XCTAssertEqual(ink(choice).title.height, small, accuracy: 0.34, "it stays whole")
       }
       // The button still takes a tap near its corner.

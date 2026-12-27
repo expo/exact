@@ -568,14 +568,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             && (!self.snap || self.keeps_snap(core, numbers, last, items, rows, removals))
     }
 
-    /// Structural edits can append parents after the delta's sorted rows.
+    /// A paragraph owns the glyphs of its runs, including runs added or removed below it.
     #[cfg(exact_tier2_text)]
     fn add_text_ancestors(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         updates: &mut Vec<TextNode>,
     ) {
-        updates.small_sort_by_key(|row| row.id);
         let reader = core.reader();
         let text = |id: &SlotId| self.site(core, *id).is_some_and(|(k, _)| k == Kind::Text);
         let mut extras = BTreeMap::new();
@@ -984,8 +983,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                 rows.push(reader.get(x).ok_or("a changed parent is not mounted")?);
             }
         }
-        // A paragraph owns the glyphs of its runs, including runs added or removed below it.
-        #[cfg(exact_tier2_text)]
+        // A splice can accompany a caption edit in a different button. Include the same
+        // owners as an in-place update, with the changed parents in slot order too.
+        if rows.len() != updated {
+            rows.small_sort_by_key(by_id);
+        }
+        let updated = rows.len();
+        #[cfg(exact_native)]
+        self.add_parents(core, numbers, last, &mut rows);
+        #[cfg(all(exact_tier2_text, not(exact_native)))]
         self.add_text_ancestors(core, &mut rows);
         #[cfg(test)]
         if self.rebuild_siblings {
