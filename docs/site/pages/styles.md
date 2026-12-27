@@ -457,22 +457,25 @@ component App:
       text "Cut"
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android, so one style serves all four. The web and Android draw the `:hover` look, and only the web draws the `:focus-visible` look. The other hosts accept both and show the resting style. To show a hover look on a Mac, set a state from the element's [`hover` event](interactions.md#gestures-and-pointer-events) and choose the colour from it. Linux draws a `:hover` look too, but refuses this app for its `:active` look.
+This app passes `exact check` on the web, iOS, macOS, Android and Linux, so one style serves all five. The web, Android and Linux draw the `:hover` look, and only the web draws this `:focus-visible` look, an outline. The other hosts accept both and show the resting style. To show a hover look on a Mac, set a state from the element's [`hover` event](interactions.md#gestures-and-pointer-events) and choose the colour from it. Linux draws a `:focus-visible` look of the rows in the table below, and shows GTK's own focus ring too.
 
-On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed on Android, its `:active` rows go over its `:hover` rows.
+On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
 
-A `:hover` look appears and goes away at once, unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. A `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a `:hover` block on a `text` inside another `text`.
+On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
+
+A `:hover` look appears and goes away at once, unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. A `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
 
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `:hover` with `background-color`, `color`, `border-color`, `opacity` or `scale` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:hover` with `#name:`, a child's rows | Yes | Not yet | Not yet | Yes | Yes |
-| `:focus-visible` | Yes | Not yet | Not yet | Not yet | Not yet |
-| `:active` with `background-color` | Yes | Yes | Yes | Yes | Refused |
-| `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Refused |
+| `:focus-visible` with `background-color`, `color`, `border-color`, `opacity` or `scale`, or with `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
+| `:focus-visible` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
+| `:active` with `background-color` | Yes | Yes | Yes | Yes | Yes |
+| `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
-| `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Refused |
+| `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Yes |
 | `:disabled`, `:checked` | Yes | Yes | Yes | Yes | Yes |
 
 ### A child in its parent's state
@@ -501,13 +504,13 @@ component App:
 
 Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
 
-A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own `:hover` block. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own block. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
 
 A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
 
-The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS and Android play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
+The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS, Android and Linux play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
 
-A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing.
+A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux, only a `transition` eases a press.
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 

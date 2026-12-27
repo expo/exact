@@ -170,6 +170,7 @@ fn stepper_previews_while_held_and_saves_on_release() {
             42,
         ),
         seed(&source, "held = value", "held = nil", 42),
+        seed(&source, "#selector(cancelled)", "#selector(ended)", 42),
         seed(
             &source,
             "max(steps, 1) * range.step",

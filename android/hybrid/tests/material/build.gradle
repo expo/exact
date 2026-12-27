@@ -13,6 +13,7 @@ def host = tasks.register('hostSources', Sync) {
         // tests/updates.rs compiles the host with updates. Ibex carries the app sources here.
         // tests/jvm_regressions.rs compiles FrameTabs, which needs androidx.webkit.
         exclude '**/*Stub.kt', '**/delivery/**', '**/RustSources.kt', '**/FrameTabs.kt'
+        exclude '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'
         if (plain) exclude '**/FieldLength.kt', '**/WindowScheme.kt', '**/AppScheme.kt', '**/settings/**'
     }
     from("$repo/android/hybrid/app/src/main/java") {
