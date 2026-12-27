@@ -3,8 +3,8 @@ import ObjectiveC
 import UIKit
 import WidgetKit
 
-/// Saves the values that `refresh` and `rows` name. The Home Screen is behind the app, so the values wait
-/// until the app leaves the front. Of several windows, the one with the latest turn saves.
+/// Saves the values that `refresh` and `rows` name. The Home Screen is behind the app, so they
+/// wait until the app leaves the front. Of several windows, the one with the latest turn saves.
 @MainActor private final class WidgetValues: NSObject {
   static let key = unsafeBitCast(WidgetValues.self, to: UnsafeRawPointer.self)
   weak var host: SessionView?
