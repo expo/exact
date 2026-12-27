@@ -167,11 +167,13 @@ test "Keep a picked photo until its upload succeeds":
   clock settle
   expect text "status" == "Photo ready to upload"
   answer call "uploadPhoto" with true
+  answer call "photoUrl" with "https://project.supabase.co/one"
   answer call "listPhotos" with ["0b.jpg"]
   tap "upload"
   clock settle
   expect text "status" == "Uploaded"
   expect tree has "choose"
+  expect tree has "image-0b.jpg"
   answer call "describePhoto" with "image/jpeg, 12 bytes"
   tap "describe-0b.jpg"
   clock settle

@@ -803,3 +803,61 @@ fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
         "{error}"
     );
 }
+
+#[test]
+fn page_pans_follow_sibling_mounts_in_an_embedded_host() {
+    let looped = r#"row:
+      for i in range(2) key=i:
+        scroll width=(i == 0 ? 80 : 240) height=120:
+          text "Pane""#;
+    let panes = |body: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state open = true
+  view:
+    row:
+      {body}
+component Pane(width: number):
+  view:
+    scroll width=width height=120:
+      text "Pane""#
+        ))
+        .unwrap()
+    };
+    let routes = r#"routes nav:
+  tab first "/"
+  tab second "/second"
+component App:
+  view:
+    main:
+      if nav.tab == "first":
+        scroll height=120:
+          text "First"
+      else:
+        scroll height=120:
+          text "Second"
+"#;
+    let choices = [
+        plan(looped),
+        plan("row:\n      if open:\n        scroll width=80 height=120\n        scroll width=240 height=120"),
+        plan("row:\n      if open:\n        for i in range(2) key=i:\n          scroll height=120"),
+        panes("Pane(width=80)\n      Pane(width=240)"),
+        plan("row:\n      column width=80:\n        scroll height=120\n      scroll width=240 height=120"),
+        panes("for i in range(2) key=i:\n        Pane(width=(i == 0 ? 80 : 240))"),
+        panes("if open:\n        Pane(width=80)\n        Pane(width=240)"),
+        panes("if open:\n        Pane(width=80)\n      else:\n        Pane(width=240)"),
+        contract::compile(routes).unwrap(),
+        plan("scroll height=200:\n      scroll height=120:\n        text \"Child\""),
+    ];
+    let selected = choices.map(|p| {
+        host_without("")
+            .emit(&p)
+            .unwrap()
+            .swift
+            .contains("class ChainScroll: ChainScrollBase")
+    });
+    assert_eq!(
+        selected,
+        [true, true, true, true, true, true, true, false, false, false]
+    );
+}

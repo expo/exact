@@ -1005,12 +1005,43 @@ final class SessionView: SessionViewBase {
     return anyWorldFound && allWorldsCaptured && macWorldSnapshotSupported()
   }
 
-  func nodeByTestId(_ tid: String) -> UInt32? {
-    guard macosHasTestIdentifiers else { return nil }
-    for (id, value) in testIds where value == tid {
-      if views[id] != nil || appSearchField(self, id) != nil { return id }
+  /// The mounted element with this testId. The page of another tab and the page under the top one
+  /// stay mounted, so the element that is easiest to reach comes first.
+  func nodeByTestId(_ tid: String, drawn: Bool = true) -> UInt32? {
+    guard macosHasTestIdentifiers, let snapshot else { return nil }
+    let named = testIds.filter { id, value in
+      value == tid && (!drawn || views[id] != nil || appSearchField(self, id) != nil)
     }
-    return nil
+    let ranks = named.keys.map { ($0, (reach($0), snapshot.place($0) ?? .max)) }
+    return ranks.min { $0.1 < $1.1 }?.0
+  }
+
+  /// 0 for an element in the open, 1 behind an open dialog or in a closed one, and 2 in another
+  /// tab, under another page or not displayed.
+  private func reach(_ id: UInt32) -> Int {
+    guard let snapshot, let node = snapshot.node(id) else { return 2 }
+    var reach = snapshot.inert(id) ? 1 : 0
+    var at = Int64(id)
+    while let key = UInt32(exactly: at) {
+      if routeRoots.hides(key) { return 2 }
+      // A native bar or menu can show a command that the page does not.
+      if snapshot.displayNone(key), !hasCommandLayout(node, in: snapshot) { return 2 }
+      if macosHasDialogs, isClosedAppDialog(self, key, snapshot) { reach = 1 }
+      at = snapshot.parent(key)
+    }
+    return reach
+  }
+
+  /// The element that a step of a script takes, or why there is none.
+  func stepTarget(_ tid: String, drawn: Bool = true) -> (id: UInt32?, refusal: String) {
+    guard let id = nodeByTestId(tid, drawn: drawn) else {
+      return (nil, "No element with this testId is mounted.")
+    }
+    guard reach(id) < 2 else {
+      let places = "in another tab, under another page or not displayed"
+      return (nil, "The element with this testId is out of sight: \(places).")
+    }
+    return (id, "")
   }
 
   // A worker can accept a post and later drop the edit. Check the displayed target first.
@@ -1110,7 +1141,9 @@ final class SessionView: SessionViewBase {
           missedSteps.append(rawStep)
           reasons.append(["step": rawStep, "reason": reason])
         }
-        func targetId() -> UInt32? { parts.count >= 2 ? nodeByTestId(parts[1]) : nil }
+        func target() -> (id: UInt32?, refusal: String) {
+          stepTarget(parts.count >= 2 ? parts[1] : "")
+        }
         func timed(_ body: () -> Bool) -> Bool {
           let start = CFAbsoluteTimeGetCurrent()
           guard body() else { return false }
@@ -1127,8 +1160,9 @@ final class SessionView: SessionViewBase {
             refusal = "No step has this name."
             return false
           }
-          guard let id = targetId() else {
-            refusal = "No element with this testId is mounted."
+          let found = target()
+          guard let id = found.id else {
+            refusal = found.refusal
             return false
           }
           switch op {
@@ -1194,13 +1228,13 @@ final class SessionView: SessionViewBase {
             burst = nil
             continue
           }
-          if targetId() != nil { break }
+          if target().id != nil { break }
           let start = ProcessInfo.processInfo.systemUptime
           let deadline = DispatchTime.now() + .milliseconds(count)
           func timeout() {
             let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
             timeouts.append(["test_id": parts[1], "waited_ms": Int(elapsed.rounded())])
-            miss("No element with this testId was mounted in time.")
+            miss("No element with this testId was in sight in time.")
             executeNext()
           }
           // A plan without identifiers needs only the deadline.
@@ -1212,7 +1246,7 @@ final class SessionView: SessionViewBase {
           let turns: CFRunLoopActivity = [.beforeSources, .beforeWaiting]
           let observer = CFRunLoopObserverCreateWithHandler(nil, turns.rawValue, true, 0) {
             observer, _ in
-            guard DispatchTime.now() < deadline, targetId() != nil else { return }
+            guard DispatchTime.now() < deadline, target().id != nil else { return }
             CFRunLoopObserverInvalidate(observer)
             timer.cancel()
             stepsRun += 1
@@ -1252,8 +1286,9 @@ final class SessionView: SessionViewBase {
             miss("Write drag:<testId>:<dx>,<dy> in points.")
             continue
           }
-          guard let view = targetId().flatMap({ views[$0] }), let window = view.window else {
-            miss("No element with this testId is mounted.")
+          let found = target()
+          guard let view = found.id.flatMap({ views[$0] }), let window = view.window else {
+            miss(found.id == nil ? found.refusal : "The element is not in the window.")
             continue
           }
           let middle = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
@@ -1277,8 +1312,9 @@ final class SessionView: SessionViewBase {
           let name = parts[1].lowercased()
           applyWindowScheme(name == "dark" ? 2 : name == "light" ? 1 : 0)
         case "hover":
-          guard let id = targetId(), let v = views[id], v.window === pointerRoot.window else {
-            miss("No element with this testId is mounted in the window.")
+          let found = target()
+          guard let v = found.id.flatMap({ views[$0] }), v.window === pointerRoot.window else {
+            miss(found.id == nil ? found.refusal : "The element is not in the window.")
             continue
           }
           let mid = NSPoint(x: v.bounds.midX, y: v.bounds.midY)

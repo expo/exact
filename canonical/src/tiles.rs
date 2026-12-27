@@ -218,6 +218,11 @@ impl Tiles {
         self.renderer.give(key, pixels);
     }
 
+    /// Takes back a plan's frame that was submitted, as [`Renderer::reuse`] does.
+    pub fn reuse(&mut self, frame: Frame) {
+        self.renderer.reuse(frame);
+    }
+
     /// Says that the GPU has done the frame of this number, and those before it.
     pub fn done(&mut self, frame: u64) {
         self.done = self.done.max(frame);
