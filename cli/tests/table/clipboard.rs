@@ -229,10 +229,11 @@ const COPY_CONFIG: &[u8] =
 
 /// Runs a command on the app that copies HTML and a secret. Each finding must hold every part.
 fn copies(op: &str, entry: &str, found: &[&[&str]]) {
-    let files = [
-        ("app.json", COPY_CONFIG),
-        ("app.contract", entry.as_bytes()),
-    ];
+    refuses(op, COPY_CONFIG, entry, found);
+}
+
+pub(super) fn refuses(op: &str, config: &[u8], entry: &str, found: &[&[&str]]) {
+    let files = [("app.json", config), ("app.contract", entry.as_bytes())];
     let (out, _) = run(op, &files);
     assert_eq!(out.findings.len(), found.len(), "{op}: {:?}", out.findings);
     for (finding, parts) in out.findings.iter().zip(found) {

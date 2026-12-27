@@ -222,6 +222,11 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
+    if map.is_none() && exact_core_plan::max_zoom(plan) {
+        if let Some(error) = max_zoom_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
@@ -365,12 +370,12 @@ fn check_target_with(
     // Some of these share a slice with `writeText`, which these targets have.
     for row in &plan.modules {
         let package = local::provider_interface(plan.str(row.package));
-        if let Some(message) = clipboard_refusal(package, plan.str(row.declared), target) {
+        if let Some(message) = call_refusal(package, plan.str(row.declared), target) {
             let name = plan.str(plan.source(row.source).name);
             errors.push(at_use(name, "contract-module-target-unsupported", message));
         }
     }
-    for (name, message) in clipboard_option_refusals(plan, target) {
+    for (name, message) in option_refusals(plan, target) {
         errors.push(at_use(name, "contract-module-target-unsupported", message));
     }
     errors.is_empty().then_some(()).ok_or(errors)

@@ -1064,6 +1064,8 @@ mod labels;
 mod looks;
 #[path = "grouped/optional_footer.rs"]
 mod optional_footer;
+#[path = "grouped/readable.rs"]
+mod readable;
 #[path = "grouped/route_scroll.rs"]
 mod route_scroll;
 #[path = "grouped/system.rs"]

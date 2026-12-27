@@ -1,6 +1,7 @@
 import UIKit
 
 private func finishSelectPicks(_: some UIView) {}
+@inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
 private func offerDefaultFocus(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
@@ -242,6 +243,7 @@ extension SessionView {
       let detail = accepted ? "" : sessionError()
       let message = String(describing: error) + (detail.isEmpty ? "" : "; " + detail)
       publication.failure = message
+      settleLeavingField(self, through: sequence, next: false)
       let retry = accepted && !whole
       #if RESIDENT
         if let opening {
@@ -373,6 +375,7 @@ extension SessionView {
           if accepted { self.flushCanvasImageSizes() }
         #endif
         if !tookOwnerLayout && !flushedButtonFaces { self.take() }
+        settleLeavingField(self, through: sequence, next: self.acknowledgement != nil)
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT

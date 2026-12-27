@@ -14,7 +14,7 @@ use crate::ast::{
     Action, Attr, Binding, Component, Expr, File, MutationDecl, Node, Param, ResourceDecl, Stmt,
     StmtMatchArm, TypeExpr,
 };
-use crate::notfound::{implicit_notfound, implicit_notfound_view};
+use crate::notfound::{implicit_notfound, implicit_notfound_view, undrawn_notfound};
 use crate::parser::SyntaxError;
 use crate::scope::local_ids;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -41,8 +41,9 @@ pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{inlines_shared_calls, or_shared};
 pub use rename::attribute_values;
+pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
-use rename::{map_attr_value, map_positional, rename_nodes};
+use rename::{map_attr_value, map_positional};
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::is_popover;
@@ -678,7 +679,7 @@ fn expand_once(
     // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
     let outlet_view = routes::expand_outlets(file, &source.view);
     let view_after_outlet = outlet_view.as_deref().unwrap_or(&source.view);
-    let screen = implicit_notfound(file)
+    let screen = (implicit_notfound(file) || undrawn_notfound(file, view_after_outlet))
         .then(|| {
             let routes = file.routes.as_ref()?;
             implicit_notfound_view(routes, view_after_outlet)

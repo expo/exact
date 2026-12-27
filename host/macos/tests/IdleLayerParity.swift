@@ -138,6 +138,10 @@ extension SceneTextView {
 }
 
 func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int? { nil }
+struct MacKeyGroups {
+  func asked(_: UInt32, _: Snapshot) -> Bool? { nil }
+  static func move(_: NSEvent, _: SessionView?, in _: NSWindow?) -> Bool { false }
+}
 func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func focusMacList(_ row: SceneControlView) {}
 func forwardBoxWheelToScrollOwner(_ view: NSView, _ event: NSEvent) -> Bool { false }
@@ -188,6 +192,7 @@ final class SessionView: NSView {
   var editorData: SessionView { self }
   weak var glyphAnchor: MacGlyphTextView?
   var snapshot: Snapshot? = Snapshot()
+  var keyGroups = MacKeyGroups()
   var views: [UInt32: NSView] = [:]
   var blocked = false
   func acceptsMacEditor(_ node: ExactSceneNode, _ scene: Snapshot) -> Bool { !blocked }
