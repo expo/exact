@@ -7,6 +7,7 @@ use gtk4::{cairo, gdk};
 struct Shown {
     state: WindowState,
     controls: HashMap<String, (Target, crate::Rect)>,
+    heard: mpsc::Receiver<Action>,
 }
 
 impl Shown {
@@ -18,7 +19,8 @@ impl Shown {
     }
 
     fn plan(plan: exact_plan::Plan) -> Self {
-        let mut state = super::semantics::button_window(mpsc::channel().0);
+        let (input, heard) = mpsc::channel();
+        let mut state = super::semantics::button_window(input);
         state.window.set_default_size(800, 400);
         let context = state.window.pango_context();
         let [row, edges] = text::theme_row(false);
@@ -47,7 +49,11 @@ impl Shown {
         }
         state.window.present();
         composition::wait_for_editor_frame(&state.window);
-        Self { state, controls }
+        Self {
+            state,
+            controls,
+            heard,
+        }
     }
 
     fn widget(&self, id: &str) -> Widget {
@@ -61,7 +67,9 @@ impl Shown {
         let at = at.unwrap();
         let shot = gtk4::Snapshot::new();
         let paint = gtk4::WidgetPaintable::new(Some(&self.state.fixed));
-        gdk::prelude::PaintableExt::snapshot(&paint, &shot, 800., 400.);
+        // A title bar takes some of the window, and another size would scale the picture.
+        let (across, down) = (self.state.fixed.width(), self.state.fixed.height());
+        gdk::prelude::PaintableExt::snapshot(&paint, &shot, across.into(), down.into());
         let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, 800, 400).unwrap();
         shot.to_node()
             .unwrap()
@@ -296,4 +304,66 @@ fn seeded_a_declared_font_draws_labels_fields_and_surfaces() {
     let serif = fonts::width("serif");
     assert!(serif != fonts::width("monospace") && serif != 80);
     assert!((shown.controls["label"].1.w - serif).abs() <= 1);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_run_paints_the_box_that_it_reports_from_the_corner_of_the_page() {
+    let source = r##"component App
+  action point(inside: bool, e: HoverEvent)
+    focus("line")
+  view
+    column align-items="start" background-color="#ffffff"
+      view testId="box" hover=point width=40 height=20
+      text id="line" testId="line" font-size=16 line-height="30px" color="#ffffff"
+        text "One "
+        text "two" hover=point background-color="#000000" padding="0 6px"
+"##;
+    let shown = Shown::plan(contract::compile(source).unwrap());
+    let line = shown.controls["line"].1;
+    let (w, h) = (line.w as usize, line.h as usize);
+    let ink = shown.ink("line", w, h);
+    // A menu bar stands over the page in the window's own box.
+    let root = shown.state.window.child().unwrap();
+    shown.state.window.set_child(None::<&Widget>);
+    let bars = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    let bar = Fixed::new();
+    bar.set_size_request(1, 37);
+    bars.append(&bar);
+    bars.append(&root);
+    shown.state.window.set_child(Some(&bars));
+    composition::wait_for_editor_frame(&shown.state.window);
+    let hover = |id: &str, signal: &str, x: f64, y: f64| {
+        let controllers = shown.widget(id).observe_controllers();
+        let motion = (0..controllers.n_items())
+            .filter_map(|i| controllers.item(i))
+            .find_map(|c| c.downcast::<gtk4::EventControllerMotion>().ok());
+        motion.unwrap().emit_by_name::<()>(signal, &[&x, &y]);
+        shown.heard.try_iter().find_map(|action| match action {
+            Action::Hover(_, at) => at,
+            _ => None,
+        })
+    };
+    let at = shown.controls["box"].1;
+    let heard = hover("box", "enter", 1., 1.);
+    assert_eq!(heard, Some([at.x, at.y, at.w, at.h].map(|n| n as f32)));
+    let heard = hover("line", "motion", f64::from(line.w) - 2., f64::from(line.h) / 2.);
+    let [x, y, width, height] = heard.unwrap().map(|n| n as usize);
+    let (x, y) = (x - line.x as usize, y - line.y as usize);
+    assert!(height < h, "a box leaves the line height clear");
+    let dark = |x: usize, y: usize| ink[y * w + x] == 255;
+    for row in 0..h {
+        let inside = (y..y + height).contains(&row);
+        for x in [x, x + width - 1] {
+            assert_eq!(dark(x, row), inside, "{x} {row}");
+        }
+    }
+    assert!(!dark(x - 1, h / 2));
+    assert_eq!(hover("line", "motion", 2., f64::from(line.h) / 2.), None);
+    // A screen reader finds the text once, under the label.
+    let label = gtk4::AccessibleProperty::Label;
+    let paragraph = shown.widget("line");
+    assert!(!gtk4::test_accessible_has_property(&paragraph, label));
+    let text = paragraph.first_child().and_downcast::<Label>().unwrap();
+    assert!(gtk4::test_accessible_has_property(&text, label));
 }

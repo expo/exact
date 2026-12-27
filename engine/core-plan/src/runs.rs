@@ -52,6 +52,20 @@ pub fn symbol_runs(p: &Plan) -> bool {
     any_in_text(p, images)
 }
 
+/// The indices of the images among the runs of a paragraph, also of those that an inner component
+/// puts there.
+pub fn run_images(p: &Plan) -> Vec<usize> {
+    let images = |(_, node): &(usize, NodesRow)| node.node_type == NodeType::Image as u8;
+    let mut images = p.nodes.iter().enumerate().filter(images).peekable();
+    if images.peek().is_none() {
+        return Vec::new();
+    }
+    let mut cache = Default::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut cache);
+    let inside = images.filter(|(_, node)| in_text(&mounts, node));
+    inside.map(|(i, _)| i).collect()
+}
+
 /// Whether a native paragraph can place this image in a line of text. The paragraph measures the
 /// room for it before the image has a view, so its size has to be written in pixels.
 pub(super) fn run_symbol(p: &Plan, n: &NodesRow) -> bool {

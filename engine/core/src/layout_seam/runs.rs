@@ -142,9 +142,10 @@ impl Runs {
         let rtl = style.direction == Direction::Rtl;
         let (before, after) = match kind {
             LayoutKind::Image => {
-                // Pango shapes the joiner as a rectangle. Its em is the image height.
+                // Pango shapes the joiner as a rectangle. Its em is the image height, which an
+                // image has only after its styles.
                 #[cfg(target_os = "linux")]
-                {
+                if units(style.height) > 0 {
                     self.list[first].size = points(units(style.height));
                 }
                 (units(style.width), 0)

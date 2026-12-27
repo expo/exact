@@ -281,7 +281,33 @@ impl Caption {
         let span = (c.span - edges[1] - edges[3]).max(1.);
         let (align, face) = text::fit(&layout, c, span);
         let room = c.rect.h - (edges[0] + edges[2]).round() as i32;
-        Self::lay(layout, (align, &face), span, edges, room, row)
+        let mut caption = Self::lay(layout, (align, &face), span, edges, room, row);
+        if let Some(parts) = inline::parts(c) {
+            for f in caption.fragments(parts, (0, 0)) {
+                caption.ink = caption.ink.span(f.rect);
+            }
+        }
+        caption
+    }
+
+    /// The lines of the text of a control whose corner is at this point.
+    pub fn placed(&self, (x, y): (i32, i32)) -> Vec<inline::Line> {
+        let (x, y) = (f64::from(x + self.origin.0), f64::from(y + self.origin.1));
+        let lines = self.lines.iter();
+        lines
+            .map(|(line, dx, baseline)| (line.clone(), x + dx, y + baseline))
+            .collect()
+    }
+
+    pub fn fragments<'a>(
+        &self,
+        parts: &'a inline::Parts,
+        at: (i32, i32),
+    ) -> Vec<inline::Fragment<'a>> {
+        if parts.spans.is_empty() {
+            return Vec::new();
+        }
+        inline::fragments(&self.layout.text(), &self.placed(at), &parts.spans)
     }
 
     /// The byte nearest to a point, measured from the control's corner.
@@ -317,7 +343,8 @@ impl Caption {
             }
             let (_, logical) = line.extents();
             let range = |i: usize| i.clamp(start, end) as i32;
-            let left = x + dx - inline::line_left(line);
+            let left = line.x_ranges(start as i32, end as i32);
+            let left = x + dx - px(left.first().copied().unwrap_or(0));
             for part in line.x_ranges(range(a), range(b)).chunks_exact(2) {
                 ctx.rectangle(
                     left + px(part[0]),

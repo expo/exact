@@ -82,7 +82,11 @@ pub(super) fn supports(p: &Plan) -> bool {
         && !exact_core_plan::any_command(p, |name, _| {
             matches!(name, "requestFullscreen" | "exitFullscreen")
         })
-        && p.nodes.iter().all(|n| node(p, n))
+        && {
+            let inline = exact_core_plan::run_images(p);
+            let mut nodes = p.nodes.iter().enumerate();
+            nodes.all(|(i, n)| node(p, n, inline.contains(&i)))
+        }
 }
 
 /// No button or field is left for the platform to draw.
@@ -98,7 +102,7 @@ fn own_faces(p: &Plan) -> bool {
     })
 }
 
-fn node(p: &Plan, n: NodesRow) -> bool {
+fn node(p: &Plan, n: NodesRow, inline: bool) -> bool {
     use NodeType::*;
     let kind = NodeType::from_wire(n.node_type);
     let admitted = match kind {
@@ -108,12 +112,7 @@ fn node(p: &Plan, n: NodesRow) -> bool {
         Some(Control) => {
             node_bindings(p, &n).any(|b| b.is_prop(PropId::Type) && literal(p, &b, "button"))
         }
-        Some(Image)
-            if n.parent
-                .is_some_and(|id| p.node(id).node_type == Text as u8) =>
-        {
-            true
-        }
+        Some(Image) if inline => true,
         Some(Image) => node_bindings(p, &n)
             .filter(|b| b.is_prop(PropId::ImageSource))
             .all(|b| !symbolic(p, &b)),

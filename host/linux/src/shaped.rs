@@ -341,6 +341,12 @@ impl StyledPlatform for Measurer {
     fn measure_field(&self, m: &Measurement<'_>) -> Metrics {
         self.layout(m, self.row)
     }
+    // The painter of a frame places no room beside a run.
+    #[cfg(target_os = "linux")]
+    fn measures_room(&self) -> bool {
+        cfg!(feature = "desktop")
+    }
+
     fn slider_height(&self) -> f32 {
         self.slider
     }

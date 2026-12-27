@@ -275,7 +275,8 @@ impl Images {
 
     fn required(plan: &Plan, mut first: Option<&mut FirstFrame>) -> Result<Self, String> {
         let mut images = Self::default();
-        for node in plan.nodes.iter() {
+        let inline = exact_core_plan::run_images(plan);
+        for (index, node) in plan.nodes.iter().enumerate() {
             for item in node.bindings.iter().map(|id| plan.binding(id)) {
                 if item.kind != BindingKind::Prop || item.id != PropId::ImageSource as u16 {
                     continue;
@@ -285,10 +286,7 @@ impl Images {
                     let resolved = icons::resolve_source(plan, path);
                     let path = resolved.as_deref().unwrap_or(path);
                     // Inline images have no icon widget. Both presenters draw their vector path.
-                    let inline = node
-                        .parent
-                        .is_some_and(|id| plan.node(id).node_type == NodeType::Text as u8);
-                    images.require(path, true, inline)?;
+                    images.require(path, true, inline.contains(&index))?;
                     if let Some(slots) = first.as_deref_mut() {
                         if node.arm.is_none() && images.files.contains_key(path) {
                             slots.entry(path.into()).or_default();

@@ -24,6 +24,19 @@ pub(super) fn theme_row(skip: bool) -> [f32; 2] {
     [row, edges.into()].map(|n: i32| n as f32)
 }
 
+/// The end of a title without the room after its last word.
+fn seen(title: &str, spaces: &[inline::Piece]) -> usize {
+    let room = spaces.iter().rev().filter(|p| p.space.height == 0.);
+    room.fold(title.len(), |end, p| {
+        let byte = p.space.byte as usize;
+        if byte + JOIN.len() == end {
+            byte
+        } else {
+            end
+        }
+    })
+}
+
 pub(super) fn runs(
     scene: &exact_scene::Snapshot,
     companion: &exact_core_engine::TerminalCompanion,
@@ -49,12 +62,10 @@ pub(super) fn runs(
             continue;
         }
         let palette = inherited.enter(companion, id);
-        if id != node
-            && companion
-                .nodes
-                .get(&id)
-                .is_some_and(|m| m.has_hover && !m.pointer_ignored)
-        {
+        let meta = companion.nodes.get(&id);
+        let hears = meta.is_some_and(|m| m.has_hover && !m.pointer_ignored);
+        let paint = palette.box_paint(scene, id).filter(inline::shows);
+        if id != node && (hears || paint.is_some()) {
             stack.push((id, palette, Some(spans.len())));
             spans.push(inline::Span {
                 target: Target {
@@ -64,6 +75,8 @@ pub(super) fn runs(
                 },
                 start: title.len() as i32,
                 end: 0,
+                hears,
+                paint: paint.unwrap_or_default(),
             });
         }
         stack.extend(item.children.iter().rev().map(|&id| (id, palette, None)));
@@ -94,11 +107,17 @@ pub(super) fn runs(
             title.reserve(raw.len());
             runs.reserve_exact(1);
         }
-        if id != node && (before > 0. || after > 0.) && !raw.is_empty() {
-            let start = title.len();
+        let room = if id == node { [0.; 2] } else { [before, after] };
+        let end = seen(title, spaces);
+        if room == [0.; 2] && end == title.len() {
             exact_core_plan::presentation::append_caption(title, raw, m.white_space);
-            let body = title.split_off(start);
-            append_spaced(title, &body, [before, after], 0., |space| {
+        } else {
+            // A space collapses into the one before the room between them.
+            let mut body: String = title[..end].chars().next_back().into_iter().collect();
+            let start = body.len();
+            exact_core_plan::presentation::append_caption(&mut body, raw, m.white_space);
+            let room = if raw.is_empty() { [0.; 2] } else { room };
+            append_spaced(title, &body[start..], room, 0., |space| {
                 spaces.push(inline::Piece {
                     space,
                     node: id,
@@ -106,8 +125,6 @@ pub(super) fn runs(
                     graphic: None,
                 })
             });
-        } else {
-            exact_core_plan::presentation::append_caption(title, raw, m.white_space);
         }
         // A run that changes with the whole text takes its colour from the widget.
         let follows = own != [None; 3] && owners(id) == own;
@@ -120,14 +137,27 @@ pub(super) fn runs(
     }
     let space = companion.nodes.get(&node).map(|m| m.white_space);
     if !matches!(space, Some(2 | 3)) {
-        title.truncate(title.trim_end_matches(' ').len());
+        let end = seen(title, spaces);
+        let kept = title[..end].trim_end_matches(' ').len();
+        title.replace_range(kept..end, "");
+        let place = |at: usize| if at < end { at.min(kept) } else { at - (end - kept) };
+        for space in spaces.iter_mut() {
+            space.space.byte = place(space.space.byte as usize) as u32;
+        }
+        for span in spans.iter_mut() {
+            span.start = place(span.start as usize) as i32;
+            span.end = place(span.end as usize) as i32;
+        }
+        for run in &mut runs {
+            run.end = place(run.end as usize) as u32;
+        }
     }
     runs
 }
 
 pub(super) fn attrs(c: &Control) -> pango::AttrList {
     let attrs = pango::AttrList::new();
-    for part in inline::spaces(c) {
+    for part in inline::parts(c).into_iter().flat_map(|p| &p.spaces) {
         part.space.apply(&attrs, &c.title);
     }
     let mut start = 0;

@@ -610,12 +610,12 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | On an inner `text` | Web, iOS, macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- |
 | Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
-| `background-color` | Yes | Yes | Not drawn | Yes |
+| `background-color` | Yes | Yes | Yes | Yes |
 | `padding-left`, `padding-right` | Yes | No | Yes | No |
-| `border` | Yes | No | No | No |
+| `border` | Yes | No | Yes | No |
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
-`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. They draw only `solid` and `inset` borders there, and `exact check` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). Give marked words a weight or color as well, and on Linux put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
 ### Put a symbol in front of a word
 

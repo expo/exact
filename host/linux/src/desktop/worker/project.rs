@@ -457,15 +457,13 @@ pub(super) fn project<const MOTION: bool>(
                         inline::spoken(scene, &text, &parts.spaces)
                     };
                 }
-                if !parts.spans.is_empty() || !parts.spaces.is_empty() {
-                    let inner = inner.get_or_insert_with(Default::default);
-                    inner.spans = parts.spans;
+                if !parts.is_empty() {
                     for part in &mut parts.spaces {
                         if part.space.height > 0. {
                             part.graphic = drawings.remove(&part.node);
                         }
                     }
-                    inner.spaces = parts.spaces;
+                    inner.get_or_insert_with(Default::default).parts = parts;
                 }
                 text
             }

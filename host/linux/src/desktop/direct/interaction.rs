@@ -556,7 +556,9 @@ impl Model {
         Some(inline::copy(
             &c.title,
             a..b,
-            inline::spaces(c).iter().map(|p| p.space.byte),
+            inline::parts(c)
+                .into_iter()
+                .flat_map(|p| p.spaces.iter().map(|p| p.space.byte)),
         ))
     }
     pub(super) fn selected_text(&self) -> Option<&str> {
@@ -760,20 +762,12 @@ impl Model {
         if let Some((x, y, p)) = at.and_then(|(x, y)| Some((x, y, self.topmost(x, y)?))) {
             for p in self.lineage(p) {
                 let c = &self.frame.controls[p.index];
-                let spans = inline::spans(c);
-                if !spans.is_empty() {
+                if let Some(parts) = inline::parts(c) {
                     let studio = self.studio.borrow();
-                    if let Some(caption) =
-                        studio.kept.get(&c.target).and_then(|a| a.caption.as_ref())
-                    {
-                        for (line, dx, baseline) in &caption.lines {
-                            let origin = (
-                                f64::from(p.rect.x + caption.origin.0) + dx
-                                    - inline::line_left(line),
-                                f64::from(p.rect.y + caption.origin.1) + baseline,
-                            );
-                            inline::hit(spans, line, origin, (x.into(), y.into()), &mut next);
-                        }
+                    let art = studio.kept.get(&c.target);
+                    if let Some(caption) = art.and_then(|a| a.caption.as_ref()) {
+                        let fragments = caption.fragments(parts, (p.rect.x, p.rect.y));
+                        inline::hits(&fragments, (x.into(), y.into()), &mut next);
                     }
                 }
                 if c.meta.has_hover {

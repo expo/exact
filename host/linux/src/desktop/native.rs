@@ -209,7 +209,6 @@ fn push_insets(css: &mut String, p: &exact_scene::Paint) {
 }
 
 pub(super) struct Native {
-    spans: Option<Rc<Vec<inline::Span>>>,
     #[cfg(feature = "providers")]
     pub child: Option<views::Mount>,
     pub widget: Widget,
@@ -545,8 +544,7 @@ impl Native {
         let canvas =
             cfg!(any(feature = "canvas-trial", feature = "surfaces")) && c.kind == Kind::Canvas;
         (self.kind != Kind::Text
-            || self.widget.is::<gtk4::Overlay>() == !inline::spaces(c).is_empty())
-            && self.spans.as_deref().map_or(&[][..], Vec::as_slice) == inline::spans(c)
+            || self.widget.is::<inline::Paragraph>() == inline::parts(c).is_some())
             && self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
@@ -717,7 +715,11 @@ impl Native {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
                 content::keep_measured(&text);
-                inline::wrap(text, c)
+                if inline::parts(c).is_some() {
+                    inline::Paragraph::new(text, motion.clone()).upcast()
+                } else {
+                    text.upcast()
+                }
             }
             Kind::Progress if c.state & state::VALUED != 0 => ProgressBar::new().upcast(),
             Kind::Progress => {
@@ -779,21 +781,11 @@ impl Native {
         if c.meta.semantic_tag.as_deref() == Some("label") {
             forms::label_click(&widget);
         }
-        let spans = (!inline::spans(c).is_empty()).then(|| Rc::new(inline::spans(c).to_vec()));
-        if let (Some(label), Some(spans)) = (inline::label(&widget), &spans) {
-            inline::attach(&label, motion.clone(), spans.clone());
-        }
         if c.meta.has_hover {
             let controller = gtk4::EventControllerMotion::new();
             let enter = motion.clone();
             controller.connect_enter(move |controller, _, _| {
-                let Some(widget) = controller.widget() else {
-                    return;
-                };
-                let Some(root) = widget.root().and_then(|r| r.downcast::<Window>().ok()) else {
-                    return;
-                };
-                if let Some(r) = widget.compute_bounds(&root) {
+                if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
                     let _ = enter.send(Action::Hover(
                         target,
                         Some([r.x(), r.y(), r.width(), r.height()]),
@@ -811,10 +803,10 @@ impl Native {
         }
         fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {
-            widget.set_accessible_role(role);
+            let text = inline::label(&widget).map(|text| text.upcast_ref());
+            text.unwrap_or(&widget).set_accessible_role(role);
         }
         Ok(Self {
-            spans,
             #[cfg(feature = "providers")]
             child,
             #[cfg(feature = "reader")]
@@ -1009,12 +1001,15 @@ impl Native {
         w.set_opacity(hover::widget_opacity(c));
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
-        let accessible = w.upcast_ref::<gtk4::Accessible>();
+        // A screen reader reads the label of a paragraph, whose own text has its spacers.
+        let text = inline::label(w).map(|text| text.upcast_ref::<Widget>());
+        let accessible = text.unwrap_or(w).upcast_ref::<gtk4::Accessible>();
         content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
         let described = c.meta.described_by.is_some();
         // A text area is an editor in a scroller. A screen reader reads the editor.
         let area = editor(w);
-        let spoken = area.as_ref().map_or(w, |field| field.upcast_ref());
+        let field = area.as_ref().map(|field| field.upcast_ref());
+        let spoken = field.or(text).unwrap_or(w);
         if std::mem::replace(&mut self.described, described) && !described {
             spoken.reset_property(gtk4::AccessibleProperty::Description);
         }
@@ -1204,8 +1199,10 @@ impl Native {
         } else if c.kind == Kind::Text {
             if let Some(text) = inline::label(w) {
                 text.set_text(&c.title);
-                text::apply(&text, c);
-                inline::update(w, &text, c);
+                text::apply(text, c);
+            }
+            if let Some(paragraph) = w.downcast_ref::<inline::Paragraph>() {
+                paragraph.update(c);
             }
         }
         // Setting a label's text can replace its accessible name.

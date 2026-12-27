@@ -591,6 +591,18 @@ impl Model {
                 ctx.restore().map_err(failed)?;
             }
         }
+        let caption = art.caption.as_ref();
+        if let Some((parts, caption)) = inline::parts(c).zip(caption) {
+            ctx.save().map_err(failed)?;
+            if let Some(edges) = c.inner.as_ref().and_then(|inner| inner.clip) {
+                path(ctx, grid.rect(p.rect.inset(edges)));
+                ctx.clip();
+            }
+            for f in caption.fragments(parts, (p.rect.x, p.rect.y)) {
+                Face::new(grid.rect(f.rect), Some(&f.paint()), scale).draw(ctx);
+            }
+            ctx.restore().map_err(failed)?;
+        }
         // Text keeps layout pixels, starting from the control's own corner.
         ctx.save().map_err(failed)?;
         ctx.translate(device.x.into(), device.y.into());
@@ -628,21 +640,10 @@ impl Model {
             }
             color(ctx, ink);
             caption.draw(ctx, x, y);
-            if !inline::spaces(c).is_empty() {
-                for (line, dx, baseline) in &caption.lines {
-                    let origin = (
-                        f64::from(x + caption.origin.0) + dx,
-                        f64::from(y + caption.origin.1) + baseline,
-                    );
-                    inline::draw(
-                        ctx,
-                        line,
-                        origin,
-                        inline::spaces(c),
-                        c.palette.dark,
-                        raster::rgba(ink),
-                    )
-                    .map_err(failed)?;
+            if let Some(parts) = inline::parts(c).filter(|p| !p.spaces.is_empty()) {
+                let (dark, ink) = (c.palette.dark, raster::rgba(ink));
+                for (line, x, y) in caption.placed((x, y)) {
+                    inline::draw(ctx, &line, (x, y), &parts.spaces, dark, ink).map_err(failed)?;
                 }
             }
         }
