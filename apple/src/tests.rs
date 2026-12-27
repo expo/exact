@@ -150,6 +150,40 @@ fn each_launch_has_a_seed_of_its_own_and_keeps_it() {
 
 #[cfg(unix)]
 #[test]
+fn standalone_wall_clock_starts_and_resumes_an_interval_without_a_resource() {
+    const START: f64 = 1_700_000_000_000.;
+    let plan = contract::compile(
+        r#"component Break:
+  view:
+    progress start=1700000000000 end=1700000120000 format="countdown"
+"#,
+    )
+    .unwrap();
+    let mut session =
+        Session::boot::<false>(&plan.encode(), 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    let loaded = session.engine().unwrap();
+    loaded.engine.set_wall_clock(|_| Ok((START + 45_000., 0.)));
+    loaded.open("/").unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    scene.apply(&presented(&mut session)).unwrap();
+    let bar = scene.tables().roots[0];
+    let value = |scene: &exact_scene::Snapshot| {
+        let row = scene.row::<exact_scene::Authored>(bar).unwrap().0;
+        assert_ne!(row.state & exact_scene::state::VALUED, 0);
+        row.value
+    };
+    assert_eq!(value(&scene), 625_000);
+    let engine = &mut session.engine().unwrap().engine;
+    assert!(engine.armed_deadline().is_some());
+    engine.set_wall_clock(|_| Ok((START + 130_000., 0.)));
+    engine.refresh_wall_clock().unwrap();
+    scene.apply(&presented(&mut session)).unwrap();
+    assert_eq!(value(&scene), 0);
+    assert!(session.engine().unwrap().engine.armed_deadline().is_none());
+}
+
+#[cfg(unix)]
+#[test]
 fn standalone_wall_clock_refresh_preserves_the_armed_tick() {
     use std::{cell::Cell, rc::Rc};
     const WALL: f64 = 1_700_000_000_000.;
