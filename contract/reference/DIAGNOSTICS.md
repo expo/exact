@@ -5426,7 +5426,7 @@ component Nested:
 ```
 
 ```text
-3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
+3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `nav`
 ```
 
 ### `route-guard-next-type`
@@ -6816,7 +6816,7 @@ component Card:
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
-`Count` works on web and Android. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
+`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -10398,7 +10398,6 @@ No `…` has id `…`
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
 Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
-`map-user` needs the web. On `…`, show the position with a `map-marker`. Use `if page.platform == "web":` with the resource `page = exactPage()` to draw `map-user` only on the web.
 `mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`

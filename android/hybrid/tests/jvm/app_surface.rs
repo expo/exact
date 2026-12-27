@@ -4,7 +4,20 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 27] = [
+const SEEDS: [(&str, &str, &str); 40] = [
+    ("no_scale", "canvas.scale(width / w, height / h)", "Unit"),
+    ("failure_keeps_view", "                    unmount()\n", ""),
+    ("cached_parent", "page.scene.markAncestors(row.node, ancestors)", "Unit"),
+    ("old_parent", "ancestors.clear()", "Unit"),
+    ("wrong_mount", " && node.generation == row.generation", ""),
+    ("cached_frame", "        dirty()\n        super.", "        super."),
+    ("no_size", "texture.layout(0, 0, w, h)", "Unit"),
+    ("square", "if (corners != null) clipPath(corners)", "Unit"),
+    ("no_clip", "if (!ready) canvas.clipRect(0f, 0f, 0f, 0f)", "Unit"),
+    ("no_invalidation", "            invalidate()\n", ""),
+    ("no_draw", "        texture.draw(canvas)", "        Unit"),
+    ("stalled", "current.texture.draw(canvas)", "Unit"),
+    ("no_limit", "w > limit || h > limit", "false"),
     (
         "changed_args",
         "            current.surface.setArgs(row.args)\n",
@@ -39,7 +52,7 @@ const SEEDS: [(&str, &str, &str); 27] = [
     ),
     (
         "no_retry",
-        "        if (current.report.waits) activity.owner.execute { hear(current.report) }\n",
+        "        if (report.waits) activity.owner.execute { hear(report) }\n",
         "",
     ),
     (
@@ -93,23 +106,23 @@ const SEEDS: [(&str, &str, &str); 27] = [
         "",
     ),
     (
-        "ground_over_a_picture",
-        "if (mounted === next) page.isOverSurface = true",
+        "never_ready",
+        "if (mounted === next) next.view.ready = true",
         "Unit",
     ),
     (
         "old_picture",
-        "if (mounted === next) page.isOverSurface = true",
-        "page.isOverSurface = true",
+        "if (mounted === next) next.view.ready = true",
+        "page.surface?.ready = true",
     ),
     (
-        "no_ground_after_a_failure",
-        "                page.isOverSurface = false\n",
+        "revive_after_failure",
+        "                    ended = report\n",
         "",
     ),
     (
-        "no_ground_after_an_unmount",
-        "        page.isOverSurface = false\n        last",
+        "picture_after_unmount",
+        "        page.surface = null\n        last",
         "        last",
     ),
 ];
@@ -130,11 +143,14 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
         .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
         .args(
-            ["Android", "Layout", "Log", "Surface", "View"]
-                .map(|n| doubles.join(format!("{n}.kt"))),
+            [
+                "Android", "Context", "Graphics", "Layout", "Log", "Surface", "View",
+            ]
+            .map(|n| doubles.join(format!("{n}.kt"))),
         );
     let sources = [
         hybrid.join(HOST),
+        hybrid.join("app/src/main/java/exact/android/texture/TextureHolder.kt"),
         doubles.join("Host.kt"),
         doubles.join("SurfaceHostTest.kt"),
     ]
@@ -144,14 +160,21 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         (path, source)
     });
     for (name, from, to) in SEEDS {
-        assert_eq!(sources[0].1.matches(from).count(), 1, "{name}");
+        assert_eq!(
+            sources[..2]
+                .iter()
+                .map(|(_, s)| s.matches(from).count())
+                .sum::<usize>(),
+            1,
+            "{name}"
+        );
         // Kotlin names the class of `main` after its file.
         let copies = stage.0.join(name);
         fs::create_dir(&copies).unwrap();
         for (index, (path, source)) in sources.iter().enumerate() {
             let package = format!("package exact.android.{name}\n");
             let mut seeded = source.replacen("package exact.android\n", &package, 1);
-            if index == 0 {
+            if index < 2 {
                 seeded = seeded.replacen(from, to, 1);
             }
             let staged = copies.join(path.file_name().unwrap());

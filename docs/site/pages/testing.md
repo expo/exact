@@ -1016,6 +1016,8 @@ The walk does not run native modules, neither your own nor the `@exact/` package
 
 Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
 
+The walk also does not run a command that needs a host, such as `saveFile` or `share`. It runs the rest of the action and adds a `host-commands` claim that is `not proven` and names each command. An app that uses another construct the walk cannot run gets `verify.incomplete` and no walk.
+
 The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`.
 
 `exact verify` waits for the verdict. Every five seconds it prints the walk’s handle and elapsed time to stderr. Pressing Ctrl-C stops the command and leaves the walk running. Use `exact handles` to find its handle.

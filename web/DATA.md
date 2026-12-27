@@ -105,7 +105,7 @@ To receive each choice, bind `change=receive` to an `input type="file"` and decl
 
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The dropped files go to `pickFiles` as chosen files do. The action receives the returned records in `e.files`. If the action takes no event, or `dropAccept` names only `text/plain` or `text/uri-list`, it needs no picker.
 
-For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `input` or an element with `tabindex`, and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their paths arrive in `e.files`. An action that reads only `e.text` or `e.html` needs no picker.
+For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `input` or an element with `tabindex`, and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their `Picked` records arrive in `e.files`. Use `e.files.map(f => f.path)` for just the paths. An action that reads only `e.text` or `e.html` needs no picker.
 
 While the promise from `pickFiles` is pending, the action has not run. It never runs if its element leaves the page or the login changes first.
 

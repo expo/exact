@@ -415,7 +415,12 @@ fn resolve_packages(
                 if level == local::maps::Level::Camera {
                     bindings.push_str("typealias MapSurface = MapCamera\n");
                 } else if !level.has_points() {
-                    bindings.push_str("typealias MapSurface = MapLayers\n");
+                    let name = if level.has_user() {
+                        "MapContent"
+                    } else {
+                        "MapSurface"
+                    };
+                    writeln!(bindings, "typealias {name} = MapLayers").unwrap();
                 }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
@@ -1252,6 +1257,16 @@ impl Packages {
             let glue = ctx.out.join(format!("{name}Bindings.swift"));
             fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
             let mut files = provider.sources.clone();
+            if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
+            {
+                for file in &mut files {
+                    let name = file.file_name().unwrap().to_string_lossy();
+                    if let Some(source) = local::maps::under_user(&name) {
+                        *file = ctx.out.join(&*name);
+                        fs::write(file, source).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)
                 .map_err(readable)

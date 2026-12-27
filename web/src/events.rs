@@ -44,6 +44,7 @@ pub(crate) enum Attachment {
     EveryPointer,
     Frame,
     Resize,
+    Truncation,
     Edge,
     Intersection,
     Navigation,
@@ -196,6 +197,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Previoustrack => Disposition::Refused("previoustrack needs its own web delivery mechanism"),
         E::Nexttrack => Disposition::Refused("nexttrack needs its own web delivery mechanism"),
         E::Stop => Disposition::Refused("stop needs its own web delivery mechanism"),
+        E::Truncationchange => Disposition::Lowered(Lowered { dom: "truncationchange", inline: false, carried: Carried::Fixed(&["e.truncated"]), attachment: Attachment::Truncation }),
         E::Fullscreenchange => Disposition::Lowered(Lowered { dom: "fullscreenchange", inline: false, carried: Carried::Fixed(&["e.target.getRootNode().fullscreenElement===e.target"]), attachment: Attachment::Listener }),
         E::Keyup => Disposition::Lowered(Lowered { dom: "keyup", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Keycapture => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Capture }),
@@ -533,8 +535,8 @@ pub(crate) fn arguments(
         Carried::ImageError => &["'error'"],
         Carried::Drag(tokens) if tokens.text => DROP_TEXT_ARGS,
         Carried::Drag(_) => DRAG_ARGS,
-        Carried::Paste(false) => &["[e.text,e.picked.map(f=>f.path)]"],
-        Carried::Paste(true) => &["[e.text,e.picked.map(f=>f.path),e.html]"],
+        Carried::Paste(false) => &[concat!("[e.text,", picked!(), "]")],
+        Carried::Paste(true) => &[concat!("[e.text,", picked!(), ",e.html]")],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
@@ -613,6 +615,7 @@ pub(crate) fn extended_events(
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
+        EventKind::Truncationchange,
         EventKind::Intersect,
         EventKind::Pointerdown,
         EventKind::Pointermove,
@@ -679,7 +682,7 @@ pub(crate) fn runtime_for_plan(
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
-            page_events: crate::page_scroll::events(plan),
+            page_events: crate::page_scroll::events(plan, false, false),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
@@ -720,6 +723,10 @@ fn runtime_for(
     removal.push_if(kinds.contains(&EventKind::Wheel), include_str!("wheel.js"));
     let resize = kinds.contains(&EventKind::Resize);
     removal.push_if(resize, include_str!("resize.js"));
+    let truncation = kinds.contains(&EventKind::Truncationchange);
+    if truncation {
+        removal.push_str(&compact_script(include_str!("truncation.js")));
+    }
     let intersect = kinds.contains(&EventKind::Intersect);
     if intersect {
         let intersect = include_str!("intersect.js");
@@ -787,6 +794,7 @@ fn runtime_for(
             _ => "",
         };
         let unobserve = pick(resize, "retireResize(node);");
+        let uncut = pick(truncation, "retireCut(node);");
         let unseen = pick(intersect, "retireIntersection(node);");
         let unlisten = if window { "node._offWindow?.();" } else { "" };
         let clear_end = pick(
@@ -797,7 +805,7 @@ fn runtime_for(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{uncut}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if attachments.is_empty() {
         return removal;
@@ -1035,6 +1043,10 @@ fn runtime_for(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
     );
+    out.push_if(
+        truncation,
+        "if(row.event[1]==='Truncation'){observeCut(n,run);return;}",
+    );
     if kinds.contains(&EventKind::Close) {
         out.push_str("if(row.event[0]==='close'){");
         if hooks.bound_dialog {
@@ -1044,9 +1056,9 @@ fn runtime_for(
         }
         out.push_str("return;}");
     }
-    if !hooks.page_events.is_empty() {
-        removal.push_str(&hooks.page_events);
-        out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");
+    if let Some((script, taken)) = &hooks.page_events {
+        removal.push_str(script);
+        out.push_str(&format!("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&({taken}))attachPage(n,row.event[0],run);"));
     }
     // A row that left the page hears that it closed, so its script takes the action itself.
     out.push_if(
@@ -1055,7 +1067,9 @@ fn runtime_for(
     );
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
-        out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
+        out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>{requestAnimationFrame(()=>run(e))");
+        out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
+        out.push_str("});return;}");
     }
     if kinds.contains(&EventKind::Scrollsnapchange) {
         removal.push_str(&compact_script(include_str!("snap-change.js")));
