@@ -146,6 +146,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::ScrollDragEnd
             | NativeEvent::DocumentScroll
             | NativeEvent::ScrollSnapChange
+            | NativeEvent::AccessibilityFocus
             | NativeEvent::Play
             | NativeEvent::Pause
             | NativeEvent::Ended

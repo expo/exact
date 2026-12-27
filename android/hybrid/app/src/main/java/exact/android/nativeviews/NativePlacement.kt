@@ -212,9 +212,14 @@ internal class NativeBinding(
         val dy = topPx - box.topDp * density
         val sx = widthPx / (box.widthDp * density)
         val sy = heightPx / (box.heightDp * density)
-        val fits = !box.isUpright() || dx == 0f && dy == 0f && sx == 1f && sy == 1f
+        val clip = if (box.isUpright()) clipRect else null
+        val fits = !box.isUpright() || clip == null && dx == 0f && dy == 0f && sx == 1f && sy == 1f
         val save = if (fits) -1 else canvas.save()
         if (!fits) canvas.translate(dx, dy)
+        // A fractional ancestor clip can clear part of a pixel outside the native viewport.
+        if (clip != null) {
+            canvas.clipRect(clip.left.toFloat(), clip.top.toFloat(), clip.right.toFloat(), clip.bottom.toFloat())
+        }
         val clipped = scratch.clipOutAll(canvas, canvasPunchExclusions, density, widthPx.toFloat(), heightPx.toFloat())
         if (fits) return clipped
         canvas.scale(sx, sy)

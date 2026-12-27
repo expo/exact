@@ -291,48 +291,61 @@ pub(super) fn usage_grant(key: &str, target: Target) -> Option<String> {
     })
 }
 
+fn location_refusal(field: &str) -> String {
+    format!(
+        "Remove {field}. iOS local modules use When In Use authorization. \
+         For foreground use, remove allowsBackgroundLocationUpdates = true from Swift too, \
+         or iOS terminates the app. To keep recording after lock, declare requires geolocation \
+         and requires {RECORDING} in module.contract, approve both in app.json grants and \
+         explain locked-screen recording in apple.permissions.{PURPOSE}. \
+         Leave location out of host.ios.backgroundModes. The builder adds it automatically."
+    )
+}
+
 fn location_keys(manifest: &Value) -> Result<(), String> {
-    fn refuse(field: &str) -> String {
-        format!(
-            "Remove {field}. iOS local modules use When In Use authorization. \
-             For foreground use, remove allowsBackgroundLocationUpdates = true from Swift too, \
-             or iOS terminates the app. To keep recording after lock, declare requires geolocation \
-             and requires {RECORDING} in module.contract, approve both in app.json grants and \
-             explain locked-screen recording in apple.permissions.{PURPOSE}. \
-             Leave location out of host.ios.backgroundModes. The builder adds it automatically."
-        )
-    }
     for key in [
         "NSLocationAlwaysAndWhenInUseUsageDescription",
         "NSLocationAlwaysUsageDescription",
     ] {
         if manifest["apple"]["permissions"].get(key).is_some() {
-            return Err(refuse(&format!("apple.permissions.{key}")));
+            return Err(location_refusal(&format!("apple.permissions.{key}")));
         }
-    }
-    if background_modes(manifest)
-        .iter()
-        .any(|mode| mode == "location")
-    {
-        return Err(refuse("location from host.ios.backgroundModes"));
     }
     Ok(())
 }
 
-/// Modes that the builder derives from grants.
-fn granted_modes(manifest: &Value) -> Result<(), String> {
-    for (mode, grants) in [
-        ("voip", "media.microphone and device.calls"),
-        (
-            "bluetooth-central",
-            "device.bluetooth and device.bluetooth-background",
-        ),
-    ] {
-        if background_modes(manifest).iter().any(|m| m == mode) {
-            return Err(format!("Remove {mode} from host.ios.backgroundModes. Require {grants} in the iOS provider and approve both in app.json grants."));
-        }
-    }
-    Ok(())
+/// The entries of `host.ios.backgroundModes` that no build writes to `Info.plist`, by index,
+/// each with its repair. The builder derives every mode except `audio`.
+pub fn refused_background_modes(manifest: &Value) -> impl Iterator<Item = (usize, String)> + '_ {
+    let modes = background_modes(manifest).iter().enumerate();
+    modes.filter_map(|(index, mode)| {
+        let granted = |grants| {
+            format!("Require {grants} in the iOS provider and approve both in app.json grants.")
+        };
+        let mode = mode.as_str().unwrap_or_default();
+        let repair = match mode {
+            "audio" => return None,
+            "location" => {
+                let field = "location from host.ios.backgroundModes";
+                return Some((index, location_refusal(field)));
+            }
+            "voip" => granted("media.microphone and device.calls"),
+            "bluetooth-central" => granted("device.bluetooth and device.bluetooth-background"),
+            "fetch" | "processing" => {
+                "Declare scheduled work in background_tasks. The builder then adds the mode.".into()
+            }
+            _ => "Only audio works there, for an app that keeps playing in the background.".into(),
+        };
+        Some((
+            index,
+            format!("Remove {mode} from host.ios.backgroundModes. {repair}"),
+        ))
+    })
+}
+
+fn check_background_modes(manifest: &Value) -> Result<(), String> {
+    let refused = refused_background_modes(manifest).next();
+    refused.map_or(Ok(()), |(_, message)| Err(message))
 }
 
 fn background_modes(manifest: &Value) -> &[Value] {
@@ -357,14 +370,6 @@ pub fn ios_background_audio<'a>(
     if !requests_background_audio(manifest) {
         return Ok(false);
     }
-    if let Some(other) = background_modes(manifest)
-        .iter()
-        .find(|mode| *mode != "audio")
-    {
-        location_keys(manifest)?;
-        granted_modes(manifest)?;
-        return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
-    }
     if !elements
         && !providers.into_iter().any(|id| {
             app_owned(id)
@@ -374,6 +379,7 @@ pub fn ios_background_audio<'a>(
     {
         return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
     }
+    check_background_modes(manifest)?;
     Ok(true)
 }
 
@@ -411,7 +417,6 @@ pub fn check_ios_background(
     selected: &BTreeSet<GrantSpec>,
 ) -> Result<(), String> {
     location_keys(manifest)?;
-    granted_modes(manifest)?;
     let granted = |name| {
         let grants = manifest["grants"].as_array();
         grants.is_some_and(|grants| grants.iter().any(|grant| grant == name))
@@ -427,7 +432,7 @@ pub fn check_ios_background(
             ));
         }
     }
-    Ok(())
+    check_background_modes(manifest)
 }
 
 fn picked_file_grant(target: Target, name: &str) -> bool {
@@ -461,6 +466,19 @@ pub fn apple_access(
             }
         }
         let name = approved_capability(&manifest, id, grant)?;
+        if let Some(group) = install::group_id(name) {
+            if target != Target::Ios
+                || !manifest["host"]["ios"]["appGroups"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == group))
+            {
+                return Err(format!(
+                    "{id} needs {name}. Add \"{group}\" to host.ios.appGroups in app.json."
+                )
+                .into());
+            }
+        }
+
         result.names.push(name.clone());
         let keys: &[&'static str] = match name.as_str() {
             "auth.redirect" => {

@@ -28,6 +28,8 @@ package = "exact-macos"
 paths = [
     "host/macos",
     "apple/haptics/HapticCommands.swift",
+    "apple/reader/ReaderLinkGate.swift",
+    "apple/reader/ReaderPlace.swift",
     "apple/reveal",
     "apple/scene/GeometryObservers.swift",
     "apple/scene/RangeFrames.swift",
@@ -168,6 +170,7 @@ paths = [
     "apple/swift/Clock.c",
     "apple/tool/src/build/core_archive.rs",
     "apple/tool/src/build/core_product.rs",
+    "apple/tool/src/build/reader.rs",
     "apple/tool/src/build/scene_headers.rs",
     "apple/tool/src/build/swift_hooks.rs",
     "apple/tool/src/build/host_hooks.rs",
