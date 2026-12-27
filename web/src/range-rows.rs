@@ -904,7 +904,7 @@ pub(crate) fn ordered_dom(
     let matched = pick(plan.facts.range_prior.get() && !crate::leaf_updates::text_preview(plan), "else if(node?._text&&node._row?.attrs===row.attrs&&Object.hasOwn(row,'path')){const value=String(row.text);if(node._text.data!==value)node._text.data=value;node._row=row;}");
     source.patch_all(&[
         (
-            "let node=old.get(row.key);const fresh=!node;if(node)old.delete(row.key);",
+            "let node=old.get(row.key);const fresh=!node;old.delete(row.key);",
             &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}const fresh=!node;"),
         ),
         ATTRIBUTE_KEYS,
@@ -927,7 +927,7 @@ pub(crate) fn unbound_dom(plan: &Plan, mut source: String) -> Checked<String> {
         return Ok(source);
     }
     crate::control_emission::replace_claim(&mut source, |remove| {
-        format!("const old=new Map;for(const row of rows)old.set(row.key,0);for(let node=parent.firstElementChild,next;node;node=next){{next=node.nextElementSibling;const key=node.getAttribute('data-k');if(old.get(key)===0)old.set(key,node);else {remove}}}")
+        format!("const old=new Map(rows.map(row=>[row.key,0]));for(let node=parent.firstElementChild,next;node;node=next){{next=node.nextElementSibling;const key=node.getAttribute('data-k');if(old.get(key)===0)old.set(key,node);else {remove}}}")
     })?;
     source.patch_all(&[ATTRIBUTE_KEYS, WRITE_KEY])?;
     // Other door templates can install input or component listeners even

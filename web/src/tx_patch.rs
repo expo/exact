@@ -212,7 +212,7 @@ pub(crate) fn wire_cold_patch(
         .then(|| format!("if(node&&node._row===row){{{placement}continue;}}"))
         .unwrap_or_default();
     let loop_head_from = format!(
-        "for(const row of rows){{let node=old.get(row.key);const fresh=!node;if(node)old.delete(row.key);{identity_check}if(!node){{node=document.createElement(row.tag);node.dataset.k=row.key;}}if(!node._door){{"
+        "for(const row of rows){{let node=old.get(row.key);const fresh=!node;old.delete(row.key);{identity_check}if(!node){{node=document.createElement(row.tag);node.dataset.k=row.key;}}if(!node._door){{"
     );
     // A retained scroller can have no input handlers. Mount it on adoption or
     // creation and record its enclosing frame before skipping passive rows.

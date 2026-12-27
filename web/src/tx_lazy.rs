@@ -845,7 +845,7 @@ component App
     fn seeded_tx_wire_cold_patch_removes_doomed_before_place_and_aligns_heads() {
         use crate::control_emission::{CLAIM_ROWS, ROW_PLACEMENT};
         let remove = "{controlDrop(node);node.remove();}";
-        let dom = format!("function patch(parent,rows){{if(parent._rows===rows)return;parent._rows=rows;{CLAIM_ROWS}{remove}let cursor=parent.firstElementChild;for(const row of rows){{let node=old.get(row.key);const fresh=!node;if(node)old.delete(row.key);if(node&&node._row===row){{{ROW_PLACEMENT}continue;}}if(!node){{node=document.createElement(row.tag);node.dataset.k=row.key;}}if(!node._door){{node._door=e=>e;}}for(const [name,value]of Object.entries(row.attrs)){{if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}if(row.text!==undefined){{node.textContent=row.text;}}else patch(node,row.children);node._row=row;node._press=row.press;{ROW_PLACEMENT}}}if(parent===r)documentHead();}}");
+        let dom = format!("function patch(parent,rows){{if(parent._rows===rows)return;parent._rows=rows;{CLAIM_ROWS}{remove}let cursor=parent.firstElementChild;for(const row of rows){{let node=old.get(row.key);const fresh=!node;old.delete(row.key);if(node&&node._row===row){{{ROW_PLACEMENT}continue;}}if(!node){{node=document.createElement(row.tag);node.dataset.k=row.key;}}if(!node._door){{node._door=e=>e;}}for(const [name,value]of Object.entries(row.attrs)){{if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}if(row.text!==undefined){{node.textContent=row.text;}}else patch(node,row.children);node._row=row;node._press=row.press;{ROW_PLACEMENT}}}if(parent===r)documentHead();}}");
         let wired = crate::tx_patch::wire_cold_patch(
             dom,
             true,
