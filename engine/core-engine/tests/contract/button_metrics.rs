@@ -438,7 +438,11 @@ fn button_face_border_radius_zero_child_text_and_blank_prefix_updates() {
     assert_eq!(cf.line_break, 1);
     let breaks = |id: &u32| scene.row::<ButtonFace>(*id).unwrap().0.line_break;
     let breaks: Vec<_> = buttons[3..].iter().map(breaks).collect();
-    assert_eq!(breaks, [1, 2, 1, 1, 1], "`nowrap` keeps a title on one line");
+    assert_eq!(
+        breaks,
+        [1, 2, 1, 1, 1],
+        "`nowrap` keeps a title on one line"
+    );
 
     // Blank leading <text> before <image> does not force trailing image_placement.
     assert!(scene.row::<ButtonFace>(prefix_btn).is_none());
@@ -451,7 +455,10 @@ fn button_face_border_radius_zero_child_text_and_blank_prefix_updates() {
     let cf2 = scene.row::<ButtonFace>(child_face).unwrap().0;
     assert_eq!(cf2.text_align, 2);
     let second = scene.row::<ButtonFace>(buttons[6]).unwrap().0;
-    assert_eq!(second.line_break, 2, "the first text that shows words decides");
+    assert_eq!(
+        second.line_break, 2,
+        "the first text that shows words decides"
+    );
     let pf2 = scene.row::<ButtonFace>(prefix_btn).unwrap().0;
     assert_eq!(pf2.image_placement, 2);
 }
