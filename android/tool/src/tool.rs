@@ -27,6 +27,7 @@ mod hybrid_fixture;
 mod hybrid_verify;
 mod ledger;
 mod native_views;
+pub use native_views::inspect;
 #[path = "../../hybrid/compile/plan.rs"]
 mod plan;
 pub use plan::{

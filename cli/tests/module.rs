@@ -1111,3 +1111,129 @@ fn a_plan_lists_the_info_plist_keys_of_the_app_or_refuses_them() {
         );
     }
 }
+
+/// The record of an APK names the packages whose libraries the build links.
+#[test]
+fn android_inspection_lists_what_the_apk_records() {
+    let settings =
+        include_str!("../../modules/packages/notifications/tests/alarm/google-services.json");
+    // The import, state, action and view of each package.
+    let push = (
+        "use subscribePush, PushSubscription from \"@exact/notifications\"",
+        "  mutation token as shape PushSubscription",
+        "  action join:\n    send token = subscribePush()",
+        "      button \"Join\" press=join",
+    );
+    let meter = (
+        "use read from \"local/meter\"",
+        "  mutation level as shape string",
+        "  action measure:\n    send level = read()",
+        "      button \"Read\" press=measure",
+    );
+    let scanner = (
+        "use barcode-scanner from \"@exact/barcode-scanner\"",
+        "",
+        "",
+        "      barcode-scanner active=true width=100 height=100",
+    );
+    let map = (
+        "use Map, MapCenter from \"@exact/maps\"",
+        "  derive here = MapCenter(latitude=1, longitude=2)",
+        "",
+        "      map center=here zoom=3 width=100 height=100",
+    );
+    let elsewhere = (
+        map.0,
+        "  derive here = MapCenter(latitude=1, longitude=2)\n  resource page = exactPage() as shape Page",
+        "",
+        "      if page.platform != \"android\":\n        map center=here zoom=3 width=100 height=100",
+    );
+    let [alarm, codes, maps, own] = [
+        "@exact/notifications",
+        "@exact/barcode-scanner",
+        "@exact/maps",
+        "local/meter",
+    ];
+    for (uses, packages, expected) in [
+        (&[push][..], &[alarm][..], &[alarm][..]),
+        (&[scanner], &[codes], &[codes]),
+        (&[map], &[maps], &[maps]),
+        (
+            &[push, meter, scanner, map],
+            &[alarm, codes, maps, own],
+            &[codes, maps, alarm, own],
+        ),
+        (&[push, elsewhere], &[alarm, maps], &[alarm]),
+    ] {
+        let part =
+            |of: fn(&(&'static str, &'static str, &'static str, &'static str)) -> &'static str| {
+                let lines = uses.iter().map(of).filter(|text| !text.is_empty());
+                lines.collect::<Vec<_>>().join("\n")
+            };
+        let source = format!(
+            "{}\ntype Page = {{ platform: string }}\ncomponent App:\n{}\n{}\n  view:\n    column:\n      text \"Hi\"\n{}\n",
+            part(|u| u.0), part(|u| u.1), part(|u| u.2), part(|u| u.3)
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = tmp.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let mut manifest = serde_json::json!({
+            "app": {"id": "dev.exact.alarm", "name": "Alarm"},
+            "packages": packages,
+            "grants": ["notifications.push", "media.camera"],
+            "permissions": {
+                "android.permission.POST_NOTIFICATIONS": "Tells you.",
+                "android.permission.CAMERA": "Scans.",
+            },
+        });
+        if packages.contains(&maps) {
+            manifest["config"] =
+                serde_json::json!({(maps): {"styleUrl": "https://example.com/style.json"}});
+        }
+        write("app.json", &manifest.to_string());
+        write("app.contract", &source);
+        write("google-services.json", settings);
+        if packages.contains(&own) {
+            write(
+                "modules/meter/module.contract",
+                "module:\n  async read() -> string\n",
+            );
+            write(
+                "modules/meter/android/Meter.kt",
+                "package exact.local.meter\n",
+            );
+        }
+        let args = [
+            "module",
+            "inspect",
+            "android",
+            "--receipt",
+            "candidate.json",
+        ];
+        let outcome = exact_cli::run(&args.map(String::from), tmp.path());
+        assert_eq!(
+            outcome.verdict,
+            Verdict::Pass,
+            "{source}: {:?}",
+            outcome.findings
+        );
+        let receipt = fs::read(tmp.path().join("candidate.json")).unwrap();
+        let receipt: exact_module_schema::local::Release =
+            serde_json::from_slice(&receipt).unwrap();
+        assert!(
+            receipt.implementations.keys().eq(expected),
+            "{source}: {receipt:?}"
+        );
+        let mut listed: Vec<_> = receipt
+            .surface
+            .entries
+            .iter()
+            .map(|e| &e.package_id)
+            .collect();
+        listed.dedup();
+        assert_eq!(listed, expected, "{source}");
+    }
+}

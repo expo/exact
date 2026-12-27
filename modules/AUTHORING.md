@@ -1837,7 +1837,8 @@ component App:
 
 The module needs no `android/` provider, and the Android build has none of its
 libraries, permissions or manifest entries. `exact module inspect android`
-lists what the build selects. A use that Android can reach still needs the
+lists the packages that the APK records: your modules, and the standard packages
+whose libraries the build links. A use that Android can reach still needs the
 provider, and `exact check android` refuses the app without it.
 
 To put a module in the binary before the app uses it, so that a later update

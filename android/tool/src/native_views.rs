@@ -379,6 +379,14 @@ fn films(schema: &ModuleSchema) -> bool {
     schema.package_id == local::media::PACKAGE_ID && schema.slice(local::media::VIDEO).is_some()
 }
 
+/// What the release record of an APK with this plan holds, for `exact module inspect`.
+pub fn inspect(app: &Path, plan: &exact_plan::Plan) -> Result<local::Release> {
+    match push::release(app, plan)? {
+        Some(release) => Ok(release),
+        None => local::inspect(app, plan, Target::Android),
+    }
+}
+
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     crate::world_table::check_world(app, plan)?;

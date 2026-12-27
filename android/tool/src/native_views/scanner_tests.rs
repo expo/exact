@@ -241,9 +241,15 @@ fn the_view_reports_the_codes_of_a_picture_once() {
     ] {
         assert!(manifest.contains(element), "{element}\n{manifest}");
     }
-    assert!(fs::read_to_string(staged.join("ExactModules.json"))
-        .unwrap()
-        .contains("@exact/barcode-scanner"));
+    let app = package().join("tests/ticket");
+    let record = crate::inspect(&app, &android_plan(&app)).unwrap();
+    assert!(record
+        .implementations
+        .contains_key("@exact/barcode-scanner"));
+    assert_eq!(
+        fs::read(staged.join("ExactModules.json")).unwrap(),
+        serde_json::to_vec_pretty(&record).unwrap()
+    );
 
     // A double takes the place of the camera. Each seed is a copy of the view in a package of its own.
     let doubles = package().join("tests/android");

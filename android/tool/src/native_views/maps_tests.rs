@@ -612,8 +612,13 @@ fn the_view_follows_the_app_and_frees_its_surface() {
         assert!(!manifest.contains(absent), "{absent}\n{manifest}");
     }
     assert!(places.join("jni/libmaplibre.so").is_file());
-    let record = fs::read_to_string(places.join("ExactModules.json")).unwrap();
-    assert!(record.contains("@exact/maps"), "{record}");
+    let app = dir.path().join("app.contract.app/app");
+    let record = crate::inspect(&app, &android_plan(&app)).unwrap();
+    assert!(record.implementations.contains_key("@exact/maps"));
+    assert_eq!(
+        fs::read(places.join("ExactModules.json")).unwrap(),
+        serde_json::to_vec_pretty(&record).unwrap()
+    );
     run_seeds(
         dir.path(),
         &places,
