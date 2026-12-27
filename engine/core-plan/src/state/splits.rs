@@ -8,6 +8,7 @@
 //! O(1) with no splits, presentation requests, modal bounds or mounted owners, unless a
 //! page covers another: the page below leaves the flow of its outlet here too.
 use super::State;
+use exact_core::SmallSort;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -670,7 +671,7 @@ fn covered_pages(
         };
         (page.visit_id, (at, sheet))
     };
-    let places: BTreeMap<_, _> = projected.iter().enumerate().map(place).collect();
+    let places = exact_core::small_map(projected.iter().enumerate().map(place));
     let mut tops = BTreeMap::new();
     for (_, visit, outlet) in pages {
         if let Some(&(at, sheet)) = places.get(visit).filter(|p| (start..end).contains(&p.0)) {
@@ -907,7 +908,7 @@ pub(super) fn route_columns(
     };
     if modal_bounds.len() > 1 {
         let mut active: Vec<_> = groups().collect();
-        active.sort_unstable();
+        active.small_sort();
         modal_bounds.retain(|group, _| active.binary_search(group).is_ok());
     } else {
         modal_bounds.retain(|&group, _| groups().any(|g| g == group));
@@ -1032,7 +1033,7 @@ pub(super) fn route_columns(
     }
 
     let saved = &mut state.split_saved_styles.saved;
-    visit_bounds.sort_unstable_by_key(|&(visit, _)| visit);
+    visit_bounds.small_sort_by_key(|&(visit, _)| visit);
     for (&(slot, visit, outlet), covered) in outlet_keyed.iter().zip(covered) {
         let entry = visit_bounds.binary_search_by_key(&visit, |&(v, _)| v).ok();
         let width = compact

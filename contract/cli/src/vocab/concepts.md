@@ -746,8 +746,11 @@ custom action on the content.
 
 On iOS, Android and macOS, `toggle=` on a row with `delete=` says when Delete opens
 and closes: `toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`,
-where `event.newState` is `"open"` or `"closed"`. On iOS and macOS it also works on a
-`scroll` with `SwipeActions`. The other hosts refuse it on both.
+where `event.newState` is `"open"` or `"closed"`. On iOS, macOS and
+the web it also works on a `scroll` with `SwipeActions`. The other hosts refuse it on both.
+
+The web takes `swipeTrailing=SwipeActions(ids=[…])` and shows its buttons. It refuses
+`swipeLeading`, `allowsFullSwipe=true` and `delete=`.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 

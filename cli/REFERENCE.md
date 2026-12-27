@@ -1193,12 +1193,12 @@ exact dev: Preview the app with live reload and platform shortcuts.
 
 Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
 
-Watches the app in the current directory and reloads it on edits. The web
-preview uses loopback HTTP by default. In a terminal, press w for web, i
-for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
-l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux and Windows restart the native window on valid edits
-and keep development data separate.
+Reloads the app in this directory on edits. The web preview uses loopback
+HTTP by default. In a terminal, press w for web, i for iOS Simulator,
+Shift+I to pick a simulator, m for macOS, r to rebuild, l for logs or q
+to quit. The macOS host starts its web server only when you press w. Linux and
+Windows restart the native window on valid edits and keep development
+data separate.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
@@ -1206,14 +1206,14 @@ Arguments:
   --port <integer>  optional. HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
-  --pick            Open an interactive iOS Simulator picker before launching iOS.
+  --pick            Choose an iOS Simulator before launch.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
   --once            Build for the selected host (default web) and exit without launching.
   --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
-Refusals: dev.no-app, dev.refused, and the parser's.
+Refusals: dev.no-app, dev.refused, build.module-error, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -5302,7 +5302,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.android-refused, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
+Refusals: build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

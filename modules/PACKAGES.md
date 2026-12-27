@@ -20,8 +20,10 @@ Where this page excludes `worlds`, leave out
   and macOS, the app must also omit `worlds`. On iOS, it must also omit
   app-defined Canvas drawers.
 - Standalone iOS, macOS and Android apps without collections can record
-  audio and read the level with [`@exact/media`](#exactmedia).
-  On iOS this requires an app without Canvas drawers or `worlds`.
+  audio and read the level with [`@exact/media`](#exactmedia). On iOS
+  and [Android](#record-video-on-android), these apps can also record
+  video with sound. On iOS, omit Canvas drawers and `worlds` for both
+  kinds of recording.
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
   [`readText`](#exactclipboard). On iOS, the app must also omit Canvas
@@ -45,8 +47,7 @@ Where this page excludes `worlds`, leave out
   devices on the network with [`@exact/local-network`](#exactlocal-network).
   On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
-  can also record video with sound through [`@exact/media`](#exactmedia)
-  and call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
+  can call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections and web apps
   can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
@@ -71,8 +72,15 @@ Where this page excludes `worlds`, leave out
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and [translate text](#exacttranslation)
-on the device. On iOS, the app must also omit Canvas drawers and `worlds`.
+with MapKit, embed a [browser tab](#exactwebview) and
+[translate text](#exacttranslation) on the device. Standalone iOS apps
+without collections, Canvas drawers or `worlds` can display the map and
+translate text.
+
+On the web and in standalone Android apps without collections, MapLibre
+draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
+`app.json` on both hosts. On the web, also install the `maplibre-gl` npm
+package.
 
 On **Windows**, Contract cannot call any standard package.
 
@@ -108,7 +116,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |

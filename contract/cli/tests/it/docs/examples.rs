@@ -164,7 +164,7 @@ pub(crate) fn parse(text: &str, shown: &Path) -> Vec<Block> {
                 assert!(
                     targets.iter().all(|t| matches!(
                         t.as_str(),
-                        "web" | "ios" | "android" | "macos" | "linux"
+                        "web" | "ios" | "android" | "macos" | "linux" | "windows"
                     )),
                     "{}: bad targets {list}",
                     shown.display()

@@ -43,6 +43,28 @@ pub(super) fn product(
     Ok(())
 }
 
+/// The view and the calls of an app's own surfaces are in that app alone.
+pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
+    let fix = if required { "add" } else { "remove" };
+    for class in [super::APP_SURFACE_CLASS, "exact.android.SurfaceNative"] {
+        if dex.contains(class) != required {
+            return Err(format!(
+                "{fix} DEX class {class} for the surfaces of app.json"
+            ));
+        }
+    }
+    for method in ["takeShown", "report"] {
+        let name = format!("Java_exact_android_SurfaceNative_{method}");
+        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+        if exports.any(super::exports(&name)) != required {
+            return Err(format!(
+                "{fix} JNI export {name} for the surfaces of app.json"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
     bridges(plan, calls, false, dex, symbols)
@@ -76,12 +98,16 @@ pub(super) fn bridges(
         ("ProgressStubKt", false, &[]),
         ("TogglesKt", exact_core_plan::needs_toggle(plan), &[]),
         ("TogglesStubKt", false, &[]),
+        ("StateWordsKt", exact_core_plan::two_states(plan), &[]),
+        ("StateWordsStubKt", false, &[]),
         ("SliderKt", exact_core_plan::needs_slider(plan), &[]),
         ("SliderStubKt", false, &[]),
         ("SpinbuttonKt", exact_core_plan::own_spinbutton(plan), &[]),
         ("SpinbuttonStubKt", false, &[]),
         ("ButtonValueKt", exact_core_plan::button_value(plan), &[]),
         ("ButtonValueStubKt", false, &[]),
+        ("DescriptionKt", exact_core_plan::descriptions(plan), &[]),
+        ("DescriptionStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("TimePickerKt", needs_time_picker(plan), &[]),
@@ -116,6 +142,13 @@ pub(super) fn bridges(
         ("PlayerNative", players, &["report"]),
         ("PlayerReportsStubKt", false, &[]),
         ("MediaSeekStubKt", false, &[]),
+        // It holds the only PNG encoder of the host.
+        (
+            "CanvasCaptures",
+            exact_core_plan::uses_canvas_capture(plan),
+            &[],
+        ),
+        ("CanvasCaptureStubKt", false, &[]),
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),

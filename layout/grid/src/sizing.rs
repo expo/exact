@@ -5,6 +5,7 @@ use crate::{repeat::RepeatPlan, style::ContentAlign, table::TableTracks, tracks:
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 use exact_layout::*;
+use exact_sort::SmallSort;
 
 type GroupKey = (bool, usize);
 type Group = Vec<(Range<usize>, Contribution)>;
@@ -714,7 +715,7 @@ impl AxisSizing {
                 if !self.groups_sorted {
                     self.groups_sorted = true;
                     if self.span_groups.len() > 1 {
-                        self.span_groups.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+                        self.span_groups.small_sort_by(|a, b| b.0.cmp(&a.0));
                     }
                 }
                 let next = if !self.single_nonflex.is_empty() {

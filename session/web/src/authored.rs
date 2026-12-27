@@ -107,7 +107,11 @@ impl Browser for Web {
 }
 
 impl Web {
-    pub fn launch_test(app: &Path, dir: &Path, cancel: Arc<AtomicBool>) -> Result<Self, String> {
+    pub fn launch_test(
+        app: &Path,
+        dir: &Path,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Self, Unpublished> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Test interrupted".into());
         }

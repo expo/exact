@@ -190,11 +190,12 @@ fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
     assert_eq!(ADAPTER.matches(anchor).count(), 1);
     let deferred = ADAPTER.replace(
         anchor,
-        "Task { @MainActor in _ = ExactNotificationsCenterRouter.attach(proxy, to: center) }",
+        "self.router = ExactNotificationsCenterRouter.attach(to: center)\n\
+         Task { @MainActor in _ = ExactNotificationsCenterRouter.attach(proxy, to: center) }",
     );
     let err = run_probe(&deferred, "deferred").unwrap_err();
     assert!(
-        err.contains("no route was installed when the session was returned"),
+        err.contains("the tap was not routed to the session"),
         "{err}"
     );
 }

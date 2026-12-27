@@ -457,6 +457,43 @@ component App:
 }
 
 #[test]
+fn a_macos_app_that_keeps_secrets_needs_an_identity() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n",
+    )
+    .unwrap();
+    let module = r#"import { read } from "exact:secrets"
+export const grants = "secret.keep totp.entries"
+export async function load(): Promise<string> { return (await read("totp.entries")) ?? "" }
+"#;
+    fs::write(dir.join("app.ts"), module).unwrap();
+    // macOS makes up an identifier from the folder name, which another app can share.
+    for command in ["check macos", "build macos --plan"] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("because macOS keeps each secret"),
+            "{command}: {message}"
+        );
+    }
+    let manifest = r#"{"app": {"id": "org.example.vault", "name": "Vault"}}"#;
+    fs::write(dir.join("app.json"), manifest).unwrap();
+    // The check goes on to compile `app.ts`, which this test gives no tools for.
+    let checked = mobile(dir, "check macos", false);
+    let findings = checked["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .all(|f| !f["message"].as_str().unwrap().contains("app identity")),
+        "{checked}"
+    );
+}
+
+#[test]
 fn an_app_that_keeps_secrets_needs_a_standalone_ios_link() {
     let app = TempDir::new().unwrap();
     let dir = app.path();

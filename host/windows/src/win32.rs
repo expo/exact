@@ -502,7 +502,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         #[cfg(feature = "fields")]
         find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
-        children: entry::Children::new::<C>(),
+        children: entry::Children::new(&app.calls),
         #[cfg(feature = "web")]
         frames: frames::Frames::new(app.calls.web().cloned(), tx.clone(), targets.clone()),
         #[cfg(feature = "hints")]

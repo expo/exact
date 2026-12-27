@@ -220,6 +220,7 @@ pub(super) struct Layout {
     active_end: usize,
     trailing: bool,
     pitch: f32,
+    pub format: Format,
     target: ID2D1DCRenderTarget,
 }
 
@@ -438,8 +439,10 @@ impl Layout {
         let height = (bounds.bottom - bounds.top) as f32;
         let display = dpi as f32 / 96.;
         let scale = display * store.text_scale.get();
-        let face = store.typeface.get();
-        let pitch = face.map_or_else(|| (22. * scale).round(), |f| f.height * scale);
+        let face = store.typeface();
+        let pitch = face
+            .as_ref()
+            .map_or_else(|| (22. * scale).round(), |f| f.height * scale);
         let last = source.len_lines() - 1;
         require(store.multiline || last == 0)?;
         let format = if let Some(face) = &face {
@@ -478,7 +481,7 @@ impl Layout {
         // Apply the shared line fit allowance before scaling. Rounding the
         // two window edges can otherwise move a word to another line.
         let wrap_width = store.multiline.then(|| {
-            if let Some(wrap) = face.and_then(|f| f.wrap) {
+            if let Some(wrap) = face.as_ref().and_then(|f| f.wrap) {
                 return wrap * scale;
             }
             store.wrap_dips.get().map_or(width, |dips| {
@@ -605,6 +608,7 @@ impl Layout {
             active_end,
             trailing,
             pitch,
+            format: builder.format.clone(),
             target: renderer.target.clone(),
         };
         // A scroll or explicit reveal can pin the first row of the

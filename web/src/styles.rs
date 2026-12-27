@@ -114,7 +114,7 @@ pub(crate) fn node_styles(
             crate::mode::view_mode(plan, site, &scope)
                 .and_then(|(_, tuples)| crate::mode::leaf(plan, &binding, &value, &tuples, census))
                 .map(|(css, _)| {
-                    census.paired_paint |= css.paired;
+                    census.sides |= css.sides;
                     css.text
                 })
         } else {
@@ -415,43 +415,92 @@ pub(crate) fn root_value(style: &StyleProps) -> bool {
 }
 
 pub(crate) fn paired_shadow(style: &StyleProps) -> bool {
-    paired_value(style.get(StyleId::BoxShadow))
+    sides(style.get(StyleId::BoxShadow)).pair
 }
 
-/// Whether the CSS of a colour has a side for each scheme. The document answers for `AccentColor`.
-/// The default colour of a link and CSS's system colours must not turn a page dark that chose no
-/// other pair.
-fn paired(color: ColorValue) -> bool {
-    use exact_kernel_style::style::{roles, wide::wide};
-    match roles::painted_override(color).unwrap_or(color) {
-        ColorValue::LightDark(..) => true,
-        ColorValue::Wide(id) => wide(id).is_some_and(|v| v.dark.is_some()),
-        ColorValue::Platform(id) => roles::platform(id).is_some_and(|p| match &p.web {
-            Some(css) => css.contains("light-dark("),
-            None => paired(p.fallback),
-        }),
-        ColorValue::Role(id) => {
-            roles::role_of(id).is_some_and(|r| !roles::is_css_system(r) && !roles::web_accent(r))
-        }
-        _ => false,
+/// What the colours of a page say about its scheme. A page follows the system when a colour has a
+/// `pair`, or when it takes `system` colours and none is `fixed`. A fixed colour was chosen for a
+/// light page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Sides {
+    pub pair: bool,
+    pub system: bool,
+    pub fixed: bool,
+}
+
+impl std::ops::BitOrAssign for Sides {
+    fn bitor_assign(&mut self, other: Self) {
+        self.pair |= other.pair;
+        self.system |= other.system;
+        self.fixed |= other.fixed;
     }
 }
 
-pub(crate) fn paired_value(value: RowValue<'_>) -> bool {
+impl Sides {
+    fn of(color: ColorValue) -> Self {
+        use exact_kernel_style::style::{roles, wide::wide};
+        let none = Self::default();
+        let pair = Self { pair: true, ..none };
+        let system = Self {
+            system: true,
+            ..none
+        };
+        let fixed = Self {
+            fixed: true,
+            ..none
+        };
+        match roles::painted_override(color).unwrap_or(color) {
+            ColorValue::LightDark(..) => pair,
+            ColorValue::Wide(id) if wide(id).is_some_and(|v| v.dark.is_some()) => pair,
+            ColorValue::Platform(id) => match roles::platform(id) {
+                Some(p) => match &p.web {
+                    Some(css) if css.contains("light-dark(") => pair,
+                    Some(css) if roles::role(css).is_some() => system,
+                    Some(_) => fixed,
+                    None => Self::of(p.fallback),
+                },
+                None => none,
+            },
+            ColorValue::Role(id) => match roles::role_of(id) {
+                Some(r) if roles::is_css_system(r) || roles::web_accent(r) => system,
+                Some(_) => pair,
+                None => none,
+            },
+            ColorValue::Fixed(color) if color.a() == 0 => none,
+            _ => fixed,
+        }
+    }
+}
+
+pub(crate) fn sides(value: RowValue<'_>) -> Sides {
     use exact_kernel_style::svg::{Paint, PaintFallback};
+    let mut sides = Sides::default();
+    let mut add = |color| sides |= Sides::of(color);
     match value {
-        RowValue::ColorValue(color) => paired(color),
+        RowValue::ColorValue(color) => add(color),
         RowValue::Paint(Paint::Color(color) | Paint::Url(_, PaintFallback::Color(color))) => {
-            paired(*color)
+            add(*color);
         }
-        RowValue::BoxShadow(shadows) => shadows.shadows().iter().any(|shadow| paired(shadow.color)),
-        RowValue::TextShadow(value) => value.shadow().and_then(|s| s.color).is_some_and(paired),
-        RowValue::BackgroundImage(image) | RowValue::MaskImage(image) => image
-            .layers()
-            .iter()
-            .any(|layer| layer.stops.iter().any(|stop| paired(stop.color))),
-        _ => false,
+        RowValue::BoxShadow(shadows) => shadows.shadows().iter().for_each(|s| add(s.color)),
+        RowValue::TextShadow(value) => value
+            .shadow()
+            .and_then(|s| s.color)
+            .into_iter()
+            .for_each(add),
+        RowValue::BackgroundImage(image) | RowValue::MaskImage(image) => {
+            let stops = image.layers().iter().flat_map(|layer| layer.stops.iter());
+            stops.for_each(|stop| add(stop.color));
+        }
+        _ => {}
     }
+    sides
+}
+
+/// The sides of one row. The system colour that the compiler gives an unstyled link chooses nothing.
+pub(crate) fn row_sides(style: &StyleProps, id: StyleId, written: bool) -> Sides {
+    let mut sides = sides(style.get(id));
+    sides.system &= written;
+    sides
 }
 
 /// How a printed row's value becomes CSS text.

@@ -182,6 +182,8 @@ row_hooks! {
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
+    /// A row hears its swipe actions open and close.
+    swipe_toggles: bool = false,
     /// A layout pan starts only near one side of its box.
     pan_start: bool = false,
     /// A condition turns a layout pan on and off.

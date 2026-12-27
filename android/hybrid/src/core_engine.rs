@@ -202,12 +202,17 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && !(native && cfg!(exact_access_sets))
         && exact_core_plan::access_sets(plan)
     {
-        "An app's own list box, tree or grid requires --cfg exact_native --cfg exact_access_sets"
+        "A table and an app's own list box, tree or grid require --cfg exact_native --cfg exact_access_sets"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_access_options))
         && exact_core_plan::button_value(plan)
     {
         "-exact-accessibility-value requires --cfg exact_native --cfg exact_access_options"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_advisory))
+        && exact_core_plan::descriptions(plan)
+    {
+        "aria-description requires --cfg exact_native --cfg exact_advisory"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_android_shortcuts))
         && exact_core_plan::key_shortcuts(plan)
@@ -215,12 +220,15 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "aria-keyshortcuts requires --cfg exact_native --cfg exact_android_shortcuts"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date and time inputs require --cfg exact_native --cfg exact_date_input"
-    } else if let Err(error) =
-        link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
-    {
+    } else if let Err(error) = link::check_android_commands(
+        plan,
+        cfg!(exact_field_commands),
+        cfg!(exact_list_reveals),
+        native && cfg!(exact_canvas_capture),
+    ) {
         error
     } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
-        "a canvas or box with tabindex and keydown requires --cfg exact_native --cfg exact_key_routes"
+        "keydown, keyup or keycapture for a field, canvas or box requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {

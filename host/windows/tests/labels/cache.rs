@@ -44,3 +44,93 @@ fn seeded_a_moving_mark_reuses_its_layout_and_mixed_ink_stays_out() {
     // Its brushes belong to one render target.
     assert!(held(&display, "Red and black").is_empty());
 }
+
+const ROWS: &str = r##"component App:
+  state warm = false
+  action mark:
+    warm = !warm
+  view:
+    column width=500 height="100%":
+      button "Mark" width=80 height=30 press=mark
+      list flex-grow=1 flex-basis=0:
+        for n in range(40) key=n:
+          li padding-top=3 padding-bottom=3:
+            text `Message ${n}` font-weight=600 color=(warm ? "#aa3300" : "#000000")
+            row gap=9:
+              text "Reply" color="#33445588"
+              text "Reply" color="#33445588"
+              text `Here is the wide body of message ${n}, past the edge` white-space="nowrap"
+"##;
+
+/// Where the pixels of each kept label are.
+fn kept(display: &Display) -> Vec<*const u32> {
+    let labels = display.view.labels.as_ref().unwrap();
+    let kept = labels.kept.labels.values();
+    kept.map(|drawn| drawn.pixels.as_ptr()).collect()
+}
+
+fn open(source: &str, size: (u32, u32), dpi: u32) -> Display {
+    let plan = contract::compile(source).unwrap();
+    let program = Program::decode(&plan.encode(), "/").unwrap();
+    let mut display = Display::open(&program.with_directwrite(), size, dpi, || {}).unwrap();
+    display.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    display
+}
+
+#[test]
+fn seeded_a_kept_label_shows_what_a_new_window_draws() {
+    for (size, wide, dpi) in [
+        ((260, 200), (420, 200), 96),
+        ((325, 250), (525, 250), 120),
+        ((520, 400), (840, 400), 192),
+    ] {
+        let act = |display: &mut Display, inputs: &[crate::Input]| {
+            for &input in inputs {
+                display.dispatch(input, |f, _| Ok(f)).unwrap();
+            }
+        };
+        let press = [Down(20, 12), Up(20, 12)];
+        let mut display = open(ROWS, size, dpi);
+        let mut offset = 0.;
+        let same = |display: &Display, (size, dpi), offset, warm: bool| {
+            let mut fresh = open(ROWS, size, dpi);
+            act(&mut fresh, if warm { &press } else { &[] });
+            act(&mut fresh, &[Wheel(100, 150, offset)]);
+            let [shown, fresh] = [display, &fresh].map(|d| d.host.presented().unwrap());
+            assert_eq!(shown.scrollers, fresh.scrollers);
+            assert!(shown.frame == fresh.frame, "{offset} at {dpi}, {warm}");
+        };
+        for step in [5., 38., 200., -23., 0.5] {
+            let before = kept(&display);
+            act(&mut display, &[Wheel(100, 150, step)]);
+            offset += step;
+            same(&display, (size, dpi), offset, false);
+            if step == 5. {
+                let after = kept(&display);
+                let stay = before.iter().filter(|label| after.contains(label));
+                assert_eq!(stay.count(), before.len(), "drawn again at {dpi}");
+            }
+        }
+        act(&mut display, &press);
+        same(&display, (size, dpi), offset, true);
+        // At so near a scale, a label at the left edge still covers the same pixels.
+        for (size, dpi) in [(wide, dpi), (wide, dpi - 1)] {
+            act(&mut display, &[Resize(size, dpi)]);
+            same(&display, (size, dpi), offset, true);
+        }
+    }
+}
+
+#[test]
+fn seeded_a_label_larger_than_the_frame_is_drawn_without_being_kept() {
+    let source = r#"component App:
+  view:
+    column width=200 height=120:
+      text "Wagon" font-size=72 line-height="100px"
+"#;
+    let [short, tall] = [40, 120].map(|height| open(source, (200, height), 96));
+    assert!(kept(&short).is_empty() && kept(&tall).len() == 1);
+    let [short, tall] = [&short, &tall].map(|d| &d.host.presented().unwrap().frame.pixels);
+    assert!(short.iter().any(|&p| p != short[0]));
+    assert!(short[..] == tall[..short.len()]);
+}

@@ -46,7 +46,7 @@ pub(crate) enum Attachment {
     Gesture,
     Reorder,
     Window,
-    /// `copy` and `paste` of the focused element, which the document hears.
+    /// `copy`, `cut` and `paste` of the focused element, which the document hears.
     Clipboard,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +62,7 @@ pub(crate) enum Disposition {
     Refused(&'static str),
 }
 
-/// As in a browser, a copy has no data until the action writes the clipboard.
+/// As in a browser, a copy or a cut has no data until the action writes the clipboard.
 const COPY_ARGS: &[&str] = &["['',[]]"];
 const COPY_HTML_ARGS: &[&str] = &["['',[],null]"];
 const IMAGE_LOAD_ARGS: &[&str] = &["[e.target.naturalWidth,e.target.naturalHeight]"];
@@ -116,6 +116,9 @@ macro_rules! press_point {
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
 pub(crate) const WITHIN: &str = "FocusEvent.within";
+/// What saves a canvas picture on the web, where an app writes no file by path.
+pub(crate) const CANVAS_FILE: &str =
+    "Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives";
 const FOCUS_IDS: &str = "[e.target.id??'',e.relatedTarget?.id||null]";
 
 #[rustfmt::skip]
@@ -170,7 +173,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pointercancel => Disposition::Lowered(Lowered { dom: "pointercancel", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Copy => Disposition::Lowered(Lowered { dom: "copy", inline: false, carried: Carried::Fixed(COPY_ARGS), attachment: Attachment::Clipboard }),
-        E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
+        E::Cut => Disposition::Lowered(Lowered { dom: "cut", inline: false, carried: Carried::Fixed(COPY_ARGS), attachment: Attachment::Clipboard }),
         E::Paste => Disposition::Lowered(Lowered { dom: "paste", inline: false, carried: Carried::Paste(false), attachment: Attachment::Listener }),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
@@ -206,7 +209,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Atompress => Disposition::Lowered(Lowered { dom: "atompress", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Newwindow => Disposition::Refused("newwindow needs its own web delivery mechanism"),
         E::Download => Disposition::Refused("download needs its own web delivery mechanism"),
-        E::Capture => Disposition::Refused("capture needs its own web delivery mechanism"),
+        E::Capture => Disposition::Refused(CANVAS_FILE),
         E::Userpromptopened => Disposition::Refused("userpromptopened needs its own web delivery mechanism"),
         E::Enterpictureinpicture => Disposition::Lowered(Lowered { dom: "enterpictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Leavepictureinpicture => Disposition::Lowered(Lowered { dom: "leavepictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
@@ -320,12 +323,12 @@ pub(crate) fn on_node(
                     .into(),
             );
         }
-        if html() {
-            row.carried = Carried::Fixed(COPY_HTML_ARGS);
-        }
     }
-    if kind == EventKind::Toggle && exact_core_plan::presentation::has_swipe(plan, &node) {
-        return Err("the web has no swipe actions, so it reports no `toggle` for them. Remove `toggle` here and use explicit buttons".into());
+    if kind == EventKind::Cut && !takes_focus(plan, id) {
+        return Err("cut needs an element that takes the focus. Add `tabindex=0` to a grid or a canvas. A field keeps the browser's cut: read its `input`, or its `beforeinput` to cancel the cut".into());
+    }
+    if matches!(kind, EventKind::Copy | EventKind::Cut) && html() {
+        row.carried = Carried::Fixed(COPY_HTML_ARGS);
     }
     if kind == EventKind::Error && exact_core_plan::file_input(plan, &node) {
         return Err("the web copies no files for a file input, so it reports no `error` for one. Remove `error` here, and report a failed read where the app's web module reads the files".into());
@@ -569,6 +572,7 @@ pub(crate) fn extended_events(
         EventKind::Compositionend,
         EventKind::Beforeinput,
         EventKind::Copy,
+        EventKind::Cut,
         EventKind::Paste,
         EventKind::Dragenter,
         EventKind::Dragleave,
@@ -799,6 +803,7 @@ pub(crate) fn runtime_for_plan(
             bound_dialog: contract::binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
+            swipe_toggles: exact_core_plan::swipes::has_swipe_toggles(plan),
             pan_start: pan_start(plan),
             pan_switch: pan_switch(plan),
             fieldset,
@@ -1180,6 +1185,11 @@ fn runtime_for(
         removal.push_str(&hooks.page_events);
         out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");
     }
+    // A row that left the page hears that it closed, so its script takes the action itself.
+    out.push_if(
+        hooks.swipe_toggles,
+        &format!("if(row.event[0]==='toggle'&&n.hasAttribute('data-exact-swipe')){{n._swiped=()=>{call};return;}}"),
+    );
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
@@ -1223,9 +1233,18 @@ fn runtime_for(
     let pastes = kinds.contains(&EventKind::Paste);
     let outside = pastes && hooks.paste_outside;
     let copies = kinds.contains(&EventKind::Copy);
-    if outside || copies {
-        let script = select_template(include_str!("clipboard.js"), "paste", outside);
-        removal.push_str(&compact_script(&select_template(&script, "copy", copies)));
+    let cuts = kinds.contains(&EventKind::Cut);
+    if outside || copies || cuts {
+        let parts = [
+            ("text", copies || cuts),
+            ("copy", copies),
+            ("cut", cuts),
+            ("paste", outside),
+        ];
+        removal.push_str(&compact_script(&select(
+            include_str!("clipboard.js"),
+            &parts,
+        )));
         let read = choose(
             outside,
             "row.event[0]==='paste'?readPaste(n,run):run",
