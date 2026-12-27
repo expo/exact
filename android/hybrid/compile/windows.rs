@@ -25,8 +25,10 @@ pub(crate) struct Features {
     keyboard: bool,
     keyboard_dismissal: bool,
     scroll_drags: bool,
+    swipe_rows: bool,
     tile_reorder: bool,
     snap_changes: bool,
+    pointer_events: bool,
     key_routes: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -120,6 +122,8 @@ impl Features {
             plan.reads_event_facts()
                 .then_some("--cfg=exact_event_facts"),
         );
+        let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
+        flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
         let localized = plan.locale.is_some();
@@ -161,6 +165,8 @@ impl Features {
         flags.extend(tile_reorder.then_some("--cfg=exact_tile_reorder"));
         let snap_changes = exact_core_plan::snap_changes(plan);
         flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
+        let pointer_events = exact_core_plan::pointer_events(plan);
+        flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
         let key_routes = exact_core_plan::routes_keys(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
@@ -175,8 +181,10 @@ impl Features {
             keyboard,
             keyboard_dismissal,
             scroll_drags,
+            swipe_rows,
             tile_reorder,
             snap_changes,
+            pointer_events,
             key_routes,
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
@@ -184,7 +192,10 @@ impl Features {
             vertical_input,
             caret,
             disclosures: exact_core_plan::disclosures(plan),
-            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
+            tap_positions: plan.uses_tap_positions()
+                || plan.reads_mouse_record()
+                || context
+                || pointer_events,
             images,
             image_sizes,
             image_data: images && contract::uses_image_data(plan),
@@ -318,8 +329,10 @@ impl Features {
             (self.scroll_clip, "scroll", "ScrollClip"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.scroll_drags, "scroll", "ScrollDrags"),
+            (self.swipe_rows, "scroll", "SwipeRows"),
             (self.tile_reorder, "gestures", "TileReorder"),
             (self.snap_changes, "scroll", "SnapChanges"),
+            (self.pointer_events, "press", "PointerInput"),
             (self.pull_refresh, "scroll", "PullRefresh"),
             (self.scroll_zoom, "scroll", "ScrollZoom"),
             (self.rounded_clips, "scroll", "RoundedClips"),
