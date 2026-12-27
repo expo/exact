@@ -994,6 +994,8 @@ fn mutation_handler(
     let owner = plan.slot(plan.mutations[index].slot).owner;
     let mut scope = crate::expr::Scope::at_arm(plan, owner);
     scope.instances = owner.is_some();
+    // The handler takes the row list of a routed page. No view function binds `v` around it.
+    scope.flat = scope.uses_route_frames(plan);
     let body = census.action_expression(plan, id, &scope, &format!("mutation:{index}"));
     let params = match (
         plan.action(id).params.len,

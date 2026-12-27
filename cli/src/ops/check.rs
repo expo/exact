@@ -498,6 +498,7 @@ fn widgets(
         exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
             .then_some("canvas drawers")
     };
+    contract::placed_widgets(manifest, plan, product.is_none())?;
     let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
     let missing = entries.iter().filter(|(kind, _)| !valued(kind));
     Ok(missing

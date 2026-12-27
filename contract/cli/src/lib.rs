@@ -121,6 +121,8 @@ mod sources;
 mod strings;
 mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
+mod placed;
+pub use placed::placed_widgets;
 mod share;
 mod symbols;
 mod termination;
@@ -439,6 +441,7 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
+    placed::name_kinds(&mut file).map_err(first)?;
     params(&mut file)?;
     vars(&mut file)?;
     sources::check_text_inputs(&file)?;
