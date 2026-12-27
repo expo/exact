@@ -63,6 +63,69 @@ fn seeded_clear_root_keeps_the_alpha_that_the_app_declares() {
     }
 }
 
+#[test]
+fn seeded_round_corners_are_smooth_over_any_picture() {
+    let view = |inside: &str| format!("component App\n  view\n{inside}");
+    let plain = r#"    box width=40 height=40 border-radius=20 background-color="white"
+"#;
+    let clipped = r#"    box width=40 height=40 border-radius=20 overflow="hidden"
+      box width=60 height=60 background-color="white"
+"#;
+    let mut shown = Vec::new();
+    for source in [plain, clipped] {
+        let mut frames = open(&view(source));
+        let frame = frames.frame();
+        // Laid over black and over white, the white disc has the same edge.
+        let over = |x, y, under: u32| {
+            let [ink, _, _, alpha] = pixel(&frame, x, y).map(u32::from);
+            ink + under * (255 - alpha) / 255
+        };
+        for (x, y) in [(0, 0), (39, 0), (0, 39), (39, 39), (4, 4)] {
+            assert_eq!([over(x, y, 0), over(x, y, 255)], [0, 255], "{x}, {y}");
+        }
+        assert_eq!([over(20, 20, 0), over(20, 20, 255)], [255, 255]);
+        let mut area = 0.;
+        let mut partial = 0;
+        for (x, y) in (0..40).flat_map(|y| (0..40).map(move |x| (x, y))) {
+            let [b, g, r, a] = pixel(&frame, x, y);
+            assert_eq!([b, g, r], [a; 3], "{x}, {y}");
+            assert_eq!(pixel(&frame, 39 - x, y), [a; 4], "{x}, {y}");
+            assert_eq!(over(x, y, 255), 255, "{x}, {y}");
+            let far = (x as f64 - 19.5).hypot(y as f64 - 19.5);
+            assert!(a == 255 || far > 19.2, "{x}, {y} is inside with {a}");
+            assert!(a == 0 || far < 20.8, "{x}, {y} is outside with {a}");
+            partial += usize::from(!matches!(a, 0 | 255));
+            area += f64::from(a) / 255.;
+        }
+        assert!(partial > 80, "{partial} partly covered pixels");
+        assert!((area - 400. * std::f64::consts::PI).abs() < 1., "{area}");
+        shown.push(frame.pixels.to_vec());
+    }
+    assert!(shown[0] == shown[1], "a clip and a box differ");
+    // The ground stays inside the border, and the border's two edges are smooth.
+    let mut ring = open(&view(
+        r##"    box width=40 height=40 border-radius=20 border="4px solid #0000ff" background-color="#ff0000"
+"##,
+    ));
+    let frame = ring.frame();
+    let diagonal: Vec<_> = (0..20).map(|i| pixel(&frame, i, i)).collect();
+    let outer = diagonal.iter().filter(|p| !matches!(p[3], 0 | 255));
+    let outer: Vec<_> = outer.collect();
+    assert!(
+        !outer.is_empty() && outer.iter().all(|p| p[2] == 0),
+        "{diagonal:?}"
+    );
+    let mixed = |p: &&[u8; 4]| p[0] > 0 && p[2] > 0;
+    assert!(
+        diagonal.iter().any(|p| mixed(&p) && p[3] == 255),
+        "{diagonal:?}"
+    );
+    assert_eq!(
+        [pixel(&frame, 20, 1), pixel(&frame, 20, 20)],
+        [[255, 0, 0, 255], [0, 0, 255, 255]]
+    );
+}
+
 const TIMED: &str = r#"component App
   state ticks = 0
   task tick mount
