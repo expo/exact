@@ -1292,52 +1292,7 @@ compile_host() {
             rm "$stage/classes/exact/android/ExactProtocolKt.class"
         fi
     fi
-    if [ "$has_image_sizes" = 0 ]; then
-        rm -f "$stage/classes/exact/android/images/ImageSizesStubKt.class" "$stage/classes/exact/android/images/ImageSizesStub.class"
-    fi
-    # These hold only constants, inlined functions or type aliases: no DEX needs them.
-    (
-        cd "$stage/classes/exact/android"
-        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
-            LinkRoleStubKt.class ExactProtocolStubKt.class \
-            SettingsStubKt.class ScrollSnapStubKt.class PullRefreshStubKt.class orientation/ScreenActivityStubKt.class orientation/OrientationActivityStubKt.class \
-            HapticsStubKt.class ShareStubKt.class SoundsStubKt.class \
-            power/WakeActivityStubKt.class StatusBarStubKt.class BorderPatternStubKt.class BoxShadowStubKt.class ImageBlurStubKt.class \
-            PopoverAnchorStubKt.class PopoverStubKt.class RouteSheetsStubKt.class RouteZoomStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
-            InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class AtomsStubKt.class \
-            ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
-            TextBoxStubKt.class TextSelectionStubKt.class ShapedSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class TextLanguageStubKt.class ScrollClipStubKt.class CaretStubKt.class \
-            TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class DisclosureStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
-            SelectMenuStubKt.class TimePickerStubKt.class \
-            ExactLocalCallsStubKt.class ExactAudioHostStubKt.class PlaybackLevelStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
-            RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class AppDownloadStubKt.class \
-            ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class VideoAlphaStubKt.class MotionTransactionStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
-            ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
-            MaterialBackdropStubKt.class BoundShapesStubKt.class BoundDashesStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
-            ScrollDragsStubKt.class SnapChangesStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
-            InputEditTextStubKt.class GrowingFieldStubKt.class VerticalInputStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
-            WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
-            PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
-            HitSlopStubKt.class HoverLookStubKt.class KeyframesStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class AccessSetsStubKt.class NodeViewsStubKt.class \
-            SharedElementsStubKt.class SharedElementsStub.class ExitMotionStubKt.class ExitMotionStub.class
-    )
-    if [ "$has_frames" = 0 ]; then
-        rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \
-            "$stage/classes/exact/android/ExactFrameHost.class"
-    fi
-    if [ "$has_field_commands$has_list_reveals" = "00" ]; then
-        rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
-    fi
-    if [ "$has_placement" = 0 ]; then
-        rm -f "$stage/classes/exact/android/PlacementStubKt.class" \
-            "$stage/classes/exact/android/PlacementStub.class" \
-            "$stage/classes/exact/android/PlacementNative.class"
-    fi
-    if [ "$has_native_views" = "0" ]; then
-        # All stub helpers in ExactNativeViewHostStub.kt are inline; remove the unreferenced
-        # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
-        rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
-    fi
+    omit_compile_only
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 }
 
