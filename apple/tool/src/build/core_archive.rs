@@ -230,6 +230,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.modal_blur, "exact_modal_blur"),
             (plan.uikit.key_routes, "exact_key_routes"),
             (plan.uikit.pointer_events, "exact_pointer_events"),
+            (plan.uikit.pointer_samples, "exact_pointer_samples"),
             (plan.uikit.context_events, "exact_context_events"),
             (plan.uikit.bar_menus, "exact_bar_menus"),
             (plan.uikit.leading_titles, "exact_leading_titles"),
@@ -341,6 +342,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_language"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
+        (true, "exact_pointer_samples"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_event_facts"),
@@ -442,6 +444,7 @@ pub struct UIKitFeatures {
     pub(super) hatches: bool,
     pub(super) key_routes: bool,
     pub(super) pointer_events: bool,
+    pub(super) pointer_samples: bool,
     pub(super) scroll_drag_end: bool,
     /// A `contextmenu` handler outside the links that open a menu.
     pub(super) context_events: bool,
