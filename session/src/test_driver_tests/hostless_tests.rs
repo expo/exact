@@ -682,6 +682,12 @@ fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
         inside("box width=200 height=80 position=\"relative\"", &boxes)
     };
     needs_host(&cover(""), "0 -60");
+    let blocked = dragged(&cover(" role=\"group\""), "0 -60");
+    let why = blocked["unknown"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("needs a host") && why.contains("group") && why.contains("center"),
+        "{blocked:#}"
+    );
 
     // These do not hold the finger, as in a browser.
     let strip = "  scroll width=200 height=80 overflow-x=\"auto\" overflow-y=\"hidden\":\n    row:\n      column width=400 height=50 flex-shrink=0";

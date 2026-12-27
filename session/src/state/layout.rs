@@ -100,9 +100,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         Ok((scene, self.engine.scroll_offsets()))
     }
 
-    /// The axis along which a finger in the middle of this box scrolls it. `None` if the finger
-    /// lands on something else, or if a node that it touches answers the drag itself.
-    pub(super) fn drag_axis(&mut self, node: u32) -> Option<bool> {
+    /// A finger starts in the center of the scroll box. Leave gestures that another
+    /// handler can answer to the host.
+    pub(super) fn scroll_drag(&mut self, node: u32) -> Option<Answer> {
         let horizontal = self.engine.read_engine().test_scroll_horizontal(node)?;
         let (scene, scrolled) = self.scrolled_scene().ok()?;
         let engine = self.engine.read_engine();
@@ -126,12 +126,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 && engine.test_takes_finger(at)
         })?;
         let path: Vec<_> = up(touched).collect();
-        let port = path.iter().position(|&at| at == node)?;
+        let Some(port) = path.iter().position(|&at| at == node) else {
+            return Some(Answer::TestScrollBlocked {
+                node: touched,
+                role: scene.role(touched)?.name().into(),
+            });
+        };
         let answered = path
             .iter()
             .enumerate()
             .any(|(i, &at)| engine.test_answers_drag(at, horizontal, port.cmp(&i)));
-        (!answered).then_some(horizontal)
+        (!answered).then_some(Answer::TestScrollPort { horizontal })
     }
 }
 

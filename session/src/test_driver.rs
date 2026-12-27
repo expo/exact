@@ -917,6 +917,14 @@ fn run_lines(
                             None => None,
                         }
                     }
+                    Answer::TestScrollBlocked { node, role } => {
+                        let reason = format!(
+                            "line {}: drag on {target:?} needs a host because {role} node {node} receives the touch at the center of the scroll box",
+                            span.line
+                        );
+                        result.unknown = Some((*span, reason));
+                        break;
+                    }
                     Answer::TestPointerMount(None) => {
                         let reason =
                             format!("drag on {target:?} needs a host, explicit pointer handlers or a local view drag in views.test.json");
