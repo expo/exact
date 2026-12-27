@@ -82,3 +82,37 @@ component App:
     assert_eq!(rows, expected);
     assert_eq!(read(&mut session, "emptyCities"), Ok("[]".into()));
 }
+
+#[test]
+fn the_placed_widgets_reach_the_resource_of_their_kind() {
+    let source = r#"type Placement = { city: string? }
+type Placed = { readAt: number?, placements: Placement[] }
+component App:
+  resource placed = placedWidgets(kind="forecast") as shape Placed
+  view:
+    text placed.placements.map(p => p.city ?? "none").join(" ")
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&plan, 910, 390., 700., 17., Box::new(Measured)).unwrap();
+    assert!(session.open("/"), "{}", session.error);
+    let mut send = |kind: &str, json: &str| {
+        let raw = std::ptr::from_mut(&mut session).cast();
+        let taken = unsafe {
+            exact_session_placed_widgets(raw, kind.as_ptr(), kind.len(), json.as_ptr(), json.len())
+        };
+        let engine = &session.engine().unwrap().engine;
+        let placed = engine.resource_by_name("placed").unwrap().clone();
+        (taken, placed)
+    };
+    let city = |city| Value::record(vec![city]);
+    let placed = |cities| Value::record(vec![Value::some(Value::Number(5.)), Value::list(cities)]);
+    let json = r#"{"readAt":5,"placements":[{"city":"oslo"},{"city":null}]}"#;
+    let shown = placed(vec![
+        city(Value::some(Value::str("oslo"))),
+        city(Value::NONE),
+    ]);
+    assert_eq!(send("other", json).0, 0);
+    assert_eq!(send("forecast", json), (1, shown.clone()));
+    assert_eq!(send("forecast", json), (0, shown));
+}

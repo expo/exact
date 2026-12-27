@@ -480,10 +480,9 @@ retain their bytes. Notes drops unused finite-value machinery. The only raised
 route ceiling buys synchronous continuation verdicts: 33 Brotli bytes on the
 empty route, with raw bytes unchanged.
 
-The scalar shape-message difference remains named in `DIFFERENCES`. Adding its
-articles costs 34 Brotli bytes on saves; five alternative expressions also fail
-the under-10-byte limit across the measured documents. The three required
-refusals are strict tests. Retained seeds omit derive validation, change text
+On a page that reads a failure's message, the validator uses the engine's
+words. Any other page keeps shorter words, which it cannot show. The three
+required refusals are strict tests. Retained seeds omit derive validation, change text
 after a refusal, report a refused continuation accepted, reuse a consumed reply
 and release a refused turn's request. The automatic-progress seed disables the
 landing boundary, which covers both direct delivery and scheduled progress.

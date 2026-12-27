@@ -1382,7 +1382,7 @@ value such as `card=parseId<Card>("02")` to override it.
 
 ### Read a picked file in place
 
-On iOS, pass the selected `Picked.path` to a Swift provider. This input
+On iOS and macOS, pass the selected `Picked.path` to a Swift provider. This input
 filters for ZIP archives without registering the app to open ZIP files.
 In `app.contract`, send the path to a mutation and read progress from a stream.
 
@@ -1424,7 +1424,8 @@ module:
   stream importProgress: number latest-value
 ```
 
-Put this provider in `modules/dictionary/ios/Dictionary.swift`. It counts
+Put this provider in `modules/dictionary/ios/Dictionary.swift` on iOS or
+`modules/dictionary/macos/Dictionary.swift` on macOS. It counts
 entries in a single-disk ZIP with no archive comment or ZIP64 records.
 It reads the trailer and the fixed part of each directory entry. Use
 your archive library inside `withFile` to validate and import the entries.
@@ -1487,23 +1488,35 @@ final class DictionaryModule: ExactModule {
 }
 ```
 
-The URL names a private read-only copy. Keep all reads inside the closure.
-When the call is cancelled, `Task.checkCancellation()` throws at the next
-entry. Exact waits for the closure to finish before deleting the copy.
-The picked file remains available for retry until you remove it or the
-session ends. For small files,
-`try await self.context.readFile(args.path, for: context)` returns all the
-bytes. To discard the pick, also declare `requires fs.write`, grant
-`"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.
+Each `withFile` call gives your library a private read-only URL. For
+`Sample.epub` the last component is `file.epub`, even if you pick two books
+with that name. The copies have separate directories. Exact keeps the final
+extension if it consists of 1 to 32 ASCII letters or digits. Otherwise the
+name is `file`. Check the contents before trusting the extension.
 
-On macOS, a Swift provider can read files dropped from Finder on a view with
-`dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
-the `path` of a file in the drop action's `e.files`, declare `requires fs.read` and grant
-`"fs.read app:/tmp"`.
+Keep all reads inside the closure. On cancellation, `Task.checkCancellation()`
+throws at the next entry. Exact deletes the private copy when the closure
+returns or throws. For small files, `try await self.context.readFile(args.path, for: context)`
+reads the entire pick.
 
-Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
-that declares `requires fs.write` with the `"fs.write app:/tmp"` grant. The
-session removes the copies when it closes.
+To free the selected copy after a successful import, put `let result =`
+before `try await self.context.withFile` and add these lines after the closure.
+
+```swift
+try await self.context.releasePickedFile(args.path, for: context)
+return result
+```
+
+The same read grant covers release. Pass the exact path that the current
+call received. Releasing a pick prevents new reads, lets a running
+`withFile` finish and leaves other picks available for retry. Exact removes
+the selection directory after the last release or when the session closes.
+
+On macOS, the same calls work for Finder drops on a view with
+`dropAccept="x-exact/file"`. Pass the `path` of a file in the drop action’s
+`e.files`. `exact check macos` refuses `requires fs.write`. On iOS,
+`removeFile` requires both `requires fs.write` in the module and
+`"fs.write app:/tmp"` in `app.json`.
 
 ### Keep 64-bit IDs and revisions exact
 
@@ -2370,6 +2383,14 @@ suspend fun start(context: ExactModuleContext): String {
 The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
+
+If the module also [records on iOS](#record-a-route-on-ios), its
+`module.contract` requires `geolocation` and `geolocation.background-updates`.
+The same two `grants` in `app.json` then cover both hosts. On Android they
+approve no service or permission: keep the app’s copy of the `<service>` and
+the list in `android.permissions`. `exact check android` refuses such a module
+if neither it nor a library declares a service of the type `location`. A module
+for Android alone can leave out both requirements.
 
 A service of the type `specialUse` states its use in a
 [`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
@@ -4722,8 +4743,8 @@ approve `geolocation` in the app's `grants` and supply a nonblank
 `apple.permissions.NSLocationWhenInUseUsageDescription`. Call
 `requestWhenInUseAuthorization()` and handle denial in the provider.
 
-**Recording while locked is unverified on a physical iPhone.** To test a
-recording that the user starts in the foreground, follow the
+For a recording that the user starts in the foreground and that goes on while
+the phone is locked, follow the
 [TrackProbe example](../apple/tool/tests/fixtures/track-probe/). Declare both
 requirements in the recording provider.
 
@@ -4767,6 +4788,21 @@ and read [`CLLocationUpdate.liveUpdates`](https://developer.apple.com/documentat
 while recording, as TrackProbe does. iOS then starts the app again if it ends
 the process during a recording. It does not for `startUpdatingLocation()`.
 Both types need `"minimumOS": "17.0"` under `host.ios`.
+
+Two things were tested, each on a different device:
+
+- **Recording while locked, on a physical iPhone.** In a report of 22 December
+  2026, an iPhone 17 with iOS 27.2.1 recorded for 14 minutes while locked, with
+  `startUpdatingLocation()` and a simulated route. In a second recording, with
+  `liveUpdates`, the app was killed and iOS started it again 3 to 4 seconds
+  later. That build had no `launch()`, so nothing was recorded until the user
+  opened the app.
+- **Resuming from `launch()`, on a simulator only.** With iOS 27.3, TrackProbe
+  went on recording in the background after it was killed. This has not been
+  tried on a locked iPhone.
+
+Before you rely on either, test your recorder on a phone with real movement,
+for as long as your users record.
 
 The mode applies to the whole app. Only the approved recorder should
 enable it. With `startUpdatingLocation()`, guard the assignment even when
