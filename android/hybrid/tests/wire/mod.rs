@@ -15,6 +15,7 @@ const MASK_CHILDREN: u8 = 1 << 5;
 const MASK_TEXT_STR: u8 = 1 << 6;
 const MASK_META_STR: u8 = 1 << 7;
 const ENTRIES_MAGIC: u32 = 0x454E_5452;
+const KIND_SCROLL: u8 = 5;
 const AX_VALUE_TAIL_MAGIC: u32 = exact_android::AX_VALUE_TAIL_MAGIC;
 const GLYPH_TAIL_MAGIC: u32 = 0x4C47_5845;
 const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
@@ -52,6 +53,7 @@ pub struct Node {
     pub clip: Option<[f32; 4]>,
     pub content_width: f32,
     pub content_height: f32,
+    pub max_zoom: Option<f32>,
     pub background: u32,
     pub light_icons: Option<bool>,
     /// Whether each layer is inset, its lengths and its ink. The first layer is on top.
@@ -101,6 +103,7 @@ pub struct Node {
     pub label: String,
     pub test_id: String,
     pub image_url: String,
+    pub object_fit: u8,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
     /// Whether a time has a date, its bounds and its step.
@@ -402,7 +405,8 @@ impl Mirror {
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
                 node.opacity = Some(r.f32());
-                r.take(1 + 2);
+                node.object_fit = r.u8();
+                r.take(2);
                 node.max_lines = if node.text_flags & 0xc0 == 0x80 {
                     r.u32()
                 } else {
@@ -425,6 +429,9 @@ impl Mirror {
                 let (w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
                 node.content_width = w;
                 node.content_height = h;
+                let zooms =
+                    node.kind == KIND_SCROLL && node.flags & exact_android::FLAG_SCROLL_ZOOM != 0;
+                node.max_zoom = zooms.then(|| r.f32());
             }
             if mask & MASK_CHILDREN != 0 {
                 let count = r.u32();

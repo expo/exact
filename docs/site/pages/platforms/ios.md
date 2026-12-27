@@ -44,6 +44,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `wakelock`, `scroll-start="end"` on a virtualized list, collections, declared game worlds or `surfaces`.
+- An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
 - The [`resize` and `intersect` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses both events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
 

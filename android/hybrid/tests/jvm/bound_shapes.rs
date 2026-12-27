@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-/// The two drawings and the outline that `BoundShapesTest.kt` reads.
+/// The drawings and the outline that `BoundShapesTest.kt` reads.
 pub fn write(dir: &Path) {
     use exact_vector::record::{RUNTIME_MAX_COORD, RUNTIME_MAX_STROKE_WIDTH};
     let plan = contract::compile(
@@ -15,6 +15,8 @@ pub fn write(dir: &Path) {
         circle cx=12 cy=8 r=n stroke="blue" stroke-width=n stroke-opacity=n fill="none"
       svg width=24 height=24 viewBox="0 0 24 24":
         circle cx=12 cy=12 r=n fill="red"
+      svg width=24 height=24 stroke=(n > 1 ? "red" : "blue") transition="fill 1s, stroke 1s":
+        circle cx=12 cy=12 r=5 stroke-width=n
 "#,
     )
     .unwrap();

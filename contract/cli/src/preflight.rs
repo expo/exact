@@ -712,7 +712,7 @@ impl ModuleRequirements {
         targets.iter().all(|target| {
             self.target_refusals.contains_key(*target)
                 || slice.target_refusals.contains_key(*target)
-                || crate::module_targets::clipboard_refusal(package, op_name, target).is_some()
+                || crate::module_targets::call_refusal(package, op_name, target).is_some()
         })
     }
 
@@ -798,7 +798,7 @@ impl ModuleRequirements {
                 });
             }
             for (operation, call) in &package.operations {
-                let refusal = crate::module_targets::clipboard_refusal(name, operation, target);
+                let refusal = crate::module_targets::call_refusal(name, operation, target);
                 let Some(remedy) = refusal else {
                     continue;
                 };
@@ -829,8 +829,7 @@ impl ModuleRequirements {
                     for target in targets {
                         if let Some(reason) = slice.target_refusals.get(*target) {
                             let op = &operation.operation.name;
-                            if crate::module_targets::clipboard_refusal(name, op, target).is_some()
-                            {
+                            if crate::module_targets::call_refusal(name, op, target).is_some() {
                                 continue;
                             }
                             let kept = Self::on_other_platforms(manifest, refused);

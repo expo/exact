@@ -45,6 +45,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "ElementActionOwner.class",
             "AccessSetNode.class",
             "PullRefreshHost.class",
+            "ZoomNode.class",
+            "ScrollZoomHost.class",
             "PressHost.class",
             "PressFeedback.class",
             "KeyframesNative.class",
