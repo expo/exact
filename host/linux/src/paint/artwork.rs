@@ -51,7 +51,7 @@ pub(super) fn draw(
     } else if let Some(rows) = artwork.vectors.get(&id) {
         let parts = parts(rows, palette, text);
         let subject = Subject::Vector {
-            site: rows[0].site,
+            site: rows[0].0.site,
             parts: &parts,
         };
         art(subject, parts[0].current);
@@ -68,13 +68,19 @@ pub(super) fn draw(
 }
 
 /// The parts of a drawing in the colours they have now. `text` stands for a colour that nothing sets.
-pub(crate) fn parts(rows: &[VectorNodeRow], palette: Palette, text: u32) -> Vec<Part<'_>> {
+pub(crate) fn parts(
+    rows: &[(VectorNodeRow, Option<u32>)],
+    palette: Palette,
+    text: u32,
+) -> Vec<Part<'_>> {
     let ink = |(kind, light, dark): (u32, u32, u32)| match kind {
         0 => text,
         2 => platform(palette, light).unwrap_or(text),
         _ => palette.pick([light, dark]),
     };
-    let parts = rows.iter().map(|row| Part {
+    let parts = rows.iter().map(|(row, parent)| Part {
+        node: row.node,
+        parent: *parent,
         site: row.site,
         current: ink(row.current),
         fill: ink(row.fill),

@@ -765,6 +765,33 @@ component App:
       text `${seconds} s`
 ```
 
+The system's controls on iOS and macOS have a speed menu, as some browsers
+do. `ratechange` gives the action the speed that the viewer chose, also
+while the video is paused. Bind it to `playbackRate`, and the next video
+starts at that speed too:
+
+```contract
+component App:
+  state lesson = 1
+  state speed = 1
+  action changed(rate: number):
+    speed = rate
+  action next:
+    lesson = lesson + 1
+  view:
+    column:
+      video src=`https://example.com/lesson-${lesson}.mp4` controls=true playbackRate=speed ratechange=changed
+      text `${speed}×`
+      button "Next" press=next
+```
+
+`ratechange` also fires when the app itself sets another speed. It works on
+the web and in a standalone iOS or Mac app. Android's playback controls have
+no speed menu, so `exact check android` refuses it.
+
+Between your own changes, the player keeps what the viewer chose. A new
+`loop` leaves a video paused or muted, and at its speed and volume.
+
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android

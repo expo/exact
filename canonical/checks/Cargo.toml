@@ -39,6 +39,7 @@ exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
 exact-gpu-vulkan = { path = "../../gpu/vulkan" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-canonical-apple = { path = "../apple" }
 exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-metal = { path = "../../gpu/metal" }
 objc2 = "0.6.5"

@@ -48,6 +48,8 @@ The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulato
 
 Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices with Vulkan 1.1 under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
 
+To offer a direct APK on Android TV, set `host.android.television` to `{ "banner": "assets/tv-banner.png" }`. The [banner](https://developer.android.com/training/tv/get-started/create#banner) is a PNG of 320 by 180 pixels. The TV's home screen shows it without a title, so draw the app's name in it. The APK then lists the app on a TV and needs no touchscreen. Make every action reachable with a remote. A Play build refuses this setting.
+
 `host.android.notificationChannels` lists the channels on which [`scheduleLocal`](../../modules/PACKAGES.md#exactnotifications) can post. Each has an `id` and the `name` that Settings shows. `importance` is `min`, `low`, `default` or `high`. `sound` names a `.wav`, `.ogg` or `.mp3` file under `assets/` that plays at `default` and `high`.
 
 `host.android.notificationIcon` is the small icon of the app's notifications: a `.png` or `.webp` picture, best at 96 by 96 pixels, or a [vector drawable](https://developer.android.com/develop/ui/views/graphics/vector-drawable-resources) in `.xml`, under `assets/`. Android draws its opaque parts in one color, so use a white shape on a transparent background. Without it, a reminder shows a bell.
@@ -80,7 +82,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
-| `renderer` | `platform` or `canonical` | Who draws the app. `platform` (default) is each platform's own drawing. `canonical` draws the app the same on every platform, and gives a button without a look of its own Exact's one look. No host draws with it yet, and each refuses an app that sets it. |
+| `renderer` | `platform` or `canonical` | Who draws the app. `platform` (default) is each platform's own drawing. `canonical` draws the app the same on every platform, and gives a button without a look of its own Exact's one look. Only the Mac host draws with it yet, and the others refuse an app that sets it. What it does not draw, such as a gradient, an opacity or an app's own font, is missing from the page, and the app's log names it. |
 | `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and a game category turns Game Mode on. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
 
@@ -327,16 +329,18 @@ To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documen
   "host": {
     "ios": {
       "minimumOS": "17.0",
-      "widgetBundle": "ios/Widgets",
+      "widgetBundle": { "folder": "ios/Widgets", "product": "ShelfKit" },
       "appGroups": ["group.org.example.shelf"]
     }
   }
 }
 ```
 
+For Swift files and resources alone, use `"widgetBundle": "ios/Widgets"`. To share a Swift library, name one product from a provider the app uses. Shelf puts [ShelfKit](../../apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/SDK/ShelfKit) in `modules/shelf/ios/SDK/ShelfKit/`. Its folder and library product have the same name. Both targets `import ShelfKit` to use the same Codable type and App Group store. Exact builds that product and its dependencies separately with extension API restrictions. The extension cannot import the app's Exact modules.
+
 The folder supplies one `@main` entry point. Exact compiles the Swift files together in Swift 5 mode and uses the app's minimum iOS version. Set `minimumOS` to at least `"17.0"` to use `containerBackground` without an availability check. Exact builds one widget extension, so omit `widgets`, `live_activities` and `controls` when you supply the bundle.
 
-Exact compiles asset catalogs and copies plain resources to the extension root, preserving the contents of `.lproj` and `.bundle` folders. Keep resource names unique. Exact generates `Info.plist` and entitlements from `app.json` and skips the project's copies. Leave out symbolic links, Swift packages, string catalogs, Metal, C, Objective-C and storyboards.
+Exact compiles asset catalogs and copies plain resources to the extension root, preserving the contents of `.lproj` and `.bundle` folders. Keep resource names unique. Exact generates `Info.plist` and entitlements from `app.json` and skips the project's copies. Keep the widget source folder free of symbolic links, Swift packages, string catalogs, Metal, C, Objective-C and storyboards.
 
 Share data through an App Group. Shelf's [Swift module](../../apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/Shelf.swift) writes a snapshot to the group's container, then asks WidgetKit to reload just the book widget.
 
@@ -711,7 +715,7 @@ On native hosts, `crypto.subtle.digest` accepts `SHA-1`, `SHA-256`, `SHA-384` an
 
 For an app that calls a named TypeScript source, `exact check ios`, `exact check android` and `exact check --strict` flag a grant string that needs a function call or another file, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md).
 
-A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`. Linux refuses the import in some apps, such as one with a collection or an account. The linked section lists them.
+A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`. Linux refuses the import in some apps, such as one with an account, a document store or native modules. The linked section lists them.
 
 A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with up to eight requests out at once. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)`.
 
@@ -727,7 +731,7 @@ For example, an iOS request can read an additional secret already in the Keychai
 export const grants = "secret.keep device.key";
 ```
 
-For this header secret, write all the grants in one literal. The compiler reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant, or add a `clock` or `crypto.random` line. See [Use another secret in a header](../../docs/site/pages/sign-in.md#use-another-secret-in-a-header).
+For this header secret, write all the grants in one literal. The compiler reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant. See [Use another secret in a header](../../docs/site/pages/sign-in.md#use-another-secret-in-a-header).
 
 If the app uses a Rust data crate instead, return the literal from `grants()` in `data/src/lib.rs`. The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
 

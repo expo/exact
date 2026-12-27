@@ -6,6 +6,7 @@ import {suiteBrowser} from '../../../../tools/browser/launch.mjs';
 import {webContentType} from '../../../../web/serve/serve.mjs';
 import {policyOf} from '../../../../web/tests/route-loading/publication-host.mjs';
 import {webPublisher} from '../../../../web/tests/support/browser.mjs';
+import {createPlaybackSession} from './playback.mjs';
 
 const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
 const engines = ['chromium', ...(process.platform === 'darwin' ? ['webkit', 'firefox'] : [])];
@@ -186,13 +187,13 @@ afterAll(() => {
 });
 
 /** Publishes an app and returns what the build refused. */
-function build(name, text, settings = manifest) {
+function build(name, text, settings = manifest, flags = []) {
   const app = join(work, name + '-app'), out = join(work, name);
   mkdirSync(app, {recursive: true});
   cpSync(join(work, 'assets'), join(app, 'assets'), {recursive: true});
   writeFileSync(join(app, 'app.json'), JSON.stringify(settings));
   writeFileSync(join(app, 'app.contract'), text);
-  const built = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json']);
+  const built = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags]);
   return built.exitCode ? JSON.parse(built.stdout).findings.map(finding => finding.message).join() : '';
 }
 
@@ -242,6 +243,146 @@ function matches(read, levels = loudness) {
   expect(inner.length).toBeGreaterThan(10);
   for (const [at, level] of inner) expect(Math.abs(level - levels[Math.floor(at)]), `${level} at ${at}`).toBeLessThan(0.02);
 }
+
+/**
+ * The stream over players that the test moves. `answer` ends the read of a file with its samples,
+ * or fails it. `look` counts how often the stream asks for the players.
+ */
+async function reader(run) {
+  const {fetch, OfflineAudioContext} = globalThis, listeners = new Set(), waiting = new Map(), stop = new AbortController();
+  const page = {
+    looks: 0,
+    sounds: [],
+    querySelectorAll() {
+      this.looks++;
+      for (const sound of this.sounds) if (!sound.paused) sound.currentTime += 1e-6;
+      return this.sounds;
+    },
+    addEventListener(type, call) { listeners.add([type, call]); },
+    removeEventListener(type, call) {
+      for (const entry of listeners) if (entry[0] === type && entry[1] === call) listeners.delete(entry);
+    },
+    fire(type, target) { for (const [name, call] of [...listeners]) if (name === type) call({type, target}); },
+    listeners,
+    sound: (id, currentSrc) => ({id, currentSrc, paused: false, readyState: 4, duration: 4, currentTime: 0,
+      playbackRate: 1, volume: 1, muted: false}),
+    async answer(source, samples) {
+      while (!waiting.has(source)) await Bun.sleep(1);
+      const {done, fail} = waiting.get(source);
+      waiting.delete(source);
+      if (samples) done({ok: true, arrayBuffer: async () => samples});
+      else fail(Error('404'));
+      await Bun.sleep(5);
+    },
+  };
+  // This one ignores the end of its read, as a late error does.
+  globalThis.fetch = source => new Promise((done, fail) => waiting.set(source, {done, fail}));
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData(samples) {
+      return {duration: samples.length / 44100, length: samples.length, numberOfChannels: 1, getChannelData: () => samples};
+    }
+  };
+  const levels = createPlaybackSession({root: page}).playbackLevel({signal: stop.signal, options: {id: 'note'}});
+  try {
+    await run(page, async () => (await levels.next()).value);
+  } finally {
+    stop.abort();
+    await levels.return();
+    Object.assign(globalThis, {fetch, OfflineAudioContext});
+  }
+  expect(listeners.size).toBe(0);
+}
+/** Samples whose level changes by the second. */
+const samples = levels => Float32Array.from({length: 44100 * levels.length}, (_, i) => levels[Math.floor(i / 44100)]);
+
+test('the first level after a jump leaves out what lies before it', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'a.wav');
+  page.sounds = [page.sound('other', 'b.wav'), sound];
+  expect(await next()).toBe(0);
+  await page.answer('a.wav', samples([0.25, 1, 0, 1, 0]));
+  sound.currentTime = 0.5;
+  expect(await next()).toBe(0.25);
+  // Each jump ends just behind a loud second.
+  for (const [to, level] of [[2.02, 0], [0.5, 0.25], [4.02, 0], [1.02, 1]]) {
+    sound.currentTime = to;
+    page.fire('seeking', sound);
+    expect(await next(), `to ${to}`).toBe(level);
+  }
+  // Another file starts at its beginning, without a jump.
+  sound.currentTime = 4;
+  page.fire('seeking', sound);
+  expect(await next()).toBe(0);
+  page.fire('emptied', sound);
+  sound.currentTime = 1.5;
+  expect(await next()).toBe(1);
+}));
+
+test('each look asks for the players once', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'a.wav');
+  page.sounds = [page.sound('other', 'b.wav'), sound];
+  await next();
+  await page.answer('a.wav', samples([0.25, 0.5, 0.75, 1]));
+  expect(await next()).toBe(0.25);
+  for (const second of [1, 2, 3]) {
+    const before = page.looks;
+    sound.currentTime = second + 0.5;
+    expect(await next()).toBe((second + 1) / 4);
+    expect(page.looks - before).toBe(1);
+  }
+}));
+
+test('a start is not missed while the page takes a level', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'a.wav');
+  sound.paused = true;
+  page.sounds = [sound];
+  expect(await next()).toBe(0);
+  sound.paused = false;
+  page.fire('play', sound);
+  const level = next();
+  await page.answer('a.wav', samples([0.5]));
+  expect(await level).toBe(0.5);
+}));
+
+test('another file clears a failure, and the same one keeps it', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'bad.wav');
+  page.sounds = [sound];
+  expect(await next()).toBe(0);
+  await page.answer('bad.wav');
+  expect(await next()).toMatchObject({code: 'Unavailable', message: expect.stringContaining('bad.wav')});
+
+  // A pause and a new start of the same file change nothing.
+  const cleared = next();
+  sound.paused = true;
+  await Bun.sleep(80);
+  sound.paused = false;
+  page.fire('play', sound);
+  await Bun.sleep(80);
+  expect(await Promise.race([cleared, 'waits'])).toBe('waits');
+
+  Object.assign(sound, {currentSrc: '', readyState: 0, paused: true});
+  page.fire('emptied', sound);
+  expect(await cleared).toBe(0);
+  Object.assign(sound, {currentSrc: 'good.wav', readyState: 4, paused: false});
+  page.fire('play', sound);
+  const level = next();
+  await page.answer('good.wav', samples([0.5]));
+  expect(await level).toBe(0.5);
+}));
+
+test('a late error of the file before does not fail the next one', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'bad.wav');
+  page.sounds = [sound];
+  expect(await next()).toBe(0);
+  const level = next();
+  await Bun.sleep(80);
+  Object.assign(sound, {currentSrc: '', readyState: 0});
+  page.fire('emptied', sound);
+  await page.answer('bad.wav');
+  await Bun.sleep(80);
+  Object.assign(sound, {currentSrc: 'good.wav', readyState: 4});
+  await page.answer('good.wav', samples([0.5]));
+  expect(await level).toBe(0.5);
+}));
 
 for (const engine of engines) {
   test(`${engine}: the level is that of the file at the player's time`, async () => {
@@ -349,9 +490,16 @@ for (const engine of engines) {
       const before = await app.page.evaluate(() => document.querySelector('audio').currentTime);
       await app.page.waitForFunction(before => document.querySelector('audio').currentTime > before + 0.5, before);
       if (name === 'long') expect(reads()).toBe(0);
-      await app.press('Next');
+      const failed = () => app.page.getByTestId('failed').textContent();
+      // A retry reads the same file again.
+      const read = reads();
       await app.press('Again');
+      if (name === 'far') while (reads() === read) await Bun.sleep(20);
+      await app.page.waitForFunction(() => document.querySelector('[data-testid=failed]').textContent === 'failed');
+      // The next file needs none.
+      await app.press('Next');
       await app.level(0.5);
+      expect(await failed()).toBe('');
       await app.page.close();
     }
   }, 60000);
@@ -374,6 +522,50 @@ for (const engine of engines.filter(name => name !== 'firefox')) {
     await app.page.close();
   }, 60000);
 }
+
+test('no reading after a seek is of the loud second before it', async () => {
+  expect(build('seek', player(['assets/note.wav']))).toBe('');
+  const app = await open('chromium', 'seek');
+  await app.press('Play');
+  await app.level(0.5);
+  const highest = await app.page.evaluate(async () => {
+    const sound = document.querySelector('audio'), level = document.querySelector('[data-testid=level]'), out = [];
+    const wait = ms => new Promise(done => setTimeout(done, ms));
+    for (let i = 0; i < 10; i++) {
+      sound.currentTime = 4.2;
+      for (const end = performance.now() + 5000; Number(level.textContent) < 0.75 && performance.now() < end;) await wait(5);
+      // The seeks fall at different moments between two looks.
+      await wait(i * 6);
+      const read = [];
+      const seen = new MutationObserver(() => read.push(Number(level.textContent)));
+      seen.observe(level, {characterData: true, childList: true, subtree: true});
+      sound.currentTime = 2.02;
+      for (const end = performance.now() + 5000; !read.length && performance.now() < end;) await wait(5);
+      await wait(150);
+      seen.disconnect();
+      out.push(Math.max(...read));
+    }
+    return out;
+  });
+  for (const level of highest) expect(level, highest.join()).toBeWithin(0, 0.12);
+  await app.page.close();
+}, 60000);
+
+test('a development build reports a file that cannot be read, unless a view reads the failure', async () => {
+  const silent = meter.replace('assets/note.wav', 'assets/long.wav');
+  const watched = silent + '    text (failed(level) ? "failed" : "") testId="failed"\n';
+  for (const [name, text, said] of [['silent', silent, 1], ['watched', watched, 0]]) {
+    expect(build(name, text, manifest, ['--dev'])).toBe('');
+    const app = await open('chromium', name), errors = [];
+    app.page.on('console', message => message.type() === 'error' && errors.push(message.text()));
+    await app.press('Play');
+    if (said) for (const end = Date.now() + 5000; !errors.length && Date.now() < end;) await Bun.sleep(20);
+    else await app.page.waitForFunction(() => document.querySelector('[data-testid=failed]').textContent === 'failed');
+    await Bun.sleep(200);
+    expect(errors).toEqual(Array(said).fill(expect.stringMatching(/^exact: unhandled resource failure \[refused\] .*at most 10 minutes/)));
+    await app.page.close();
+  }
+}, 60000);
 
 test('one page reads the level of a recording and of a sound', async () => {
   const both = player(['assets/note.wav']).replace('use playbackLevel', 'use audioLevel, playbackLevel')
