@@ -54,6 +54,7 @@ fn greets<C: crate::Calls + 'static>(
     let input = channels.input.clone();
     let font = text::Font {
         row: 20.,
+        slider: 0.,
         round: true,
         theme: None,
     };

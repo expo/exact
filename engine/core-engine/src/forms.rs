@@ -42,6 +42,8 @@ mod desktop {
         pub value: String,
         pub min: Option<String>,
         pub max: Option<String>,
+        /// The days or minutes between two choices, counted from `min`, 1970-01-01 or midnight.
+        pub step: Option<i64>,
         pub read_only: bool,
         site: u32,
         row: Option<exact_core::keyed::Scalar>,
@@ -49,11 +51,15 @@ mod desktop {
 
     impl Picker {
         pub fn accepts(&self, text: &str) -> bool {
-            use crate::input::controls::{accepts_time, time_units};
+            use crate::input::controls::{accepts_time, simple_color, time_units};
+            if self.kind == Kind::Color {
+                return simple_color(text);
+            }
             accepts_time(self.kind, text, |id| {
                 let limit = match id {
                     PropId::Min => &self.min,
                     PropId::Max => &self.max,
+                    PropId::Step => return self.step,
                     _ => return None,
                 };
                 time_units(self.kind, limit.as_deref()?)
@@ -65,12 +71,12 @@ mod desktop {
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
     {
         pub fn picker(&self, node: u32) -> Option<Picker> {
-            use crate::input::controls::time_units;
+            use crate::input::controls::{step_units, time_units};
             use exact_core::scene_delta::columns::Value;
             let target = self.form_target(node)?;
             let session = self.session.as_ref()?;
             let slot = session.shown_target(&self.view.numbers, node, target.generation)?;
-            let (kind @ (Kind::Date | Kind::Time | Kind::File), _) =
+            let (kind @ (Kind::Date | Kind::Time | Kind::File | Kind::Color), _) =
                 self.view.sites.site(session.core(), slot)?
             else {
                 return None;
@@ -78,12 +84,11 @@ mod desktop {
             let reader = session.reader();
             let properties = reader.get(slot)?.properties;
             let carried = properties.carried();
-            let bound = |id: PropId| {
-                let Value::Str(value) = carried.as_ref()?.get(id as u16)? else {
-                    return None;
-                };
-                value.with_str(|s| time_units(kind, s).map(|_| s.to_owned()))
+            let text = |id: PropId| match carried.as_ref()?.get(id as u16)? {
+                Value::Str(value) => Some(value.with_str(str::to_owned)),
+                _ => None,
             };
+            let bound = |id| text(id).filter(|s| time_units(kind, s).is_some());
             let min = bound(PropId::Min);
             let max = bound(PropId::Max)
                 .filter(|hi| kind == Kind::Time || min.as_ref().is_none_or(|lo| hi >= lo));
@@ -95,7 +100,10 @@ mod desktop {
                     .unwrap_or_default(),
                 min,
                 max,
-                read_only: properties.flag(PropId::Editable as u16) == Some(false),
+                step: text(PropId::Step).and_then(|s| step_units(kind, &s)),
+                // In HTML, `readonly` does not apply to a colour.
+                read_only: kind != Kind::Color
+                    && properties.flag(PropId::Editable as u16) == Some(false),
                 site: session.node_site(slot)?.0,
                 row: session
                     .core()
@@ -471,6 +479,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    /// A range that names suggestions, and those that it can hold.
+    #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+    pub fn track_marks(
+        &self,
+        scene: &exact_scene::Snapshot,
+        companion: &crate::TerminalCompanion,
+        node: u32,
+    ) -> Option<(FormState, Vec<f64>)> {
+        let list = self.suggestion_list(node)?;
+        let state = self.form_state(node)?;
+        let named = companion.nearest(scene, |id| id == list);
+        let options = options(scene, named.find(scene, node, &list)?)?;
+        let marks = state.marks(&options);
+        Some((state, marks))
+    }
+
     /// The value of an edit and the events that it sends.
     pub(super) fn control_edit(
         &self,
@@ -528,6 +552,24 @@ impl FormState {
         marks.small_sort_by(f64::total_cmp);
         marks.dedup();
         marks
+    }
+
+    /// The suggestions to mark on a track of this length in pixels: all of them, or none
+    /// where two would touch.
+    #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+    pub fn spaced<'a>(&self, marks: &'a [f64], track: f64) -> &'a [f64] {
+        /// The least distance between two marks, in pixels.
+        const GAP: f64 = 8.;
+        let Self::Range { min, max, .. } = *self else {
+            return &[];
+        };
+        let gap = GAP * (max - min) / track.max(1.);
+        let crowded = marks.windows(2).any(|pair| pair[1] - pair[0] < gap);
+        if crowded {
+            &[]
+        } else {
+            marks
+        }
     }
 
     pub(super) fn read(

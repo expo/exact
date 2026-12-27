@@ -272,6 +272,8 @@ impl Drop for Apartment {
 // Bound scratch space even for a paragraph much larger than the viewport.
 const TILE_WIDTH: i32 = 1024;
 const TILE_HEIGHT: i32 = 64;
+/// How many tiles one drawing holds, below one another.
+const TILES: i32 = 16;
 /// A page keeps more layouts than it shows while it scrolls.
 const LAYOUTS: usize = 512;
 type Shape = (Style, i32, i32, bool, u32, bool);
@@ -320,6 +322,8 @@ pub struct Labels {
     frame: u64,
     software: Option<Software>,
     pub(super) pending: Vec<Ink>,
+    /// The CPU draws this frame, so the walk can record throughout.
+    pub(super) records: bool,
     /// Where the text of each scrolled field starts.
     #[cfg(feature = "forms")]
     pub(super) tops: HashMap<u32, Top>,
@@ -342,6 +346,7 @@ impl Labels {
                 frame: 0,
                 software: None,
                 pending: Vec::new(),
+                records: false,
                 #[cfg(feature = "forms")]
                 tops: HashMap::new(),
                 _apartment: apartment,
@@ -625,17 +630,35 @@ impl Labels {
     }
 
     fn paint(&mut self, frame: &mut Frame, ink: &Ink) -> Result<()> {
-        if self.software.is_none() {
-            self.software = Some(Software::new()?);
-        }
-        let software = self.software.as_mut().unwrap();
+        let software = Software::ready(&mut self.software)?;
         frame.materialize();
         if ink.lasting && self.kept.paint(software, frame, ink, self.frame)? {
             return Ok(());
         }
-        software.rows(ink, ink.bounds, |x, y, row| {
+        software.rows(&[(ink, ink.bounds)], |_, x, y, row| {
             lay(frame, ink, x, y, words(row))
         })
+    }
+
+    /// Paint labels between the fills that come before and after them.
+    fn paint_all(&mut self, frame: &mut Frame, inks: &[Ink], quads: &[Quad]) -> Result<()> {
+        if !inks.is_empty() {
+            let software = Software::ready(&mut self.software)?;
+            let lasting = inks.iter().filter(|ink| ink.lasting);
+            self.kept.gather(software, frame, lasting, self.frame)?;
+        }
+        let mut start = 0;
+        for ink in inks {
+            for quad in &quads[start..ink.at] {
+                quad.rasterize(frame);
+            }
+            self.paint(frame, ink)?;
+            start = ink.at;
+        }
+        for quad in &quads[start..] {
+            quad.rasterize(frame);
+        }
+        Ok(())
     }
 
     fn draw(
@@ -649,7 +672,8 @@ impl Labels {
         let Some(mut ink) = self.prepare(view, frame, label, nested, batch)? else {
             return Ok(());
         };
-        if ink.clip.round.is_some() || ink.opacity != 255 || self.pending.len() == 4096 {
+        let plain = self.records || (ink.clip.round.is_none() && ink.opacity == 255);
+        if !plain || self.pending.len() == 4096 {
             finish::<true>(frame, batch, self);
         }
         if let Some(quads) = batch {
@@ -756,16 +780,25 @@ struct Software {
     target: ID2D1RenderTarget,
     bitmap: IWICBitmap,
     brush: ID2D1SolidColorBrush,
+    #[cfg(test)]
+    drawings: usize,
 }
 
 impl Software {
+    fn ready(kept: &mut Option<Self>) -> Result<&mut Self> {
+        if kept.is_none() {
+            *kept = Some(Self::new()?);
+        }
+        Ok(kept.as_mut().unwrap())
+    }
+
     fn new() -> Result<Self> {
         unsafe {
             let wic: IWICImagingFactory =
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let bitmap = wic.CreateBitmap(
                 TILE_WIDTH as u32,
-                TILE_HEIGHT as u32,
+                (TILE_HEIGHT * TILES) as u32,
                 &GUID_WICPixelFormat32bppPBGRA,
                 WICBitmapCacheOnLoad,
             )?;
@@ -785,57 +818,74 @@ impl Software {
                 brush: target.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?,
                 target,
                 bitmap,
+                #[cfg(test)]
+                drawings: 0,
             })
         }
     }
 
-    /// Draw `area` of the label, and pass on the pixels of each line of each tile with their
-    /// first column and their line.
+    /// Draw an area of each label, in as few drawings as the bitmap allows. Pass on the pixels of
+    /// each line of each tile with the index of their label and their place.
     fn rows(
         &mut self,
-        label: &Ink,
-        area: Rect,
-        mut row: impl FnMut(i32, i32, &[u8]),
+        labels: &[(&Ink, Rect)],
+        mut row: impl FnMut(usize, i32, i32, &[u8]),
     ) -> Result<()> {
-        label.dye(&self.target)?;
-        unsafe {
+        // Where each tile starts in the coordinates of its label, and the part of it to draw.
+        let mut tiles = Vec::new();
+        for (index, &(label, area)) in labels.iter().enumerate() {
+            label.dye(&self.target)?;
+            // A changing clip must not shift the subpixel origin of a glyph.
+            let first = area.x / TILE_WIDTH * TILE_WIDTH;
             for y in (area.y..area.y + area.h).step_by(TILE_HEIGHT as usize) {
-                // A changing clip must not shift the subpixel origin of a glyph.
-                let first = area.x / TILE_WIDTH * TILE_WIDTH;
-                for origin in (first..area.x + area.w).step_by(TILE_WIDTH as usize) {
-                    let x = origin.max(area.x);
-                    let w = (area.x + area.w).min(origin + TILE_WIDTH) - x;
-                    let h = (area.y + area.h - y).min(TILE_HEIGHT);
-                    let left = x - origin;
-                    let part = D2D_RECT_F {
-                        left: left as f32,
-                        top: 0.,
-                        right: (left + w) as f32,
-                        bottom: h as f32,
+                for x in (first..area.x + area.w).step_by(TILE_WIDTH as usize) {
+                    let (w, h) = (TILE_WIDTH, TILE_HEIGHT);
+                    let tile = Rect { x, y, w, h };
+                    tiles.push((index, x, y, tile.intersect(area)));
+                }
+            }
+        }
+        for tiles in tiles.chunks(TILES as usize) {
+            #[cfg(test)]
+            {
+                self.drawings += 1;
+            }
+            let placed = || tiles.iter().zip((0..).step_by(TILE_HEIGHT as usize));
+            unsafe {
+                self.target.BeginDraw();
+                for (&(index, x, y, part), top) in placed() {
+                    let clip = D2D_RECT_F {
+                        left: (part.x - x) as f32,
+                        top: top as f32,
+                        right: (part.x + part.w - x) as f32,
+                        bottom: (top + part.h) as f32,
                     };
-                    self.target.BeginDraw();
                     self.target.SetTransform(&Matrix3x2::identity());
                     self.target
-                        .PushAxisAlignedClip(&part, D2D1_ANTIALIAS_MODE_ALIASED);
+                        .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
                     self.target.Clear(None);
-                    label.draw(&self.target, &self.brush, origin, y);
+                    labels[index].0.draw(&self.target, &self.brush, x, y - top);
                     self.target.PopAxisAlignedClip();
-                    self.target.EndDraw(None, None)?;
-                    let part = WICRect {
-                        X: left,
-                        Y: 0,
-                        Width: w,
-                        Height: h,
-                    };
-                    // The drawing stays locked until this tile is read.
-                    let lock = self.bitmap.Lock(&part, WICBitmapLockRead.0 as u32)?;
-                    let stride = lock.GetStride()? as usize;
-                    let (mut size, mut data) = (0, std::ptr::null_mut());
-                    lock.GetDataPointer(&mut size, &mut data)?;
-                    // SAFETY: the lock owns this many readable bytes until it drops.
-                    let pixels = std::slice::from_raw_parts(data, size as usize);
-                    for (dy, line) in (0..h).zip(pixels.chunks(stride)) {
-                        row(x, y + dy, &line[..w as usize * 4]);
+                }
+                self.target.EndDraw(None, None)?;
+                let drawn = WICRect {
+                    X: 0,
+                    Y: 0,
+                    Width: TILE_WIDTH,
+                    Height: tiles.len() as i32 * TILE_HEIGHT,
+                };
+                // The drawing stays locked until these tiles are read.
+                let lock = self.bitmap.Lock(&drawn, WICBitmapLockRead.0 as u32)?;
+                let stride = lock.GetStride()? as usize;
+                let (mut size, mut data) = (0, std::ptr::null_mut());
+                lock.GetDataPointer(&mut size, &mut data)?;
+                // SAFETY: the lock owns this many readable bytes until it drops.
+                let pixels = std::slice::from_raw_parts(data, size as usize);
+                for (&(index, x, _, part), top) in placed() {
+                    for dy in 0..part.h {
+                        let start = (top + dy) as usize * stride + (part.x - x) as usize * 4;
+                        let line = &pixels[start..start + part.w as usize * 4];
+                        row(index, part.x, part.y + dy, line);
                     }
                 }
             }
@@ -858,9 +908,23 @@ fn lay(frame: &mut Frame, label: &Ink, x: i32, y: i32, row: impl ExactSizeIterat
     }
     let line = y as usize * frame.width as usize;
     let pixels = &mut frame.pixels[line + from as usize..line + to as usize];
-    for (pixel, ink) in pixels.iter_mut().zip(row.skip((from - x) as usize)) {
-        blend(pixel, ink, label.opacity);
+    let over = pixels.iter_mut().zip(row.skip((from - x) as usize));
+    match label.opacity {
+        255 => over.for_each(|(pixel, ink)| *pixel = cover(*pixel, ink)),
+        opacity => over.for_each(|(pixel, ink)| blend(pixel, ink, opacity)),
     }
+}
+
+/// [`blend`] at full opacity, two channels at a time.
+fn cover(pixel: u32, ink: u32) -> u32 {
+    let rest = 255 - (ink >> 24);
+    let pair = |under: u32| {
+        // Each half holds at most 255 * 255 + 127, where `(v + 1 + (v >> 8)) >> 8` is `v / 255`.
+        let sum = (under & 0xff_00ff) * rest + 0x7f_007f;
+        (sum + 0x1_0001 + (sum >> 8 & 0xff_00ff)) >> 8 & 0xff_00ff
+    };
+    // No channel of premultiplied ink is above its alpha, so no sum passes 255.
+    ink + (pair(pixel) | pair(pixel >> 8) << 8)
 }
 
 /// Blend a premultiplied pixel over another.
@@ -999,20 +1063,14 @@ impl Native for Labels {
         !self.pending.is_empty()
     }
 
+    fn records(&self) -> bool {
+        self.records
+    }
+
     fn replay(&mut self, frame: &mut Frame, quads: &[Quad]) {
-        let mut start = 0;
-        for ink in std::mem::take(&mut self.pending) {
-            for quad in &quads[start..ink.at] {
-                quad.rasterize(frame);
-            }
-            if let Err(e) = self.paint(frame, &ink) {
-                self.measure.failure.set(Some(e.code()));
-                return;
-            }
-            start = ink.at;
-        }
-        for quad in &quads[start..] {
-            quad.rasterize(frame);
+        let inks = std::mem::take(&mut self.pending);
+        if let Err(e) = self.paint_all(frame, &inks, quads) {
+            self.measure.failure.set(Some(e.code()));
         }
     }
 }

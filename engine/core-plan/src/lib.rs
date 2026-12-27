@@ -28,12 +28,13 @@ pub mod swipes;
 pub use catalog::AdmissionHost;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
+pub mod backdrops;
 pub mod baked;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
-    clipboard_writer_required, deferred_evaluation_order, derive_evaluation_order,
-    native_action_entries, resource_evaluation_order, text_export_required, wheel_consumption,
-    ClipboardSite,
+    clipboard_writer_required, copy_image_required, deferred_evaluation_order,
+    derive_evaluation_order, native_action_entries, resource_evaluation_order,
+    text_export_required, wheel_consumption, ClipboardSite, COPY_IMAGE,
 };
 mod code;
 #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
@@ -117,13 +118,16 @@ const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
 ));
-/// Whether this product can draw the system's colour well, as UIKit and AppKit do.
-pub const COLOR_WELLS: bool = cfg!(all(
-    exact_native,
-    not(target_os = "linux"),
-    any(
-        exact_color_input,
-        not(any(exact_core_product, exact_android_canvas))
+/// Whether this product can draw the system's colour well, as UIKit, AppKit and GTK do.
+pub const COLOR_WELLS: bool = cfg!(any(
+    feature = "color-wells",
+    all(
+        exact_native,
+        not(target_os = "linux"),
+        any(
+            exact_color_input,
+            not(any(exact_core_product, exact_android_canvas))
+        )
     )
 ));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).

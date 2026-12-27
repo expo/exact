@@ -7,6 +7,7 @@ public func moduleNameProvider() -> ExactModule.Type { RustProvider.self }
 
 @MainActor
 private final class RustProvider: ExactModule {
+  // Stream storage
   private var worker: RustWorker?
 
   fileprivate func run(_ operation: String, _ ticket: UInt64, _ fields: Data) async throws -> Data {
@@ -33,6 +34,7 @@ private final class RustProvider: ExactModule {
 
   override func destroy() {
     // The session has cancelled its calls. The last one to end frees the worker.
+    // Close streams
     worker = nil
     super.destroy()
   }
@@ -87,5 +89,6 @@ public func moduleNameInvoke(
   guard let provider = instance as? RustProvider else {
     throw ModuleCallError.declaredRefusal(reason: "wrong provider")
   }
+  // Open stream
   return try await provider.run(name, context.requestId, bytes)
 }
