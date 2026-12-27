@@ -269,12 +269,12 @@ fn seeded_an_attribute_without_effect_needs_no_approval_and_the_others_do() {
 }
 
 #[test]
-fn seeded_only_a_service_of_a_module_changes_the_release_class() {
+fn seeded_only_a_component_of_a_module_changes_the_release_class() {
     use crate::native_views::libraries::release_source;
     use exact_module_schema::BundleContribution::AndroidComponent;
-    let selected = |name: &str| {
+    let selected = |element: &str, name: &str| {
         let component = exact_module_schema::android::Component {
-            element: "service".into(),
+            element: element.into(),
             name: name.into(),
             attributes: Default::default(),
             metadata: Default::default(),
@@ -284,10 +284,17 @@ fn seeded_only_a_service_of_a_module_changes_the_release_class() {
         release_source("Marker", &[AndroidComponent(component)])
     };
     let plain = "package exact.android.app\n\ninternal class Marker\n";
-    assert_eq!(selected("sdk.Messages"), plain);
+    assert_eq!(selected("service", "sdk.Messages"), plain);
+    assert_eq!(selected("provider", "sdk.Files"), plain);
     // Quoted, since a slug can be a word of Kotlin.
-    assert!(selected("exact.local.when.Track$Service")
-        .contains("(`exact`.`local`.`when`.`Track`.`Service`())"));
+    assert!(selected("service", "exact.local.when.Track$Service")
+        .contains("listOf<android.app.Service>(`exact`.`local`.`when`.`Track`.`Service`())"));
+    // The compiler refuses a provider that a package names and does not have.
+    assert!(
+        selected("provider", "exact.modules.clip.Pictures").contains(
+            "listOf<android.content.ContentProvider>(`exact`.`modules`.`clip`.`Pictures`())"
+        )
+    );
 }
 
 #[test]

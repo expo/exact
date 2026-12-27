@@ -608,7 +608,8 @@ The other app gets the pixels without the comments, dates and place that a PNG
 can hold. On Android it reads the picture from a file in your app's cache,
 which stays until the next `writePng`. It can read that file only after a
 person pastes, and cannot change it. A call with bytes that are no PNG fails
-with the `code` `INVALID_PNG`, and the clipboard keeps what it had.
+with the `code` `INVALID_PNG`, and one with more than 64 MiB with
+`PAYLOAD_TOO_LARGE`. The clipboard then keeps what it had.
 
 #### Copy HTML or an address
 

@@ -91,13 +91,17 @@ fun main() {
     for (malformed in listOf(byteArrayOf(), "GIF89a".toByteArray(), whole.copyOf(40), whole.copyOf(whole.size - 12))) {
         check((kept(copy(malformed)) as ExactCallFailure).code == "INVALID_PNG")
     }
+    check((kept(copy(ByteArray((64 shl 20) + 1))) as ExactCallFailure).code == "PAYLOAD_TOO_LARGE")
     activity.clipboard.refuses = true
     check(kept(copy(whole)) is SecurityException)
     activity.clipboard.refuses = false
     kept(copy(whole) { it.stopped = true })
     kept(copy(whole) { it.retire() })
 
-    copy(whole).getOrThrow()
+    // Another module's work under the lock of the app does not hold up a copy.
+    synchronized(activity.applicationContext) {
+        CompletableFuture.supplyAsync { copy(whole) }.get(10, TimeUnit.SECONDS).getOrThrow()
+    }
     check(pixels(pasted()) == listOf(0xff000000.toInt()))
     check(folder.list()!!.size == 1) { "the replaced picture stayed" }
     refuses<FileNotFoundException> { provider.openFile(first, "r") }

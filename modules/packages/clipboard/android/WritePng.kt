@@ -8,7 +8,6 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import android.os.TransactionTooLargeException
 import android.provider.OpenableColumns
 import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
@@ -23,12 +22,12 @@ internal suspend fun writePng(context: ExactModuleContext, png: ByteArray) {
     val clean = try {
         ExactClipboardSanitizer.sanitizePng(png)
     } catch (refusal: IllegalArgumentException) {
-        if (refusal.message == "PAYLOAD_TOO_LARGE") throw TransactionTooLargeException()
-        throw ExactCallFailure("INVALID_PNG", refusal.message.orEmpty())
+        val reason = refusal.message.orEmpty()
+        throw ExactCallFailure(if (reason == "PAYLOAD_TOO_LARGE") reason else "INVALID_PNG", reason)
     }
     val app = checkNotNull(context.androidContext) { "The call has ended" }.applicationContext
     // The app's windows share the folder.
-    synchronized(app) {
+    synchronized(ClipboardPictures::class.java) {
         val folder = pictures(app)
         check(folder.mkdirs() || folder.isDirectory)
         val file = File(folder, "${UUID.randomUUID()}.png")
