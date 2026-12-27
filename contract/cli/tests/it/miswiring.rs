@@ -799,6 +799,37 @@ fn a_command_to_an_id_no_element_has_is_named() {
     }
 }
 
+/// `then=` runs its action also when the id is missing, so the warning names what it gets.
+#[test]
+fn a_command_with_then_to_an_id_no_element_has_names_the_outcome() {
+    let app = |command: &str, view: &str| {
+        format!("component App\n  state said = \"\"\n  action selected(outcome: string, start: number, end: number)\n    said = outcome\n  action finished(outcome: string)\n    said = outcome\n  action act\n    {command}\n  view\n    column\n      textarea {view} aria-label=\"Draft\"\n      button press=act\n        text said\n")
+    };
+    for (call, then, outcome) in [
+        (
+            "setSelectionRange(\"draft\", 1, 2",
+            ", then=selected)",
+            "so nothing is selected and `then=` runs its action with `\"unavailable\"`; give",
+        ),
+        (
+            "scrollIntoView(\"draft\"",
+            ", then=finished)",
+            "so nothing scrolls and `then=` runs its action with `\"removed\"`; give",
+        ),
+    ] {
+        for (command, so) in [
+            (format!("{call}{then}"), outcome),
+            (format!("{call})"), "so the command does nothing, except"),
+        ] {
+            let src = app(&command, "id=\"note\"");
+            assert_eq!(warned(&src), [(COMMAND.to_string(), 8)], "{command}");
+            let m = &messages(&src)[0];
+            assert!(m.contains(so), "{m}");
+            assert_eq!(warned(&app(&command, "id=\"draft\"")), [], "{command}");
+        }
+    }
+}
+
 /// The panels of `tabs` have an `id` that the compiler writes, `panel-${name}`.
 #[test]
 fn a_computed_id_is_only_a_name_that_its_text_allows() {
