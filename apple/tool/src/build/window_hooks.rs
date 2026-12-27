@@ -643,6 +643,17 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
             "(entry.modal_group == 0 ? nil : groupedSheetGround(host, id)) ?? .systemBackground",
             ".systemBackground",
         );
+        out.when(
+            hooks.page_grounds,
+            r"  // The component of an empty split pane is the child of its page.
+  var id = id
+  if host.entryByNode[id] == nil, let page = (host.snapshot?.parent(id)).flatMap(UInt32.init(exactly:)),
+    let entry = host.entryByNode[page], entry.visit >> 63 == 1
+  {
+    id = page
+  }
+",
+        );
         let _ = writeln!(
             out,
             r#"  guard let entry = groundEntry(host, id), let page = host.controllers[entry.visit],
@@ -719,7 +730,10 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
     let _ = writeln!(
         out,
         r#"@MainActor func routeGround(_ host: SessionView, _ id: UInt32) -> UIColor? {{
-  guard let entry = groundEntry(host, id), let placed = host.placement(id) else {{ return nil }}
+  guard let entry = groundEntry(host, id) else {{ return nil }}
+  // An empty split pane paints nothing itself.
+  let id = entry.visit >> 63 == 1 ? host.snapshot?.children(id).first ?? id : id
+  guard let placed = host.placement(id) else {{ return nil }}
   let effect: ExactSceneEffect? = host.snapshot?.row(id, .effect)
   if let effect, effect.opacity < 1 {{ return nil }}
   var area = host.entryContent(entry)

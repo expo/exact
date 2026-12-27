@@ -380,6 +380,8 @@ fn every_page_continues_its_colour_and_only_a_bar_follows_it() {
             pages || (sheets && chrome_badges)
         );
         assert_eq!(output.contains("if entry.modal_group == 0"), pages);
+        // An empty split pane takes the colour of its component.
+        assert_eq!(output.contains("    id = page\n"), pages);
         assert_eq!(
             output.contains("root.presentation != ScenePresentation.inspector.rawValue\n  else"),
             sheets
