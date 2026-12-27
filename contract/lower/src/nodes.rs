@@ -885,12 +885,17 @@ impl Lowerer<'_> {
                 IMPLIED,
             ));
         }
-        if let Some(row) = separated {
+        // Only Count writes a grouped edge. The sheet implies both the row and its title.
+        let count = self.cx.native_scene
+            && !self.cx.android_target
+            && !self.cx.web_target
+            && grouped::count::text(n);
+        if let Some(row) = separated.or(count.then_some(false)) {
             let on = self.b.constant(&Value::Bool(row));
             bindings.push(prop_row(
                 exact_kernel_style::PropId::GroupedRowSeparator,
                 on,
-                IMPLIED,
+                count,
             ));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.

@@ -57,7 +57,9 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let sockets = api::sockets(&app.streams);
     let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
     let clock = api::clock(app, plan).then_some((api::CLOCK, api::CLOCK_REPAIR));
-    let parts = tray.into_iter().chain(reader).chain(surface);
+    let context = api::context_part(app, plan);
+    let context = context.then_some((api::CONTEXT, api::CONTEXT_REPAIR));
+    let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     parts.chain(streams).chain(sockets).chain(clock).collect()
 }
 
