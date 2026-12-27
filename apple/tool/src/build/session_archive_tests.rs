@@ -421,7 +421,8 @@ fn a_development_archive_covers_reads_in_the_embedded_plan_or_an_update() {
     assert!(SessionArchive::for_plan(&plan, false, development_app)
         .is_some_and(|archive| archive.development));
     let staged = contract::compile(&DELIVERY.replace("production", "staged")).unwrap();
-    assert!(SessionArchive::for_plan(&staged, false, development_app).is_none());
+    assert!(SessionArchive::for_plan(&staged, false, development_app)
+        .is_some_and(|archive| archive.layout_pan));
     std::fs::write(dir.path().join("delivery.json"), "{}").unwrap();
     assert!(SessionArchive::for_plan(&staged, false, development_app)
         .is_some_and(|archive| archive.development));

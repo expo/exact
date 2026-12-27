@@ -54,12 +54,17 @@ internal class CanvasHitResult(
         private val generation = node.generation
         private val token = node.inputIdentity()
         private fun mounted(node: SceneNode) = node.generation == generation && node.inputToken === token
+        fun matches(other: Candidate) = id == other.id && generation == other.generation &&
+            token === other.token && axes == other.axes
         fun live(node: SceneNode) = mounted(node) && node.isScrollable && !node.inert
         fun target(scene: SceneState, root: Int) = scene.nodes[id]?.takeIf {
             mounted(it) && it.width > 0f && it.height > 0f && isCanvasTargetLive(scene, id, generation, root)
         }
     }
     private val candidates = ArrayList<Candidate>(2)
+
+    internal fun sameScrollers(down: CanvasHitResult) = candidates.size == down.candidates.size &&
+        candidates.indices.all { candidates[it].matches(down.candidates[it]) }
 
     internal fun scrollerAt(index: Int, scene: SceneState, axis: Int): SceneNode? {
         val candidate = candidates[index]
@@ -193,6 +198,7 @@ internal fun hitTestScene(
     }
     for (i in scene.roots.size - 1 downTo 0) {
         val root = scene.nodes[scene.roots[i]] ?: continue
+        if (LAYOUT_PANS) result.panAxes = null
         if (hitTestNode(
                 scene,
                 transformFor,
@@ -294,6 +300,7 @@ private fun hitTestNode(
     val clipped = outside || cutByCorner ||
         node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
         (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.shownClipW || ny > node.clipY + node.shownClipH)
+    if (LAYOUT_PANS && gt != null && (gt.scaled || gt.rotateDeg != 0f)) out.transformPan(gt)
     if (INLINE_ATOMS && !hovers && inside && !clipped && !node.inert && out.pressAtom(node, sx, sy, nx, ny, effH)) {
         if (TEXT_SELECTION && scene.selectable(node)) out.textId = node.id
         return true
@@ -310,21 +317,23 @@ private fun hitTestNode(
         val childId = node.children[i]
         if (clipped && childId !in fieldPath!!) continue
         val child = scene.nodes[childId] ?: continue
-        if (hitTestNode(
-                scene,
-                transformFor,
-                child,
-                childX,
-                childY,
-                childSx,
-                childSy,
-                out,
-                hasActiveModal = hasActiveModal,
-                nativeViewsEnabled = nativeViewsEnabled,
-                hiddenReorderRowId = hiddenReorderRowId,
-                fieldPath = fieldPath,
-            )
-        ) {
+        val parentAxes = if (LAYOUT_PANS) out.panAxes else null
+        val found = hitTestNode(
+            scene,
+            transformFor,
+            child,
+            childX,
+            childY,
+            childSx,
+            childSy,
+            out,
+            hasActiveModal = hasActiveModal,
+            nativeViewsEnabled = nativeViewsEnabled,
+            hiddenReorderRowId = hiddenReorderRowId,
+            fieldPath = fieldPath,
+        )
+        if (LAYOUT_PANS) out.panAxes = parentAxes
+        if (found) {
             if (!node.inert) {
                 out.include(node, nx, ny, effH)
                 if (inside && out.fieldId == 0 && out.pressableId == 0 &&

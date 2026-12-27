@@ -5,7 +5,11 @@ import android.view.VelocityTracker
 
 // LAYOUT_PANS guards each call. Scrolling still needs the canvas origin at touch-down.
 internal const val LAYOUT_PANS = false
-internal fun CanvasHitResult.keepPanStart(down: CanvasHitResult) {}
+internal var CanvasHitResult.panAxes: Nothing?
+    get() = null
+    set(value) {}
+internal fun CanvasHitResult.transformPan(gt: GestureTransform) {}
+internal fun CanvasHitResult.keepPanStart(down: CanvasHitResult) = true
 internal typealias CanvasHitState = Any
 internal typealias CanvasGestureState = CanvasTouchOrigin
 internal typealias CanvasPanState = HoverHost

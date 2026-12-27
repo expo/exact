@@ -189,8 +189,7 @@ internal class NativeHandoff(private val scene: SceneState, private val canvas: 
         val down = panHit
         if (LAYOUT_PANS && down != null && revision != scene.revision) {
             val hit = measure()
-            if (hit.nativeViewId != id) return false
-            hit.keepPanStart(down)
+            if (hit.nativeViewId != id || !hit.keepPanStart(down)) return false
             panHit = hit
             revision = scene.revision
         }

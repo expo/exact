@@ -115,9 +115,6 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
     let mut add = |catalogue: &str, packages: &[&str]| {
         let mut flags = Vec::new();
         catalogue_flags(&mut flags, catalogue, false);
-        if flags.contains(&"exact_native") {
-            flags.extend(["--cfg", "exact_layout_pan"]);
-        }
         if catalogue.ends_with("-images") {
             flags.extend(["--cfg", "exact_vector_images"]);
         }

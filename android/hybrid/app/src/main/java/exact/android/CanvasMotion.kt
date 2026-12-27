@@ -150,11 +150,14 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
             opacity == null && translate == null && rotateTiming == null && immediate == 0
         val prev = node.motion
         val sameBinding = prev != null && prev.kind == kind && prev.depth == depth &&
-            prev.policy == policy && prev.scale == scale && prev.scaleY == scaleY && prev.timing == timing &&
+            (prev.policy xor policy) and 63 == 0 && prev.scale == scale && prev.scaleY == scaleY && prev.timing == timing &&
             prev.opacityTiming == opacity && prev.translateTiming == translate && prev.immediate == immediate &&
             prev.rotateTiming == rotateTiming && prev.rotate == rotate && prev.keyframes == keyframes
         if (empty && prev == null) return@repeat
-        if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) return@repeat
+        if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) {
+            if (prev.policy != policy) node.motion = prev.copy(policy = policy)
+            return@repeat
+        }
 
         val next = if (empty) null else CanvasMotion(
             kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate, scaleY, keyframes,

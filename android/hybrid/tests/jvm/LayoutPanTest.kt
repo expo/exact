@@ -87,6 +87,13 @@ internal fun testCanvasMotion() {
         apply(3, touch = policy, tx = 2f)
         check(handle.motion?.tx == 2f && !handle.renderDirty && photo.renderDirty)
         check(!scene.gesturesChanged && !scene.axTopologyChanged)
+        if (policy == 31) {
+            photo.renderDirty = false
+            val narrow = (6f.toBits() shl 1) or policy
+            apply(3, touch = narrow, tx = 2f)
+            check(handle.motion?.policy == narrow)
+            check(!scene.gesturesChanged && !scene.axTopologyChanged && !handle.renderDirty && !photo.renderDirty)
+        }
         apply(3, touch = policy and 3, tx = 2f)
         check(handle.motion?.policy == (policy and 3))
         check(scene.gesturesChanged && scene.axTopologyChanged && handle.renderDirty)
@@ -301,6 +308,18 @@ internal fun testLayoutPan(pan: Int, release: Int, cancel: Int) {
 
     chart.motion = motion((20f.toBits() shl 1) or 31)
     check(target(30f, 2f)?.id == sheet.id)
+    val down = hit()
+    list.flags = 0
+    val fresh = hit()
+    check(!fresh.keepPanStart(down))
+    check(hit().keepPanStart(fresh))
+    list.flags = FLAG_SCROLLS
+    val scaled = GestureController.TransformState().apply { scale = 0.5f; scaleY = 0.5f }
+    fun painted(x: Float) = hitTestScene(scene, 0, { if (it == list.id) scaled else null }, x, 80f)
+        .choosePan(scene, 0, 84f, 0f)?.id
+    check(painted(69f) == chart.id && painted(71f) == sheet.id)
+    scaled.rotateDeg = 90f
+    check(painted(69f) == chart.id && painted(71f) == sheet.id)
     val edge = hitTestScene(scene, 0, { null }, 20f, 40f)
     chart.motion = motion(31)
     check(edge.choosePan(scene, 0, 84f, 0f)?.id == chart.id)

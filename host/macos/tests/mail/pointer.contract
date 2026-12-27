@@ -149,7 +149,7 @@ component App:
         column rotate="450deg" -exact-pan-start=(panX > 0 ? "left 1px" : "auto") pan=shift panrelease=lift width=50 height=40 testId="thumb"
         button "Slide" rotate="0 0 -1 90deg" press=tapped pan=shift panrelease=lift pancancel=interrupted touch-action="pan-y" width=120 height=40 testId="slider"
         row pan=outer width=220 height=40:
-          row -exact-pan-start="right 36px" pan=(drawing ? none : grade) panrelease=finishGrade pancancel=cancelGrade touch-action="pan-y" width=220 height=40 testId="card":
+          row scale=0.75 -exact-pan-start="right 36px" pan=(drawing ? none : grade) panrelease=finishGrade pancancel=cancelGrade touch-action="pan-y" width=220 height=40 testId="card":
             button "Mode" press=mode width=80 height=40 testId="mode"
             text log testId="log"
       text ((panX.toString() + "/" + panY.toString()) + "/" + motionLog + "/" + velocity) testId="pan-state"

@@ -2,7 +2,7 @@ private final class PanTouch: UITouch {
   var point = CGPoint(x: 83, y: 170)
   weak var target: UIView?
   override var view: UIView? { target }
-  override func location(in view: UIView?) -> CGPoint { point }
+  override func location(in view: UIView?) -> CGPoint { view?.convert(point, from: nil) ?? point }
 }
 
 private final class TestPan: LayoutPan {
@@ -88,6 +88,38 @@ private final class TestPan: LayoutPan {
         precondition(pan.refused == (p != point))
       }
     }
+    let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    scroll.contentSize = CGSize(width: 100, height: 500)
+    let window = UIWindow(frame: scroll.bounds)
+    window.addSubview(scroll)
+    let scaled = UIView(frame: scroll.bounds)
+    scroll.addSubview(scaled)
+    scaled.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+    let gate = TestPan { _ in fatalError("outside pull sent a sample") }
+    scaled.addGestureRecognizer(gate)
+    gate.touch.target = scaled
+    gate.policy = (Float(20).bitPattern << 1) | 4
+    gate.touch.point = CGPoint(x: 40, y: 50)
+    gate.touchesBegan([gate.touch], with: event)
+    let inside = !gate.refused
+    gate.reset()
+    gate.refused = false
+    scaled.transform = scaled.transform.rotated(by: .pi / 2)
+    gate.touchesBegan([gate.touch], with: event)
+    precondition(!gate.refused, "rotation keeps the left band on the screen's left")
+    gate.reset()
+    gate.policy |= 1
+    gate.touch.point.x = 51
+    gate.touchesBegan([gate.touch], with: event)
+    let blocks =
+      !gate.refused && gate.gestureRecognizerShouldBegin(gate)
+      && gate.canPrevent(scroll.panGestureRecognizer)
+    precondition(inside && blocks, "scaled band \(inside), none inside scroller \(blocks)")
+    let parent = TestPan { _ in }
+    scroll.addGestureRecognizer(parent)
+    precondition(!parent.gestureRecognizer(parent, shouldRequireFailureOf: gate))
+    gate.track(.began, translation: .zero, velocity: .zero)
+    gate.track(.ended, translation: CGPoint(x: 0, y: 30), velocity: .zero)
     for axis: UInt32 in [2, 3] {
       let handle = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
       handle.contentSize = CGSize(width: 600, height: 600)

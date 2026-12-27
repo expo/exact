@@ -82,7 +82,8 @@ impl SessionArchive {
                         && plan.field_index(row.ty, PRODUCTION).is_some()
                 }) || app.join("delivery.json").is_file()
             }),
-            layout_pan: exact_core_plan::presentation::conditional_pan(plan),
+            layout_pan: development_app.is_some()
+                || exact_core_plan::presentation::conditional_pan(plan),
             field_defaults: !plan.declared_defaults().is_empty(),
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
@@ -126,10 +127,7 @@ impl SessionArchive {
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
             activities: exact_core_plan::uses_activities(plan),
         };
-        (archive != Self::default()).then_some(Self {
-            layout_pan: archive.layout_pan || development_app.is_some(),
-            ..archive
-        })
+        (archive != Self::default()).then_some(archive)
     }
 
     pub(super) fn recipe(

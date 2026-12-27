@@ -379,7 +379,8 @@ extension ExactMacAppDelegate {
 
     let card = host.views[find("card")!]! as! SceneBoxView
     let mode = host.views[find("mode")!]!
-    let start = card.convert(NSPoint(x: card.bounds.maxX - 32, y: 10), to: host)
+    // The point is 42 local points from the right and 31.5 after scaling.
+    let start = card.convert(NSPoint(x: card.bounds.maxX - 42, y: 10), to: host)
     precondition(host.contentHit(at: point(start.x, start.y)) === card)
     func grade(_ type: NSEvent.EventType, _ offset: CGFloat = 0) {
       send(type, start.x + offset, y: start.y)
@@ -432,9 +433,11 @@ extension ExactMacAppDelegate {
     }
 
     toggle("MKBBBMKOBBBMKB")
-    grade(.leftMouseDown, -20)
-    grade(.leftMouseDragged, -8)
-    grade(.leftMouseUp, -8)
+    let outside = card.convert(NSPoint(x: card.bounds.maxX - 52, y: 10), to: host)
+    precondition(host.contentHit(at: point(outside.x, outside.y)) === card)
+    send(.leftMouseDown, outside.x, y: outside.y)
+    send(.leftMouseDragged, outside.x + 12, y: outside.y)
+    send(.leftMouseUp, outside.x + 12, y: outside.y)
     until("outside the card band the parent pans") { text("log") == "MKBBBMKOBBBMKBO" }
 
     host.updatePointerTarget(windowPoint: point(283))

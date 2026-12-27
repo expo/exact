@@ -321,14 +321,14 @@ fn layout_pan_selects_the_condition_reader() {
 }
 
 #[test]
-fn shared_archives_read_layout_pan_bands() {
+fn only_live_hosts_need_bands_in_a_shared_archive() {
     use crate::build::{archive_recipes, prebuilt::Recipe};
     assert!(Recipe::LIVE
         .rust_flags(true, None)
         .contains("exact_layout_pan"));
-    for args in archive_recipes(true) {
-        if args.iter().any(|s| s.contains("exact_native")) {
-            assert!(args.iter().any(|s| s.contains("exact_layout_pan")));
+    for simulator in [false, true] {
+        for args in archive_recipes(simulator) {
+            assert!(!args.iter().any(|s| s.contains("exact_layout_pan")));
         }
     }
 }

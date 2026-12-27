@@ -139,15 +139,15 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     let policy = box.pointerTarget.touch
     guard policy & 4 != 0 else { return false }
     guard policy >> 8 != 0 else { return true }
-    let p = box.convert(event.locationInWindow, from: nil)
-    let b = box.bounds
+    let p = event.locationInWindow
+    let b = box.convert(box.bounds, to: nil)
     guard p.x >= b.minX, p.x <= b.maxX, p.y >= b.minY, p.y <= b.maxY else { return false }
     let distance: CGFloat
     switch (policy >> 6) & 3 {
     case 0: distance = p.x - b.minX
     case 1: distance = b.maxX - p.x
-    case 2: distance = box.isFlipped ? p.y - b.minY : b.maxY - p.y
-    default: distance = box.isFlipped ? b.maxY - p.y : p.y - b.minY
+    case 2: distance = b.maxY - p.y
+    default: distance = p.y - b.minY
     }
     return distance <= CGFloat(Float(bitPattern: (policy >> 8) << 7))
   }
