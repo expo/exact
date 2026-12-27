@@ -277,6 +277,14 @@ impl Node {
     }
 
     /// Whether a node anywhere in it satisfies `f`.
+    /// The live numbers of a template.
+    fn inputs(&self) -> usize {
+        match self {
+            Node::Env(EnvTerm::Input(_)) => 1,
+            node => node.children().map(Node::inputs).sum(),
+        }
+    }
+
     fn any(&self, f: &dyn Fn(&Node) -> bool) -> bool {
         f(self) || self.children().any(|c| c.any(f))
     }

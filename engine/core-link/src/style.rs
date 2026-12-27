@@ -104,7 +104,7 @@ pub(super) fn product_literal(
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
     let calculation = value.as_str().and_then(calc::math_function).is_some();
-    if (calculation || literal_colours && b.written)
+    if (calculation || b.written)
         && b.style_id()
             .is_some_and(|id| is_length(id) && id != StyleId::LineHeight)
     {

@@ -252,6 +252,55 @@ fn trace(
     steps
 }
 
+/// A product keeps the number apart from the written terms, and must add them in the same order
+/// and precision as the parser that reads the finished text.
+#[test]
+fn terms_near_the_largest_number_match_the_full_engine() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/extreme-math.links.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/extreme-math.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let presses = ["small", "huge", "negative", "small"];
+    let ids = ["inset", "ordered", "clamped", "undefined"];
+    let top = |scene: &Snapshot, node| scene.item(node).unwrap().node.y;
+    const LARGEST: f32 = 33554432.;
+    let expected = [
+        [16., 0., 40., 0.],
+        [4., 0., 40., 0.],
+        [LARGEST, LARGEST, 40., 0.],
+        [4., 0., 1., 0.],
+        [4., 0., 40., 0.],
+    ];
+    let full = CoreEngine::new(&plan, 7, measured()).unwrap();
+    assert_eq!(trace(full, &presses, &ids, top), expected);
+    let product = || {
+        CoreEngine::<{ L.data.is_some() }, { edits(&L) }, { routes(&L) }, { L.selection() }>::product(
+            &plan,
+            7,
+            measured(),
+            L,
+        )
+        .unwrap()
+    };
+    assert_eq!(trace(product(), &presses, &ids, top), expected);
+
+    let mut engine = product();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for step in 0..=presses.len() {
+        drain_scene(&mut engine, &mut scene);
+        let label = find(&mut engine, "count");
+        assert_eq!(
+            scene.name(label).as_deref(),
+            Some(&*format!("Count {step}"))
+        );
+        if let Some(press) = presses.get(step) {
+            let node = find(&mut engine, press);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted, "{press}");
+        }
+    }
+}
+
 /// The Mac takes `compact` with its ordinary spacing, however the list reaches it.
 #[test]
 fn a_compact_mac_list_keeps_its_top_space_when_a_class_restores_it() {
@@ -272,4 +321,41 @@ fn a_compact_mac_list_keeps_its_top_space_when_a_class_restores_it() {
     let steps = trace(product, &["toggle", "toggle"], &["written", "chosen"], top);
     // Each card is 12 below its list's padding: 23 as written and as restored, or the class's 50.
     assert_eq!(steps, [[79., 222.], [79., 249.], [79., 222.]]);
+}
+
+/// A generic product reads a chosen theme length in the column that it is emitted for. The hosts
+/// that open one use a column with the same spacing.
+#[test]
+fn a_choice_between_a_theme_length_and_a_live_one_follows_state() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/theme-or-live.links.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/theme-or-live.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let presses = ["toggle", "grow", "toggle"];
+    let ids = ["sum", "number"];
+    let width = |scene: &Snapshot, node| scene.item(node).unwrap().node.width;
+    let expected = [[24., 24.], [11., 10.], [31., 30.], [24., 24.]];
+    for column in [
+        StyleColumn::Web,
+        StyleColumn::Neutral,
+        StyleColumn::Material,
+    ] {
+        let host = || HostInputs {
+            column,
+            ..measured()
+        };
+        let full = CoreEngine::new(&plan, 7, host()).unwrap();
+        assert_eq!(trace(full, &presses, &ids, width), expected, "{column:?}");
+        let product = CoreEngine::<
+            { L.data.is_some() },
+            { edits(&L) },
+            { routes(&L) },
+            { L.selection() },
+        >::product(&plan, 7, host(), L.in_column(column))
+        .unwrap();
+        assert_eq!(
+            trace(product, &presses, &ids, width),
+            expected,
+            "{column:?}"
+        );
+    }
 }
