@@ -70,6 +70,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::select_wheel,
+        site: |sites| sites.select_wheel,
+        message: "cannot show a select as a wheel. Remove `appearance=\"-exact-wheel\"` to show the menu",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::slider_thumbless,
         site: |sites| sites.slider_thumbless,
         message: "does not support `-exact-thumbless`. Remove `appearance` from this range",

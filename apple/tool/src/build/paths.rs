@@ -116,6 +116,13 @@ pub fn build_scroll_only_automation_seed(app: &str, source: &Path) -> Result<Pro
 
 pub(super) trait SwiftFiles {
     fn swift(&mut self, enabled: bool, source: &str);
+    fn applier_sources(&mut self, hooks: &swift_hooks::SwiftHooks, notes: bool) {
+        self.swift(!hooks.accessibility, "accessibility/FlatAccessibility");
+        self.swift(hooks.window_host, "accessibility/NavigationAccessibility");
+        self.swift(hooks.appearance, "appearance/SessionAppearance");
+        self.swift(hooks.scroll || notes, "list-placement/ReadingPosition");
+        self.swift(hooks.scroll || notes, "scroll/ScrollExtents");
+    }
     /// Add a file of [`SDK_SOURCES`] when the SDK has what it names. Another file holds the
     /// answer for an older SDK.
     fn sdk_swift(&mut self, enabled: bool, source: &str, sdk: &str) -> Result<()>;

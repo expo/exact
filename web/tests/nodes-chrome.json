@@ -724,6 +724,10 @@
   {
    "property": "listOnly",
    "reason": "Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."
+  },
+  {
+   "property": "selectWheel",
+   "reason": "Remove `appearance=\"-exact-wheel\"` to show the menu."
   }
  ],
  "View": {

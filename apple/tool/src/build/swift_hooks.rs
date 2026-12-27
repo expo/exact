@@ -454,6 +454,7 @@ pub(super) struct SwiftHooks {
     pub slider_neutral: bool,
     pub select_push: bool,
     pub slider_thumbless: bool,
+    pub select_wheel: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
     pub date_suggestions: bool,

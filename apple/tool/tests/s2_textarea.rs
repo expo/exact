@@ -21,6 +21,8 @@ use std::{
 
 const WITNESS: &str = "textarea-collapses-bidi-selection";
 
+#[path = "navigation/applier_helpers.rs"]
+mod applier_helpers;
 #[path = "support/automation.rs"]
 mod automation;
 
@@ -669,13 +671,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     let bridge = dir.join("Scene.h");
     fs::write(&bridge, header).unwrap();
     fs::write(dir.join("Scene.swift"), scene).unwrap();
-    let applier = include_str!("../../swift/Applier.swift");
-    let start = applier
-        .find("@MainActor func applyKeyboardDismissal")
-        .unwrap();
-    let (dismissal, _) = applier[start..]
-        .split_once("#if SCROLL && VIEWPORT")
-        .unwrap();
+    let dismissal = applier_helpers::keyboard_dismissal();
     let links = dir.join("Links.swift");
     let methods = [
         text_input_hints(true, true, true).as_str(),
