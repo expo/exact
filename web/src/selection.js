@@ -5,7 +5,7 @@ function attachSelection(n,type,run){
       if(type==='select'&&n.hasAttribute('data-exact-editor')){
         const s=editorFacts(n);
         if(s)run({target:n,selection:[s.formats,s.mixed,s.link,s.unavailable,s.atom],stopPropagation(){}});
-      }else run(e);
+      }else run(/*range{*/type==='selectionchange'?Object.assign(e,{range:textRange(n)}):/*}else{*//*}range*/e);
     };
     n.addEventListener(type,deliver);
     if(type==='select'&&n.hasAttribute('data-exact-editor')){

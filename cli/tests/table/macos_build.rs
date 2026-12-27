@@ -450,10 +450,11 @@ fn macos_reports_a_refused_app_module_at_its_line() {
 #[ignore = "builds an unsigned Mac app with a Swift provider"]
 fn macos_icloud_signing_input_matches_the_plan_with_a_bundle_id_override() {
     let files: Files = &[
-        ("app.json", br#"{"app":{"id":"org.example.main","name":"Reader"},"packages":["local/library"],"grants":["device.icloud-documents"],"host":{"macos":{"infoPlist":{"NSUbiquitousContainers":{"iCloud.org.example.alt":{}}}}}}"#),
-        ("modules/library/module.contract", b"module:\n  requires device.icloud-documents\n  async read() -> string\n"),
+        ("app.json", br#"{"app":{"id":"org.example.main","name":"Reader"},"packages":["local/library"],"grants":["device.icloud-documents","device.cloudkit"],"host":{"macos":{"infoPlist":{"NSUbiquitousContainers":{"iCloud.org.example.alt":{}}}}}}"#),
+        ("modules/library/module.contract", b"module:\n  requires device.icloud-documents\n  requires device.cloudkit\n  async read() -> string\n"),
         ("modules/library/macos/Library.swift", br#"import ExactAppModules
 import ExactModules
+import CloudKit
 final class LibraryModule: ExactModule {
     func read(context: CallContext, args: LocalLibrary_ReadArgs) async throws -> String { "Books" }
 }
@@ -477,6 +478,8 @@ component App:
         2,
         "{xml}"
     );
+    assert!(xml.contains("<string>CloudKit</string>"), "{xml}");
+    assert!(xml.contains("<string>Development</string>"), "{xml}");
     let (build, _dir) = run(command, files);
     assert_eq!(build.verdict, Verdict::Pass, "{:?}", build.findings);
     let path = build.result["entitlements_path"].as_str().unwrap();

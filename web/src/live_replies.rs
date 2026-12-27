@@ -567,6 +567,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
                 "format",
                 replies.markdown_editor,
             ));
+            js.push_str(include_str!("replace-editor.js"));
             let moves = crate::commands::selected(plan).block_moves.get();
             if moves || replies.handles() {
                 js.push_str(&select_template(
