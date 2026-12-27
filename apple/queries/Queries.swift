@@ -1,5 +1,4 @@
 import Foundation
-import ObjectiveC
 
 extension SessionView: AppWorkerOwner {
   private var queryKey: UnsafeRawPointer {
