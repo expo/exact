@@ -420,6 +420,12 @@ impl Approvals {
                 if c != expected {
                     return false;
                 }
+                let mut c = c;
+                if c.element == "service" {
+                    // The app can say more about how its service runs than a library does.
+                    c.attributes.clone_from(&approved.attributes);
+                    c.properties.clone_from(&approved.properties);
+                }
                 self.shared
                     .entry(key.into())
                     .and_modify(|whole| join(whole, c.clone()))
@@ -456,13 +462,13 @@ fn join(whole: &mut Component, part: Component) {
 fn own_permission(node: Node) -> Option<BundleContribution> {
     let name = node.attribute((ANDROID, "name"))?;
     let level = node.attribute((ANDROID, "protectionLevel"));
+    let count = node.attributes().filter(|a| !idle(a)).count();
     let valid = match node.tag_name().name() {
         "permission" => level == Some("signature") && count == 2,
         "uses-permission" => count == 1,
         _ => false,
     };
     let own = name
-    let count = node.attributes().filter(|a| !idle(a)).count();
         .strip_prefix("${applicationId}.")
         .is_some_and(identifier);
     (valid && own && node.first_element_child().is_none()).then(|| {

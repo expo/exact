@@ -126,7 +126,7 @@ fn seeded_a_refusal_prints_one_service_for_the_parts_of_its_libraries() {
     assert!(fewer.contains("CommonRegistrar") && !fewer.contains("MessagesRegistrar"));
     assert!(!fewer.contains("sdk.MESSAGE"), "{fewer}");
     let jobs = approved(&approval, &inputs[2..]).unwrap();
-    assert!(!jobs.contains("directBootAware"), "{jobs}");
+    assert!(!jobs.contains("Registrar"), "{jobs}");
 
     for (value, changed) in [
         ("sdk.CommonRegistrar", "sdk.OtherRegistrar"),
@@ -473,10 +473,17 @@ fn seeded_the_app_approves_why_a_service_has_a_special_use() {
 
     let other = service("location|specialUse", &subtype("Another use"));
     let silent = service("location|specialUse", "");
-    // The text enters the app only with a library that declares it.
-    let parts = [("jobs", silent.as_str()), ("sdk", &library)];
-    assert!(approved(&library, &parts).unwrap().contains(&library));
-    assert!(approved(&library, &parts[..1]).unwrap().contains(&silent));
+    // The app can add the type and the text to a service that its library declares without them.
+    let plain = r#"<service android:name="sdk.Track" android:exported="false"/>"#;
+    for libraries in [
+        &[("jobs", plain)][..],
+        &[("jobs", silent.as_str())],
+        &[("jobs", plain), ("sdk", &library), ("copy", &library)],
+    ] {
+        let merged = approved(&library, libraries).unwrap();
+        assert_eq!(merged.matches(&library).count(), 1, "{merged}");
+        assert_eq!(merged.matches("sdk.Track").count(), 1, "{merged}");
+    }
     for (app, second) in [
         (&other, &library),
         (&silent, &library),

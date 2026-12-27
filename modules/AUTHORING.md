@@ -2220,7 +2220,15 @@ An exported service, receiver, activity alias or enabled provider needs an
 explicit permission. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
-one element that holds every part.
+one element that holds every part. Your copy of a service can also add
+attributes that its library leaves out, such as `android:foregroundServiceType`,
+and the `<property>` of a [`specialUse` service](#run-an-android-service-from-a-module).
+The app gets them too. It gets metadata and intent filters only if a library
+declares them.
+
+A library can write `tools:node="merge"`, which is the default, and
+`tools:ignore` and `tools:targetApi`, which only lint reads. The build refuses
+any other `tools:` attribute of a library and names its element.
 
 AndroidX declares a permission under `${applicationId}` with the protection
 level `signature`. Only your app can hold it. Copy the `<permission>` element.
@@ -2402,7 +2410,8 @@ for Android alone can leave out both requirements.
 
 A service of the type `specialUse` states its use in a
 [`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
-Write it in the module’s element and in the app’s copy, with the same text:
+Write it in the app’s copy. If the module’s element has it too, the texts have
+to match:
 
 ```xml
 <service android:name="exact.local.recorder.RecorderService"
