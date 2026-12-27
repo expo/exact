@@ -16,6 +16,41 @@ pub struct MotionStyle {
     pub transition: Option<String>,
     pub animation: Option<String>,
     pub exit: Option<String>,
+    pub timeline: Option<Box<TimelineStyle>>,
+}
+
+/// The drag timelines that a node names, each by the number that the plan gives its name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimelineStyle {
+    /// The one that the node's own drag moves, or 0.
+    pub source: u32,
+    pub horizontal: bool,
+    /// The names of its `timeline-scope`. A 0 stands for `all`.
+    pub scope: Box<[u32]>,
+    /// The one that its animation follows, or 0.
+    pub consumer: u32,
+    /// The distances in pixels at which that animation starts and ends.
+    pub range: [f32; 2],
+}
+
+impl TimelineStyle {
+    pub fn scopes(&self, name: u32) -> bool {
+        self.scope
+            .iter()
+            .any(|&listed| listed == 0 || listed == name)
+    }
+}
+
+impl MotionStyle {
+    /// Whether the node itself has a transform or can move, fade or change color.
+    pub fn plays(&self) -> bool {
+        self.scale != [1.; 2]
+            || self.translate != [0.; 4]
+            || self.degrees != 0.
+            || [&self.transition, &self.animation, &self.exit]
+                .iter()
+                .any(|text| text.is_some())
+    }
 }
 
 /// Whether an app declares any of them. Its nodes are read only then.
@@ -28,6 +63,8 @@ pub(super) fn declared(uses: &exact_core_plan::Counts) -> bool {
             "exit_animation",
             "rotate",
             "rotate_axis",
+            "drag_timeline",
+            "timeline_scope",
         ];
         known.contains(&style) || style.starts_with("scale") || style.starts_with("translate")
     };
@@ -42,7 +79,7 @@ pub(super) fn opacity_varies(plan: &Plan, declaration: u32) -> bool {
         })
 }
 
-/// `None` for a node that has no transform and declares no motion.
+/// `None` for a node that has no transform, declares no motion and names no timeline.
 pub(super) fn read<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
     slot: exact_core::SlotId,
@@ -65,6 +102,17 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     let [x, y] = paint.and_then(|p| p.translate).unwrap_or_default();
     let [across, down] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
     let turn = paint.and_then(|p| p.rotation).map(|r| r.transform());
+    let names = paint.map(|p| &p.timeline);
+    let names = names.filter(|t| t.source != 0 || t.consumer != 0 || !t.scope.is_empty());
+    let timeline = names.map(|t| {
+        Box::new(TimelineStyle {
+            source: t.source,
+            horizontal: t.horizontal,
+            scope: t.scope.into(),
+            consumer: t.consumer,
+            range: t.range.unwrap_or_default().0,
+        })
+    });
     let style = MotionStyle {
         scale: paint.and_then(|p| p.scale).unwrap_or([1.; 2]),
         translate: [x, y, across, down],
@@ -72,8 +120,7 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
         transition: text(StyleId::Transition),
         animation: text(StyleId::Animation),
         exit: text(StyleId::ExitAnimation),
+        timeline,
     };
-    let moves = style.scale != [1.; 2] || style.translate != [0.; 4] || style.degrees != 0.;
-    let played = [&style.transition, &style.animation, &style.exit];
-    (moves || played.iter().any(|text| text.is_some())).then(|| Box::new(style))
+    (style.plays() || style.timeline.is_some()).then(|| Box::new(style))
 }

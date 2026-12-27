@@ -119,6 +119,15 @@ pub(super) fn moves(style: StyleId) -> bool {
             | Transition
             | Animation
             | ExitAnimation
+    ) || names_drag(style)
+}
+
+/// The styles that give a drag a name and let an animation follow it.
+pub(super) fn names_drag(style: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        style,
+        DragTimeline | TimelineScope | AnimationTimeline | AnimationRange
     )
 }
 
@@ -222,6 +231,9 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
         }
     }
     for (n, b) in motions(p) {
+        if b.style_id().is_some_and(names_drag) {
+            continue;
+        }
         let changes = |style: StyleId| {
             let mut own = n.bindings.iter().map(|id| p.binding(id));
             own.any(|b| b.is_style(style) && exact_core_plan::literal_value(p, &b).is_none())

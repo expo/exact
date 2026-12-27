@@ -279,6 +279,31 @@ fn seeded_window_without_a_player_names_the_part_of_the_app() {
 }
 
 #[test]
+fn seeded_drag_that_an_animation_names_is_admitted_with_the_player() {
+    let card = "      box width=9 height=9 gesture=\"swipe(right, knee=64)\" swiperight=toggle -exact-drag-timeline=\"--grade x\"\n";
+    let mark = "infinite\"\n";
+    let view = "      box width=20 height=20 background-color=\"#0000ff\" animation=\"breathe";
+    let source = SOURCE
+        .replace("    column:\n", "    column timeline-scope=\"--grade\":\n")
+        .replace(view, &format!("{card}{view}"))
+        .replace(
+            mark,
+            "both\" animation-timeline=\"--grade\" animation-range=\"0px 64px\"\n",
+        );
+    let plan = contract::compile(&source).unwrap();
+    let app = admit(&source).unwrap();
+    assert_eq!(app.provider(&plan), Provider::Motion);
+    decode(&encode(&app, &plan).unwrap()).unwrap();
+    // Linux has no scroll timelines.
+    let scrolled = source.replace(
+        "    column timeline-scope",
+        "    scroll height=99 scroll-timeline-name=\"--page\" timeline-scope",
+    );
+    let why = admit(&scrolled).err().unwrap();
+    assert!(why.contains("scroll_timeline_name"), "{why}");
+}
+
+#[test]
 fn seeded_dialog_and_reordered_row_are_refused_by_their_own_names() {
     let view = "      box width=20 height=20 background-color=\"#0000ff\" animation=\"breathe";
     for (extra, name) in [

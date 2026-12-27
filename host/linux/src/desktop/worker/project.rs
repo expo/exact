@@ -272,7 +272,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut ancestor = scene.parent(node);
         let root = companion.menu_root(node);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
-            meta.motion.take()
+            meta.motion.take().filter(|m| m.plays())
         } else {
             None
         };
@@ -734,7 +734,9 @@ pub(super) fn project<const MOTION: bool>(
             language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
             style,
             meta,
-            motion: match motion.map(|m| motion::Motion::read(*m, host.engine.plan())) {
+            motion: match motion
+                .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node))
+            {
                 Some(Ok(motion)) => Some(motion),
                 Some(Err(why)) => {
                     unread.get_or_insert(why);

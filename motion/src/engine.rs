@@ -35,7 +35,7 @@ pub use played::{PlayedCurve, PlayedTransition, TransitionEnds};
 mod timeline;
 pub use animate::AnimationPlay;
 pub use hold::{HoldEnd, HoldStart, HoldToken, TransformHold};
-pub use timeline::NamedTimeline;
+pub use timeline::{named_drag, NamedTimeline};
 
 /// Why a property target changed in [`Engine::observe_with_cause`] (LLP 1214.001 D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

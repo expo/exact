@@ -366,7 +366,7 @@ fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
 
 /// The iOS and web tools name these with their own keys.
 fn drag_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    if target != "android" {
+    if !matches!(target, "android" | "linux") {
         return Vec::new();
     }
     let refusals = crate::drags::refusals(plan).into_iter();
