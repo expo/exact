@@ -1073,3 +1073,51 @@ fn a_launch_colour_is_compiled_with_xcode_and_left_to_ios_without_it() {
         assert!(err.message.contains("color_scheme_dark"), "{err}");
     });
 }
+
+#[test]
+fn seeded_memory_switches_sign_only_the_device_app() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let id = "org.example.buffers";
+    for (field, suffix) in [
+        ("extendedVirtualAddressing", "extended-virtual-addressing"),
+        ("increasedMemoryLimit", "increased-memory-limit"),
+    ] {
+        let key = format!("com.apple.developer.kernel.{suffix}");
+        let config = |host: &str, value| json!({"app":{"id":id,"name":"Buffers"},"host":{(host):{(field):value}}});
+        for (host, value) in [("ios", json!(1)), ("macos", json!(true))] {
+            write_hello_app(app.path(), config(host, value));
+            let error = contract::Manifest::read(app.path()).unwrap_err();
+            assert!(error.contains(field), "{error}");
+        }
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            for enabled in [false, true] {
+                let plan = development_plan(app.path(), sdk, config("ios", json!(enabled)));
+                assert!(plan.stampable, "{plan:?}");
+                let signed = enabled && sdk == SdkTarget::Device;
+                assert_eq!(
+                    plan.entitlements
+                        .matches("com.apple.developer.kernel.")
+                        .count(),
+                    usize::from(signed)
+                );
+                assert_eq!(
+                    plan.entitlements
+                        .contains(&format!("<key>{key}</key><true/>")),
+                    signed
+                );
+            }
+        }
+        let source = contract::Manifest::read(app.path()).unwrap();
+        let grants = Entitlements::new(&source, id, SdkTarget::Device, false, false, false);
+        assert_eq!(grants.devices[&key], true);
+        for bundle in [
+            grants.share_extension(&source),
+            grants.widget_extension(&source),
+            grants.watch_app(&source),
+        ] {
+            assert!(!bundle.plist(false).contains(&key));
+        }
+    }
+}

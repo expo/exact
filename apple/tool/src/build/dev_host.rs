@@ -79,6 +79,7 @@ fn emit_pack(
     let mut manifest = HostPackManifest::default_for(target);
     let host = &mut manifest.hosts[0];
     host.clipboard_writer = true;
+    host.clipboard_pictures = true;
     let bundle_dst = out.join(&host.bundle_dir);
     if bundle_dst.exists() {
         fs::remove_dir_all(&bundle_dst)?;
@@ -168,7 +169,7 @@ pub fn checkout_pack(_: &Path, _: impl FnOnce() -> Result<()>) -> Result<PathBuf
 }
 
 /// Packs an unsigned `dev-device` (`ios-dev-host`, `PLATFORM_IOS = 2`) directory on
-/// `engine/core` (`StyleColumn::Web`, unconditional `URLSession`, compiled without
+/// `engine/core` (`StyleColumn::Ios`, unconditional `URLSession`, compiled without
 /// `-D RESIDENT`) with `apple/manifest.json`, `apple/dev-device/Hello.app`, and `ledger.json`.
 pub fn pack_dev_device(out: &Path, commit: &str) -> Result<PathBuf> {
     let product = core_product::build_dev_device()?;

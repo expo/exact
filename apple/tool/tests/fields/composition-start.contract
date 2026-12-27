@@ -30,7 +30,7 @@ component App:
     column:
       input value=word input=edit compositionstart=begin compositionend=finish disabled=locked readonly=held writingsuggestions=false aria-label="Word" testId="word" width=200 height=30
       textarea value=notes input=note compositionstart=begin compositionend=finish disabled=locked readonly=held aria-label="Notes" testId="notes" width=200 height=60
-      input writingsuggestions=helped aria-label="Plain" testId="plain" width=200 height=30
+      input writingsuggestions=helped -exact-smart-insert-delete=helped aria-label="Plain" testId="plain" width=200 height=30
       text log testId="log"
       button press=assign("Lock") aria-label="Lock" testId="lock":
         text "Lock"

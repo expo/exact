@@ -598,6 +598,15 @@ pub(super) fn check_command(
     if super::frame_commands::is(name) {
         return super::frame_commands::command_args(name, args, scope, shapes, span);
     }
+    if name == "copyImage"
+        && !matches!(args, [Expr::Str(id, _)] if id.starts_with('#') && id.len() > 1)
+    {
+        return err(
+            "type-argument",
+            r##"Use one literal element reference such as `copyImage("#chart")` for a view with `id="chart"`"##,
+            span,
+        );
+    }
     if name == "copyText" && args.len() != 1 {
         return err("type-arity", "`copyText(value)` takes one argument", span);
     }

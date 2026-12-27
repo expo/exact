@@ -268,6 +268,30 @@ impl Collecting {
         pub fn take_kept(&mut self) -> Option<Vec<u8>>;
     }
 
+    /// The streams that the host reads, as [`CoreEngine::declare_event_streams`] takes them.
+    /// Call before the first request of the session goes out.
+    #[cfg(feature = "event-streams")]
+    pub fn declare_event_streams(&mut self, rows: &str) {
+        self.engine.declare_event_streams(rows);
+    }
+
+    /// What the streams ask of the host, once it has the requests of the same turn.
+    #[cfg(feature = "event-streams")]
+    pub fn take_stream_commands(&mut self) -> Vec<exact_core_engine::StreamCommand> {
+        self.dispatch(CoreEngine::take_stream_commands)
+    }
+
+    /// Run what one input of stream connection `id` causes.
+    #[cfg(feature = "event-streams")]
+    pub fn stream_input(
+        &mut self,
+        id: u64,
+        input: exact_core_engine::StreamInput<'_>,
+        now: f64,
+    ) -> Verdict {
+        self.dispatch(|engine| engine.stream_input(id, input, now))
+    }
+
     /// Take the persisted values that other windows of the app saved.
     #[cfg(not(exact_core_product))]
     pub fn take_shared_settings(&mut self) {

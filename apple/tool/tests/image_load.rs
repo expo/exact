@@ -1265,6 +1265,9 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
                 disk_cache.to_str().unwrap(),
                 app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
+                root.join("apple/clipboard/MountedPicture.swift")
+                    .to_str()
+                    .unwrap(),
                 root.join("apple/swift/Share.swift").to_str().unwrap(),
                 root.join("apple/excerpt/Plain.swift").to_str().unwrap(),
                 root.join("apple/swift/ShareRequest.swift")

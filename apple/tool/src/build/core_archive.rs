@@ -285,6 +285,7 @@ pub(super) fn ios_dynamic_recipe(
         ),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
+        (true, "exact_copy_image"),
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
@@ -303,6 +304,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_slider_neutral"),
         (true, "exact_slider_thumbless"),
         (true, "exact_slider_limits"),
+        (true, "exact_suggestions"),
         (true, "exact_composition"),
         (true, "exact_paste"),
         (true, "exact_paste_html"),
@@ -493,6 +495,7 @@ pub struct CoreArchivePlan {
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
+    pub copy_image: bool,
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
@@ -511,6 +514,7 @@ pub struct CoreArchivePlan {
     pub slider_text: bool,
     pub slider_neutral: bool,
     pub slider_limits: bool,
+    pub suggestions: bool,
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
@@ -696,6 +700,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.slider_limits, "exact_slider_limits"),
+        (plan.suggestions, "exact_suggestions"),
     ])
 }
 
@@ -721,6 +726,7 @@ fn host_cfgs(
         ),
         (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
+        (plan.copy_image, "exact_copy_image"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),
         (plan.text_ranges, "exact_text_ranges"),

@@ -177,14 +177,11 @@ fn stepper_previews_while_held_and_saves_on_release() {
             "",
             42,
         ),
-        seed(&source, "held = value", "held = nil", 42),
+        seed(&source, "held = last", "held = nil", 42),
         seed(&source, "#selector(cancelled)", "#selector(ended)", 42),
-        seed(
-            &source,
-            "max(steps, 1) * range.step",
-            "Double(form.max) - range.low",
-            43,
-        ),
+        seed(&source, "range.snapped(range.high)", "range.high", 43),
+        seed(&source, "guard next != last else { return }", "", 42),
+        seed(&source, "value = range.snapped(value)", "", 42),
         seed(
             &source,
             "? .rightToLeft : .leftToRight",
