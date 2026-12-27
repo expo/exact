@@ -54,6 +54,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         moved
     }
 
+    /// What a development log says of a `visibleKeys` whose list has keys of another type.
+    pub fn visible_keys_mismatches(&self) -> impl Iterator<Item = String> + '_ {
+        let session = self.session.iter();
+        session.flat_map(|session| session.visible_keys_mismatches())
+    }
+
     /// Whether a list holds only the rows near its port.
     pub fn holds_window(&self, node: u32) -> bool {
         if const { SELECT & WINDOWS == 0 } {

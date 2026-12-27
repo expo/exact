@@ -284,6 +284,48 @@ component App:
     assert_eq!(app.scroll("days", 100.), "2,3");
 }
 
+/// The compiler cannot compare the keys of a list whose id is computed.
+#[test]
+fn keys_of_another_type_are_left_out_when_the_id_moves_to_another_list() {
+    for (kind, keys) in [("string", ["w0,w1,w2", ""]), ("number", ["", "0,1,2"])] {
+        let mut app = App::source(&format!(
+            r#"type Port = {{ visibleKeys: {kind}[] }}
+type Seen = {{ scroll: Port? }}
+component App:
+  state first = "seen"
+  state second = "other"
+  resource seen = exactGeometry("seen", threshold=0.5) as shape Seen
+  action swap:
+    first = first == "seen" ? "other" : "seen"
+    second = second == "seen" ? "other" : "seen"
+  view:
+    main width=390 height="100%":
+      text `${{(seen.scroll?.visibleKeys ?? []).join(",")}}` testId="status" height=20
+      button "Swap" press=swap testId="swap" height=20
+      list id=first virtualized=true height=120 estimated-item-height=40:
+        for i in range(60) key=`w${{i}}`:
+          row height=40 width=200:
+            text "Row"
+      list id=second virtualized=true height=120 estimated-item-height=40:
+        for i in range(60) key=i:
+          row height=40 width=200:
+            text "Row"
+"#
+        ));
+        let said = |app: &App| app.session.visible_keys_mismatch_for_test();
+        assert_eq!(app.shown(), keys[0], "{kind}");
+        assert_eq!(said(&app).is_some(), keys[0].is_empty());
+        for turn in [1, 0, 1] {
+            assert_eq!(app.press("swap"), keys[turn], "{kind}");
+            let warning = said(&app);
+            assert_eq!(warning.is_some(), keys[turn].is_empty(), "{kind}");
+            let start =
+                format!("`visibleKeys` is declared `{kind}[]`, and the rows of the list \"seen\"");
+            assert!(warning.is_none_or(|text| text.starts_with(&start)));
+        }
+    }
+}
+
 /// Drag as the canvas does: an offset inside the last interval is not reported.
 #[test]
 fn a_drag_that_reports_only_outside_the_interval_keeps_the_keys() {

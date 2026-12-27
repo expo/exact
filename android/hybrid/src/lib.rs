@@ -1305,6 +1305,12 @@ impl Session {
             .map(|msg| (msg.target, msg.text))
     }
 
+    /// What a development build logs of a `visibleKeys` whose list has keys of another type.
+    #[doc(hidden)]
+    pub fn visible_keys_mismatch_for_test(&self) -> Option<String> {
+        self.engine.visible_keys_mismatches().next()
+    }
+
     /// Drain committed clipboard writes from the engine in action order (hostless test helper).
     #[doc(hidden)]
     pub fn take_clipboard_writes_for_test(&mut self) -> Vec<String> {
