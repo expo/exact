@@ -1177,3 +1177,78 @@ component App:
         }
     }
 }
+
+/// UIKit and AppKit draw the header of a page in a bar and cover it. A layer written in the
+/// header is presented over the page, so its buttons act. A button that the bar leaves out,
+/// here a tab of a second tab list, does not.
+#[test]
+fn a_layer_in_a_covered_header_takes_the_press_of_its_buttons() {
+    use crate::failure_tests::{Host, Op};
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state edits = 0
+  action edit:
+    edits = edits + 1
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto":
+          header testId="header":
+            h2 "Page"
+            button "More" aria-haspopup="menu" popovertarget="more"
+            row role="tablist":
+              button "One" role="tab" aria-selected=true press=edit
+            row role="tablist":
+              button "Two" role="tab" aria-selected=true press=edit testId="aside"
+            column id="more" popover="auto" role="menu":
+              button "Edit" press=edit popovertarget="more" popovertargetaction="hide" testId="edit"
+          text `${edits} edits` testId="edits"
+"#;
+    // UIKit has no `hint`.
+    let mode = if cfg!(exact_host_appkit) {
+        "hint"
+    } else {
+        "auto"
+    };
+    let panel = source
+        .replace(" aria-haspopup=\"menu\"", "")
+        .replace("\"auto\" role=\"menu\"", &format!("\"{mode}\""));
+    let dialog = source
+        .replace(
+            "aria-haspopup=\"menu\" popovertarget=\"more\"",
+            "command=\"show-modal\" commandfor=\"more\"",
+        )
+        .replace(
+            "column id=\"more\" popover=\"auto\" role=\"menu\"",
+            "dialog id=\"more\"",
+        )
+        .replace(" popovertarget=\"more\" popovertargetaction=\"hide\"", "");
+    for source in [source, &panel, &dialog] {
+        let plan = contract::compile(source).unwrap();
+        let mut h = Host::new(&plan);
+        let opened = h.apply(&Op::Open("/"));
+        let taken = h.apply(&Op::Present);
+        assert!(taken.starts_with("taken"), "{source}: {opened}, {taken}");
+        let header = h.node("header");
+        assert!(h.scene.row::<exact_scene::Covered>(header).is_some());
+        // The host asks its scene before it sends a press.
+        for (button, taken) in [("aside", false), ("edit", true)] {
+            let node = h.node(button);
+            let generation = h.scene.item(node).unwrap().node.generation;
+            let target = exact_scene::Target::new(h.scene.header.revision, node, generation);
+            assert_eq!(
+                h.scene.accepts_target(&target),
+                taken,
+                "{button} in {source}"
+            );
+        }
+        h.apply(&Op::Press("edit"));
+        h.apply(&Op::Present);
+        let edits = h.node("edits");
+        assert_eq!(
+            h.scene.row::<exact_scene::Text>(edits).unwrap().1,
+            "1 edits"
+        );
+    }
+}

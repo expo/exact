@@ -502,9 +502,15 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
         "identifyMacMenu(_ item: NSMenuItem, _ name: String)" =>
             "item.identifier = NSUserInterfaceItemIdentifier(name)";
     }
+    if selected.menu_titles && selected.menu_languages {
+        swift.push_str(include_str!("../swift/MenuLanguage.swift"));
+    } else {
+        hooks! { swift, selected.menu_titles;
+            "macMenuTitle(_ name: String) -> String" =>
+                "(Bundle.main.object(forInfoDictionaryKey: \"ExactMenuTitles\") as? [String: String])?[name] ?? name", "name";
+        }
+    }
     hooks! { swift, selected.menu_titles;
-        "macMenuTitle(_ name: String) -> String" =>
-            "(Bundle.main.object(forInfoDictionaryKey: \"ExactMenuTitles\") as? [String: String])?[name] ?? name", "name";
         "macAppMenuTitle(_ verb: String) -> String" =>
             "macMenuTitle(verb + \" %@\").replacingOccurrences(of: \"%@\", with: macAppName)", "\"\\(verb) \\(macAppName)\"";
     }
@@ -1179,6 +1185,10 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 }"#];
     }
+    swift_sources!(swift; selected.face_options => [include_str!("../../../apple/fonts/FaceOptions.swift")]
+        else include_str!("../../../apple/fonts/FaceOptionsStub.swift"));
+    swift_sources!(swift; selected.symbol_variants => [include_str!("../../../apple/image-pipeline/SymbolVariant.swift")]
+        else include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"));
     swift_sources!(swift; selected.archive_plan.font_smoothing => [include_str!("../swift/FontSmoothing.swift")]
         else r#"struct MacSmoothing: Hashable {
   @inline(__always) init() {}

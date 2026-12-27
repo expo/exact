@@ -457,6 +457,22 @@ fn build_staged(
             skip_typecheck: true,
         });
     let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
+    if snapshot.work.reader {
+        if publication != native::Publication::Actor {
+            return Err(BuildError::new(
+                "contract-ts-admission",
+                "Use `exact:fetch` inside a dataActor source in a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
+            ));
+        }
+        fs::write(
+            stage.join("__exact_fetch.mjs"),
+            include_str!("exact-fetch.mjs"),
+        )?;
+        fs::write(
+            stage.join("__exact_decoder.mjs"),
+            include_str!("stream-decoder.mjs"),
+        )?;
+    }
     let http = if publication == native::Publication::Actor {
         concat!(
             include_str!("exact-http-types.d.ts"),
@@ -763,6 +779,17 @@ fn run_bundler(
                     .package_condition
                     .get()
                     .map(|c| format!("--conditions={c}")),
+            )
+            .args(
+                snapshot
+                    .work
+                    .reader
+                    .then_some([
+                        "--alias:exact:fetch=./__exact_fetch.mjs",
+                        "--inject:./__exact_decoder.mjs",
+                    ])
+                    .into_iter()
+                    .flatten(),
             )
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))

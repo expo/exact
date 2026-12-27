@@ -152,6 +152,9 @@ const FLAGS: &[(&str, Predicate)] = &[
             .any(|b| b.is_style(StyleId::TextBoxTrim))
     }),
     ("--has-text-decoration", link::plan_uses_text_decoration),
+    ("--has-text-groups", |p| {
+        features::uses_selection_group(p, false)
+    }),
     ("--has-text-language", features::text_language),
     ("--has-text-selection", features::uses_text_selection),
     ("--has-tier2", link::plan_needs_tier2_text),
