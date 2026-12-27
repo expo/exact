@@ -1169,12 +1169,14 @@ the app until `writeText` answers `true`, and the app's file until
 
 ## Send a batch to Supabase on Android
 
-The [Android example](../android/hybrid/tests/fixtures/supabase/README.md)
+The [example for Android, iOS and macOS](../android/hybrid/tests/fixtures/supabase/README.md)
 uses an app-owned `local/supabase` module. A function in `app.ts` calls
 `pushNotes({ login, bodies })`. The module restores the anonymous session,
 refreshes it if needed and saves the new credentials before the insert.
-Only a login identifier crosses into app code. A `secret.keep` grant alone
-doesn't give a TypeScript function a store.
+The screen checks the session on return to the foreground and every
+30 seconds while visible. To link an Apple identity, pass the identity
+token and original nonce to `linkApple`. The Supabase tokens stay in the
+module. A `secret.keep` grant alone doesn't give a TypeScript function a store.
 
 The same module lists, updates, upserts and deletes notes, uploads, lists and
 removes photos, and calls two Edge Functions. A photo from the system picker
