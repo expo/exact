@@ -627,7 +627,8 @@ class HttpTransport(
                     active.remove(id, entry)
                     if (!deliver) return@executeWithin
                 }
-                onDone(reply)
+                // Preloads and images have no entry to suppress a reply after shutdown.
+                if (!closed) onDone(reply)
             }
         } catch (t: Throwable) {
             if (entry != null) {

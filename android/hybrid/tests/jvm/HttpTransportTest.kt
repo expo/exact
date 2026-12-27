@@ -336,7 +336,8 @@ object HttpTransportTest {
             handle.cancel()
         }
         // The worker runs before the transport has the handle, as when the activity ends during a send.
-        for (end in listOf<(HttpTransport) -> Unit>({ it.cancel(1L) }, { it.shutdown() })) {
+        // Launch requests use id zero and have no entry in the transport's active map.
+        for ((id, shutdown) in listOf(1L to false, 1L to true, 0L to true)) {
             cancelDuringSetup { backend, url, headers, onDone, inSetup ->
                 lateinit var transport: HttpTransport
                 val slow = object : HttpBackend by backend {
@@ -353,14 +354,14 @@ object HttpTransportTest {
                     ): HttpCallHandle {
                         backend.executeWithin(limitMs, method, url, headers, body, maxBytes, priority, withdrawn, onDone)
                         inSetup()
-                        end(transport)
+                        if (shutdown) transport.shutdown() else transport.cancel(id)
                         return object : HttpCallHandle {
                             override fun cancel() = Unit
                         }
                     }
                 }
                 transport = HttpTransport(slow, ownsBackend = false)
-                transport.execute(1L, "POST", url, headers, requestBody, onDone = onDone)
+                transport.execute(id, "POST", url, headers, requestBody, onDone = onDone)
             }
         }
     }
