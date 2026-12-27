@@ -151,7 +151,13 @@ An answer that does not have the declared type fails the call too. The code is `
 
 ## Wait for a promise
 
-An `async` function works on every host. On the web, iOS, macOS, Android and Linux, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract. On Linux, an app whose `app.ts` stands beside its own modules cannot also have a collection, a Contract HTTP source, remote images, kept secrets, clipboard calls or a module that uses the camera, and the module's operations cannot take or return `bytes`.
+An `async` function works on every host. On the web, iOS, macOS, Android and Linux, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract.
+
+On Linux, an app whose `app.ts` stands beside its own modules has these limits:
+
+- It cannot import `exact:http` or read `exactTime()` or `exactViewport()`.
+- It cannot have a collection, a Contract HTTP source, remote images, kept secrets, clipboard calls or a module that uses the camera.
+- The module's operations cannot take or return `bytes`.
 
 A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`. In ibex, other promises must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
@@ -396,7 +402,9 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch`. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
-For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. On Linux the app can also have a [device collection](data.md#check-which-hosts-run-it), but not an account, a document store, native modules or a Contract HTTP source. It needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools). In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
+For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
+
+On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account, a document store, native modules or any other Contract HTTP source. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
 
 `exact:http` and [`exact:secrets`](#keep-a-secret) are the only `exact:` imports that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
 
@@ -598,4 +606,4 @@ The build uses the first value it finds in the process environment, `.env.local`
 
 Put logic that every host runs in `app.ts`. [Data answered in Rust](rust-data.md) reaches only some hosts: fixed answers run on the web, iOS and Linux, and live queries on Linux. macOS reads live data from `store.rs`.
 
-An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux and Windows. On Linux, an app that uses such a module cannot also have an `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.
+An app-owned module can answer its `async` and `read` operations [in Rust](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on iOS, macOS, Android, Linux and Windows. On Linux, `app.ts` can await the module's `async` operations, within the limits listed under [Wait for a promise](#wait-for-a-promise). Request a `read` operation from a Contract resource, not from `app.ts`. On Windows, an app can have both, but `app.ts` cannot call the module.

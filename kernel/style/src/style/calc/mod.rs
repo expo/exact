@@ -16,8 +16,8 @@ mod text;
 mod wire;
 
 pub(crate) use owner::substitutes;
-pub use parse::{box_template, font_size_template, math_function, nonnegative_row};
 pub(crate) use parse::{font_length, grid, is_env, names_math, refusal, signed};
+pub use parse::{length_template, math_function, nonnegative_row};
 #[doc(hidden)]
 pub use parse::{parse, Refused};
 
@@ -268,12 +268,21 @@ impl Node {
     fn font_operands(&self, id: StyleId) -> bool {
         !self.any(&|n| match n {
             Node::Value(_, unit) | Node::Env(EnvTerm::Input(unit)) => {
-                matches!(unit, Unit::Container(_) | Unit::Lh)
-                    || (id == StyleId::LineHeight && *unit == Unit::Percent)
+                *unit == Unit::Lh
+                    || (id == StyleId::LineHeight
+                        && matches!(unit, Unit::Container(_) | Unit::Percent))
             }
             Node::Env(_) => true,
             _ => false,
         })
+    }
+
+    /// The live numbers of a template.
+    fn inputs(&self) -> usize {
+        match self {
+            Node::Env(EnvTerm::Input(_)) => 1,
+            node => node.children().map(Node::inputs).sum(),
+        }
     }
 
     /// Whether a node anywhere in it satisfies `f`.
@@ -837,6 +846,9 @@ mod tests {
 
     #[test]
     fn a_font_template_marks_only_the_complete_interpolated_token() {
+        let font_size_template = |prefix: &str, suffix: &str| {
+            parse::length_template(StyleId::FontSize, &[prefix, suffix]).map(|(tree, _)| tree)
+        };
         assert_eq!(
             font_size_template("max(0px, ", "px)"),
             Some(Node::Max(vec![
@@ -844,7 +856,11 @@ mod tests {
                 Node::Env(EnvTerm::Input(Unit::Px))
             ]))
         );
-        for (suffix, unit) in [("rem", Unit::Rem), ("%", Unit::Percent)] {
+        for (suffix, unit) in [
+            ("rem", Unit::Rem),
+            ("%", Unit::Percent),
+            ("cqw", Unit::Container(ContainerUnit::Cqw)),
+        ] {
             assert_eq!(
                 font_size_template("max(0px, ", &format!("{suffix})")),
                 Some(Node::Max(vec![
@@ -855,18 +871,70 @@ mod tests {
         }
         let width = Node::Env(EnvTerm::Input(Unit::Viewport(ViewportUnit::Vw)));
         assert_eq!(font_size_template("", "vw"), Some(width));
+        assert_eq!(
+            font_size_template("", "cqw"),
+            Some(Node::Env(EnvTerm::Input(Unit::Container(
+                ContainerUnit::Cqw
+            ))))
+        );
         for (prefix, suffix) in [
             ("1", "vw"),
-            ("", "cqw"),
             ("calc(1", "px)"),
             ("min(0px, ", "em)"),
-            ("min(0px, ", "cqw)"),
             ("min(0px, ", ".5px)"),
             ("min(0px, ", "e2rem)"),
             ("calc(0px /* ", "px */)"),
             ("max(env(safe-area-inset-top), ", "px)"),
         ] {
             assert_eq!(font_size_template(prefix, suffix), None);
+        }
+    }
+
+    #[test]
+    fn a_template_of_two_numbers_joins_the_terms_of_one_sum() {
+        let input = |unit| Node::Env(EnvTerm::Input(unit));
+        let read = |pieces: &[&str]| length_template(StyleId::Width, pieces);
+        let live = |sign| (sign, true);
+        assert_eq!(
+            read(&["calc(", "px - ", "px)"]),
+            Some((input(Unit::Px), vec![live(1.), live(-1.)]))
+        );
+        assert_eq!(
+            read(&["calc(100% - ", "px - ", "px)"]),
+            Some((
+                Node::Sum(vec![Node::Value(100., Unit::Percent), input(Unit::Px)]),
+                vec![live(-1.), live(-1.)]
+            ))
+        );
+        // The values between and around the numbers are added in the order written.
+        assert_eq!(
+            read(&["max(4px, (8px - ", "px) - 2px + ", "px + 1px)"]),
+            Some((
+                Node::Max(vec![Node::Value(4., Unit::Px), input(Unit::Px)]),
+                vec![(8., false), live(-1.), (-2., false), live(1.), (1., false)]
+            ))
+        );
+        for unit in [Unit::Rem, Unit::Percent] {
+            let name = unit.name();
+            assert_eq!(
+                read(&[
+                    "calc(",
+                    &format!("{name} + "),
+                    &format!("{name} - 1e16{name})")
+                ]),
+                Some((input(unit), vec![live(1.), live(1.), (-1e16, false)]))
+            );
+        }
+        for pieces in [
+            ["calc(", "px * 2 + ", "px)"],
+            ["calc(", "px + ", "rem)"],
+            ["max(", "px, ", "px)"],
+            ["calc(", "", "px)"],
+            ["calc(", "px + 1", "px)"],
+            // Parentheses add the second number to the 8px first.
+            ["calc(", "px + (8px + ", "px))"],
+        ] {
+            assert_eq!(read(&pieces), None, "{pieces:?}");
         }
     }
 

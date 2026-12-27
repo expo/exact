@@ -357,7 +357,15 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
                 };
                 source.push_str(&format!("      {tag}{base} {attr} testId=\"c{index}\"\n"));
                 if tag == "view" {
-                    source.push_str("        text \"Ag gA\"\n        view width=10 height=10\n");
+                    // A text that wraps takes its size from a script. This page has only styles.
+                    let line = if case.style == StyleId::Fit {
+                        " white-space=\"nowrap\""
+                    } else {
+                        ""
+                    };
+                    source.push_str(&format!(
+                        "        text \"Ag gA\"{line}\n        view width=10 height=10\n"
+                    ));
                 }
             }
         }

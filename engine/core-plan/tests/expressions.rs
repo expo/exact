@@ -98,8 +98,9 @@ fn appkit_and_android_rotation_keep_their_planar_boundaries() {
         (r#"view rotate="y 45deg""#, false, false),
         (r#"view rotate=(on ? "x 45deg" : "none")"#, false, false),
         (full_turn, true, true),
+        ("column rotate=\"30deg\":\n      text \"Child\"", true, true),
         (
-            "column rotate=\"30deg\":\n      text \"Child\"",
+            "column rotate=\"30deg\":\n      input aria-label=\"Name\"",
             true,
             false,
         ),

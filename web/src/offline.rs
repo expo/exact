@@ -2,7 +2,9 @@
 //!
 //! `offline.js` allows for these differences between hosts and browsers:
 //! - A host can add a slash to a route, or serve a page only under its file name.
-//! - WebKit plays media only from a 206 answer, so a request for a part of a file asks the server first.
+//! - Browsers load media in parts, and WebKit plays it only from a 206 answer, so the worker cuts a part out of
+//!   the stored file. It does not ask the server first: a browser can begin such an answer from its own HTTP
+//!   cache and break it off without a connection, which stops the player.
 //! - After a restart WebKit starts a waiting version without sending `activate`, and Firefox can lose the
 //!   worker if it quits while `activate` has work to do. So a visit deletes the files of earlier versions,
 //!   once the site still publishes the version that runs. Until then they may belong to an install that

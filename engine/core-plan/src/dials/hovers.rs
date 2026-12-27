@@ -10,7 +10,7 @@ use alloc::{
     vec::Vec,
 };
 use exact_core::{layout_seam::DialSet, style_ir::StyleValue};
-use exact_plan::{ArmsId, NodesId, Plan};
+use exact_plan::{NodesId, Plan};
 
 /// Each declaration with the dials that its look reads. A text colour also reaches what is
 /// inside the element and has none of its own.
@@ -41,7 +41,7 @@ fn reads_of(p: &Plan, looks: &Looks) -> BTreeMap<u32, DialSet> {
     if inks.values().all(|dials| *dials == 0) {
         return reads;
     }
-    let inside = inside(p);
+    let inside = crate::sites::inside(p);
     let writes = |id: NodesId| {
         let mut bindings = p.node(id).bindings.iter().map(|id| p.binding(id));
         inks.contains_key(&id.0) || bindings.any(|b| b.is_style(StyleId::TextColor))
@@ -56,41 +56,4 @@ fn reads_of(p: &Plan, looks: &Looks) -> BTreeMap<u32, DialSet> {
         }
     }
     reads
-}
-
-/// The declarations directly inside each one, in any mount of them. A component's outermost box
-/// is inside each element that uses it, and what fills a slot is inside the element around the slot.
-fn inside(p: &Plan) -> BTreeMap<NodesId, Vec<NodesId>> {
-    let mut outer = BTreeMap::<ArmsId, Vec<(Option<NodesId>, Option<ArmsId>)>>::new();
-    for site in &p.component_uses {
-        let body = p.component_def(site.def).arm;
-        outer.entry(body).or_default().push((site.parent, site.arm));
-    }
-    for frame in &p.component_use_frames {
-        let Some(fill) = frame.slot_arm else { continue };
-        let def = p.component_use(frame.use_id).def;
-        let slots = p.component_slots.iter().filter(|slot| slot.def == def);
-        let slots = slots.map(|slot| (slot.parent, slot.arm));
-        outer.entry(fill).or_default().extend(slots);
-    }
-    let mut inside = BTreeMap::<NodesId, Vec<NodesId>>::new();
-    for id in (0..p.nodes.len() as u32).map(NodesId) {
-        let node = p.node(id);
-        let mut seen = BTreeSet::new();
-        let mut pending = Vec::from([(node.parent, node.arm)]);
-        while let Some((parent, arm)) = pending.pop() {
-            if let Some(parent) = parent {
-                inside.entry(parent).or_default().push(id);
-            } else if let Some(arm) = arm.filter(|arm| seen.insert(*arm)) {
-                match outer.get(&arm) {
-                    Some(places) => pending.extend(places),
-                    None => {
-                        let region = p.region(p.arm(arm).region);
-                        pending.push((region.parent, region.arm));
-                    }
-                }
-            }
-        }
-    }
-    inside
 }

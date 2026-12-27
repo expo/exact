@@ -627,6 +627,10 @@ pub trait LayoutDriver: core::any::Any {
     fn set_env(&mut self, env: &super::LayoutEnv) -> Result<(), CoreFault> {
         env.safe_area_units().map_or(Ok(()), |u| self.set_insets(u))
     }
+    /// Fixed content axes of this pane in layout units, before descendant layout.
+    fn pane_size(&self, _id: SlotId) -> Option<(i32, Option<i32>)> {
+        None
+    }
     /// The physical allocation supplies insets. The pane's fixed content axes
     /// after clearance supply container lengths, including before a host report.
     fn set_owner(

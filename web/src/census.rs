@@ -23,7 +23,12 @@ pub(crate) struct Census {
     /// A build to publish, not one of `exact dev`, installs the worker that the app declares.
     pub(crate) offline: bool,
     pub(crate) test_hooks: bool,
-    pub(crate) test_plan: Option<(Box<exact_plan::Plan>, Option<contract::WebAuth>)>,
+    /// The plan of a page under test, its web sign-in and the names of its `event_streams`.
+    pub(crate) test_plan: Option<(
+        Box<exact_plan::Plan>,
+        Option<contract::WebAuth>,
+        Vec<String>,
+    )>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) surfaces: crate::world::Compiler,
@@ -463,6 +468,7 @@ impl Census {
     ) -> String {
         let mut scope = scope.clone();
         scope.shares_fns = true;
+        scope.action = action;
         let (value, errors) = crate::expr::collect_with_sites(plan, code, &scope);
         #[cfg(test)]
         let errors = if self.first_expression_refusal {

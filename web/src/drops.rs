@@ -1,5 +1,6 @@
 //! What the drop targets of a page name in `dropAccept`, and the script that reads it.
 
+use crate::control::Inert;
 use crate::control_emission::select_template;
 use crate::events::{compact_script, handles};
 use exact_kernel_style::PropId;
@@ -61,7 +62,7 @@ impl DropTokens {
 
     /// The scripts of the drop targets. `record` hands an action the drag, and `drag` follows it
     /// over the page.
-    pub(crate) fn scripts(self, record: bool, drag: bool) -> String {
+    pub(crate) fn scripts(self, record: bool, drag: bool, inert: Inert) -> String {
         let script = |source: &str, on: &[(&str, bool)]| {
             let source = on.iter().fold(source.to_owned(), |source, (name, on)| {
                 select_template(&source, name, *on)
@@ -78,8 +79,13 @@ impl DropTokens {
             out += &script(include_str!("drop-accept.js"), &[text]);
         }
         if drag {
-            let on = [text, ("record", record), ("accept", self.listed)];
-            out += &script(include_str!("drag.js"), &on);
+            let on = [
+                text,
+                ("record", record),
+                ("accept", self.listed),
+                ("modal", inert != Inert::Ancestors),
+            ];
+            out += &inert.guard(&script(include_str!("drag.js"), &on));
         }
         if self.files {
             out += &script(include_str!("drop-guard.js"), &[]);

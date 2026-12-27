@@ -12,58 +12,49 @@ before adding a package to
 On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement.
 
-Where this page excludes `worlds`, leave out
-[`surfaces`](../contract/reference/APP-JSON.md#packages-and-modules) too.
+On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
+when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
+a host that cannot link these providers.
 
 - Standalone iOS, Android and macOS apps without collections can call
-  [`openBrowser`](#exactin-app-browser) from a button press. On iOS
-  and macOS, the app must also omit `worlds`. On iOS, it must also omit
-  app-defined Canvas drawers.
+  [`openBrowser`](#exactin-app-browser) from a button press.
 - Standalone iOS, macOS and Android apps without collections can record
   audio and read the level with [`@exact/media`](#exactmedia). On iOS
   and [Android](#record-video-on-android), these apps can also record
-  video with sound. On iOS, omit Canvas drawers and `worlds` for both
-  kinds of recording.
+  video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
-  [`readText`](#exactclipboard). On iOS, the app must also omit Canvas
-  drawers and `worlds`. The same Android and Linux apps can copy HTML
-  with `writeHtml`. Android can also mark a copy as sensitive. Linux can copy
-  addresses with `writeUrl` and report changes with `clipboardKinds`.
+  [`readText`](#exactclipboard). The same Android and Linux apps
+  can copy HTML with `writeHtml`. Android can also mark a copy as sensitive.
+  Linux can copy addresses with `writeUrl` and report changes with
+  `clipboardKinds`.
 - Standalone iOS and Android apps without collections can read the device's
-  position with [`@exact/location`](#exactlocation). On iOS, the app must
-  also omit Canvas drawers and `worlds`.
+  position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
-  choose contacts with [`@exact/contacts`](#exactcontacts). On iOS, the app
-  must also omit Canvas drawers and `worlds`.
+  choose contacts with [`@exact/contacts`](#exactcontacts).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
-  On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS, macOS and Android apps without collections can ask for
   Face ID, a fingerprint or the device passcode with
-  [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
-  Canvas drawers and `worlds`.
+  [`@exact/local-auth`](#exactlocal-auth).
 - Standalone iOS, macOS, Android and Linux apps without collections can find
   devices on the network with [`@exact/local-network`](#exactlocal-network).
-  On iOS, the app must also omit Canvas drawers and `worlds`.
-- Standalone iOS apps without collections, Canvas drawers or `worlds`
+- Standalone iOS apps without collections or Canvas drawers in `data/`
   can call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections and web apps
   can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
 - Standalone iOS and Android apps without collections, and web apps, can scan
   codes with the camera through
-  [`@exact/barcode-scanner`](#exactbarcode-scanner). On iOS, the app must also
-  omit Canvas drawers and `worlds`.
+  [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS and Android apps without collections, and web apps, can read
-  the [level of a playing sound](#show-the-level-of-a-playing-sound). On iOS,
-  the app must also omit Canvas drawers and `worlds`.
+  the [level of a playing sound](#show-the-level-of-a-playing-sound).
+  On iOS, the player requires an app without Canvas drawers, `surfaces`
+  or `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
-  can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
-  Canvas drawers and `worlds`.
+  can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
-  [`@exact/dictionary`](#exactdictionary). On iOS, the app must also omit
-  Canvas drawers and `worlds`.
+  [`@exact/dictionary`](#exactdictionary).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`.
@@ -74,7 +65,7 @@ Where this page excludes `worlds`, leave out
 Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit, embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
-without collections, Canvas drawers or `worlds` can display the map and
+without collections or Canvas drawers in `data/` can display the map and
 translate text.
 
 On the web and in standalone Android apps without collections, MapLibre
@@ -116,7 +107,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
@@ -157,9 +148,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 | Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -473,7 +464,7 @@ text field for the code in these cases.
 `getSupportedFormats` lists the formats that the device can read, with the
 names above. Read it with a resource. It needs no grant, does not start the
 camera and works without the view. All three hosts read all 13 today.
-An iOS app with collections, Canvas drawers or `worlds` cannot call it, and
+An iOS app with collections or Canvas drawers in `data/` cannot call it, and
 `exact check` says so.
 
 ```contract
@@ -904,7 +895,7 @@ test "The network returns within one frame":
 ### `@exact/dictionary`
 
 Look a word up in the system dictionary on iOS and macOS. Use a standalone
-app without collections. On iOS, leave out Canvas drawers and `worlds` too.
+app without collections. On iOS, leave out Canvas drawers in `data/` too.
 Add `"packages": ["@exact/dictionary"]` in `app.json`.
 
 | Operation | Options | Result | Grants |
@@ -956,8 +947,8 @@ Add `"@exact/in-app-browser"` to `packages` in `app.json`. Call
 URL of up to 4096 UTF-8 bytes. Use `send` to receive the result.
 
 On iOS, macOS and Android, use a standalone app without collections.
-On iOS and macOS, omit `worlds` and use a toolchain that includes the
-package's Swift provider. On iOS, omit app-defined Canvas drawers.
+On iOS and macOS, use a toolchain that includes the package's Swift
+provider. On iOS, omit Canvas drawers in `data/`.
 On Android, build without `--host-pack` so the build can include the
 Custom Tabs provider.
 
@@ -1750,8 +1741,9 @@ fails, and the sound plays on, if
 
 On Android and the web the failure has the code `Unavailable`. On Android its
 `message` tells a file that cannot be read from a sound that does not end within
-10 minutes. After a failure, run `retry level` in an action, for example when it
-changes the `src`. Other hosts refuse `playbackLevel`.
+10 minutes. On the web the failure clears when the `audio` gets another `src`. To
+read the same file again, and after any failure on Android, run `retry level` in
+an action. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 
@@ -1765,8 +1757,8 @@ controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
 network requests, remote images and other native modules or views. Without
 collections or `app.ts`, they can use [`readText`](#exactclipboard).
 Standalone iOS apps without
-collections, Canvas drawers or `worlds` support `scheduleLocal`, `cancelLocal`
-and registration with Apple Push Notification service (APNs).
+collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
+`notificationSettings` and registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1774,8 +1766,32 @@ and registration with Apple Push Notification service (APNs).
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
+| `notificationSettings` | none (iOS and macOS) | `NotificationSettings` | `notifications.deliver` |
 | `setAppBadge` | `count: int` (iOS, macOS and the web) | none | `notifications.deliver` |
 | `clearAppBadge` | none (iOS, macOS and the web) | none | `notifications.deliver` |
+
+On iOS and macOS, call `notificationSettings()` again when the person returns from
+Settings. Each call reads the current choices without asking for permission,
+scheduling a reminder or changing the icon. Before the first decision,
+`authorizationStatus` is `"undetermined"`. The other values are `"authorized"`,
+`"denied"`, `"provisional"` and `"ephemeral"` (iOS only). Check `alertSetting` and
+`badgeSetting` separately. Each can be `"enabled"`, `"disabled"` or
+`"notSupported"`. A system value the provider does not recognize returns
+`"unknown"` for that field.
+
+```contract
+use NotificationSettings, notificationSettings from "@exact/notifications"
+component App:
+  mutation settings as shape NotificationSettings
+  action refresh:
+    send settings = notificationSettings()
+  view:
+    column:
+      button "Refresh" press=refresh
+      text settings?.authorizationStatus ?? "waiting"
+      text settings?.alertSetting ?? "waiting"
+      text settings?.badgeSetting ?? "waiting"
+```
 
 `PushSubscription` is `{ token: string, apnsEnvironment: string?, provider: string? }`.
 
@@ -2490,8 +2506,8 @@ with Apple in this session and `"not-found"` for an unknown user.
 ### `@exact/translation`
 
 Translate a sentence inline on iOS 26 and macOS 26 or later. Use a
-standalone app without collections. On iOS, leave out Canvas drawers and
-`worlds` too. Add `"packages": ["@exact/translation"]` in `app.json`.
+standalone app without collections. On iOS, leave out Canvas drawers in
+`data/` too. Add `"packages": ["@exact/translation"]` in `app.json`.
 Pass both languages as BCP 47 tags.
 
 | Operation | Options | Result | Grants |

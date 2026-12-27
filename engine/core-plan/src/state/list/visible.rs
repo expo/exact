@@ -29,6 +29,18 @@ fn cut(clip: &mut Edges, [x, y]: [f64; 2], [left, top, right, bottom]: Edges) {
     ];
 }
 
+impl List {
+    /// The keys of the mounted rows that the list still has.
+    pub(in crate::state) fn mounted_keys(&self) -> impl Iterator<Item = &Value> {
+        self.mounted
+            .iter()
+            .filter_map(|mounted| match mounted.child {
+                Child::Row(row) => Some(&self.get_row(row)?.key),
+                Child::Space(..) => None,
+            })
+    }
+}
+
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Whether the rows of a list wait to be measured. Its reading stays until they are.
     pub(in crate::state) fn rows_unsettled(&self, id: SlotId) -> bool {
