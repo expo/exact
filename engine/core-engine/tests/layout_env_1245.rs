@@ -43,7 +43,9 @@ fn grid_host(viewport: Viewport, line: Option<f32>) -> exact_core_engine::HostIn
             }
             exact_engine_api::Metrics::new(
                 (advance * widest as f32).min(width),
-                self.0.unwrap_or(size) * lines as f32,
+                self.0
+                    .map_or(size, |normal| r.runs[0].style.line_height.unwrap_or(normal))
+                    * lines as f32,
                 size - size / 4.,
             )
         }

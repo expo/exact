@@ -204,22 +204,26 @@ pub(super) fn label(parts: &mut Vec<Node>, class: ClassRows<'_>, span: Span) {
 
 /// The box around a title and its value.
 pub(super) fn box_rows(grow: Expr, span: Span, pair: bool, class: ClassRows<'_>) -> Vec<Attr> {
-    vec![
+    let mut rows = vec![
         s("display", "flex", span),
         s("flex-direction", "row", span),
         m("flex-wrap", "value-wrap", span),
         s("align-items", "center", span),
         m("column-gap", "value-gap", span),
-        if pair && uikit(class) {
-            // UIListContentConfiguration.valueCell() separates its text guides by four points.
-            n("row-gap", 4., span)
-        } else {
-            m("row-gap", "stack-gap", span)
-        },
         attr("flex-grow", grow, span),
         n("flex-shrink", 1.0, span),
         n("min-width", 0.0, span),
-    ]
+    ];
+    if pair && uikit(class) {
+        // UIListContentConfiguration.valueCell() leaves four points between
+        // the labels' fitted heights. The body's baseline spacing differs
+        // from the height of a single line at accessibility sizes.
+        rows.push(s("line-height", "normal", span));
+        rows.push(n("row-gap", 4., span));
+    } else {
+        rows.push(m("row-gap", "stack-gap", span));
+    }
+    rows
 }
 
 /// Whether an attribute says how wide its element is in its row.
