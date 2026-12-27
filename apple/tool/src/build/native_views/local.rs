@@ -106,6 +106,11 @@ pub fn shows_definitions(plan: &Plan) -> bool {
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
 }
 
+/// Whether a linked provider calls the HTML sanitizer of the engine archive.
+pub fn writes_clipboard_html(plan: &Plan) -> bool {
+    local::sanitizes_clipboard(plan, local::clipboard::WRITE_HTML)
+}
+
 /// The engine of a collection has no entry for the commands of a browser tab.
 pub fn has_browser(plan: &Plan) -> bool {
     plan.views
@@ -1213,6 +1218,11 @@ impl Packages {
             registry.push_str("@_exported import ExactAppModules\n");
         }
         for provider in &self.providers {
+            // The C interface of the package's Rust, which the app's engine archive links.
+            let headers = provider.directory.with_file_name("swift/include");
+            if !local::app_owned(&provider.package) && headers.is_dir() {
+                search.extend(["-I".into(), headers.display().to_string()]);
+            }
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];

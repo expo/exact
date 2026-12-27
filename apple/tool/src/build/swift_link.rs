@@ -548,20 +548,23 @@ pub(super) fn select_opt_in_hosts(
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
-        hooks.scroll_timelines = reloadable
-            || animations
-                && plan.bindings.iter().any(|b| {
-                    b.is_style(exact_schema::StyleId::AnimationTimeline)
-                        && b.direct_text(plan)
-                            .is_none_or(|v| v.trim().starts_with("--"))
-                });
-        hooks.drag_timelines = hooks.scroll_timelines
+        let (named, view) = if reloadable {
+            (true, true)
+        } else if animations {
+            super::motion::timelines(plan)
+        } else {
+            (false, false)
+        };
+        hooks.view_timelines = view;
+        hooks.scroll_timelines = named || view;
+        hooks.drag_timelines = named
             && (reloadable
                 || plan.bindings.iter().any(|b| {
                     b.is_style(exact_schema::StyleId::DragTimeline)
                         && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
                 }));
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
+        sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =

@@ -328,7 +328,11 @@ fn android_moves_a_video_or_an_audio_and_refuses_fast_seek_without_one() {
         .unwrap()
     };
     for target in android_targets() {
-        for player in ["audio \"song.mp3\"", "video \"clip.mp4\""] {
+        for player in [
+            "audio \"song.mp3\"",
+            "audio \"song.mp3\" currentTime=3",
+            "video \"clip.mp4\"",
+        ] {
             let plan = plan(&format!("      {player} id=track\n"));
             require_presenters(&plan, Some(target)).unwrap();
             let checked = crate::DYNAMIC
@@ -338,6 +342,15 @@ fn android_moves_a_video_or_an_audio_and_refuses_fast_seek_without_one() {
         }
         let error = require_presenters(&plan(""), Some(target)).unwrap_err();
         assert!(error.contains("`fastSeek` needs a `video`"), "{error}");
+    }
+    for (player, moves) in [
+        ("audio \"song.mp3\"", false),
+        ("audio \"song.mp3\" currentTime=3", true),
+        ("video \"clip.mp4\" currentTime=3", false),
+    ] {
+        let source = format!("component App\n  view\n    {player}\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(exact_core_plan::uses_media_seek(&plan), moves, "{player}");
     }
 }
 
@@ -1051,12 +1064,44 @@ component App
         mac.contains("animation_timeline") || mac.contains("animation-timeline"),
         "{mac}"
     );
-    let view = contract::compile(&source.replace(
-        "animation-timeline=\"--swipe\"",
-        "animation-timeline=\"view()\"",
-    ))
-    .unwrap();
-    assert!(admit_ios(&view, false).is_err());
+}
+
+#[test]
+fn only_uikit_drives_a_view_timeline_from_the_nearest_scroller() {
+    let source = r#"keyframes fade:
+  from opacity=0.6
+  to opacity=1
+component App:
+  view:
+    scroll height=240:
+      box height=300
+      text "Example" animation="fade 1s linear both" animation-timeline="view()"
+      box height=300
+"#;
+    let plan = |value: &str| contract::compile(&source.replace("view()", value)).unwrap();
+    use exact_scene::motion::{VIEW_X, VIEW_Y};
+    for (value, axis) in [
+        ("view()", VIEW_Y),
+        ("view(y)", VIEW_Y),
+        ("view(block)", VIEW_Y),
+        ("view(x)", VIEW_X),
+        ("view(inline)", VIEW_X),
+    ] {
+        let p = plan(value);
+        admit_ios(&p, false).unwrap();
+        let links = emit_uikit(&p, false, false, true, false).unwrap();
+        assert!(
+            links.contains(&format!("Timeline::Consumer({axis})")),
+            "{value}"
+        );
+        let android = emit_android(&p).unwrap_err();
+        assert!(android.contains("animation_timeline"), "{android}");
+        assert!(emit_appkit(&p, false, false, true, false).is_err());
+    }
+    for value in ["scroll()", "view(10%)", "view(y 4px auto)"] {
+        let error = admit_ios(&plan(value), false).unwrap_err();
+        assert!(error.contains("animation_timeline"), "{error}");
+    }
 }
 
 #[test]
