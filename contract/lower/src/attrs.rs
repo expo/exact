@@ -501,7 +501,7 @@ impl Lowerer<'_> {
         crate::var_tokens::carried(&mut self.cx, a)?;
         let placed;
         let a = if a.name == "-exact-menu" {
-            placed = crate::menus::menu_placement(tag, a)?;
+            placed = crate::menus::menu_placement(tag, a, self.cx.shortcut_platform)?;
             &placed
         } else {
             a
@@ -752,6 +752,21 @@ impl Lowerer<'_> {
                         crate::theme::motion_tokens(&self.cx),
                     ),
                     StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
+                    _ if *rows == [StyleId::AllowsTightening]
+                        && matches!(scope.probe(&a.value, &self.types.shapes), Ok(Ty::Bool)) =>
+                    {
+                        let word = |b: bool| Expr::Str(b.to_string(), a.span);
+                        let value = match a.value {
+                            Expr::Bool(b, _) => word(b),
+                            _ => Expr::Ternary(
+                                Box::new(a.value.clone()),
+                                Box::new(word(true)),
+                                Box::new(word(false)),
+                                a.span,
+                            ),
+                        };
+                        Some(vec![Attr { value, ..a.clone() }])
+                    }
                     _ if *rows == [StyleId::ControlSize] => {
                         let mut attr = a.clone();
                         result_arms(&mut attr.value, &mut |value| {

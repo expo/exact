@@ -1086,6 +1086,7 @@ extension SessionView {
         clamp: Int(clampInfo.clamp),
         ellipsis: macTextEllipsis(clampInfo.overflow),
         keepsEnd: macosHasMiddleEllipsis && macTextKeepsEnd(clampInfo.overflow),
+        tightening: tightens(clampInfo.numeric),
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
         smoothing: MacSmoothing(snapshot, id), language: textLanguage(snapshot, id))

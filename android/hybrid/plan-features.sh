@@ -101,6 +101,7 @@ read_plan_features() {
         has_swipe_toggles:--has-swipe-toggles \
         has_text_box:--has-text-box \
         has_text_decoration:--has-text-decoration \
+        has_text_groups:--has-text-groups \
         has_text_language:--has-text-language \
         has_text_selection:--has-text-selection \
         has_tile_reorder:--has-tile-reorder \
