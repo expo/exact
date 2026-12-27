@@ -1196,7 +1196,11 @@ pub(crate) fn attribute_at(
             return Err(format!("property {} needs one id", id.name()));
         }
         if plan.facts.mounted_refs {
-            return Ok(html_attribute(&format!("data-exact-ref-{name}"), text));
+            let mut out = html_attribute(&format!("data-exact-ref-{name}"), text);
+            if let Some(copy) = idref::invoked_copy(plan, site, id, text) {
+                out.push_str(&html_attribute("data-exact-copy", &copy.to_string()));
+            }
+            return Ok(out);
         }
         let resolved = text
             .split_ascii_whitespace()

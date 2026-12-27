@@ -4,7 +4,9 @@ import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
+import {press, publishedPages} from './support/published-pages.mjs';
 
+const {published} = publishedPages();
 const root = resolve(import.meta.dir, '../..');
 const EXIT = '-exact-exit-animation="panel-out 400ms linear"';
 const keyframes = 'keyframes panel-out:\n  from opacity=1\n  to opacity=0\n';
@@ -428,4 +430,79 @@ for (const engine of engines) {
       expect(await page.getByTestId('tip').evaluate(tip => [tip.matches(':popover-open'), tip.inert, getComputedStyle(tip).opacity])).toEqual([true, false, '1']);
     } finally { await page.close(); }
   }, 30000);
+}
+
+// Two cards of one component. A row in each runs the card's own action.
+const cards = `keyframes out:
+  to opacity=0
+
+component App:
+  state both = true
+  action toggle:
+    both = !both
+  view:
+    column:
+      button "Toggle" press=toggle
+      Card(name="B")
+      if both:
+        Card(name="A")
+component Row:
+  props:
+    label: string
+    ask: action(string)
+  view:
+    button label press=ask(label)
+component Card:
+  props:
+    name: string
+  state pending: string? = none
+  state log = ""
+  derive target = match pending { case some(id) => id, case none => "-" }
+  action ask(id: string):
+    pending = some(id)
+  action stop:
+    close("remove")
+  action finish:
+    log = log + target
+    pending = none
+  view:
+    column:
+      Row(label=\`Ask \${name}\`, ask=ask)
+      text \`\${target} \${log}\` testId=\`read-\${name}\`
+      dialog id="remove" bind=pending close=finish aria-label=\`Remove \${name}\` testId=\`dialog-\${name}\` -exact-exit-animation="out 40ms linear both":
+        button \`Cancel \${name}\` commandfor="remove" command="close"
+        button \`Stop \${name}\` press=stop
+`;
+const mounted = {name: 'Cards', app: {id: 'dev.exact.cards', name: 'Cards'}, web_mounted_references: true};
+
+for (const engine of engines) {
+  published(`each copy of a component opens and closes its own dialog (${engine})`,
+    `copies-${engine}`, cards, '/', async page => {
+      const read = card => page.getByTestId(`read-${card}`).textContent();
+      const shows = (card, open, value) => page.waitForFunction(([card, open, value]) => {
+        const part = name => document.querySelector(`[data-testid="${name}-${card}"]`);
+        return part('dialog').matches(':modal') === open && part('read').textContent === value;
+      }, [card, open, value]);
+      const ways = {
+        cancel: card => press(page, `Cancel ${card}`),
+        escape: () => page.keyboard.press('Escape'),
+        stop: card => press(page, `Stop ${card}`),
+      };
+      const log = {A: '', B: ''};
+      for (const [card, other] of [['A', 'B'], ['B', 'A']]) for (const close of Object.values(ways)) {
+        await press(page, `Ask ${card}`);
+        await shows(card, true, `Ask ${card} ${log[card]}`);
+        await shows(other, false, `- ${log[other]}`);
+        await close(card);
+        log[card] += `Ask ${card}`;
+        await shows(card, false, `- ${log[card]}`);
+        expect(await read(other)).toBe(`- ${log[other]}`);
+      }
+      await press(page, 'Toggle');
+      await page.getByTestId('read-A').waitFor({state: 'detached'});
+      await press(page, 'Ask B');
+      await shows('B', true, `Ask B ${log.B}`);
+      await press(page, 'Cancel B');
+      await shows('B', false, `- ${log.B}Ask B`);
+    }, [], {'app.json': JSON.stringify(mounted)}, engine);
 }

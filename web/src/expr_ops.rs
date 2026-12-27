@@ -1042,6 +1042,14 @@ pub(super) fn lower_ops(
                             scope.command_site.as_ref(),
                             &run,
                         )?);
+                    } else if let Some(command) = crate::projection::props::idref::copied_command(
+                        plan,
+                        (command, &args),
+                        scope.command_site.as_ref().map(|site| site.node),
+                        ops,
+                        at,
+                    ) {
+                        statements.push_str(&command);
                     } else {
                         statements.push_str(&crate::commands::lower(
                             plan,

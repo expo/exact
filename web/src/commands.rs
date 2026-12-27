@@ -210,7 +210,7 @@ fn unlowered(name: &str) -> String {
 #[derive(Clone)]
 pub(crate) struct HandlerSite {
     pub(crate) event: exact_plan::EventKind,
-    node: usize,
+    pub(crate) node: usize,
     body: Code,
     captures_row: Rc<Cell<bool>>,
 }
@@ -496,7 +496,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
 }
 /// The key of the row that runs a command. Timer and mutation continuations can run outside any
 /// mounted row.
-fn row_key(handled: bool) -> &'static str {
+pub(crate) fn row_key(handled: bool) -> &'static str {
     choose(handled, "k", "typeof k==='string'?k:null")
 }
 
@@ -589,6 +589,12 @@ pub(crate) struct DialogRows {
 }
 
 pub(crate) fn prove_row_ids(plan: &Plan) {
+    if plan.facts.mounted_refs {
+        plan.facts
+            .dialog_row_ids
+            .replace(idref::copied_dialogs(plan));
+        return;
+    }
     if !selected(plan).dialog {
         return;
     }
@@ -982,7 +988,10 @@ impl Selection {
 }
 
 pub(crate) fn share_dialog_copies(plan: &Plan, authored: Option<&Plan>) -> Result<(), String> {
-    if let Some(authored) = authored.filter(|_| selected(plan).dialog) {
+    let copied = |authored: &Plan| {
+        plan.facts.mounted_refs && !authored.facts.dialog_row_ids.borrow().is_empty()
+    };
+    if let Some(authored) = authored.filter(|authored| selected(plan).dialog || copied(authored)) {
         idref::share_dialog_copies(plan, authored)?;
         plan.facts
             .dialog_row_ids
@@ -1083,6 +1092,7 @@ pub(crate) fn wire(
     let mut script = String::new();
     let exits = plan.facts.motion.closes_dialogs();
     let bound = contract::binds_dialog(plan);
+    let copied = plan.facts.mounted_refs && !plan.facts.dialog_row_ids.borrow().is_empty();
     if exits && bound {
         let ids: Vec<_> = plan
             .view_nodes()
@@ -1097,9 +1107,10 @@ pub(crate) fn wire(
             })
             .collect();
         let ids = crate::sanitize::escape_inline_script(&serde_json::to_string(&ids).unwrap());
+        let name = choose(copied, "(focusRows.get(n)?.[0]??n.id)", "n.id");
         // A new item cannot inherit the focus of an opening that is still leaving.
         script.push_str(&format!(
-            "const endBoundExit=n=>{{if({ids}.includes(n.id)&&n.hasAttribute('data-exact-closing'))n.close();}};"
+            "const endBoundExit=n=>{{if({ids}.includes({name})&&n.hasAttribute('data-exact-closing'))n.close();}};"
         ));
     }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
@@ -1169,6 +1180,7 @@ pub(crate) fn wire(
                 crate::tooltip::has_interest(plan),
             );
             let references = select_template(&references, "covered", covers);
+            let references = select_template(&references, "copies", copied);
             let names = idref::field::names(plan);
             let references = select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
