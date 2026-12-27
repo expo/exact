@@ -56,13 +56,19 @@ function draw(box,state,z=state.z){
 // The point of the child, from 0 to 1 on each axis, under `at` in the port.
 function under(box,state,at){
   const m=measure(box,state),from=place(m,state.z,state.rtl);
-  return [box.scrollLeft,box.scrollTop].map((offset,i)=>(offset+at[i]-from[i])/(m.size[i]*state.z));
+  return [box.scrollLeft,box.scrollTop].map((offset,i)=>{
+    // Keep the fractional part across wheel ticks until the browser scrolls elsewhere.
+    const wanted=state.offset?.[i];
+    if(offset===Math.round(wanted))offset=wanted;
+    return (offset+at[i]-from[i])/(m.size[i]*state.z);
+  });
 }
 // Zooms to `z` with the child's `point` under `at`, as near as the extent allows.
 function zoom(box,state,z,point,at){
   const shown=draw(box,state,z);
   if(!shown)return;
-  const [left,top]=[0,1].map(i=>shown.to[i]+point[i]*shown.size[i]*state.z-at[i]);
+  state.offset=[0,1].map(i=>shown.to[i]+point[i]*shown.size[i]*state.z-at[i]);
+  const [left,top]=state.offset.map(Math.round);
   box.scrollTo({left,top,behavior:'instant'});
 }
 function glide(box,state,z,at){
@@ -150,7 +156,7 @@ function find(records){
     const kept=state.child.style.transformOrigin&&(!state.touch||box.style.touchAction===state.touch);
     if(!kept)dress(box,state);
     else if(attributeName==='style')continue;
-    if(attributeName!=='style')stop(state);
+    if(attributeName!=='style'){stop(state);state.offset=null;}
     draw(box,state,attributeName==='src'?1:state.z);
   }
   for(const [box,state] of zooms)if(!root.contains(box)){
@@ -175,7 +181,7 @@ function find(records){
     if(state.child===child)continue;
     if(state.child)sizes.unobserve(state.child);
     stop(state);
-    Object.assign(state,{child,z:1,moved:[0,0],look:''});
+    Object.assign(state,{child,z:1,offset:null,moved:[0,0],look:''});
     if(!child)continue;
     state.block=getComputedStyle(child).display==='inline';
     dress(box,state);
