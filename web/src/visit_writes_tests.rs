@@ -273,3 +273,78 @@ component Picker:
     assert_eq!(leaks(source), 1);
     assert_eq!(leaks(&source.replace("result=draft", "result=\"a\"")), 0);
 }
+
+#[test]
+fn a_returned_field_value_stays_with_the_receivers_of_its_picker() {
+    let source = r#"
+routes nav:
+  edit "/" Editor:
+    pick "/pick/:kind" Picker
+    secret "/secret" Secret
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Editor:
+  state page = ""
+  state key = ""
+  state kind = "a"
+  action choose(value: string):
+    page = value
+  action unlock(value: string):
+    key = value
+  action show:
+    nav = push(nav, path("pick", kind), result=choose)
+  action ask:
+    nav = push(nav, path("secret"), result=unlock)
+  action visit:
+    openURL("https://a.example/" + page)
+  view:
+    button "Pick" press=show
+    button "Ask" press=ask
+    button "Visit" press=visit
+component Picker(kind: string):
+  action select:
+    nav = back(nav, result="a")
+  view:
+    button "Use" press=select
+component Secret:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action select:
+    nav = back(nav, result=draft)
+  view:
+    input type="password" input=edit aria-label="Password"
+    button "Use" press=select
+"#;
+    let leaks = |edits: &[(&str, &str)]| {
+        let source = edits.iter().fold(source.to_owned(), |source, (from, to)| {
+            assert!(source.contains(from), "{from}");
+            source.replace(from, to)
+        });
+        [
+            contract::ComponentTier::Defs,
+            contract::ComponentTier::Frames,
+        ]
+        .map(|tier| {
+            let plan = contract::compile_at_tier(&source, tier).unwrap();
+            addresses(&plan).unwrap().len()
+        })
+    };
+    assert_eq!(leaks(&[]), [0, 0]);
+    let chosen = r#"path("pick", (kind == "" ? "a" : kind))"#;
+    assert_eq!(leaks(&[(r#"path("pick", kind)"#, chosen)]), [0, 0]);
+    for (from, to) in [
+        (
+            r#"path("secret"), result=unlock"#,
+            r#"path("secret"), result=choose"#,
+        ),
+        (r#"" + page)"#, r#"" + key)"#),
+    ] {
+        assert_eq!(leaks(&[(from, to)]), [1, 1], "{to}");
+    }
+    // Without a page of its own, the password can return from either picker.
+    let stack = "      for e in stack(nav) key=e.id:\n        if e.name == \"edit\":\n          Editor()\n        else:\n          Secret()\n";
+    assert_eq!(leaks(&[("      outlet\n", stack)]), [1, 1]);
+}
