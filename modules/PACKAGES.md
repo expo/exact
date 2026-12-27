@@ -1884,7 +1884,12 @@ also shows while the app is in front.
   of an app that are due first. One with `daily` counts once.
 - Android 12 and later can show a reminder
   [up to an hour late](https://developer.android.com/develop/background-work/services/alarms#inexact),
-  or later while the phone saves battery. No reminder shows early.
+  or later while the phone saves battery. No reminder shows early. An alarm clock,
+  timer or calendar app can have them on time. Add
+  [`android.permission.USE_EXACT_ALARM`](https://developer.android.com/develop/background-work/services/alarms#exact-permission-declare)
+  to `permissions` in `app.json`, with a sentence that says why. Android 13 and later
+  grant it at install, and Google Play accepts it only for such apps. For Android 12,
+  also add `android.permission.SCHEDULE_EXACT_ALARM`.
 - A reminder that came due while an Android phone was off shows when the phone
   starts. For this the build adds the permission `RECEIVE_BOOT_COMPLETED`, which
   shows no request. After a person force-stops the app in Settings, its

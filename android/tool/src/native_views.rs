@@ -613,6 +613,13 @@ pub(crate) fn stage_or_check(
                         .unwrap_or("emptyList()"),
                     notifications::KOTLIN_PACKAGE
                 );
+                // Without one of them, Android can deliver an alarm an hour late.
+                for name in ["USE_EXACT_ALARM", "SCHEDULE_EXACT_ALARM"] {
+                    let name = format!("android.permission.{name}");
+                    if config["permissions"][&name].is_string() {
+                        permissions.insert(name);
+                    }
+                }
             }
             held.push_str(&format!("    private val reminders = exact.modules.exact_notifications.ReminderProvider({channels})\n"));
             closes.push("reminders.close()");
