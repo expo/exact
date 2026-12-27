@@ -260,12 +260,12 @@ type ForecastEntry = { date: number, props: ForecastProps }
 type Choices = { country: string?, city: string? }
 
 component App:
-  state cities = [City(id="oslo", country="no", name="Oslo", degrees=4), City(id="rome", country="it", name="Rome", degrees=14)]
+  state cities: City[100] = [City(id="oslo", country="no", name="Oslo", degrees=4), City(id="rome", country="it", name="Rome", degrees=14)]
   derive countryRows = [Row(id="it", title="Italy", within=none), Row(id="no", title="Norway", within=none)]
   derive cityRows = cities.map(c => Row(id=c.id, title=c.name, within=some(c.country)))
   derive forecasts = [ForecastEntry(date=0, props=ForecastProps(cities=cities))]
   view:
-    text `${cities.length} cities`
+    text "Weather"
 
 component Forecast:
   inject:
