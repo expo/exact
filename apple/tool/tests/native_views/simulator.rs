@@ -545,3 +545,122 @@ component App:
         include_str!("PhotoPicker.swift"),
     )
 }
+
+#[test]
+fn pencil_interaction_requires_the_ios_provider() {
+    let app = repo_root().join("modules/packages/pencil/tests/ink");
+    contract::preflight(&app, Some("ios")).unwrap();
+    for host in ["android", "macos", "web", "linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app, Some(host)).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.remedy.contains("pencil-interaction")
+                    && error.remedy.contains("tool buttons")),
+            "{host}: {errors:?}"
+        );
+    }
+}
+
+fn pencil_plan(app: &Path) -> exact_plan::Plan {
+    let source = app.join("app.contract");
+    let built = contract::compile_path_for_build(&source, Default::default(), Some("ios")).unwrap();
+    built.compiled.0.unwrap().0
+}
+
+#[test]
+fn pencil_interaction_links_only_when_placed_on_ios() {
+    use exact_apple_tool::build::native_views::local;
+
+    let app = repo_root().join("modules/packages/pencil/tests/ink");
+    let mut placed = pencil_plan(&app);
+    let packages = local::ios(&placed, &app).unwrap();
+    assert!(packages.selected() && packages.views && !packages.calls);
+
+    let plain = contract::compile("component App:\n  view:\n    text \"Ink\"\n").unwrap();
+    let unlisted = tempfile::tempdir().unwrap();
+    for dir in [unlisted.path(), app.as_path()] {
+        let packages = local::ios(&plain, dir).unwrap();
+        assert!(!packages.selected() && !packages.views);
+    }
+
+    let refusal = local::macos(&placed, &app)
+        .err()
+        .expect("macOS linked the Pencil provider");
+    assert!(refusal.contains("pencil-interaction"), "{refusal}");
+
+    let extension = placed.views[0].extension;
+    placed.strings.set(
+        extension.0 as usize,
+        format!("schema:core:{}", "0".repeat(64)),
+    );
+    let refusal = local::ios(&placed, &app)
+        .err()
+        .expect("iOS linked a stale Pencil schema");
+    assert!(
+        refusal.contains("Recompile") && refusal.contains("/pencil"),
+        "{refusal}"
+    );
+}
+
+#[test]
+#[ignore = "runs the generated Pencil provider on an iPad simulator"]
+fn pencil_interaction_delivers_typed_gestures() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
+    let package = repo_root().join("modules/packages/pencil");
+    let app = package.join("tests/ink");
+    let plan = pencil_plan(&app);
+    let temp = tempfile::tempdir()?;
+    let out = temp.path();
+    let sdk = run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let triple = "arm64-apple-ios17.0-simulator";
+    local::ios(&plan, &app)?.attach(
+        &local::Build {
+            out,
+            cache: out,
+            resources: out,
+            sdk: &sdk,
+            sdk_name: "iphonesimulator",
+            triple,
+            has_exact_modules: false,
+        },
+        &mut vec![],
+    )?;
+    let probe = out.join("probe");
+    let mut args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-parse-as-library",
+        "-swift-version",
+        "6",
+        "-target",
+        triple,
+        "-lExactAppModules",
+        "-lExactModules",
+    ]);
+    args.extend([
+        "-I".into(),
+        out.display().to_string(),
+        "-L".into(),
+        out.display().to_string(),
+        out.join("ExactPencilBindings.swift").display().to_string(),
+        package.join("swift/Pencil.swift").display().to_string(),
+        package.join("tests/Gestures.swift").display().to_string(),
+        "-o".into(),
+        probe.display().to_string(),
+    ]);
+    run_swift(&args, out)?;
+    let mut device = Simulator::pad(&format!("pencil-{}", std::process::id()))?;
+    let result = device.run_probe(&probe);
+    device.delete()?;
+    let output = result?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    Ok(())
+}

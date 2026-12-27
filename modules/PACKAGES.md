@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 23 standard packages, named `@exact/<name>`. Their
+Exact includes 24 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -69,8 +69,8 @@ a host that cannot link these providers.
 Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit, embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
-without collections or Canvas drawers in `data/` can display the map and
-translate text.
+without collections or Canvas drawers in `data/` can display the map,
+translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
 
 On the web and in standalone Android apps without collections, MapLibre
 draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
@@ -114,6 +114,7 @@ Check each package's entry for browser requirements.
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
+| [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -122,8 +123,9 @@ Check each package's entry for browser requirements.
 
 Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS and Android
-`Viewfinder` from `@exact/media`, the iOS,
-Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
+`Viewfinder` from `@exact/media`, the iOS, Android and web `barcode-scanner`
+view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
+`@exact/pencil`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `clipboardKinds` stream from
@@ -2665,6 +2667,39 @@ server also accept `android:apk-key-hash:` followed by
 Android needs version 14 or later and a password manager that keeps passkeys.
 Before Android 14, `isSupported` answers false and `create` and `get` answer
 `"unsupported"`. `create` also answers that without a password manager.
+
+### `@exact/pencil`
+
+Use a standalone iOS app without collections or Canvas drawers in `data/`.
+Add `"@exact/pencil"` to `packages` in `app.json`.
+Place one `pencil-interaction` beside the drawing surface on the active
+screen. UIKit delivers gestures while the view is visible. The Pencil
+doesn't have to touch that view. Keep tool buttons available for people
+without a compatible Pencil.
+
+```contract
+use pencil-interaction, PencilGesture from "@exact/pencil"
+
+component App:
+  state tool = "pen"
+  action choose(gesture: PencilGesture):
+    if gesture.phase == "ended" && gesture.preferredAction == "switchEraser":
+      tool = tool == "pen" ? "eraser" : "pen"
+  view:
+    column:
+      pencil-interaction doubleTap=choose squeeze=choose width=1 height=1
+      text tool
+```
+
+A double tap reports `ended`. Apple Pencil Pro squeeze requires iPadOS
+17.5 or later. It can report `began`, `changed`, `ended` and `cancelled`,
+or just `ended` for a discrete squeeze. Act on `ended` to switch tools once.
+
+`preferredAction` reads the current [UIKit preference](https://developer.apple.com/documentation/uikit/uipencilinteraction)
+for that gesture. Handle `switchEraser`, `switchPrevious`, `showColorPalette`,
+`showInkAttributes` or `showContextualPalette` as appropriate for your tools.
+A contextual palette can offer undo and redo. Leave `ignore` and
+`runSystemShortcut` to the system.
 
 ### `@exact/photos`
 

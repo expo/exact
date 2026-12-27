@@ -54,6 +54,7 @@ private final class WatchModel: ObservableObject {
         follow(await driver.due())
         #if WATCH_SYNC
           if phone == nil { listen() }
+          phone?.send()
         #endif
       } catch {
         failure = String(describing: error)
@@ -80,10 +81,11 @@ private final class WatchModel: ObservableObject {
     private func listen() {
       guard Bundle.main.object(forInfoDictionaryKey: "WKCompanionAppBundleIdentifier") != nil
       else { return }
-      phone = PhoneLink { [weak self] states in
-        // The main queue keeps the order of the phone's updates.
-        DispatchQueue.main.async { MainActor.assumeIsolated { self?.post(.state(states)) } }
-      }
+      guard let info = Bundle.main.infoDictionary, let app = info["ExactApp"] as? String,
+        let send = info["ExactSend"] as? [String], let receive = info["ExactReceive"] as? [String]
+      else { return }
+      phone = PhoneLink(app: app, send: send, receive: receive)
+      phone?.receive = { [weak self] states in self?.post(.state(states)) }
     }
   #endif
 }
