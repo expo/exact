@@ -59,6 +59,7 @@ pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD
 pub mod dataset;
 mod decorations;
 mod disabled_look;
+mod drawn;
 pub mod editor_grammar;
 mod edits;
 mod entry;

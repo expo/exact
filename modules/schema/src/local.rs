@@ -930,6 +930,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
             matches!(target, "ios" | "macos")
         }
@@ -1148,6 +1149,7 @@ pub fn reminder_provider(
             ("local", &[SCHEDULE]),
             ("dismiss", &[CANCEL]),
             ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
+            ("events", &[PUSH_EVENTS]),
         ],
         include_bytes!("../../registry/declarations/notifications.json"),
     )

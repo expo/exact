@@ -161,13 +161,14 @@ fn only_a_listening_scroller_that_snaps_selects_the_snap_changes() {
 }
 
 #[test]
-fn only_a_text_with_faces_selects_the_pills() {
+fn a_markdown_text_selects_its_runs_and_faces_select_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
     let text = r#"text "Ask [Sam](who:1)" markup="markdown" atoms="who""#;
-    for (body, faces) in [
-        (text.to_owned(), false),
-        (format!("{text} atomFaces=[]"), true),
+    for (body, markdown, faces) in [
+        ("text \"Ask Sam\"".to_owned(), false, false),
+        (text.to_owned(), true, false),
+        (format!("{text} atomFaces=[]"), true, true),
     ] {
         let source = format!("atom who link=\"who:\"\ncomponent Hello:\n  view:\n    {body}\n");
         let plan = contract::compile(&source).unwrap();
@@ -177,10 +178,30 @@ fn only_a_text_with_faces_selects_the_pills() {
         assert_eq!(has("atoms/Atoms.kt"), faces, "{body}");
         assert_eq!(has("atoms/FieldAtoms.kt"), faces, "{body}");
         assert_eq!(features.jni_map().contains("AtomNative"), faces, "{body}");
-        assert_eq!(has("AtomsStub.kt"), !faces, "{body}");
-        for name in ["images/ImageStore.kt", "paragraph/Paragraph.kt"] {
-            assert_eq!(has(name), faces, "{body}: {name}");
+        assert_eq!(has("atoms/MarkdownLabels.kt"), markdown && !faces, "{body}");
+        assert_eq!(has("AtomsStub.kt"), !markdown, "{body}");
+        assert_eq!(has("images/ImageStore.kt"), faces, "{body}");
+        for name in ["atoms/TextRuns.kt", "paragraph/Paragraph.kt"] {
+            assert_eq!(has(name), markdown, "{body}: {name}");
         }
+    }
+}
+
+#[test]
+fn only_a_gap_between_lines_selects_the_line_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (height, room) in [("24px", false), ("-exact-gap(4px)", true)] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  view:\n    text \"Hello\" line-height=\"{height}\"\n"
+        ))
+        .unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("text/LineRoom.kt"), room, "{height}");
+        assert_eq!(has("LineRoomStub.kt"), !room, "{height}");
     }
 }
 

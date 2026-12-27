@@ -175,7 +175,7 @@ pub struct Applied {
 }
 
 /// The node table built from every delta applied in order.
-#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+#[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
 pub type SchemedRows = (Vec<u32>, Vec<(u32, bool, String)>);
 
 #[derive(Clone, Debug, Default)]
@@ -191,7 +191,7 @@ pub struct Mirror {
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
     /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
-    #[cfg(all(exact_native, exact_inline_atoms))]
+    #[cfg(all(exact_native, exact_markdown_labels))]
     pub atoms: Option<SchemedRows>,
     /// The removals and the rows of the last `DECO` tail: node, dark scheme and painted ranges.
     #[cfg(all(exact_native, exact_field_decorations))]
@@ -252,7 +252,7 @@ impl Reader<'_> {
         let n = self.u32() as usize;
         String::from_utf8(self.take(n).to_vec()).expect("utf-8 string on the wire")
     }
-    #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+    #[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
     fn schemed_rows(&mut self, magic: &[u8; 4]) -> Option<SchemedRows> {
         if !self.bytes[self.at..].starts_with(magic) {
             return None;
@@ -890,7 +890,7 @@ impl Mirror {
                 r.at += consumed;
             }
         }
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         {
             self.atoms = r.schemed_rows(b"ATOM");
         }

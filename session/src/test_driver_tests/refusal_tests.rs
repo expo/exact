@@ -213,7 +213,7 @@ component App:
     selecting = true
   action edit:
     if selecting:
-      selectText("draft")
+      setRangeText("draft", "New")
     else:
       focus("draft")
   action open:
@@ -260,7 +260,7 @@ test "wrong before selection":
     );
     let rows = &out.result["tests"];
     for (row, finding, line, command) in [
-        (&rows[0], &out.findings[0], 3, "selectText"),
+        (&rows[0], &out.findings[0], 3, "setRangeText"),
         (&rows[2], &out.findings[1], 11, "openWindow"),
         (&rows[3], &out.findings[2], 14, "openWindow"),
         (&rows[4], &out.findings[3], 16, "focus()"),

@@ -570,6 +570,121 @@ extension StoryPlayback {
   }
 }
 
+extension AudioPlayer {
+  private func line(_ start: Double, _ end: Double, paused: Bool = false, loop: Bool = false) {
+    let fields = [start, end].map { String($0.bitPattern, radix: 16) }
+    let raw = (["chapter.wav", "Lesson", "", "", ""] + fields).joined(separator: "\0")
+    let flags: UInt32 = 1024 | 128 | (paused ? 1 : 0) | (loop ? 2 : 0)
+    configure(source: raw, flags: flags, volume: 1, rate: 0.5)
+  }
+
+  fileprivate func checkSentence() {
+    var completions = 0
+    var last = 0.0
+    report = { event, seconds, source in
+      precondition(source == "chapter.wav")
+      if event == .ended { completions += 1 }
+      if event == .timeupdate { last = seconds }
+    }
+    activate = { [unowned self] in
+      precondition(self.goal == nil, "started before the sentence seek landed")
+    }
+    resume()
+    line(12.4, 13.05)
+    wait("first sentence") { last >= 12.4 }
+    let old = player!.currentItem!
+    precondition(old.forwardPlaybackEndTime.seconds == 13.05)
+    wait("exclusive sentence end") { completions == 1 }
+    precondition(abs(last - 13.05) < 0.01 && player!.rate == 0)
+    let commands = MPRemoteCommandCenter.shared()
+    precondition(story.performCommand(commands.playCommand) == .noActionableNowPlayingItem)
+    line(12.4, 13.05, paused: true)
+    line(12.4, 13.05)
+    seek(to: 12.4)
+    wait("replay from sentence start") { playback == .playing && last >= 12.4 && last < 13.05 }
+    precondition(player!.currentItem === old)
+    seek(to: 12.4)
+    seek(to: 12.4)
+    line(14, 14.6)
+    NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: old)
+    suspend(playingOn: true)
+    wait("sentence ended in background") { completions > 1 }
+    precondition(phase == .background && player!.rate == 0 && completions == 2)
+    precondition(abs(last - 14.6) < 0.01, "stopped at \(last)")
+    line(15, 15.25)
+    precondition(phase == .background, "the next sentence lost background playback")
+    wait("next sentence in background") { completions == 3 }
+    precondition(abs(last - 15.25) < 0.01)
+    suspend(playingOn: false)
+    line(16, 16.5)
+    wait("suspended replacement") { goal == nil }
+    precondition(phase == .suspended && player!.rate == 0)
+    resume()
+    wait("resumed replacement") { playback == .playing }
+    seek(to: 90)
+    wait("seek to sentence end") { completions == 4 }
+    precondition(abs(last - 16.5) < 0.01 && player!.rate == 0)
+    activate = nil
+    last = 0
+    configure(source: "chapter.wav", flags: 0, volume: 1, rate: 1, position: 16.4)
+    wait("whole lesson") { last > 16.5 }
+    precondition(completions == 4 && !player!.currentItem!.forwardPlaybackEndTime.isValid)
+    stop()
+  }
+
+  fileprivate func checkSentenceLoop() {
+    var errors = 0
+    var repeats = 0
+    var last = 0.0
+    report = { event, seconds, source in
+      precondition(source == "chapter.wav", "\(event) for \(source)")
+      precondition(event != .ended, "loop sent ended")
+      if event == .mediaerror { errors += 1 }
+      if event == .timeupdate {
+        precondition((12..<12.51).contains(seconds), "outside the sentence at \(seconds)")
+        if last - seconds > 0.1 { repeats += 1 }
+        last = seconds
+      }
+    }
+    resume()
+    line(12, 12.5, paused: true, loop: true)
+    wait("paused at start") { goal == nil }
+    for (target, expected) in [(90.0, 12.5), (0.0, 12.0)] {
+      seek(to: target)
+      wait("clamped seek") { goal == nil && last == expected }
+      precondition(player!.currentTime().seconds == expected && player!.rate == 0)
+    }
+    repeats = 0
+    line(12, 12.5, loop: true)
+    suspend(playingOn: true)
+    let targets = Activations()
+    activate = { [unowned self] in
+      precondition(self.goal == nil, "started before the loop seek landed")
+    }
+    wait("two repeats") { repeats >= 2 }
+    precondition(targets.removals == 0, "loop dropped Now Playing")
+    let commands = MPRemoteCommandCenter.shared()
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    wait("system pause") { held }
+    precondition(story.performCommand(commands.playCommand) == .success)
+    wait("system play") { !held }
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    wait("second system pause") { held }
+    resume()
+    line(12, 12)
+    wait("empty range") { errors == 1 }
+    line(12, 11)
+    wait("reversed range") { errors == 2 }
+    line(-1, 12)
+    wait("negative start") { errors == 3 }
+    precondition(player == nil)
+    line(12, 12.5)
+    wait("corrected range") { goal == nil }
+    precondition(held && player!.rate == 0, "a correction ended a system pause")
+    stop()
+  }
+}
+
 @main
 struct BackgroundPlayback {
   @MainActor static func main() throws {
@@ -584,6 +699,8 @@ struct BackgroundPlayback {
     AudioPlayer().checkDuration(assets.appendingPathComponent("clip.mp4"))
     checkSourcePaths()
     try silence(seconds: 120, at: assets.appendingPathComponent("chapter.wav"))
+    AudioPlayer().checkSentence()
+    AudioPlayer().checkSentenceLoop()
     try checkRemoteArtwork(assets)
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
