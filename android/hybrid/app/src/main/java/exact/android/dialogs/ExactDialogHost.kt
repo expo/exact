@@ -324,10 +324,7 @@ internal class ExactDialogHost(
         // Earlier, a sheet that is about to close could take the next one's autofocus.
         for ((id, held) in presented) {
             if (held.isAlert) continue
-            held.sheetCanvas?.let { cv ->
-                cv.isDarkMode = darkMode
-                cv.invalidate()
-            }
+            held.sheetCanvas?.invalidate()
             val spec = specs[id]
             if (spec != null && spec.open) updateCard(held, spec, darkMode)
         }
@@ -982,7 +979,7 @@ internal class ExactDialogHost(
                 onSheetLocalScroll()
             },
         ).apply {
-            isDarkMode = darkMode
+            isDarkMode = spec.panelDark ?: darkMode
             renderRootOverride = spec.node
             if (PRESS_DETAIL || CONTEXT_MENUS || POINTER_EVENTS) pressViewport = hostCanvas()
             if (recreatedSameSheet) {
@@ -1159,7 +1156,6 @@ internal class ExactDialogHost(
     ) {
         updateCard(record, spec, darkMode, density)
         record.sheetCanvas?.let { cv ->
-            cv.isDarkMode = darkMode
             cv.renderRootOverride = spec.node
             cv.syncGesturesFromScene()
         }
@@ -1187,6 +1183,7 @@ internal class ExactDialogHost(
         val card = record.sheetCard
         if (card != null && node != null) {
             val panelDark = spec.panelDark ?: darkMode
+            record.sheetCanvas?.isDarkMode = panelDark
             val (availW, availH) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
             record.lastAvailW = availW
             record.lastAvailH = availH

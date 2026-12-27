@@ -7,11 +7,15 @@ use exact_engine_api::{SafeAreaInsets, Viewport};
 
 /// The app with its dialog open, and the deltas that opened it.
 fn app(dialog: &str, rows: &str) -> (Session, Mirror, Vec<Vec<u8>>) {
+    open(dialog, rows, "")
+}
+
+fn open(dialog: &str, rows: &str, state: &str) -> (Session, Mirror, Vec<Vec<u8>>) {
     let source = format!(
         r##"theme:
   veil="light-dark(#11223344, #aabbccdd)"
 component App:
-  view:
+{state}  view:
     column:
       button "Ask" command="show-modal" commandfor="sure" testId="ask"
       dialog id="sure" {dialog} aria-label="Sure":
@@ -96,4 +100,23 @@ fn the_panel_keeps_its_scheme_without_a_backdrop() {
         pump_all(&mut session, &mut scene);
         assert_eq!(scheme(&scene), expected, "{dialog}, dark");
     }
+}
+
+#[cfg(exact_scene_admission)]
+#[test]
+fn an_open_panel_sends_its_new_scheme() {
+    let (mut session, mut scene, _) = open(
+        "color-scheme=scheme",
+        "        button \"Dark\" press=change testId=\"change\"\n",
+        r#"  state scheme = "light"
+  action change:
+    scheme = "dark"
+"#,
+    );
+    let scheme = |scene: &Mirror| scene.dialogs.as_ref().unwrap().dialogs[0].panel_dark;
+    assert_eq!(scheme(&scene), Some(false));
+    let button = scene.any_by_test_id("change")[0];
+    assert!(session.press(scene.revision, button, scene.nodes[&button].generation, 2));
+    pump_all(&mut session, &mut scene);
+    assert_eq!(scheme(&scene), Some(true));
 }
