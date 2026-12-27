@@ -15,7 +15,7 @@ use exact_core_plan::{
 };
 use exact_diag::Range;
 use exact_module_schema::local as modules;
-use exact_plan::{NodesId, NodesRow, Plan};
+use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
 use exact_schema::{ControlKind, NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,6 +120,36 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
+/// The guidance for a refused key. For a transition, it names the properties at `sites` that the
+/// host cannot animate.
+pub fn refusal_guidance<'a>(
+    plan: &Plan,
+    key: &str,
+    sites: impl IntoIterator<Item = &'a AdmissionSite>,
+) -> Option<String> {
+    if key == "value.style.transition" {
+        let bindings = sites.into_iter().filter_map(|site| site.binding(plan));
+        return Some(transition_guidance(plan, bindings));
+    }
+    format_refusal_guidance(key).1
+}
+
+fn transition_guidance(plan: &Plan, bindings: impl Iterator<Item = BindingsRow>) -> String {
+    let names: BTreeSet<_> = bindings
+        .flat_map(|b| exact_core_plan::presentation::refused_transitions(plan, &b))
+        .collect();
+    if names.is_empty() {
+        return TRANSITION_HINT.into();
+    }
+    let list = Vec::from_iter(names.iter().map(|name| format!("`{name}`"))).join(", ");
+    let instead = if names.contains("transform") {
+        " Instead of `transform`, set and transition `translate`, `scale` or `rotate`."
+    } else {
+        ""
+    };
+    format!("This host cannot transition {list}. It can transition `translate`, `scale`, `rotate`, `opacity`, `background-color` and a numeric `height`. Remove the other properties from the list.{instead}")
+}
+
 /// The iOS archive omits the scene colour table, even when the build host has one.
 #[cfg(test)]
 pub(crate) use link::emit_uikit as ios_links;
@@ -181,7 +211,7 @@ fn collect_product_refusals(
             key: Some(key.into()),
             site,
             message: format!("The iOS product does not support `{key}` here."),
-            guidance: format_refusal_guidance(key).1,
+            guidance: refusal_guidance(plan, key, &site),
             ..Default::default()
         })
     };
@@ -778,7 +808,9 @@ pub fn check_ios_plan(
                     format!("Remove {attr} from this node or use a product without a Canvas drawer.")
                 }
                 "rotate" | "rotate_axis" => ROTATION_HINT.into(),
-                "transition" => TRANSITION_HINT.into(),
+                "transition" => {
+                    transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
+                }
                 "transform_origin" => SCALE_ORIGIN_HINT.into(),
                 _ => format!("remove {name} from this node"),
             }),

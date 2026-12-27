@@ -1,7 +1,7 @@
 //! An `if` on `exactPage().platform` in a build for one host (LLP 1258.003 D4).
 
 use super::android::run_app;
-use super::{finding, finding_sites, run};
+use super::{finding, finding_sites, run, Files};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 
@@ -749,6 +749,96 @@ fn a_native_host_names_a_grid_template_that_changes_and_what_to_write() {
         ] {
             let out = run_app(command, &source);
             assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn a_mac_offers_only_a_video_for_a_player_event() {
+    let source = |tag: &str| {
+        format!(
+            r#"component App:
+  state over = false
+  action finish:
+    over = true
+  view:
+    column{}:
+      {tag} "app:/assets/clip" aria-label="Clip"{}
+      text (over ? "Over" : "Playing")
+"#,
+            if tag == "text" { " ended=finish" } else { "" },
+            if tag == "text" { "" } else { " ended=finish" },
+        )
+    };
+    let app = br#"{"app":{"id":"org.example.player","name":"Player"}}"#;
+    let check = |host: &str, tag: &str| {
+        let source = source(tag);
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        run(&format!("exact check {host}"), files).0
+    };
+    for (host, repair) in [
+        ("macos", "Put this handler on a `video`."),
+        ("ios", "Put this handler on a `video` or an `audio`."),
+    ] {
+        let out = check(host, "text");
+        let refused = finding(&out, "handlers.player-target").unwrap();
+        assert!(refused.message.ends_with(repair), "{host}: {refused:?}");
+        for player in ["video", "audio"] {
+            assert_eq!(
+                check(host, player).exit_code == 0,
+                repair.contains(&format!("`{player}`")),
+                "{host} {player}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_apple_host_names_the_property_it_cannot_transition() {
+    let app = |transition: &str, style: &str| {
+        format!(
+            r#"component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column width=50 height=50 {style} transition="{transition}":
+      button "Flip" press=flip
+"#
+        )
+    };
+    let moved = r#"translate=(open ? "20px 0px" : "0px 0px")"#;
+    for host in ["ios", "macos"] {
+        let check = |transition, style| {
+            let source = app(transition, style);
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            )
+            .0
+        };
+        for (transition, named, instead) in [
+            ("transform 200ms linear", "transition `transform`. ", true),
+            (
+                "opacity 1s, color 1s, box-shadow 1s",
+                "transition `box-shadow`, `color`. ",
+                false,
+            ),
+            ("opacity 200ms steps(3)", "Use a literal transition", false),
+        ] {
+            let out = check(transition, "");
+            let message = &finding(&out, "value.style.transition").unwrap().message;
+            assert!(message.contains(named), "{host}: {message}");
+            let alternative = message.contains("transition `translate`, `scale` or `rotate`.");
+            assert_eq!(alternative, instead, "{host}: {message}");
+        }
+        for (transition, style) in [
+            ("translate 200ms linear", moved),
+            ("scale 200ms linear", "scale=(open ? 1.2 : 1)"),
+            ("rotate 200ms linear", r#"rotate=(open ? "20deg" : "0deg")"#),
+        ] {
+            let out = check(transition, style);
+            assert_eq!(out.exit_code, 0, "{host} {transition}: {:?}", out.findings);
         }
     }
 }

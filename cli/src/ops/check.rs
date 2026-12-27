@@ -1003,7 +1003,13 @@ fn check_report(
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
                     // The repair for every other host follows.
                     (_, "android", "value.style.fit") => None,
-                    _ => exact_macos::format_refusal_guidance(k).1,
+                    (_, "ios", _) => {
+                        ios::refusal_guidance(&plan, k, remaining.into_iter().flatten())
+                    }
+                    (_, "macos", _) => {
+                        exact_macos::refusal_guidance(&plan, k, remaining.into_iter().flatten())
+                    }
+                    _ => ios::format_refusal_guidance(k).1,
                 },
                 &mut findings,
             );

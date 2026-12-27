@@ -604,7 +604,7 @@ impl SelectedPlan {
                 self.native_hints.then_some(self.scene_admission),
                 &mut gaps,
             )
-            .map_err(|raw| crate::admit::link_refusal(raw, gaps))
+            .map_err(|raw| crate::admit::link_refusal(plan, raw, gaps))
     }
 
     pub(crate) fn mac_prefix(&self) -> &'static str {

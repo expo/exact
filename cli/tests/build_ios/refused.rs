@@ -206,3 +206,30 @@ component App
         }
     }
 }
+
+#[cfg(not(windows))]
+#[test]
+fn an_unsigned_build_gives_the_repair_of_the_check() {
+    let (app, pack) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    super::make_app(app.path());
+    super::make_host_pack(pack.path(), super::SdkTarget::Device);
+    let source = r#"component App
+  state row = "stay"
+  action grade
+    row = "done"
+  view
+    column gesture="swipe(right, haptic=outward)" swiperight=grade
+      text row
+"#;
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    let build = format!("build ios --unsigned --host-pack {}", pack.path().display());
+    let refused = &super::mobile(app.path(), &build, false)["findings"][0];
+    let checked = &findings(app.path(), "ios")[0];
+    assert_eq!(refused["message"], checked.message.as_str());
+    let message = &checked.message;
+    assert!(
+        message.contains("`prop.gesture.haptic`") && message.contains("Omit `haptic`"),
+        "{message}"
+    );
+    assert_eq!(refused["range"]["line"], 6);
+}

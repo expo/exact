@@ -19,7 +19,9 @@ pub(in crate::ops) fn macos_build_refusal(
                 &ctx,
                 &gaps.missing,
                 &gaps.sites,
-                |key, _, _| exact_macos::format_refusal_guidance(key).1,
+                |key, _, sites| {
+                    exact_macos::refusal_guidance(&failure.plan, key, sites.into_iter().flatten())
+                },
                 &mut out.findings,
             );
         } else {
