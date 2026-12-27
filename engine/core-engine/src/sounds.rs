@@ -1,5 +1,6 @@
 //! Committed short sounds (LLP 1096). Keep one voice table per session across reloads.
 use super::*;
+use exact_core::SmallSort;
 use exact_plan::{Plan, Value};
 
 #[derive(Debug, PartialEq)]
@@ -124,7 +125,7 @@ impl Voices {
             .filter(|v| v.start > now)
             .map(|v| (v.start, v.id))
             .collect();
-        waiting.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+        waiting.small_sort_by(|a, b| a.partial_cmp(b).unwrap());
         for (at, id) in waiting {
             if self
                 .voices

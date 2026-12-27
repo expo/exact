@@ -2,10 +2,12 @@ package exact.android
 
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.text.InputType
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -59,7 +61,7 @@ abstract class KeyCanvas(context: Context) : PointerCanvas(context) {
 
     override fun onWindowFocusChanged(focused: Boolean) {
         super.onWindowFocusChanged(focused)
-        if (focused) keys.windowReady()
+        if (focused) keys.windowReady() else keys.windowLeft()
     }
 }
 
@@ -173,6 +175,11 @@ internal class KeyFocus(private val view: KeyCanvas) {
 
     private fun hide() {
         input?.hideSoftInputFromWindow(view.windowToken, 0)
+    }
+
+    /** A sheet or another app is in front. The keyboard closes, and comes back with the window if it was open. */
+    fun windowLeft() {
+        if (typing && view.rootWindowInsets?.showKeyboard() == true) awaitsWindow = true
     }
 
     fun windowReady() {
@@ -294,6 +301,10 @@ internal class KeyFocus(private val view: KeyCanvas) {
         return String(Character.toChars(if (joined != 0) joined else character))
     }
 }
+
+@Suppress("DEPRECATION")
+private fun WindowInsets.showKeyboard() =
+    if (Build.VERSION.SDK_INT >= 30) isVisible(WindowInsets.Type.ime()) else systemWindowInsetBottom > stableInsetBottom
 
 private fun KeyEvent.modifiers() = buildString {
     if (isShiftPressed) append("Shift+")

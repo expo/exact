@@ -256,7 +256,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
 /// Whether the plan sends anything that a server could act on.
 pub fn writes(plan: &Plan) -> bool {
     let mut requests = plan.fetches.iter();
-    requests.any(|request| plan.str(request.method) != "GET")
+    requests.any(|request| !matches!(plan.str(request.method), "GET" | "socket"))
 }
 
 fn first(refusals: Vec<Refusal>) -> String {

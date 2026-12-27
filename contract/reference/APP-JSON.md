@@ -90,7 +90,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the icon of an installed web app. Native builds do not use them, and `exact check` warns about them there. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. On macOS, the app can [choose the window](#protocol-links-on-macos). `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
 | `file_handlers` | list of `{ action, accept, name }` | The file types an installed web app can open and the action to run for each. Native builds do not use them, and `exact check` warns about them there. |
-| `share_target` | `{ action, params, method, enctype, handle }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) receives them too. |
+| `share_target` | `{ action, params, method, enctype, handle, claim }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) receives them too. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
@@ -216,6 +216,80 @@ The gallery and a newly placed widget use the `default`, or the first value if y
 
 Changing the menu requires a new iOS binary. Keep `kind`, `name` and `value` stable when you reorder options or change their titles. If a saved value is missing, the component gets the current default.
 
+#### Rows of the app in Edit Widget
+
+A parameter with the type `entity` offers rows that the app computes, such as the cities of a weather app. Describe each kind of row in `intents.entities`:
+
+```json
+{
+  "intents": {
+    "entities": {
+      "country": { "title": "Country", "rows": "countryRows" },
+      "city": { "title": "City", "rows": "cityRows", "within": "country", "search": false }
+    }
+  },
+  "widgets": [
+    {
+      "kind": "forecast",
+      "families": ["systemSmall"],
+      "component": "Forecast",
+      "props": "ForecastProps",
+      "refresh": "forecasts",
+      "preview": { "cities": [] },
+      "configuration": {
+        "title": "Forecast",
+        "parameters": [
+          { "name": "country", "type": "entity", "title": "Country", "entity": "country" },
+          { "name": "city", "type": "entity", "title": "City", "entity": "city" }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- `title` names one row.
+- Widget rows use the kind name as a filename. Give each kind a unique name even when ignoring case.
+- `rows` names a `derive`, `state` or `resource` of the root component with the type `{ id: string, title: string, description: string?, within: string? }[]`. `description` and `within` may be left out. The sheet lists the rows in this order, and its search looks in `title` and `description`.
+- `within` names another kind. A widget that offers both lists only the rows whose `within` is the `id` of the chosen row of that kind. A row without a `within` is always listed, and so are all rows until the person chooses. Put the parameter of the other kind first.
+
+The component reads the `id` of the chosen row as `string?`, which is `none` until the person chooses:
+
+```text
+type Row = { id: string, title: string, within: string? }
+type City = { id: string, country: string, name: string, degrees: number }
+type ForecastProps = { cities: City[] }
+type ForecastEntry = { date: number, props: ForecastProps }
+type Choices = { country: string?, city: string? }
+
+component App:
+  state cities: City[100] = [City(id="oslo", country="no", name="Oslo", degrees=4), City(id="rome", country="it", name="Rome", degrees=14)]
+  derive countryRows = [Row(id="it", title="Italy", within=none), Row(id="no", title="Norway", within=none)]
+  derive cityRows = cities.map(c => Row(id=c.id, title=c.name, within=some(c.country)))
+  derive forecasts = [ForecastEntry(date=0, props=ForecastProps(cities=cities))]
+  view:
+    text "Weather"
+
+component Forecast:
+  inject:
+    snapshot_configuration: Choices
+  props:
+    cities: City[]
+  derive chosen = cities.find(c => some(c.id) == snapshot_configuration.city)
+  view:
+    column gap=4:
+      match chosen:
+        some(city):
+          text city.name font-weight=600 line-clamp=1
+          text `${city.degrees}°` font-size=28
+        none:
+          text (snapshot_configuration.city == none ? "Choose a city in Edit Widget" : "Open the app to load this city")
+```
+
+The app saves up to 256 KiB per list in the App Group. The sheet is empty until the app has left the front once. It leaves out a row with an empty or NUL-containing `id`, or with the `id` of an earlier row. `"search": false` keeps the rows out of Spotlight. This is the default and the only supported setting.
+
+iOS keeps the choice. A chosen row that the list no longer has keeps its `id`, so that signing out or a failed request does not undo the choice, and the sheet then shows the `title` of its kind. A chosen row whose `within` no longer matches the other choice reads as `none`. Its dependent choices also read as `none`. For example, if a country moves out of the chosen region, both the country and its city read as `none`.
+
 ### Your own WidgetKit extension
 
 To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle), point `host.ios.widgetBundle` at its source folder relative to `app.json`. The [Shelf example](../../apple/tool/tests/fixtures/widget-bundle) uses these settings for two widget kinds.
@@ -262,7 +336,29 @@ Read a value with `searchParam(top(nav), "url")` on `/inbox`. A part that the se
 
 The app appears in the share sheet for text when it names `text`, and for pages and links when it names `url` or `title`. An app that names `text` and not `url` gets the address in `text`. By default the extension saves the share, up to 65,536 UTF-8 bytes in all, and returns to the sender.
 
-The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the share in persistent app state when the route opens.
+The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. By default (`"claim": "delivered"`), it removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If you need to finish saving an item before removing it, opt into acknowledgement.
+
+```json
+"share_target": { "action": "/inbox", "params": { "url": "article" }, "claim": "acknowledged" }
+```
+
+Read `searchParam(top(nav), "shareId")` on the receiving route. Exact reserves this name for the UUID of the share. Pass it and the article to an app-owned Swift provider.
+
+```contract
+action importArticle:
+  send saved = save(id=searchParam(top(nav), "shareId"), url=searchParam(top(nav), "article"))
+```
+
+Use the ID as a unique key. Acknowledge after the transaction commits, including when the row was already saved.
+
+```swift
+func save(context call: CallContext, args: LocalReader_SaveArgs) async throws -> Bool {
+  try await articles.saveOnce(id: args.id, url: args.url)
+  return try await context.acknowledgeShare(args.id, for: call)
+}
+```
+
+Only the open share in this session can be acknowledged. The call returns `true` after removal, returns `false` for an ID that has no matching pending claim, and throws if the call has expired or removal fails. Until acknowledgement, the item stays first in the inbox. The app can return to the foreground without interrupting an edit. If it exits, the next launch receives the same ID. Sharing the same article again gives it a new ID. Omit `handle` when using this mode.
 
 Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 
@@ -561,7 +657,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `net.fetch https://*.example.com` | `*` as the leftmost label of a domain with at least two labels | `fetch` to every host strictly under the domain. |
 | `net.fetch https:` | A scheme alone | `fetch` to every origin of the scheme. |
 | `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). |
-| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS and macOS. Use `ws:` only for loopback in a development build. |
+| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS, macOS, Linux and Windows. Use `ws:` only for loopback in a development build. |
 | `net.dns-sd _wled._tcp` | A DNS-SD service type | Discovering that service on the local network. |
 | `net.listen unix:/tmp/app` | `unix:` or `unix:<absolute path prefix>` | Listening on a Unix domain socket with `exactListen` on desktop hosts. |
 | `fs.read app:/`, `fs.write doc:/` | An absolute path, `app:/`, `doc:/`, `home:/<folder>` or, for `fs.read` only, `bundle:/` (JSON-quote a path with spaces) | Reading or writing files under the path. `home:/` needs a folder under it. |
@@ -666,7 +762,7 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 | `commands` | object | The app's own verbs for the `exact.mjs` app script that Exact 2 created, each a command as an argument list. Exact 3 does not ship `exact.mjs`, so nothing runs them. |
 | `before_build` | argument list | A command that Exact 2's `exact.mjs` ran before each build to prepare files the repository does not hold, such as `["bun", "scripts/fetch.mjs"]`. Exact 3 does not ship `exact.mjs`, so nothing runs it. |
 | `preload` | object | Named requests sent at process start, by hosts that support them: `url`, `method`, `headers`, `body`, `timeoutMs` and `when` (`start` or `foreground`). Strings may use `{secret:NAME}` for a `secret.keep` grant and `{env:NAME}` for a declared setting. |
-| `event_streams` | object | Declared [server-sent event](../../web/DATA.md#follow-a-declared-stream), [NDJSON](../../web/DATA.md#read-a-json-value-from-each-line) or [WebSocket](docs/recipes/socket-ticket.md) streams, keyed by root resource name, each with an `on_event` handler and optional `on_open`, `on_end`, `idle_ms` and `reconnect`. Set `reconnect` to `true` to open a dropped connection again after a growing delay. The web, iOS and macOS read all three. Android, Linux and Windows read server-sent events and NDJSON, and other targets refuse the key. |
+| `event_streams` | object | Declared [server-sent event](../../web/DATA.md#follow-a-declared-stream), [NDJSON](../../web/DATA.md#read-a-json-value-from-each-line) or [WebSocket](docs/recipes/socket-ticket.md) streams, keyed by root resource name, each with an `on_event` handler and optional `on_open`, `on_end`, `idle_ms` and `reconnect`. Set `reconnect` to `true` to open a dropped connection again after a growing delay. The web, iOS, macOS, Linux and Windows read all three. Android reads server-sent events and NDJSON, and other targets refuse the key. |
 | `ndjson_posts` | object | One [Windows loopback POST](../../host/windows/README.md#stream-a-post-response) keyed by source name. Set `gate` and `when_body` to matching boolean state and request parameter names. Provide `on_open`, `on_record` and `idle_ms` (100 to 3,600,000). A true parameter requests ordered JSON lines. |
 | `auth` | object | System browser sign-in. `{ "scope": ... }` names the scope. For [OAuth clients](#oauth-clients), set `kind` to `"oauth2-pkce"`. On the web, configure `auth.web` for a [cookie session](#web-cookie-sessions) or a [public browser client](../../docs/site/pages/sign-in.md#sign-in-from-a-static-site). |
 | `forma` | path | The app's design: a `.forma` file relative to `app.json`. Default: `app.forma` beside `app.contract`, when there is one. |

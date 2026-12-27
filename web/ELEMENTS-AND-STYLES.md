@@ -149,7 +149,9 @@ Use `:hover::slider-thumb` and `:active::slider-thumb` to change the shadow on h
 
 Leave `color-scheme` unset to inherit the scheme. Use `light` or `dark` to fix a subtree’s scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls use browser defaults unless you set `background-color` or `color`. A button that draws its own background [fades while it is disabled](../docs/site/pages/controls.md#buttons).
 
-To set the accent for the whole page, declare `AccentColor` in the [`theme` block of `app.forma`](../docs/site/pages/forma.md#write-a-design). Checkboxes, switches, sliders and progress bars use that accent. So do links in the default link color and text and fills that use `AccentColor`.
+To set the accent for the whole page, declare `AccentColor` in the [`theme` block of `app.forma`](../docs/site/pages/forma.md#write-a-design). Checkboxes, switches, sliders and progress bars use that accent. So do links in the default link color and text and fills that use `AccentColor`. Without a declared accent, `AccentColor` is a dark blue in light mode and a light blue in dark mode. Put `AccentColorText` on it, which is white and then black, instead of a fixed white.
+
+A page follows the reader’s light or dark mode if one of its colors has a value for each, such as `light-dark(#fff, #111)` or `-exact-background`. It also does if it uses system colors such as `Canvas`, `-exact-link`, `-exact-symbol` or a material such as `glass`, and no fixed color. Any other page stays light. Set `userInterfaceStyle` in `app.json` to fix one scheme.
 
 To change the accent for a group of controls, set `accent-color="#224466"` on their container. If `app.forma` declares `AccentColor`, text and fills that use `AccentColor` in that group also take the local color. The default link color stays the same.
 

@@ -1,6 +1,7 @@
 use super::*;
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
+use exact_core::SmallSort;
 use exact_plan::{MutationMode, SlotsId};
 
 mod due;
@@ -86,6 +87,7 @@ fn reaches_server(target: Option<Target>) -> bool {
 fn host_call(target: &str, source: &str, args: Vec<Value>) -> Work {
     Work::Call(Call {
         forced: false,
+        refresh: false,
         target: target.into(),
         source: source.into(),
         args: encode_list(&args),
@@ -764,7 +766,7 @@ impl<
             };
             prepared.sends.push((capability, target, work));
         }
-        prepared.cancelled.sort_unstable();
+        prepared.cancelled.small_sort();
         prepared.mutations = changes.rows;
         prepared.refresh_writers = changes.refresh_writers;
         prepared.sent = changes.sent.max(prepared.sent);

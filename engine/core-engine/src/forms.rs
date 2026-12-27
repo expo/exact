@@ -1,5 +1,6 @@
 //! Shared form controls for desktop presenters (LLP 1258.001 D1, LLP 1231.000 D22).
 use super::*;
+use exact_core::SmallSort;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -8,8 +9,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &self,
         id: exact_core::SlotId,
         value: &str,
-    ) -> Option<(Value, Value)> {
-        let session = self.session.as_ref()?;
+    ) -> Result<(Value, Value), Verdict> {
+        let session = self.session.as_ref().ok_or(Verdict::CommitRefused)?;
         let node_kind = self.view.sites.site(session.core(), id).map(|(k, _)| k);
         crate::input::controls::control_args(node_kind, value, || {
             session.reader().get(id).map(|row| row.properties)
@@ -332,7 +333,7 @@ mod desktop {
             // A file button can display its selection without an app handler.
             Ok(self
                 .live_native_slot(target, true)
-                .is_some_and(|slot| self.control_value(slot, value).is_some()))
+                .is_some_and(|slot| self.control_value(slot, value).is_ok()))
         }
     }
 
@@ -365,7 +366,7 @@ mod desktop {
                 {
                     continue;
                 }
-                let Some((payload, record)) = self.control_value(id, value) else {
+                let Ok((payload, record)) = self.control_value(id, value) else {
                     break;
                 };
                 self.dispatch_control(id, kind, &[payload, record])?;
@@ -524,7 +525,7 @@ impl FormState {
         let mut marks: Vec<_> = numbers
             .filter(|n| (min..=max).contains(n) && (self.stop(*n) - n).abs() < 1e-9)
             .collect();
-        marks.sort_by(f64::total_cmp);
+        marks.small_sort_by(f64::total_cmp);
         marks.dedup();
         marks
     }

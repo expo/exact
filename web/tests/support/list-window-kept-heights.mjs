@@ -308,7 +308,8 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
         await depart(page, before.key);
         await click(page, 'change');
         await back(page);
-        await lands(page, 'element', before);
+        // A row that changed while it was away counts as the estimate, which moves the pixel.
+        await landsOnRow(page, 'element', before);
         if (row === 18) {
           expect(await page.getByTestId('row-18').count()).toBe(0);
           await page.evaluate(() => { location.hash = 'row-18'; });

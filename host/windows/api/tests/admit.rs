@@ -649,6 +649,56 @@ fn seeded_keydown_needs_the_standard_program() {
     ] {
         assert_eq!(on(element), "");
     }
+    for element in [
+        "text \"A\"",
+        "image \"https://example.com/a.png\" alt=\"A\"",
+    ] {
+        assert_eq!(on(&format!("{element} tabindex=0 keydown=hear")), "");
+    }
+    for part in [
+        "text \"A\" tabindex=0",
+        "text \"A\" href=\"\" tabindex=0 keydown=hear",
+    ] {
+        let message = on(&format!("text:\n        {part}"));
+        assert!(message.contains("no focus to a `text` inside"), "{message}");
+    }
+    for link in ["href=\"/\"", "press=hear(\"\") role=\"button\""] {
+        let part = format!("text:\n        text \"A\" {link} tabindex=-1 keydown=hear");
+        assert_eq!(on(&part), "", "{link}");
+    }
+    // A screen reader reads what is in these as one element.
+    for around in [
+        "button press=hear(\"\")",
+        "link href=\"/\"",
+        "row role=\"option\" press=hear(\"\")",
+    ] {
+        let within = |element| on(&format!("{around}:\n        text \"A\"\n        {element}"));
+        for element in [
+            "box tabindex=0",
+            "text \"B\" tabindex=-1",
+            "progress value=0.5 aria-label=\"P\" tabindex=0",
+        ] {
+            let message = within(element);
+            assert!(
+                message.contains("a part of a button"),
+                "{around} {element}: {message}"
+            );
+        }
+    }
+    let choice = |select, option| {
+        on(&format!(
+            "select aria-label=\"Plan\" {select}:\n        option \"Team\" {option}"
+        ))
+    };
+    let message = choice("", "tabindex=0");
+    assert!(message.contains("own to an `option`"), "{message}");
+    assert_eq!(choice("tabindex=0", ""), "");
+    let row = "row role=\"option\" press=hear(\"\"):\n        text \"A\"\n        ";
+    assert_eq!(on(&format!("{row}button \"B\" tabindex=-1")), "");
+    assert_eq!(
+        on("label:\n        text \"A\" tabindex=0\n        input"),
+        ""
+    );
     for event in ["keyup", "keycapture"] {
         let message = refused(&page(event));
         let expected = format!("deliver `{event}` yet");
@@ -828,9 +878,14 @@ fn seeded_a_hint_is_text_that_a_button_names() {
     }
     for (hint, reason) in [
         (
+            "column id=\"tip\" popover=\"hint\":\n        text \"Save\" tabindex=0",
+            "`tabindex`",
+        ),
+        (
             "column id=\"tip\" popover=\"hint\":\n        button \"More\"",
             "Put only `text`",
         ),
+        (&format!("{text} tabindex=0"), "`tabindex`"),
         (
             &format!("{text}\n      text \"Other\" id=\"other\" popover=\"hint\""),
             "only as the menu of a button",
@@ -1030,6 +1085,16 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
     assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
     assert!(decode(&bytes, Runner::Web).is_err());
+    // A WebSocket needs the program that opens one.
+    let socket = plan(
+        "source feed() -> string:\n  url \"wss://example.test/feed\"\nsource say(text: string) -> bool:\n  socket feed\n  body json\ncomponent App:\n  mutation said as shape bool\n  resource event = feed() as shape string else empty()\n  action speak:\n    send said = say(\"more\")\n  view:\n    text event\n",
+    );
+    assert!(refused(&socket).contains("Windows cannot send `GET wss://"));
+    let mut opened = app.clone();
+    opened.streams = "event record - - 60000 0 socket".into();
+    let bytes = encode(&opened, &socket, &Art::default()).unwrap();
+    assert!(decode(&bytes, Runner::Sockets).is_ok());
+    assert!(decode(&bytes, Runner::Streams).is_err());
     let secret = header.replace("Bearer x", "Bearer {secret:token}");
     assert!(admit(&feed(&secret), &app).is_err());
     let rows = exact_linux_api::Binding {

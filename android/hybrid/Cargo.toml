@@ -133,6 +133,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_access_actions)',
   'cfg(exact_access_sets)',
   'cfg(exact_access_options)',
+  'cfg(exact_advisory)',
   'cfg(exact_popover_anchor)',
   'cfg(exact_context_events)',
   'cfg(exact_shared_elements)',
@@ -204,6 +205,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_page)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_display_corner)',
   'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

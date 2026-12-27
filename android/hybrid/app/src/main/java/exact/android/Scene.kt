@@ -810,6 +810,7 @@ class SceneState : MotionOwner() {
                 if (HOVER_LOOK) readHover(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (ACCESS_SETS) readAccessSet(node, buf)
+                if (DESCRIPTIONS) readDescription(node, buf)
                 if (SHARED_ELEMENTS) shared.read(this, node, buf)
                 if (SHORTCUTS) readShortcuts(node, buf)
                 if (DATE_PICKERS) removePicker(id)
@@ -1215,7 +1216,8 @@ class SceneState : MotionOwner() {
 
     /**
      * The words in `node`. As its `name`, a label inside stands for what it is on, and a control inside
-     * is left out, because it is a stop of its own.
+     * is left out, because it is a stop of its own. [said] hears of each text and where it starts, once
+     * `sb` ends with it.
      */
     fun descendantText(
         node: SceneNode,
@@ -1223,13 +1225,15 @@ class SceneState : MotionOwner() {
         skipNestedLive: Boolean = false,
         name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
-    ) = collectText(node, sb, null, skipNestedLive, name, transformFor)
+        said: ((SceneNode, Int) -> Unit)? = null,
+    ) = collectText(node, sb, null, skipNestedLive, name, transformFor, said)
 
     private fun collectText(
         node: SceneNode, sb: StringBuilder, caption: ButtonCaption?,
         skipNestedLive: Boolean = false,
         name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
+        said: ((SceneNode, Int) -> Unit)? = null,
     ) {
         if (node.kind == KIND_FIELD || node.isEditable) return
         // Inline runs share the paragraph start so they keep their authored spacing.
@@ -1250,6 +1254,7 @@ class SceneState : MotionOwner() {
                 if (caption != null && caption.face == null) caption.face = part
                 if (sb.isNotEmpty() && sb.length == paragraphStart) sb.append(' ')
                 sb.append(text)
+                said?.invoke(part, sb.length - text.length)
             }
             if (label.isNotEmpty()) continue
             val children = if (PAINT_ORDER) part.readingChildren else part.children

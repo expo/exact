@@ -542,7 +542,7 @@ component App:
 
     #[cfg(all(exact_native, exact_local_calls, feature = "app-modules"))]
     #[test]
-    fn a_refused_permission_keeps_its_code_through_typescript() {
+    fn a_failure_keeps_its_code_through_typescript() {
         use super::wire;
         use exact_plan::Value;
 
@@ -565,11 +565,13 @@ component App:
             std::fs::write(path, text).unwrap();
         }
         let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
-        // What `exact-ts-build` makes of the import above.
+        // What `exact-ts-build` makes of the import above. This host takes arrays, so it opens a
+        // request for them.
         let ibc = compile_module(
             "app.ts",
             r#"let settle
 export function ask() {
+  __exact_turn_host("@open", "")
   __exact_turn_host("local/probe#read", JSON.stringify({ label: "A" }))
   return new Promise((resolve, reject) => { settle = { resolve, reject } })
 }
@@ -598,6 +600,7 @@ export function __exactLocalPump() {
         for (answer, text) in [
             (Ok(Value::from("A").to_bytes()), "A no code"),
             (Err(Some("PermissionDenied")), "A PermissionDenied"),
+            (Err(Some("Unavailable Try later")), "A Unavailable"),
         ] {
             let node = mirror.by_test_id("ask").unwrap();
             let generation = mirror.nodes[&node].generation;

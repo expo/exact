@@ -1,6 +1,6 @@
 use super::api::{
-    BlankArgs, Context, CountArgs, FailArgs, KeepArgs, Note, Operations, Page, Scan, ScanArgs,
-    WaitArgs,
+    BlankArgs, Context, Copy, CopyArgs, CountArgs, FailArgs, KeepArgs, Note, Operations, Page,
+    Scan, ScanArgs, WaitArgs,
 };
 use std::{
     fs,
@@ -66,6 +66,14 @@ impl Operations for Provider {
             pages: (1..).zip(args.photo.chunks(100)).map(page).collect(),
             mask: args.masked.then(|| args.photo.iter().map(|b| !b).collect()),
             pixels: args.photo,
+        })
+    }
+
+    fn copy(&mut self, _: &Context, args: CopyArgs) -> Result<Copy, String> {
+        Ok(Copy {
+            photo: args.photo,
+            mask: None,
+            title: args.title,
         })
     }
 
