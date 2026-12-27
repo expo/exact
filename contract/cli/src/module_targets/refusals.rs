@@ -54,7 +54,7 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 14] = [
         hosts: IOS,
         used: exact_core_plan::slider_thumbless,
         site: |sites| sites.slider_thumbless,
-        message: "draws a slider with a thumb. Replace `-exact-thumbless` with `auto`",
+        message: "does not support `-exact-thumbless`. Remove `appearance` from this range",
     },
     AppleOnly {
         hosts: APPLE,

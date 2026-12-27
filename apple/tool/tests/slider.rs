@@ -142,6 +142,7 @@ fn slider_delivers_snapped_input_then_one_change() {
         seed(&source, "host?.syncSliderFace(identity.node)", "", 48),
         seed(&source, "slider.fill(form)", "", 43),
         seed(&source, "linksSliderThumbless()", "false", 48),
+        seed(&source, "ended?.deferred == true", "false", 50),
         seed(
             &source,
             "sliderStyle = style\n",

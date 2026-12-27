@@ -80,6 +80,7 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
 // A condition or match subject can use the same string for a different purpose.
 fn result_arms(
     value: &mut Expr,
+    strip_types: bool,
     rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
 ) -> Result<(), LowerError> {
     match value {
@@ -89,28 +90,96 @@ fn result_arms(
             none: no,
             ..
         } => {
-            result_arms(yes, rewrite)?;
-            result_arms(no, rewrite)?;
+            result_arms(yes, strip_types, rewrite)?;
+            result_arms(no, strip_types, rewrite)?;
         }
         Expr::EnumMatch { arms, .. } => {
             for arm in arms {
-                result_arms(&mut arm.body, rewrite)?;
+                result_arms(&mut arm.body, strip_types, rewrite)?;
             }
         }
-        Expr::Let { body, .. } | Expr::Typed(body, _, _) => result_arms(body, rewrite)?,
+        Expr::Let { body, .. } => result_arms(body, strip_types, rewrite)?,
+        Expr::Typed(body, _, span) => {
+            result_arms(body, strip_types, rewrite)?;
+            // The caller’s type applies only to the original result.
+            if strip_types {
+                *value = std::mem::replace(body, Expr::None(*span));
+            }
+        }
         _ => rewrite(value)?,
     }
     Ok(())
 }
 
+const THUMBLESS: &str = "-exact-thumbless";
+
+pub(super) fn check_slider_appearance(
+    tag: &str,
+    class: &[Attr],
+    attrs: &[Attr],
+) -> Result<(), LowerError> {
+    let Some(a) = class.iter().chain(attrs).rfind(|a| a.name == "appearance") else {
+        return Ok(());
+    };
+    if contract_syntax::input_control(tag, attrs) == Some("range") {
+        return Ok(());
+    }
+    let value = supplied_appearance(&a.value).unwrap_or(&a.value);
+    crate::roles::literals(value, &mut |word, span| {
+        if word == Some(THUMBLESS) {
+            return err(
+                "lower-appearance",
+                r#"`appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here."#,
+                span,
+            );
+        }
+        Ok(())
+    })
+}
+
+// Inlining can settle an optional prop's `look ?? "auto"`.
+fn supplied_appearance(value: &Expr) -> Option<&Expr> {
+    let Expr::Match {
+        subject,
+        var,
+        some,
+        none,
+        ..
+    } = value
+    else {
+        return None;
+    };
+    if !matches!(&**some, Expr::Ident(name, _) if name == var) {
+        return None;
+    }
+    let mut option = &**subject;
+    while let Expr::Typed(inner, ..) = option {
+        option = inner;
+    }
+    match option {
+        Expr::Some(inner, _) => Some(inner),
+        Expr::None(_) => Some(none),
+        _ => None,
+    }
+}
+
 // Keep a range's native kind and bind just the choice of thumb (LLP 1258.001 D1).
 fn slider_thumbless(value: &Expr) -> Result<Option<Expr>, LowerError> {
-    let mut choice = value.clone();
+    // A prop read twice has a local binding. Inspect its results in place
+    // of the reads, but evaluate the original binding only once.
+    let mut choice = match value {
+        Expr::Let {
+            name, value, body, ..
+        } => {
+            contract_syntax::inline::subst_values(body, &[(name.clone(), (**value).clone())].into())
+        }
+        _ => value.clone(),
+    };
     let mut found = false;
     let mut invalid = None;
-    result_arms(&mut choice, &mut |arm| {
+    result_arms(&mut choice, true, &mut |arm| {
         let hide = match arm {
-            Expr::Str(word, _) if word == "-exact-thumbless" => true,
+            Expr::Str(word, _) if word == THUMBLESS => true,
             Expr::Str(word, _) if word == "auto" => false,
             Expr::None(_) => false,
             _ => {
@@ -129,6 +198,15 @@ fn slider_thumbless(value: &Expr) -> Result<Option<Expr>, LowerError> {
         return err(
             "lower-appearance",
             r#"Choose between "-exact-thumbless" and "auto" for a slider's `appearance`."#,
+            span,
+        );
+    }
+    if matches!(value, Expr::Let { .. }) {
+        let span = value.span();
+        choice = Expr::Binary(
+            BinOp::Eq,
+            Box::new(value.clone()),
+            Box::new(Expr::Str(THUMBLESS.into(), span)),
             span,
         );
     }
@@ -751,8 +829,19 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Styles(rows) => {
                 use values::StyleSyntax;
-                if a.name == "appearance" && control == Some("range") {
-                    if let Some(choice) = slider_thumbless(&a.value)? {
+                if a.name == "appearance"
+                    && control == Some("range")
+                    && a.value
+                        .walk()
+                        .any(|e| matches!(e, Expr::Str(s, _) if s == THUMBLESS))
+                {
+                    let selected = supplied_appearance(&a.value);
+                    // A supplied "auto" overrides a thumbless fallback. The plain
+                    // slider needs no binding for the platform to measure.
+                    if matches!(selected, Some(Expr::Str(s, _)) if s == "auto") {
+                        return Ok(());
+                    }
+                    if let Some(choice) = slider_thumbless(selected.unwrap_or(&a.value))? {
                         if let Some(sites) = &mut self.sites {
                             sites.slider_thumbless.get_or_insert(a.span);
                         }
@@ -815,7 +904,7 @@ impl Lowerer<'_> {
                     }
                     _ if *rows == [StyleId::ControlSize] => {
                         let mut attr = a.clone();
-                        result_arms(&mut attr.value, &mut |value| {
+                        result_arms(&mut attr.value, false, &mut |value| {
                             if let Expr::Str(word, _) = value {
                                 if word == "regular" {
                                     *word = "medium".into();
@@ -1047,7 +1136,7 @@ impl Lowerer<'_> {
                 let rewritten = match values::prop_syntax(&a.name, prop) {
                     _ if prop == PropId::AccessibilityKeyShortcuts => {
                         let mut value = a.value.clone();
-                        result_arms(&mut value, &mut |v| {
+                        result_arms(&mut value, false, &mut |v| {
                             if !matches!(v, Expr::Str(..) | Expr::None(_)) {
                                 computed_keys = command_key;
                             }

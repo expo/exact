@@ -250,12 +250,21 @@ struct Probe {
       fire(.touchDown)
       slider.value = 42
       fire(.valueChanged)
-      fire(.touchUpInside)
-      snap.form.value = 42
-      snap.valueText = "42 seconds"
+      // The player expands on input, before the scene echoes the new position.
       snap.form.flags &= ~(1 << 3)
       host.syncSliderFace(7)
-      guard slider.sliderStyle == .default else { exit(48) }
+      guard slider.sliderStyle == .thumbless, slider.value == 42 else { exit(50) }
+      fire(.touchUpInside)
+      guard slider.sliderStyle == .default, slider.value == 42 else { exit(50) }
+      snap.form.value = 42
+      snap.valueText = "42 seconds"
+      host.syncSliderFace(7)
+      fire(.touchDown)
+      snap.form.flags |= 1 << 3
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .default else { exit(50) }
+      fire(.touchCancel)
+      guard slider.sliderStyle == .thumbless else { exit(50) }
       precondition(slider.value == 42 && slider.accessibilityValue == "42 seconds")
       precondition(host.values[start...] == [31, 31, 30, 30, 42, 42])
       precondition(

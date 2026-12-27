@@ -84,21 +84,75 @@ fn only_ios_draws_a_thumbless_slider() {
         } else {
             let refusal = &checked.err().unwrap()[0];
             assert_eq!(refusal.span.line, 6);
+            assert!(refusal.message.contains("`-exact-thumbless`"));
             assert!(refusal
                 .message
-                .contains("Replace `-exact-thumbless` with `auto`"));
+                .contains("Remove `appearance` from this range"));
             assert_eq!(built.unwrap_err()[0].message, refusal.message);
             assert_eq!(saved.unwrap_err()[0].message, refusal.message);
         }
     }
-    for bad in [
-        source.replace("text `", "text appearance=\"-exact-thumbless\" `"),
-        source.replace(
-            "\"-exact-thumbless\"",
-            "(perDay > 5 ? \"-exact-thumbless\" : \"slim\")",
+    let bad = source.replace(
+        "\"-exact-thumbless\"",
+        "(perDay > 5 ? \"-exact-thumbless\" : \"slim\")",
+    );
+    let error = contract::compile(&bad).unwrap_err().to_string();
+    assert!(
+        error.contains("-exact-thumbless") && error.contains("auto"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_thumbless_slider_needs_a_range() {
+    for tag in ["text", "button"] {
+        let bad = format!(
+            "component App:\n  view:\n    {tag} \"Level\" appearance=\"-exact-thumbless\"\n"
+        );
+        let error = contract::compile(&bad).unwrap_err().to_string();
+        assert!(
+            error.contains("-exact-thumbless") && error.contains("input type=\"range\""),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_slider_takes_its_appearance_from_a_component_prop() {
+    let choice = r#"(compact ? "-exact-thumbless" : "auto")"#;
+    let ty = r#"enum<"-exact-thumbless", "auto">"#;
+    for (prop, argument, appearance, hidden) in [
+        (ty, choice, "look", true),
+        (ty, choice, r#"(look == "auto" ? "auto" : look)"#, true),
+        (
+            "string?",
+            r#"some("-exact-thumbless")"#,
+            r#"(look ?? "auto")"#,
+            true,
+        ),
+        ("string?", "none", r#"(look ?? "-exact-thumbless")"#, true),
+        (
+            "string?",
+            r#"some("auto")"#,
+            r#"(look ?? "-exact-thumbless")"#,
+            false,
         ),
     ] {
-        let error = contract::compile(&bad).unwrap_err().to_string();
-        assert!(error.contains("-exact-thumbless"), "{error}");
+        let source = format!(
+            r#"component App:
+  state compact = true
+  view:
+    Seek(look={argument})
+component Seek(look: {prop}):
+  view:
+    input type="range" appearance={appearance} aria-label="Playback"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(exact_core_plan::slider_thumbless(&plan), hidden, "{source}");
+        assert!(!plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::Appearance as u16
+        }));
     }
 }

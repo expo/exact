@@ -93,6 +93,25 @@ final class SceneSlider: UISlider {
 
   @objc private func begin() { drag = Drag(start: lastValue) }
 
+  fileprivate func syncThumb(_ form: ExactSceneFormControl) {
+    guard linksSliderThumbless(), #available(iOS 26, *) else { return }
+    let style: UISlider.Style = form.flags & (1 << 3) != 0 ? .thumbless : .default
+    if sliderStyle != style { sliderStyle = style }
+  }
+
+  private func finishDrag() -> Drag? {
+    let ended = drag
+    drag = nil
+    // The latest face can arrive before the scene echoes the last input.
+    if linksSliderThumbless(), ended?.deferred == true,
+      let scene = host?.snapshot, scene.node(identity.node)?.generation == identity.generation,
+      let form: ExactSceneFormControl = scene.row(identity.node, .formcontrol)
+    {
+      syncThumb(form)
+    }
+    return ended
+  }
+
   private func matchesLastValue(_ x: Float) -> Bool {
     guard let steps else { return x == lastValue }
     return steps.tick(x) == steps.tick(lastValue)
@@ -114,8 +133,7 @@ final class SceneSlider: UISlider {
   }
 
   @objc private func end() {
-    guard let ended = drag else { return }
-    drag = nil
+    guard let ended = finishDrag() else { return }
     if !matchesLastValue(ended.start) {
       send(.controlchange)
     } else if ended.deferred && !ended.sentInput {
@@ -124,8 +142,7 @@ final class SceneSlider: UISlider {
   }
 
   @objc private func cancel() {
-    guard let start = drag?.start else { return }
-    drag = nil
+    guard let start = finishDrag()?.start else { return }
     let changed = !matchesLastValue(start)
     value = start
     lastValue = start
@@ -143,10 +160,6 @@ extension SessionView {
     if !slider.isEnabled || slider.identity != (id, node.generation) { slider.drag = nil }
     slider.identity = (id, node.generation)
     slider.accessibilityLabel = snapshot.name(id)
-    if linksSliderThumbless(), #available(iOS 26, *) {
-      let style: UISlider.Style = form.flags & (1 << 3) != 0 ? .thumbless : .default
-      if slider.sliderStyle != style { slider.sliderStyle = style }
-    }
     // Without a direction, UIKit mirrors a control under a language read from the right.
     slider.semanticContentAttribute =
       node.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .forceLeftToRight
@@ -156,6 +169,7 @@ extension SessionView {
       slider.drag?.deferred = true
       return
     }
+    slider.syncThumb(form)
     slider.minimumValue = form.min
     slider.maximumValue = form.max
     slider.steps = form.step > 0 ? RangeSteps(form) : nil
