@@ -451,6 +451,15 @@ component Row:
   view:
     text `${result}`
 ---
+== lower-repeated-id
+component App:
+  view:
+    column:
+      text "First name" id="name"
+      input aria-labelledby="name" aria-label="First name"
+      text "Last name" id="name"
+      input aria-labelledby="name" aria-label="Last name"
+---
 == lower-role-keys
 component App:
   view:

@@ -21,7 +21,9 @@ use super::calls::Calls;
 use super::described::{Body, Described, Finding, Place};
 use super::BOXES;
 use crate::LowerError;
-use contract_syntax::{Attr, Binds, Component, Expanded, Expr, File, Node, Span, TemplatePart};
+use contract_syntax::{
+    Attr, Binding, Binds, Component, Expanded, Expr, File, Node, Span, TemplatePart,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -191,6 +193,20 @@ impl<'a> Call<'a> {
         call
     }
 
+    /// Adds the blank ones of a component's derives. One can read a later one.
+    fn derive(&mut self, derives: &'a [Binding]) {
+        loop {
+            let known = self.blank.len();
+            let blank: Vec<_> = (derives.iter().filter(|d| self.blank(&d.expr)))
+                .map(|d| d.name.as_str())
+                .collect();
+            self.blank.extend(blank);
+            if self.blank.len() == known {
+                return;
+            }
+        }
+    }
+
     /// Whether a value is the empty string, or only white space, as written.
     fn blank(&self, value: &Expr) -> bool {
         self.blank_in(value, &mut Vec::new())
@@ -290,7 +306,9 @@ impl<'a> Names<'a> {
         if !expanded.unexpanded.is_empty() {
             names.drawing = file.child_renderers();
         }
-        names.walk(&expanded.root.view, &Call::default(), &(0, None));
+        let mut page = Call::default();
+        page.derive(&expanded.root.derives);
+        names.walk(&expanded.root.view, &page, &(0, None));
         names
     }
 
@@ -384,17 +402,8 @@ impl<'a> Names<'a> {
             hidden: at.hidden,
             control: at.control,
         };
-        // A derive can read a later one.
-        loop {
-            let known = call.blank.len();
-            let blank: Vec<_> = (c.derives.iter().filter(|d| call.blank(&d.expr)))
-                .map(|d| d.name.as_str())
-                .collect();
-            call.blank.extend(blank);
-            if call.blank.len() == known {
-                return Some((c, call, fill));
-            }
-        }
+        call.derive(&c.derives);
+        Some((c, call, fill))
     }
 
     /// What the children of a call give as content, read once however deep the calls nest.

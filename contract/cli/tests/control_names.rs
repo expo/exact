@@ -206,3 +206,122 @@ fn each_catalogue_fixture_is_what_the_compiler_emits() {
         assert_eq!(error.span.col, record["range"]["column"], "{id}");
     }
 }
+
+#[test]
+fn a_blank_derive_of_the_page_names_nothing() {
+    let page = |caption: &str, control: &str| {
+        format!("component App:\n  state q = \"x\"\n  derive title = caption\n  derive caption = {caption}\n  action go:\n    q = \"y\"\n  view:\n    column:\n      {control}\n        view width=10 height=10\ncomponent Face(label: string, go: action):\n  view:\n    button aria-label=label press=go:\n      view width=10 height=10\n")
+    };
+    let button = "button aria-label=title press=go:";
+    for (caption, control, named) in [
+        ("\" \"", button, false),
+        ("\"\"", button, false),
+        ("\"Save\"", button, true),
+        ("q", button, true),
+        ("\" \"", "Face(label=title, go=go)\n      column:", false),
+        ("\"Save\"", "Face(label=title, go=go)\n      column:", true),
+        // The name of a row hides that of the derive.
+        (
+            "\" \"",
+            "for title in [\"Save\"] key=title:\n       button aria-label=title press=go:",
+            true,
+        ),
+    ] {
+        let refused = contract::compile(&page(caption, control)).err();
+        let expected = (!named).then_some("lower-control-unnamed");
+        assert_eq!(
+            refused.as_ref().map(|e| e.id.as_str()),
+            expected,
+            "{caption} {control}: {refused:?}"
+        );
+    }
+}
+
+/// The names of the fields of `rows`, calls of a component with this body, at each number of
+/// calls, and the lines with an ambiguous ID. From two calls on, lowering can share the body.
+fn field_names(
+    args: &str,
+    props: &str,
+    body: &str,
+    calls: usize,
+) -> (Vec<Option<String>>, Vec<u32>) {
+    use crate::compiled_components::{boot, find_by_test_id};
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for i in 0..calls {
+        let args = args.replace('#', &i.to_string());
+        source += &format!("      Row(label=\"L{i}\", field=\"f{i}\"{args})\n");
+    }
+    source += &format!("component Row(label: string, field: string{props}):\n  view:\n    row:\n");
+    source.extend(body.lines().map(|line| format!("      {line}\n")));
+    let (plan, warnings) = contract::compile_warned(&source);
+    let runner = boot(plan.unwrap()).unwrap();
+    let name = |i| {
+        let field = find_by_test_id(&runner, &format!("f{i}")).unwrap();
+        let props = &runner.kernel().node(field).unwrap().props;
+        let name = props.str(exact_kernel_style::PropId::AccessibilityLabel);
+        name.map(str::to_owned)
+    };
+    let repeated = warnings.iter().filter(|w| w.id == "lower-repeated-id");
+    // Lines of the body, which the calls stand before.
+    let lines = repeated.map(|w| w.span.line - calls as u32 - 6).collect();
+    ((0..calls).map(name).collect(), lines)
+}
+
+#[test]
+fn a_field_has_the_same_name_in_a_shared_row_and_an_expanded_one() {
+    let props = ", title: string, by: string";
+    let row = "text label id=title\ninput aria-labelledby=by testId=field";
+    let fixed = "text label id=\"t\"\ninput aria-labelledby=\"t\" testId=field";
+    let own = "text label id=`t-${label}`\ninput aria-labelledby=`t-${label}` testId=field";
+    for calls in [1, 2, 8] {
+        let all = |named: bool| -> Vec<_> {
+            (0..calls).map(|i| named.then(|| format!("L{i}"))).collect()
+        };
+        let equal = field_names(", title=\"t#\", by=\"t#\"", props, row, calls);
+        assert_eq!(equal, (all(true), vec![]), "{calls} equal");
+        let unequal = field_names(", title=\"t#\", by=\"u#\"", props, row, calls);
+        assert_eq!(unequal, (all(false), vec![]), "{calls} unequal");
+        assert_eq!(
+            field_names("", "", own, calls),
+            (all(true), vec![]),
+            "{calls} own"
+        );
+        // An ID of one element names its field, and an ID of several names none.
+        let lines = if calls == 1 { vec![] } else { vec![1] };
+        let one = calls == 1;
+        assert_eq!(
+            field_names("", "", fixed, calls),
+            (all(one), lines),
+            "{calls} fixed"
+        );
+    }
+}
+
+#[test]
+fn each_element_that_shares_a_referenced_id_is_warned_of() {
+    let lines = |body: &str| -> Vec<u32> {
+        let (plan, warnings) = contract::compile_warned(&app(body));
+        plan.unwrap();
+        let repeated = warnings.iter().filter(|w| w.id == "lower-repeated-id");
+        // `app` puts seven lines before the body.
+        repeated.map(|w| w.span.line - 7).collect()
+    };
+    let field = "input value=q aria-label=\"Name\" aria-labelledby=\"t\"";
+    for (body, expected) in [
+        (format!("text \"A\" id=\"t\"\ntext \"B\" id=\"t\"\n{field}"), vec![1, 2]),
+        // Nothing refers to the ID.
+        ("text \"A\" id=\"t\"\ntext \"B\" id=\"t\"".into(), vec![]),
+        // Only one of the two is on the page.
+        (
+            format!("if on\n  row\n    text \"A\" id=\"t\"\n    {field}\nelse\n  row\n    text \"B\" id=\"t\"\n    {field}"),
+            vec![],
+        ),
+        (format!("for n in [1, 2] key=n\n  row\n    text \"A\" id=\"t\"\n    {field}"), vec![]),
+        (
+            "for n in [1, 2] key=n\n  row\n    text \"A\" id=`t-${n}`\n    input value=q aria-labelledby=`t-${n}`".into(),
+            vec![],
+        ),
+    ] {
+        assert_eq!(lines(&body), expected, "{body}");
+    }
+}
