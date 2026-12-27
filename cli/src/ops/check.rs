@@ -1263,6 +1263,9 @@ fn check_report(
                     );
                 }
             }
+            if let Err(message) = exact_android_tool::check_videos(app_dir, &plan) {
+                refuse(message, None, None, [].into());
+            }
             let files: std::collections::BTreeSet<_> = exact_core_plan::file_inputs(&plan)
                 .map(AdmissionSite::Node)
                 .collect();
