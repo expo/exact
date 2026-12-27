@@ -51,6 +51,23 @@ internal fun ExactCanvasView.drawPoster(
 internal fun ExactCanvasView.drawsVideo(node: SceneNode, wPx: Float, hPx: Float) =
     isStackedVideo(node) || (VIDEO_POSTER && poster(node, wPx, hPx) != null)
 
+/** Where the view of a video or a web page lies, or null when the canvas keeps the place of the layout. */
+internal fun ExactCanvasView.mediaPlace(node: SceneNode): MediaPlace? = when {
+    renderRootOverride != 0 -> null
+    EXACT_VIDEO_ENABLED && node.kind == KIND_VIDEO -> videoPaint?.place?.invoke(node.id)
+    WEB_FRAMES && node.kind == KIND_FRAME -> scene.frames?.place(node.id)
+    else -> null
+}?.takeIf { it.upright }
+
+/** Cut the hole of [node] before the layer of a box around it opens. [canvas] is at its place in the layout. */
+internal fun ExactCanvasView.punchAhead(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
+    val place = mediaPlace(node) ?: return punchVideoShape(canvas, node, wPx, hPx)
+    val save = canvas.save()
+    canvas.translate(place.dx, place.dy)
+    punchVideoShape(canvas, node, place.boxWidth.toFloat(), place.boxHeight.toFloat())
+    canvas.restoreToCount(save)
+}
+
 internal fun ExactCanvasView.punchVideoShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
     if (drawsVideo(node, wPx, hPx)) return
     if (EXACT_NATIVE_VIEWS_ENABLED && node.kind == KIND_NATIVE_VIEW) {
@@ -69,7 +86,12 @@ internal fun ExactCanvasView.punchVideoShape(canvas: Canvas, node: SceneNode, wP
         return
     }
     if (videoVisibleCheck?.invoke(node.id) == true || (WEB_FRAMES && scene.frames?.visible(node.id) == true)) {
+        val clip = mediaPlace(node)?.clip
+        val save = if (clip != null) canvas.save() else -1
+        // The edge of a box around the view can fall between two pixels, and the view has one of them.
+        if (clip != null) canvas.clipRect(clip.left.toFloat(), clip.top.toFloat(), clip.right.toFloat(), clip.bottom.toFloat())
         primitives.punchClearShape(canvas, node, wPx, hPx)
+        if (save >= 0) canvas.restoreToCount(save)
     }
 }
 

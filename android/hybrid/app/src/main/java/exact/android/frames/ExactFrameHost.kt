@@ -15,7 +15,6 @@ import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.util.Random
 import java.util.UUID
-import kotlin.math.roundToInt
 
 internal const val WEB_FRAMES = true
 
@@ -62,16 +61,17 @@ internal inline fun SceneState.projectFrame(
     node: SceneNode,
     hidden: Int,
     height: Float,
+    density: Float,
     noinline transform: (Int) -> GestureController.TransformState?,
     size: (Float, Float) -> Unit,
 ): VideoProjection? {
-    val p = projectMediaGeometry(this, node, hidden, transform)
+    val p = projectMediaGeometry(this, node, hidden, density, transform)
     // WebView computes the initial page scale even behind a cover.
     size(p?.widthDp ?: node.shownWidth, p?.heightDp ?: node.shownHeight)
     return p?.takeUnless {
         coveredByLaterSibling(
             node.id, it.visLeft, it.visTop, it.visRight, it.visBottom, transform, height,
-            strictOpaqueUnrounded = true, requirePointerOpaque = true, hiddenReorderRowId = hidden,
+            strictOpaqueUnrounded = true, requirePointerOpaque = true, hiddenReorderRowId = hidden, density = density,
         )
     }
 }
@@ -109,6 +109,8 @@ internal class ExactFrameHost(
 
     fun visible(id: Int) = mounts[id]?.visibility == View.VISIBLE
 
+    fun place(id: Int) = mounts[id]?.takeIf { it.visibility == View.VISIBLE }?.place
+
     fun clear(hard: Boolean) {
         pages.clear()
         commands.clear()
@@ -139,7 +141,7 @@ internal class ExactFrameHost(
             }
             if (mount.page.gone) continue
             val p = scene.projectFrame(
-                node, canvas.hiddenReorderRowId(), canvas.height / canvas.density, canvas::gestureTransform,
+                node, canvas.hiddenReorderRowId(), canvas.height / canvas.density, canvas.density, canvas::gestureTransform,
             ) { w, h -> mount.resize(node, w, h) }
             mount.visibility = if (p == null) View.INVISIBLE else View.VISIBLE
             if (p != null) mount.place(node, p)
@@ -153,6 +155,8 @@ internal class ExactFrameHost(
         private val token = node.inputIdentity()
         private val corners = Path()
         private val clip = Rect()
+        var place: MediaPlace? = null
+            private set
         private val radii = FloatArray(8) { Float.NaN }
         private val next = FloatArray(8)
         val web = WebView(context)
@@ -285,15 +289,18 @@ internal class ExactFrameHost(
             if (!page.loaded) return
             val n = target() ?: return
             // An animated frame passes through widths that the engine did not lay out.
-            if (web.measuredHeight <= 0 || measuredWidth != innerWidth(n, n.width)) return
+            if (web.measuredHeight <= 0 || measuredWidth != inner(n.width, n.borderLeft, n.borderRight)) return
             val size = "${n.width}\n${web.measuredHeight / canvas.density}"
             if (size == fitted) return
             fitted = size
             report(scene.revision, idAtMount, n.generation, 39, "$size\n${page.source}")
         }
 
-        private fun innerWidth(n: SceneNode, width: Float) =
-            ((width - n.borderLeft - n.borderRight) * canvas.density).roundToInt().coerceAtLeast(1)
+        /** The whole pixels of a border. The page also lies under a pixel that the border fills in part. */
+        private fun inset(border: Float) = (border * canvas.density).toInt()
+
+        private fun inner(size: Float, start: Float, end: Float) =
+            (mediaPixels(size, canvas.density) - inset(start) - inset(end)).coerceAtLeast(1)
 
         private fun target() = scene.nodes[idAtMount].takeIf { current() && mounts[idAtMount] === this }
 
@@ -335,9 +342,8 @@ internal class ExactFrameHost(
         }
 
         fun resize(n: SceneNode, width: Float, height: Float) {
-            val d = canvas.density
-            val w = innerWidth(n, width)
-            val h = ((height - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
+            val w = inner(width, n.borderLeft, n.borderRight)
+            val h = inner(height, n.borderTop, n.borderBottom)
             if (layoutParams.width == w && layoutParams.height == h) return
             // The engine drops a report for a width that it has left.
             if (layoutParams.width != w) fitted = ""
@@ -349,24 +355,28 @@ internal class ExactFrameHost(
             val d = canvas.density
             val w = layoutParams.width
             val h = layoutParams.height
+            val left = inset(n.borderLeft)
+            val top = inset(n.borderTop)
+            val at = p.place(d)
+            place = at
             alpha = p.alpha
-            pivotX = (p.widthDp * 0.5f - n.borderLeft) * d
-            pivotY = (p.heightDp * 0.5f - n.borderTop) * d
-            translationX = (p.leftDp + n.borderLeft) * d
-            translationY = (p.topDp + n.borderTop) * d
+            pivotX = p.widthDp * 0.5f * d - left
+            pivotY = p.heightDp * 0.5f * d - top
+            translationX = (if (at.upright) at.left.toFloat() else p.leftDp * d) + left
+            translationY = (if (at.upright) at.top.toFloat() else p.topDp * d) + top
             scaleX = p.scale
             scaleY = p.scaleY
             rotation = p.rotationDeg
-            clip.set(
-                ((p.localClipLeftDp - n.borderLeft) * d).roundToInt().coerceIn(0, w),
-                ((p.localClipTopDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
-                ((p.localClipRightDp - n.borderLeft) * d).roundToInt().coerceIn(0, w),
-                ((p.localClipBottomDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
+            if (at.clip == null) clip.set(0, 0, w, h) else clip.set(
+                (at.clip.left - left).coerceIn(0, w),
+                (at.clip.top - top).coerceIn(0, h),
+                (at.clip.right - left).coerceIn(0, w),
+                (at.clip.bottom - top).coerceIn(0, h),
             )
             clipBounds = clip
             fun corner(i: Int, r: Float, x: Float, y: Float) {
-                next[i] = (r - x).coerceAtLeast(0f) * d
-                next[i + 1] = (r - y).coerceAtLeast(0f) * d
+                next[i] = (r * d - inset(x)).coerceAtLeast(0f)
+                next[i + 1] = (r * d - inset(y)).coerceAtLeast(0f)
             }
             corner(0, n.radiusTL, n.borderLeft, n.borderTop)
             corner(2, n.radiusTR, n.borderRight, n.borderTop)
