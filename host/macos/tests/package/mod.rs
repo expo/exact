@@ -710,11 +710,7 @@ fn localized_window(declarations: &str, list: &str) {
 
 mod helpers;
 
-#[test]
-#[ignore = "builds a linked data crate and presses a button in AppKit"]
-fn live_rust_queries_keep_one_source_per_window() {
-    let app = tempfile::tempdir().unwrap();
-    let dir = app.path();
+fn query_app(dir: &Path, origin: &str) {
     let write = |file: &str, text: &str| {
         let path = dir.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -726,16 +722,24 @@ fn live_rust_queries_keep_one_source_per_window() {
     );
     write(
         "app.contract",
-        r#"component App:
+        &r#"api desk:
+  url "ORIGIN"
+  source label() -> string:
+    get "/label"
+component App:
   state page = 1
   action next:
     page = page + 1
   resource title = article(page) as shape string
+  resource label = desk.label() as shape string
   view:
     column:
       text title
+      if label != "":
+        text label testId="remote"
       button "Next" press=next testId="next"
-"#,
+"#
+        .replace("ORIGIN", origin),
     );
     let sdk = workspace_root();
     write(
@@ -784,13 +788,64 @@ impl DataSource for Reader {
 }
 "#,
     );
+}
+
+#[test]
+#[ignore = "links the Rust query product with each Apple session archive"]
+fn live_rust_queries_link_each_archive() {
+    use exact_apple_tool::build::{build_target_core_archive, queries, CoreArchivePlan};
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path().canonicalize().unwrap();
+    query_app(&dir, "https://example.com");
+    let plan = exact_macos::build::compile_app_plan(&dir).unwrap().0;
+    let source = queries::select(&dir, "reader-logic", &plan, false).unwrap();
+    // App calls currently select the clock even without an authored timer. Exercise
+    // the HTTP and shown-input archives independently of that selection.
+    let mut archive = CoreArchivePlan {
+        target: "aarch64-apple-darwin".into(),
+        development: true,
+        quick: true,
+        appkit_host: true,
+        catalogue: "rust-native".into(),
+        queries: Some(Box::new(source)),
+        ..Default::default()
+    };
+    for piece in ["transport", "shown", "inputs", "session"] {
+        archive.piece = piece.into();
+        let product = build_target_core_archive(&dir.join("work"), &archive, None).unwrap();
+        assert!(product.is_file(), "{piece}");
+    }
+}
+
+#[test]
+#[ignore = "builds a linked data crate and presses a button in AppKit"]
+fn live_rust_queries_keep_one_source_per_window() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    query_app(dir, &format!("http://{}", listener.local_addr().unwrap()));
     let product = build_app(dir, &MacosBuildOptions::default()).unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
+            assert!(lines.next().unwrap().starts_with("GET /label "));
+            assert!(lines.any(|line| line.is_empty()));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n\"Library\"").unwrap();
+        }
+    });
     let report = dir.join("probe.json");
     for (script, expected) in [
-        (None, "article 1 call 1"),
-        (Some("press:next"), "article 2 call 2"),
+        ("wait-for:remote:5000", "article 1 call 1"),
+        ("wait-for:remote:5000;press:next", "article 2 call 2"),
     ] {
-        let probe = run_with_probe_and_script(&product.executable, &report, script);
-        assert!(probe_texts(&probe).contains(&expected), "{probe}");
+        let probe = run_with_probe_and_script(&product.executable, &report, Some(script));
+        let texts = probe_texts(&probe);
+        assert!(
+            texts.contains(&"Library") && texts.contains(&expected),
+            "{probe}"
+        );
     }
+    server.join().unwrap();
 }

@@ -235,7 +235,7 @@ test "the next page brings new titles":
 
 `exact test` compiles the crate first, so the first run is slow. On a Mac with Xcode, use the CLI built from the same checkout as your crates. Run `exact build macos` or `exact build ios --sdk simulator`. For an iOS device, build with `exact build ios --sdk device --unsigned` and sign the bundle separately. Rebuild after editing Rust. Each window runs the queries on its own worker and keeps the same data source as the page changes.
 
-Use this path for resource queries in an app without a collection, a Canvas drawer in `data/`, signed updates or another app call provider. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate.
+Use this path for resource queries in an app without a collection, a Canvas drawer in `data/`, signed updates or another app call provider. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
 
 To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
 

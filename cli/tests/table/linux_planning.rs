@@ -505,6 +505,12 @@ fn seeded_linux_rust_answers_require_the_current_inputs() {
     )
     .unwrap();
     files.push(("rust/answers.json", &raw));
+    let (android, _) = run("exact check android", &files);
+    assert!(
+        super::finding(&android, "rust.module.package").is_none(),
+        "{:?}",
+        android.findings
+    );
     let (answer, dir) = run("exact check linux", &files);
     assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
     assert!(!dir.0.join("target").exists());

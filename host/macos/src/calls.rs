@@ -109,7 +109,11 @@ pub(crate) fn compile_mapped(
         }
         if let Some(package) = &config.rust_package {
             if live_queries(plan, dir, config) {
-                reject_if!(map.and_then(|m| m.admitted_manifest()).is_some_and(|(m, _)| !m.data_actor().is_empty()) =>
+                let has_actor = match map.and_then(|m| m.admitted_manifest()) {
+                    Some((manifest, _)) => !manifest.data_actor().is_empty(),
+                    None => !contract::Manifest::read(dir)?.data_actor().is_empty(),
+                };
+                reject_if!(has_actor =>
                     "Remove dataActor for rust.module.package queries, or implement the actor in app.ts.");
                 let selected = queries::select(dir, package, plan, origin)?;
                 return Ok(Provider {

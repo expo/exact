@@ -51,8 +51,19 @@ pub fn select(
     let refusal = |why: &str| {
         format!("rust.module.package `{package}` {why}. Use resource queries in a standalone app or export the sources from app.ts instead.")
     };
+    let sends_to_app = || {
+        plan.actions.iter().any(|action| {
+            exact_plan::bytecode::instructions_of(plan.code_at(action.body))
+                .flatten()
+                .any(|step| {
+                    step.op == exact_plan::Opcode::Send
+                        && exact_core_plan::app_source_names(plan)
+                            .any(|name| name == plan.str(exact_plan::StrId(step.args[1] as u32)))
+                })
+        })
+    };
     if origin
-        || !plan.mutations.is_empty()
+        || sends_to_app()
         || exact_core_plan::app_source_names(plan).any(|name| {
             !plan
                 .resources
@@ -65,8 +76,11 @@ pub fn select(
     if native_views::local::has_calls(plan) {
         return Err(refusal("cannot also dispatch local module calls"));
     }
-    if app.join("app.ibc").exists() || app.join("delivery.json").exists() {
-        return Err(refusal("needs a build without app.ibc or delivery.json"));
+    if app.join("app.ibc").is_dir() {
+        return Err(refusal("needs the app.ibc directory removed"));
+    }
+    if app.join("delivery.json").exists() {
+        return Err(refusal("needs a build without delivery.json"));
     }
     let selected = live::selection(app, package)
         .map_err(|why| refusal(&format!("needs a live data crate. {why}")))?;

@@ -630,16 +630,94 @@ exact-data-seam={path="../../sdk/data/seam"}"#;
     ]
 }
 
-#[test]
-fn live_rust_queries_require_a_linked_provider() {
-    let contract = br#"component App:
+const LIVE_APP: &[u8] = br#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
+const LIVE_QUERY: &[u8] = br#"component App:
   state page = 1
   resource count = articles(page) as shape number
   view:
     text count.toString()
 "#;
-    let app = br#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
-    let mut files = live_files(contract, app);
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_rust_queries_need_a_standalone_ios_preview() {
+    use exact_apple_tool::build::resident::{InteractiveHost, Resident};
+    let app = super::Scratch::new(&live_files(LIVE_QUERY, LIVE_APP));
+    let preview = || Resident::preflight_interactive("dev", &app.0).unwrap().host;
+    assert!(
+        matches!(preview(), InteractiveHost::Standalone(reason) if reason.contains("rust.module.package"))
+    );
+    std::fs::write(
+        app.0.join("app.ts"),
+        "export function articles(page: number) { return page }",
+    )
+    .unwrap();
+    assert!(matches!(preview(), InteractiveHost::Resident));
+}
+
+#[test]
+fn live_rust_queries_refuse_a_data_actor_with_or_without_a_source_map() {
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}},"dataActor":{"scope":"session-reset","sources":["articles"]}}"#;
+    let files = live_files(LIVE_QUERY, manifest);
+    let (out, app) = run("exact check macos", &files);
+    assert!(
+        out.findings.iter().any(|d| d.message.contains("dataActor")),
+        "{:?}",
+        out.findings
+    );
+    let plan = contract::compile(std::str::from_utf8(LIVE_QUERY).unwrap()).unwrap();
+    let config = exact_macos::MacosAppConfig::load(&app.0).unwrap();
+    let error = exact_macos::calls::compile(&plan, &app.0, &config, false, false).unwrap_err();
+    assert!(error.contains("dataActor"), "{error}");
+}
+
+#[test]
+fn live_rust_queries_allow_sends_only_to_other_providers() {
+    let source = r#"api desk:
+  url "https://example.com"
+  source save(page: number) -> number:
+    post "/save"
+    body json
+component App:
+  state page = 1
+  resource count = articles(page) as shape number
+  mutation saved as shape number
+  action save:
+    send saved = desk.save(page)
+  view:
+    button count.toString() press=save
+"#;
+    let builtin = br#"component App:
+  state draft = ""
+  resource count = articles(1) as shape number
+  mutation result as shape RangeResult
+  action insert(range: TextRange):
+    send result = commitTextRange(range=range, replacement=some("x"))
+  view:
+    column:
+      text count.toString()
+      textarea id="note" aria-label="Note" placeholder="Note" bind=draft selectionchange=insert
+"#;
+    for command in ["exact check ios", "exact check macos"] {
+        let bad = source.replace("desk.save(page)", "articles(page)");
+        let (out, _) = run(command, &live_files(bad.as_bytes(), LIVE_APP));
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("can only answer resource queries")),
+            "{command}: {:?}",
+            out.findings
+        );
+        for allowed in [source.as_bytes(), builtin] {
+            let (out, _) = run(command, &live_files(allowed, LIVE_APP));
+            assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn live_rust_queries_require_a_linked_provider() {
+    let mut files = live_files(LIVE_QUERY, LIVE_APP);
     let (android, _) = run("exact check android", &files);
     assert_ne!(android.exit_code, 0);
     assert!(
@@ -697,11 +775,24 @@ fn live_rust_queries_require_a_linked_provider() {
         "{:?}",
         mac.findings
     );
+    let app = super::Scratch::new(&files);
+    std::fs::create_dir(app.0.join("app.ibc")).unwrap();
+    let ios = exact_cli::run(&["check".into(), "ios".into()], &app.0);
+    assert!(
+        ios.findings
+            .iter()
+            .any(|d| d.message.contains("app.ibc directory")),
+        "{:?}",
+        ios.findings
+    );
     let mut fixed = files.clone();
     fixed.push(("rust/Cargo.toml", b""));
     let (android, _) = run("exact check android", &fixed);
-    assert_ne!(android.exit_code, 0);
-    assert!(android.findings.iter().all(|d| !d.message.contains("live")));
+    assert!(
+        finding(&android, "rust.module.package").is_none(),
+        "{:?}",
+        android.findings
+    );
     // An app without queries still builds on the host pack that the command names.
     let mut still = files.clone();
     still[0].1 = b"component App:\n  view:\n    text \"hello\"\n";
