@@ -28,6 +28,7 @@ use std::ops::Range;
 struct Mouse {
     event: bool,
     offsets: bool,
+    source: bool,
 }
 
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
@@ -247,7 +248,7 @@ fn runtime(
         click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
-            crate::active::events::replay_click(mouse.event, mouse.offsets)
+            crate::active::events::replay_click(mouse.event, mouse.offsets, mouse.source)
         },
         library = library.unwrap_or_default(),
         begin = begin,
@@ -802,6 +803,7 @@ pub(crate) fn split(
     let mouse = Mouse {
         event: drawings.in_control || plan.takes_mouse_record(),
         offsets: plan.uses_mouse_offsets(),
+        source: crate::active::events::reads_click_source(plan),
     };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);

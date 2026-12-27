@@ -905,10 +905,18 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
-        let page = is_resident
+        let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
+        let page = account_page
+            || is_resident
             || session_archive.is_some_and(|archive| archive.page)
             || canvas_config.is_some_and(|canvas| canvas.page);
-        own.emit_page(page, worker_engine, &mut header, &mut registry);
+        own.emit_page(
+            page,
+            worker_engine,
+            account_page,
+            &mut header,
+            &mut registry,
+        );
         let activities = session_archive.is_some_and(|archive| archive.activities)
             || canvas_config.is_some_and(|canvas| canvas.activities);
         own.emit_activities(activities, app_dir, &manifest, (&mut header, &mut registry))?;
@@ -1087,6 +1095,8 @@ fn build_at(
             sources.swift(own.config.field_length, "controls/FieldLength");
             let refuses = own.config.field_length || enabled(selection::field_refuses);
             sources.swift(refuses, "controls/FieldPaste");
+            sources.swift(refuses, "controls/FieldLimit");
+            sources.swift(own.config.field_graphemes, "controls/FieldGraphemes");
             captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut header,

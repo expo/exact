@@ -742,3 +742,41 @@ fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
         assert!(ran, "{view}\n{test:#}");
     }
 }
+
+#[test]
+fn a_key_a_tap_and_a_drag_say_what_they_were_meant_for() {
+    let source = r#"component App:
+  state log = ""
+  action first(k: string, e: KeyboardEvent):
+    if k == "ArrowDown":
+      preventDefault()
+  action last(k: string, e: KeyboardEvent):
+    log = `${k} ${e.target}${e.defaultPrevented ? " prevented" : ""}`
+  action pressed(e: MouseEvent):
+    log = `press ${e.target}[${e.pointerType}]${e.defaultPrevented}`
+  action down:
+    log = ""
+  action moved(e: PointerEvent):
+    log = `${log}${e.target} ${e.movementX},${e.movementY} ${e.width}x${e.height};`
+  view:
+    column:
+      column keydown=last:
+        input id="title" keydown=first value="" aria-label="Title" testId="title"
+      button id="save" press=pressed testId="save":
+        text "Save" id="label"
+      view id="pad" width=100 height=100 pointerdown=down pointermove=moved testId="pad"
+      text log testId="log"
+"#;
+    let tests = r#"test "each event names its element":
+  tap "title"
+  type "title" key "ArrowDown"
+  expect text "log" == "ArrowDown title prevented"
+  type "title" key "ArrowUp"
+  expect text "log" == "ArrowUp title"
+  tap "save"
+  expect text "log" == "press save[]false"
+  tap "pad" drag 0 -20
+  expect text "log" == "pad 0,-20 1x1;"
+"#;
+    passes(source, tests);
+}

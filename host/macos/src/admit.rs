@@ -4,7 +4,7 @@
 //! refusals share one single source of truth without spawning `cargo` or `swiftc`.
 
 use crate::{build::select_for_plan, MacosAppConfig};
-pub use exact_apple_tool::admit::format_refusal_guidance;
+use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::{hosts_spinbutton, AdmissionSite};
@@ -517,7 +517,7 @@ fn macos_checker<'a>(
                 selected.scene_admission,
                 &mut gaps,
             ) {
-                refusals.push(link_refusal(err, gaps));
+                refusals.push(link_refusal(plan, err, gaps));
             }
         }
         refusals.is_empty().then_some(()).ok_or(refusals)
@@ -539,14 +539,31 @@ pub(super) fn development(plan: &Plan) -> AdmissionResult {
         gaps.appkit = Some(Box::new(exact_core_link::AppkitGaps { missing, sites }));
         supported
     });
-    supported.map_err(|error| vec![link_refusal(error, gaps)])
+    supported.map_err(|error| vec![link_refusal(plan, error, gaps)])
+}
+
+/// The shared Apple guidance, except where AppKit accepts less than UIKit.
+pub fn refusal_guidance<'a>(
+    plan: &Plan,
+    key: &str,
+    sites: impl IntoIterator<Item = &'a AdmissionSite>,
+) -> Option<String> {
+    if key == "handlers.player-target" {
+        return Some("Put this handler on a `video`.".into());
+    }
+    exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }
 
 pub(super) fn link_refusal(
+    plan: &Plan,
     raw: String,
     gaps: exact_core_link::ProductGaps,
 ) -> MacosAdmissionRefusal {
-    let (key, guidance) = format_refusal_guidance(&raw);
+    let (key, _) = format_refusal_guidance(&raw);
+    let guidance = key.as_deref().and_then(|key| {
+        let sites = gaps.appkit.iter().filter_map(|gaps| gaps.sites.get(key));
+        refusal_guidance(plan, key, sites.flatten())
+    });
     let message = match &guidance {
         Some(hint) => format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}"),
         None => format!("exact-core-link did not admit plan whole: {raw}"),

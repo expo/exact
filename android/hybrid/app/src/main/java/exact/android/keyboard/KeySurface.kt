@@ -164,12 +164,13 @@ internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long
         val h = sessionHandle
         if (h == 0L) return@execute
         val taken = KeyNative.send(h, rev, node, gen, key, nowMs())
+        val chord = key.withoutLocks()
         val after: (KeyFocus.() -> Unit)? = if (taken || key.endsWith(RELEASED)) null else when {
-            key.startsWith("Tab\n") -> { { moveOn(node, View.FOCUS_FORWARD) } }
-            key.startsWith("Shift+Tab\n") -> { { moveOn(node, View.FOCUS_BACKWARD) } }
+            chord.startsWith("Tab\n") -> { { moveOn(node, View.FOCUS_FORWARD) } }
+            chord.startsWith("Shift+Tab\n") -> { { moveOn(node, View.FOCUS_BACKWARD) } }
             "\ntrue\n" in key -> null
-            key.startsWith("Enter\n") -> { { press(node) } }
-            key.startsWith(" \n") -> { { press(node, space = true) } }
+            chord.startsWith("Enter\n") -> { { press(node) } }
+            chord.startsWith(" \n") -> { { press(node, space = true) } }
             else -> null
         }
         if (after != null) postOwnerResult { canvas.keys.after() }
@@ -404,6 +405,7 @@ private fun WindowInsets.showKeyboard() =
     if (Build.VERSION.SDK_INT >= 30) isVisible(WindowInsets.Type.ime()) else systemWindowInsetBottom > stableInsetBottom
 
 private fun KeyEvent.modifiers() = buildString {
+    append(locks())
     if (isShiftPressed) append("Shift+")
     if (isCtrlPressed) append("Control+")
     if (isAltPressed) append("Alt+")

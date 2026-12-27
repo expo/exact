@@ -144,12 +144,12 @@ pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileE
     }.into())
 }
 
-/// What a target does with the `list` of a range, or of a text field.
+/// What a target does with the `list` of a range, or of another field.
 pub(crate) fn suggestions_refusal(target: &str, range: bool, span: Span) -> Option<CompileError> {
     let (hosts, remedy) = if range {
         ("The web and Linux mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
     } else {
-        ("The web offers", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
+        ("The web offers", "`{target}` offers no suggestions for a field. Remove `list` and show a `button` for each suggestion below the field")
     };
     let shown = target == "web" || range && target == "linux";
     (!shown).then(|| {

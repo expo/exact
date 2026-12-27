@@ -255,6 +255,15 @@ entry!(exact_account_view_wake(v, now: f64) -> bool {
     ran
 });
 
+#[cfg(exact_page)]
+entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
+    match v.call(|engine| engine.set_window_visibility(focused, hidden)) {
+        Some(false) => 0,
+        Some(true) if v.run() => 1,
+        _ => -1,
+    }
+});
+
 entry!(exact_account_view_run(v) -> bool { v.run() });
 
 entry!(exact_account_view_take_delivery_check(v) -> bool {

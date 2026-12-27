@@ -92,6 +92,34 @@ impl Preferences {
     }
 }
 
+#[cfg(all(exact_root_settings, not(exact_core_product)))]
+pub fn account_settings(key: &str) -> Arc<dyn RootSettings> {
+    Arc::new(Account(key.to_owned()))
+}
+
+#[cfg(all(exact_root_settings, not(exact_core_product)))]
+struct Account(String);
+
+#[cfg(all(exact_root_settings, not(exact_core_product)))]
+impl Account {
+    fn key(&self, plan: &Plan, id: SlotsId) -> CFString {
+        let name = plan.str(plan.slot(id).name);
+        CFString::new(&format!("exact.account.{}.state.{name}", self.0))
+    }
+}
+
+#[cfg(all(exact_root_settings, not(exact_core_product)))]
+impl RootSettings for Account {
+    fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
+        let text = Preferences::read(self.key(plan, id))?;
+        restore_state(plan, id, text.as_bytes(), log)
+    }
+
+    fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
+        write(self.key(plan, id), plan, id, value)
+    }
+}
+
 impl RootSettings for Preferences {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let text = Self::read(self.key(plan, id)?)?;
@@ -102,24 +130,28 @@ impl RootSettings for Preferences {
         let Some(key) = self.key(plan, id) else {
             return;
         };
-        let Some(text) = save(plan, plan.slot(id).ty, value) else {
-            return log(&not_saved(plan.str(plan.slot(id).name)));
-        };
-        let value = CFString::new(&text);
-        // SAFETY: Both immutable strings live through Set. Preferences schedules
-        // the disk write so a UI turn never forces a synchronous flush.
-        unsafe {
-            CFPreferencesSetAppValue(
-                key.as_concrete_TypeRef(),
-                value.as_CFTypeRef(),
-                kCFPreferencesCurrentApplication,
-            );
-        }
-        // Preferences reports no save under a key that contains dots.
-        #[cfg(exact_watch_state)]
-        unsafe {
-            exact_watch_state_saved();
-        }
+        write(key, plan, id, value)
+    }
+}
+
+fn write(key: CFString, plan: &Plan, id: SlotsId, value: &Value) {
+    let Some(text) = save(plan, plan.slot(id).ty, value) else {
+        return log(&not_saved(plan.str(plan.slot(id).name)));
+    };
+    let value = CFString::new(&text);
+    // SAFETY: Both immutable strings live through Set. Preferences schedules
+    // the disk write so a UI turn never forces a synchronous flush.
+    unsafe {
+        CFPreferencesSetAppValue(
+            key.as_concrete_TypeRef(),
+            value.as_CFTypeRef(),
+            kCFPreferencesCurrentApplication,
+        );
+    }
+    // Preferences reports no save under a key that contains dots.
+    #[cfg(exact_watch_state)]
+    unsafe {
+        exact_watch_state_saved();
     }
 }
 

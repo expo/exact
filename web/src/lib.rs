@@ -1313,6 +1313,8 @@ mod many_routes_tests;
 pub(crate) mod regressions_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod unbound_tests;
 
 #[cfg(test)]
 pub(crate) mod route_tests;

@@ -282,7 +282,7 @@ fn parts(node: &Node, sheet: &dyn Fn(Attr) -> Attr) -> Option<Parts> {
         n("padding-left", 20.0, at),
         n("padding-right", 20.0, at),
         s("background-color", "-exact-system-red", at),
-        s("color", "white", at),
+        s("color", "-exact-swipe-delete-color", at),
     ];
     button.extend(disabled.map(|d| Attr { span: at, ..d }));
     if let Some(id) = last(attrs, "testId") {

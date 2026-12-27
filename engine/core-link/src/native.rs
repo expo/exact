@@ -352,16 +352,13 @@ pub(super) fn read_values(
     styles: &mut String,
     theme: &mut String,
 ) {
-    let links = match (host, images) {
-        (AdmissionHost::UIKit, false) => "dynamic(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::UIKit, true) => "dynamic_images(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::AppKit, false) => "appkit_development(false)",
-        (AdmissionHost::AppKit, true) => "appkit_development(true)",
-        _ => return,
-    };
+    let mac = host == AdmissionHost::AppKit;
+    if !mac && host != AdmissionHost::UIKit {
+        return;
+    }
     for (link, field) in [(styles, "styles"), (theme, "theme")] {
         if link != "None" {
-            *link = format!("exact_core_link::{links}.{field}");
+            *link = format!("exact_core_link::apple_development({mac}, {images}).{field}");
         }
     }
 }

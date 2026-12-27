@@ -219,6 +219,8 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "event_facts.rs"]
+mod event_facts;
 #[path = "press_detail.rs"]
 mod press_detail;
 
@@ -845,7 +847,7 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        for (site, range) in [(sites.slider_marks, true), (sites.text_suggestions, false)] {
+        for (site, range) in [(sites.slider_marks, true), (sites.field_suggestions, false)] {
             errors.extend(
                 site.and_then(|span| {
                     crate::module_targets::suggestions_refusal(target, range, span)
@@ -1101,6 +1103,11 @@ impl SourceMap {
                     format!("`{target}` cannot locate a press within its element. Omit `{field}` or use a web or native window target."),
                 ));
             }
+        }
+        if !sites.event_fields.is_empty() {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            let refused = event_facts::refusals(&sites.event_fields, plan, sites, target);
+            errors.extend(refused.into_iter().map(CompileError::from));
         }
         let character = sites.event_fields.get("PointerEvent.characterRange");
         if let Some(read) = character.filter(|_| !matches!(target, "macos" | "ios")) {

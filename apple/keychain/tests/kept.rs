@@ -294,7 +294,7 @@ impl SecOps for Replacing {
     }
 }
 
-const LEASE: &str = ".com.exact.vault.exact.secrets.lease";
+const LEASE: &str = ".com.exact.vault.exact.secrets.kept.lease";
 
 #[cfg(unix)]
 #[test]
