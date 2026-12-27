@@ -1287,8 +1287,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         ))]
         {
             let typeset = fields.typography.is_some() && kind != Kind::Field;
-            // VoiceOver also reads the name of an element that shows no text of its own.
-            let named = cfg!(any(target_os = "ios", exact_host_appkit)) && labelled;
+            // A screen reader also reads the name, and on Android the description, of an element
+            // that shows no text of its own.
+            let named = cfg!(any(
+                target_os = "ios",
+                exact_host_appkit,
+                exact_android_canvas
+            )) && labelled
+                || cfg!(exact_android_canvas)
+                    && carried_ref.is_some_and(|set| {
+                        carried::column_text(set, PropId::AccessibilityHint).is_some()
+                    });
             if let Some(row) = extended.filter(|_| typeset || named) {
                 let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
                 if !language.tag().is_empty() {

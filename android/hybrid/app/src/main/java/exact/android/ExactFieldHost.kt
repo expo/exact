@@ -707,6 +707,7 @@ internal class ExactFieldHost(
                     current?.view?.clipAccessibilityBounds(info)
                     current?.view?.describeInput(info)
                     if (DESCRIPTIONS) scene.nodes[id]?.describe(info)
+                    if (TEXT_LANGUAGE) info.contentDescription = info.contentDescription?.let { scene.nodes[id]?.spoken(it) ?: it }
                     val testId = current?.testId.orEmpty()
                     if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
                     if (current?.isReadonly == true) {

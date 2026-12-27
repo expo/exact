@@ -201,6 +201,8 @@ fn a_language_reaches_the_canvas_and_leaves_with_its_declaration() {
     column lang=tag:
       text "骨" testId="inherits"
       text "骨" lang="ko" testId="own"
+      button "Bone" press=change("ko") aria-label="骨" testId="named"
+      button "Bone" press=change("ko") aria-description="骨" testId="described"
       button "Chinese" press=change("zh-Hans") testId="chinese"
       button "None" press=change("") testId="none"
 "#,
@@ -228,6 +230,11 @@ fn a_language_reaches_the_canvas_and_leaves_with_its_declaration() {
         let carried = cfg!(any(exact_text_language, not(exact_no_scene_colours)));
         assert_eq!(language("inherits"), if carried { tag } else { "" });
         assert_eq!(language("own"), if carried { "ko" } else { "" });
+        // TalkBack reads these in the language too.
+        let spoken = carried && cfg!(exact_android_canvas);
+        for id in ["named", "described"] {
+            assert_eq!(language(id), if spoken { tag } else { "" }, "{id}");
+        }
     }
 }
 

@@ -28,5 +28,5 @@ internal fun SceneNode.forgetDescription() {
  * its placeholder.
  */
 internal fun SceneNode.describe(info: AccessibilityNodeInfo) {
-    if (description.isNotEmpty()) info.tooltipText = description
+    if (description.isNotEmpty()) info.tooltipText = if (TEXT_LANGUAGE) spoken(description) else description
 }

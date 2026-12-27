@@ -862,31 +862,35 @@ internal class CanvasAccessibility(
         val virtualChildren = childIds[virtualViewId]
         val isLiveOrContainer = node.isAxLive || isContainerRole(node.role)
         if (node.kind == KIND_TEXT) {
-            info.text = if (INLINE_PARAGRAPHS) scene.paragraphText(node, accessible = true) else node.text
+            info.text = when {
+                TEXT_LANGUAGE -> scene.spokenText(node)
+                INLINE_PARAGRAPHS -> scene.paragraphText(node, accessible = true)
+                else -> node.text
+            }
         } else if (node.isPressable ||
             (isSemanticRole(node.role) && !isLiveOrContainer) ||
             ACCESS_SETS && node.isNamedByText ||
             ((node.isAxLive || isLiveContainerRole(node.role)) && virtualChildren.isNullOrEmpty())
         ) {
-            val sb = StringBuilder()
-            scene.descendantText(
-                node,
-                sb,
-                skipNestedLive = node.isAxLive || isLiveContainerRole(node.role),
-                name = true,
-                transformFor = gestures::transformFor,
-            )
-            if (sb.isNotEmpty()) {
+            val skipNestedLive = node.isAxLive || isLiveContainerRole(node.role)
+            val name = if (TEXT_LANGUAGE) {
+                scene.spokenName(node, skipNestedLive, gestures::transformFor)
+            } else {
+                val sb = StringBuilder()
+                scene.descendantText(node, sb, skipNestedLive, name = true, transformFor = gestures::transformFor)
+                sb.toString()
+            }
+            if (name.isNotEmpty()) {
                 // TalkBack reads a text and then the texts in the element, but a description in place of both.
-                if (virtualChildren.isNullOrEmpty()) info.text = sb.toString() else info.contentDescription = sb.toString()
+                if (virtualChildren.isNullOrEmpty()) info.text = name else info.contentDescription = name
             }
             // One stop, also for a disabled control inside another one.
-            info.isScreenReaderFocusable = node.isPressable || sb.isNotEmpty()
+            info.isScreenReaderFocusable = node.isPressable || name.isNotEmpty()
         }
         if (SPINBUTTONS) node.describeSpinbutton(info)
         if (BUTTON_VALUES) node.describeButtonValue(info)
         if (node.label.isNotEmpty()) {
-            info.contentDescription = node.label
+            info.contentDescription = if (TEXT_LANGUAGE) node.spoken(node.label) else node.label
         }
         if (DESCRIPTIONS) node.describe(info)
         if (ACCESS_SETS) scene.describeAccessSet(info, node)

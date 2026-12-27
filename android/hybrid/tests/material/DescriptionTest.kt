@@ -1,6 +1,8 @@
 package exact.android
 
 import android.app.Activity
+import android.text.Spanned
+import android.text.style.LocaleSpan
 import android.view.accessibility.AccessibilityNodeInfo
 import exact.android.images.ImageStore
 import org.junit.After
@@ -83,5 +85,69 @@ class DescriptionTest {
         button.description = "Free"
         button.reset(2)
         assertEquals("", button.description)
+    }
+
+    /** The parts of a text that have a language, which TalkBack reads with its voice. */
+    private fun voices(words: CharSequence?): Map<String, String> {
+        val text = words as? Spanned ?: return emptyMap()
+        return text.getSpans(0, text.length, LocaleSpan::class.java).associate {
+            text.substring(text.getSpanStart(it), text.getSpanEnd(it)) to checkNotNull(it.locale).toLanguageTag()
+        }
+    }
+
+    @Test
+    fun aTextIsSpokenInItsLanguageUntilTheRowGetsAnother() {
+        val plain = node(2, 1, KIND_TEXT) { text = "Read 東京 aloud."; language = "en" }
+        val sentence = node(3, 1, KIND_TEXT)
+        node(4, 3, KIND_TEXT) { text = "Read "; language = "en" }
+        node(5, 3, KIND_TEXT) { text = "東京"; language = "ja" }
+        val end = node(6, 3, KIND_TEXT) { text = " aloud." }
+        update()
+        assertEquals(mapOf("Read 東京 aloud." to "en"), voices(info(2).text))
+        assertEquals(mapOf("Read " to "en", "東京" to "ja"), voices(info(sentence.id).text))
+        assertEquals("Read 東京 aloud.", info(sentence.id).text.toString())
+
+        end.language = "fr-CA"
+        for ((language, voice) in listOf("ko" to mapOf("Read 東京 aloud." to "ko"), "" to emptyMap())) {
+            plain.language = language
+            update()
+            assertEquals(voice, voices(info(2).text))
+            assertEquals("Read 東京 aloud.", info(2).text.toString())
+        }
+        assertEquals("fr-CA", voices(info(sentence.id).text)[" aloud."])
+
+        plain.language = "ja"
+        plain.reset(2)
+        plain.apply { parentId = 1; kind = KIND_TEXT; width = 400f; height = 40f; text = "Next" }
+        update()
+        assertEquals(emptyMap<String, String>(), voices(info(2).text))
+    }
+
+    @Test
+    fun aNameAndADescriptionAreSpokenInTheirLanguages() {
+        val composed = node(2, 1, KIND_BUTTON) { flags = FLAG_PRESSABLE; language = "en" }
+        node(3, 2, KIND_TEXT) { text = "Open"; language = "en"; y = 0f; width = 100f }
+        val city = node(4, 2, KIND_TEXT) { text = "東京"; language = "ja"; y = 0f; x = 100f; width = 100f }
+        val named = node(5, 1, KIND_BUTTON) { label = "Tokio"; flags = FLAG_PRESSABLE; language = "de"; description = "Eine Stadt" }
+        node(6, 1, KIND_FIELD) { label = "Stadt"; language = "de"; description = "Pflichtfeld" }
+        scene.editableIds.add(6)
+        update()
+        fun name(info: AccessibilityNodeInfo) = info.contentDescription ?: info.text
+        assertEquals("Open 東京", name(info(composed.id)).toString())
+        assertEquals(mapOf("Open" to "en", "東京" to "ja"), voices(name(info(composed.id))))
+        assertEquals("Tokio", name(info(named.id)).toString())
+        val input = fields.bindings.getValue(6).view.createAccessibilityNodeInfo()
+        assertEquals("Stadt", input.contentDescription.toString())
+        for ((info, name, description) in listOf(Triple(info(named.id), "Tokio", "Eine Stadt"), Triple(input, "Stadt", "Pflichtfeld"))) {
+            assertEquals(mapOf(name to "de"), voices(info.contentDescription))
+            assertEquals(mapOf(description to "de"), voices(info.tooltipText))
+        }
+
+        city.language = "zh-Hans"
+        named.language = ""
+        update()
+        assertEquals(mapOf("Open" to "en", "東京" to "zh-Hans"), voices(name(info(composed.id))))
+        assertEquals(emptyMap<String, String>(), voices(info(named.id).contentDescription))
+        assertEquals(emptyMap<String, String>(), voices(info(named.id).tooltipText))
     }
 }
