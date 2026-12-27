@@ -377,7 +377,7 @@ component App:
 ```
 
 ```text
-7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range.
+7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range. To include surrounding text, give both `start=` and `end=`.
 ```
 
 ### `syntax-continuation-indent`
@@ -4681,7 +4681,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -9373,7 +9373,7 @@ component App:
 
 ```text
 A password field gives no `TextRange`, because the range would lead back to the secret. Let the person edit the field.
-`TextRange` requires iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
+`TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
 ```
 
 ### `lower-theme-name`
@@ -10175,7 +10175,7 @@ no built-in module `…`; the built-ins are …
 ```text
 Name a declared slice for operation … instead of ….
 The installed clipboard declaration has no `writeText` operation. Restore the SDK declaration.
-`copyText` requires the SDK clipboard writer. Import the installed package's write operation to use it.
+`copyText` and `copyImage` require the SDK clipboard writer. Import the installed package's write operation to use it.
 `…` selects both a pinned module and a view interface; use a single workspace declaration for the operations and view.
 cannot verify `…`'s compiled declaration for `…`; rebuild from source
 cannot verify `…`'s compiled declaration; rebuild from source
@@ -11001,7 +11001,7 @@ This plan is for another platform. Rebuild it for ….
 ### `style-undrawn`
 
 ```text
-`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line that does not wrap, so they cut this text off at its own font size (…). iOS and macOS shrink it. For the web, choose a `font-size` that fits, or write `white-space="nowrap"` for one line
+`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line that does not wrap, so they cut this text off at its own font size (…). iOS, macOS and Linux shrink it. For the web, choose a `font-size` that fits, or write `white-space="nowrap"` for one line
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
 ```
 

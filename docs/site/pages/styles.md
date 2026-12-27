@@ -222,11 +222,11 @@ component App:
 
 | Host | A line with `white-space="nowrap"` | A text that wraps |
 |---|---|---|
-| iOS, macOS | shrinks | shrinks |
+| iOS, macOS, Linux | shrinks | shrinks |
 | Web | shrinks | keeps its font size and is cut off |
-| Android, Linux, Windows | shrinks | `exact check` refuses `text-fit` |
+| Android, Windows | shrinks | `exact check` refuses `text-fit` |
 
-On iOS and macOS, a text that wraps shrinks until three things hold:
+On iOS, macOS and Linux, a text that wraps shrinks until three things hold:
 
 - It has no more lines than its `line-clamp`.
 - It is no higher than its box, if the box has a `height` or a `max-height`. In a `column` of a fixed height, `min-height=0` on the text lets the column bound it.
@@ -340,7 +340,7 @@ This app passes `exact check` on the web, iOS and macOS. Each host takes differe
 
 On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Write stop positions as percentages or omit them, and use fixed colors or `light-dark()`. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
-Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web and iOS, built macOS and Android apps cannot parse one at run time (see [Diagnose a style refusal](platforms/android.md#diagnose-a-style-refusal)), and the web also refuses a gradient read from a string state.
+Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web, iOS and Android, a built macOS app cannot parse one at run time, and the web also refuses a gradient read from a string state. iOS and Android also refuse a `match` between gradients. Write a condition such as `saved == none` instead.
 
 This app reads the platform from [`exactPage()`](../../@main/modules/BUILTINS.md#read-the-time-the-screen-and-the-page) to draw one gradient on Android and both layers on the web, iOS and macOS:
 
@@ -552,12 +552,12 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | --- | --- | --- | --- | --- | --- |
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
 | `::selection`, `::slider-*` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::backdrop` | Yes | Refused | Refused | Refused | Refused |
+| `::backdrop` | Yes | Refused | Refused | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
-### Dim the page behind a web dialog
+### Dim the page behind a dialog
 
 Set `background-color` in a `::backdrop` block on the dialog or in a reusable style. The same colours work as on the panel, including hex values, `light-dark()` pairs and [Forma colour tokens](forma.md). A row on the dialog overrides the same row in its style. For blur, set `backdrop-filter` to a single `blur()` from 0px to 64px.
 
@@ -578,6 +578,15 @@ component App:
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+Android and Linux draw the backdrop of a dialog that `showModal()` or `command="show-modal"` opens:
+
+- Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
+- Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so.
+- An alert on Android and a popover on either host keep the system's look. `exact check` says so at the block.
+- Both read a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
+
+iOS, macOS and Windows open a dialog over their own dimming, and `exact check` refuses the block there.
 
 ## Style or press words in a paragraph
 
@@ -695,7 +704,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. Linux accepts the declaration, but does not load bundled font files yet.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 
 ## Reserve space for changing text
 
@@ -819,7 +828,7 @@ The inner column has 12px of padding and 8px of margin on the right, with 4px of
 
 An app can compute the value, as in `direction=(arabic ? "rtl" : "ltr")`. An open page then turns when `arabic` changes. On iOS and macOS the page keeps its scroll position, and a field that a person is editing keeps the focus and the text.
 
-On the web, iOS, macOS, Android, Linux and Windows, `direction="rtl"` also mirrors sliders, progress bars and switches. A slider then has its lowest value at the right, and a drag to the left raises the value. On iOS, macOS, Linux and Windows it mirrors selects too, and from iOS 17 on the two buttons of a stepper.
+On the web, iOS, macOS, Android, Linux and Windows, `direction="rtl"` also mirrors sliders, progress bars and switches. A slider then has its lowest value at the right, and a drag to the left raises the value. On iOS, macOS, Linux and Windows it mirrors selects too, and from iOS 17 on the two buttons of a stepper. In an Android app with a [strings table](contract.md#translated-text) for a right-to-left language, the menu of a right-to-left select opens from the right edge of its button when no option has a [second line](controls.md#explain-an-option-under-its-title).
 
 To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
 
@@ -864,7 +873,9 @@ component App:
 
 ## Calculated sizes, padding and offsets
 
-On iOS, macOS and Android, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
+On iOS, macOS and Android, `space.xl` defaults to 32 points. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 33 points when `wide` is true. For `gap`, choose between complete lengths that resolve to points. A gap calculation cannot use a changing number, a percentage or a viewport unit.
+
+For sizes and offsets, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
 
 ```contract
 component App:
@@ -1014,4 +1025,51 @@ component App:
         text `Posture: ${viewport.devicePosture}`
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS and Android report a fold, and on the web the browser reports it. macOS and Linux report one segment and a `continuous` posture.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. Android reports a fold, iOS 27.1 and later reports it in an app built with Xcode 27.1 or later, and on the web the browser reports it. macOS, Linux and Windows report one segment and a `continuous` posture.
+
+### Let iOS arrange two panes
+
+On iOS 27.1 and later, UIKit can arrange two panes and move them apart when the device folds. Inside a route, give a `column` the `arranged-panes` hatch and exactly two direct `scroll` children, and choose a layout with `data-pane-layout`:
+
+```contract
+routes nav:
+  home "/" render=build
+  notfound render=build
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` id="page" position="absolute" inset=0:
+          column hatch="arranged-panes" data-pane-layout="split" flex=1 min-height=0:
+            scroll id="transcript" flex=1 min-height=0 min-width=0:
+              text "Transcript"
+            scroll flex=1 min-height=0 min-width=0:
+              text "Player"
+```
+
+Declare the hatch and the data key in `app.json`:
+
+```json app.json
+{
+  "app": { "id": "com.example.transcript", "name": "Transcript" },
+  "hatches": { "arranged-panes": ["ios"] },
+  "data": ["pane-layout"]
+}
+```
+
+- `automatic` and `split` divide the box between the panes, and UIKit chooses the axis. Leaving out `data-pane-layout` does the same.
+- `horizontal` places the panes side by side, and `vertical` stacks them.
+- `split fit` and `vertical-fit` ask for the content height of the second pane where the panes are stacked. `split fit` lets UIKit choose the axis, and `vertical-fit` only stacks.
+- `overlay` places the first pane over the second, and separates them in a partial fold. `overlay horizontal` separates them only in a fold like a book, and `overlay vertical` only in a fold like a laptop. While the panes overlap, an opaque first pane hides the second.
+- `css` keeps the app's own layout.
+
+To adapt the transcript to its position, read `exactGeometry("transcript")`. When UIKit arranges the panes, `arrangement.inFront` tells you whether the transcript overlaps the player from above. In a split, `arrangement.axis` is `"horizontal"` or `"vertical"`. In an overlay the axis is `none`. Without a mounted arrangement, `arrangement` is `none`.
+
+To position a bar, read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` reports `"leading"`, `"trailing"` or `"unspecified"`. On iOS 27.2 and later, with the iOS 27.2 SDK or later, `observations.barGuide` gives the four insets from the page edges to the space UIKit reserves for the bar. The guide sits at the bottom when the side is unspecified. If the guide is absent, use the safe area.
+
+Build with Xcode 27.1 or later. The prebuilt iOS host cannot hold this hatch, so `exact build ios` stops with `build.stamp-refused`. Use `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or [build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app).
+
+This app passes `exact check` on the web, iOS, Android, macOS and Linux. Earlier iOS versions and the other four hosts use the app's own layout. Windows refuses `hatch` and `data-pane-layout`. To support it too, put the panes in a component and [give Windows its own file](#give-a-platform-its-own-styles) without the two attributes.
+
+`exact check ios` warns (`analyze-arranged-panes`) about an unknown layout name written in the source, a direct child other than `scroll`, or a box that cannot have two panes. In those cases iOS uses the app's own layout. It does the same in an app without `routes`, without warning about the missing `routes`.

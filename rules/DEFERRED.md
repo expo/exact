@@ -401,8 +401,11 @@ than the beta still needs that reason answered.
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
   editor can use the panel’s typed colors in `::backdrop`, inline or in a
-  reusable style, so a scheme change preserves the open draft. Native
-  backdrop painting remains deferred.
+  reusable style, so a scheme change preserves the open draft.
+
+- **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
+  releases `::backdrop` on Android, with its blur, and the color on Linux.
+  iOS, macOS and Windows still refuse the part.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner
@@ -579,6 +582,8 @@ than the beta still needs that reason answered.
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
   a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.
+  It covers `waiting` and `playing` on standalone iOS audio and Now Playing seeks for
+  background audio with `currentTime`.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

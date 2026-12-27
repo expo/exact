@@ -500,6 +500,7 @@ mod pressable;
 mod roles;
 mod rows;
 mod sets;
+pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 pub(super) use fields::{editor, Editors};
@@ -630,7 +631,7 @@ impl Native {
                 widget
             }
             #[cfg(feature = "commands")]
-            Kind::Date | Kind::Time | Kind::File => {
+            Kind::Date | Kind::Time | Kind::File | Kind::Color => {
                 picker.as_ref().unwrap().button.clone().upcast()
             }
             #[cfg(feature = "commands")]
@@ -899,6 +900,7 @@ impl Native {
             if let Some(size) = c.font.filter(|&size| size > 0.) {
                 write!(properties, "font-size: {size}px;").unwrap();
             }
+            text::from_meta(&c.meta, 0, None, c.language).push_face(&mut properties);
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }

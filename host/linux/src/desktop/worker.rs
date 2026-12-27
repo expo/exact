@@ -105,6 +105,7 @@ pub(super) struct Inner {
 }
 
 pub(super) struct Modal {
+    pub veil: Option<u32>,
     pub material: Option<u32>,
     pub radius: f32,
     pub title: String,
@@ -123,6 +124,9 @@ pub(super) struct Frame {
     pub refusal: Option<Box<origin::startup::Prompt>>,
     #[cfg(feature = "signed-live")]
     pub step: Step,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "signed-live")]
+    pub fonts: Option<fonts::Change>,
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub reload: bool,
     pub expedite: bool,
@@ -601,6 +605,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     refusal: None,
                     #[cfg(feature = "signed-live")]
                     step,
+                    #[cfg(feature = "signed-live")]
+                    fonts: None,
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     reload: false,
                     expedite: receipt.id == 1 || activation,

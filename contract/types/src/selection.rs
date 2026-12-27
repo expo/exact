@@ -671,6 +671,10 @@ pub(super) fn is_character(shape: &str, field: &str) -> bool {
 
 /// The place in [`OPTIONAL_EVENT_FIELDS`] of a field of an event.
 pub fn optional_field(shape: &str, field: &str) -> Option<usize> {
+    // Every read of a record comes here, and few are of an event.
+    if !matches!(shape, "KeyboardEvent" | "MouseEvent" | "PointerEvent") {
+        return None;
+    }
     OPTIONAL_EVENT_FIELDS
         .iter()
         .position(|name| name.split_once('.') == Some((shape, field)))

@@ -105,6 +105,10 @@ person's own choice in system settings. Android, Linux and the web follow
 `formatLocale`, which includes that choice on Android 14 and later. A
 browser that does not report week data gives 7.
 
+An iOS app with an account collection reads the local clock, time zone and
+calendar settings each time it mounts a view, including after a change of
+account. Changes to those settings take effect on the next mount.
+
 ### Viewport fields
 
 | Field | Type | Measured on | Value elsewhere |
@@ -121,9 +125,9 @@ browser that does not report week data gives 7.
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
-| `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
-| `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
-| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
+| `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
+| `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS 27.1 or later, Android | 1 |
+| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS 27.1 or later, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
 | `displayMode` | `string` | Web, macOS, Linux and Windows (`"fullscreen"` or `"browser"`) | `"standalone"` on iOS, `"browser"` on Android |
 | `fullscreen` | `bool` | Web, macOS, Linux, Windows | `false` |
@@ -136,6 +140,10 @@ browser that does not report week data gives 7.
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+On iOS, build with the iOS 27.1 SDK or later to read fold posture and
+viewport segments. With an older SDK, even on a newer device, the app
+reports `"continuous"`, one segment on each axis and an empty `segments` list.
 
 `pointer` and `hover` describe the main input. `anyPointer` lists `"coarse"`,
 then `"fine"`, for each kind of pointer that is present, and `anyHover` is
@@ -192,8 +200,8 @@ On iOS, `visibilityState` is `"hidden"` while the window's
 is in the background: the person went to the Home Screen or another app, or
 locked the screen. `hasFocus` is `true` while the scene is active. A call or
 Control Center over the app makes it `false` and leaves the page `"visible"`.
-In an iOS app that declares an origin collection, both keep the value in the
-last column.
+An app with an account collection reads the scene state each time it mounts
+a view and follows that scene while the view is open.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
@@ -472,6 +480,29 @@ component App:
   view:
     button "Copy code" press=copy
 ```
+
+## Copy a picture
+
+On iOS and macOS, `copyImage("#chart")` copies the same picture as
+`share(files=["#chart"])` without opening the share sheet. Add
+`"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
+
+```contract
+component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    column:
+      scroll height=100:
+        column id="chart" height=240 flex-shrink=0:
+          text "12 reviewed"
+      button "Copy Chart" -exact-menu="edit" press=copy
+```
+
+Give the ID to the content inside the scroller. The PNG includes the whole
+mounted element, even the part below the scroll area. The menu command stays
+outside the picture. If the element is hidden, missing or no longer mounted,
+the previous clipboard item stays in place.
 
 ## Read the HTML of a paste
 
@@ -763,6 +794,12 @@ Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
 `ended`, `error`, `timeupdate` and `durationchange`. On iOS and Android,
 either omit `controls` or set it to the literal `false`.
 
+On iOS and the web, use `waiting=waitForData playing=resume` to show
+a spinner while the sound buffers. A slow start sends `play`, then
+`waiting`, then `playing` when the sound starts. A later stall sends
+`waiting` once and `playing` when the sound resumes. Clear the spinner
+on `pause`, `ended` and `error` too.
+
 iOS pauses the player when headphones come off, during a call and when
 another app takes over the sound. `pause` then fires, as it does after
 your own `paused=true`. Handle it so that the button shows Play:
@@ -821,7 +858,7 @@ changes and when a new `src` is ready. Keep it apart from the state that
 player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `metadata`, and handle the same events. `exact check`
+`playbackRate` and `metadata`. Omit `waiting` and `playing` there. `exact check`
 refuses `currentTime` there. Call `fastSeek` instead, also before the
 sound has loaded. Playback pauses while another page covers the element,
 and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
@@ -867,6 +904,14 @@ With `playback`, the last audible background player to start takes
 Now Playing and the system Play and Pause buttons. This works with or
 without video controls. On iOS, setting `paused=true` on that audio or
 video keeps system Play available.
+
+On iOS, give a seekable `audio` with a known duration a nonnegative
+`currentTime` to offer the Lock Screen skip buttons and scrubber.
+Use `currentTime=0` to start at the beginning or `currentTime=start` as
+in the chapter above. The player requests 15-second skips and uses the
+interval or position the system sends. A move updates Now Playing and
+fires `timeupdate` even while paused. Play resumes at the chapter’s
+`playbackRate`. Omit `currentTime` to keep just the playback buttons.
 
 Set `metadata` for what the system's controls show. Without a title, they
 show the app name, or the page title on the web. `artwork` is one picture:

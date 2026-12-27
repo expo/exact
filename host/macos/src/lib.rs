@@ -29,7 +29,7 @@ pub use build::build_app;
 pub use document::DocumentConfig;
 pub use workspace::WorkspaceConfig;
 
-pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
+pub use admit::{admit_plan, refusal_guidance, MacosAdmissionRefusal};
 
 use exact_apple_stamp::plist::{check_mac_containers, info_keys, Target};
 use exact_apple_tool::reject_if;

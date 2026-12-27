@@ -392,6 +392,7 @@ pub(super) struct SwiftHooks {
     pub slider_neutral: bool,
     pub slider_thumbless: bool,
     pub slider_limits: bool,
+    pub suggestions: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -656,6 +657,14 @@ impl SwiftHooks {
         if self.snap {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
+        }
+        if self.scroll
+            && self.owner.element_scroll
+            && (self.owner.resize_end || self.owner.reloadable)
+        {
+            let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
+            out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
+            scroll = "ResizeScroll";
         }
         let row_reveal = self.owner.smooth_row || self.owner.reloadable;
         let end_reveal =

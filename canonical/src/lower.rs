@@ -323,6 +323,7 @@ pub fn lower(
             colour,
             picture,
             drawn_by_role,
+            unread,
             clip,
             within,
         } = drawing;
@@ -334,6 +335,9 @@ pub fn lower(
         };
         if let Some(control) = drawn_by_role {
             return Err(refuse(&format!("a control ({:?})", control.role)));
+        }
+        if let Some(what) = unread {
+            return Err(refuse(what));
         }
         if *clip == Clip::Unspecified {
             return Err(refuse("inside a clip the scene does not state"));

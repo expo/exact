@@ -620,8 +620,22 @@ pub(super) fn archive_command(
             "-background-layers",
         ),
         (
+            account.is_some_and(|a| a.archive.root_settings),
+            "-settings",
+        ),
+        (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
+        (account.is_some_and(|a| a.archive.page), "-page"),
+        (
+            account.is_some_and(|a| a.origin.account_secrets),
+            "-secrets",
+        ),
+        (
             account.is_some_and(|a| a.archive.slider_limits),
             "-slider-limits",
+        ),
+        (
+            account.is_some_and(|a| a.archive.suggestions),
+            "-suggestions",
         ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (
@@ -673,9 +687,14 @@ pub(super) fn archive_command(
             (account.popover_anchor, "exact_popover_anchor"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
+            (account.archive.root_settings, "exact_root_settings"),
+            (account.archive.wall_clock, "exact_wall_clock"),
+            (account.archive.page, "exact_page"),
+            (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.slider_limits, "exact_slider_limits"),
+            (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (
                 !(account.archive.system_spacing || development),
