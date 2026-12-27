@@ -71,7 +71,9 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
     for (field, names) in [
         ("padding-top", ""),
         ("max-height", ""),
-        ("margin-top", "margin-top"),
+        ("margin", ""),
+        ("margin-top", ""),
+        ("flex-basis", ""),
         // A gap takes a number, so no host can read a calculation there.
         ("gap", "column-gap, row-gap"),
         ("line-height", "line-height"),
@@ -146,6 +148,29 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
     }
 }
 
+/// A live number is the amount of any unit, or a factor.
+#[test]
+fn a_live_number_is_linked_in_each_unit() {
+    for (value, op) in [
+        ("`calc(${n}% - 8px)`", "PercentF64"),
+        ("`calc(10vw + ${n}rem)`", "Rem"),
+        ("`${n}vw`", "ViewportF64"),
+        ("`calc(${n}cqw + 1px)`", "Container"),
+        ("`calc(100% / ${n})`", "Number"),
+        ("`calc(${n} * 8px)`", "Number"),
+    ] {
+        let plan = compile(value, "height", "", "");
+        assert_eq!(refusals(&plan), [""; 0], "{value}");
+        let links = exact_core_link::emit(&plan).unwrap();
+        assert!(links.contains(&format!("Op::{op}(")), "{value}");
+        assert!(links.contains("Op::Input("), "{value}");
+    }
+    // Both calculations begin alike.
+    let value = "(n == 0 ? `calc(10vw + ${n}px)` : `calc(10vw + ${n}rem)`)";
+    let links = exact_core_link::emit(&compile(value, "width", "", "")).unwrap();
+    assert!(links.contains("Op::InputPx") && links.contains("Op::Input("));
+}
+
 /// The condition contains a call, so the values are not a closed choice.
 #[test]
 fn a_size_the_source_writes_is_linked_whatever_chooses_it() {
@@ -193,15 +218,28 @@ fn a_size_the_source_writes_is_linked_whatever_chooses_it() {
     }
 }
 
-/// The host's column decides a theme length, and only a literal declaration asks for it.
+/// A chosen theme length has the value that a literal declaration has in the host's column.
 #[test]
-fn a_theme_length_behind_a_call_is_refused_on_apple_hosts() {
-    let value = "(tag.length > 8 ? \"space.sm\" : \"space.md\")";
-    let plan = compile(value, "padding-top", "", "");
-    let (mac, _) = exact_core_link::appkit_presenter_refusals(&plan, false);
-    assert_eq!(mac.len(), 1);
-    exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap_err();
-    exact_core_link::emit_android(&plan).unwrap();
+fn a_theme_length_behind_a_call_is_linked_in_the_column_of_the_host() {
+    let value = "(tag.length > 8 ? \"space.lg\" : \"4px\")";
+    let state = "  state kept = \"4px\"\n";
+    for (field, value) in [("padding-top", value), ("gap", value), ("width", "kept")] {
+        let plan = compile(value, field, state, "    kept = \"space.lg\"\n");
+        assert_eq!(refusals(&plan), [""; 0], "{field}");
+        for (links, units) in [
+            (
+                exact_core_link::emit_uikit(&plan, false, false, true, false),
+                20 * 64,
+            ),
+            (
+                exact_core_link::emit_appkit(&plan, false, false, true, true),
+                24 * 64,
+            ),
+        ] {
+            let arm = format!("Some(\"space.lg\") => Some(Set(Length({units})))");
+            assert!(links.unwrap().contains(&arm), "{field} {units}");
+        }
+    }
     // An open line height reads the words of literal declarations.
     for (other, refused) in [("20px", 1), ("space.sm", 0)] {
         let value = format!(
@@ -377,7 +415,7 @@ fn a_length_joined_from_pieces_links_every_text_it_can_have() {
         // The source writes the upper bound, which leaves one live number.
         ("size(n, 20)", &["\"clamp(\", \"px, 3vw, 20px)\""]),
     ] {
-        for field in ["height", "padding-top"] {
+        for field in ["height", "margin-top"] {
             let plan = compile(value, field, state, store);
             assert_eq!(refusals(&plan), [""; 0], "{field}={value}");
             let links = exact_core_link::emit(&plan).unwrap();

@@ -95,6 +95,15 @@ component App:
       view testId="late" width=(match late { case some(v) => v, case none => "10px" }) height=10
       Pick(end=`${gap}px)`, pick=join)
       view testId="joined" width=joined height=10
+      view testId="percent" width=`calc(${gap * 5}% - 2px)` height=10
+      view testId="rem" width=`calc(${gap}rem - 2px)` height=10
+      view testId="viewport" width=`${gap}vw` height=10
+      view testId="quotient" width=`calc(100% / ${gap})` height=10
+      view testId="factor" width=`calc(${gap} * 8px)` height=10
+      column width=100:
+        view testId="margin" margin-left=`calc(10% - ${gap}px)` height=10
+      row width=100:
+        view testId="basis" flex-shrink=0 flex-basis=`calc(10% + ${gap}px)` height=10
       column -exact-safe-area-padding="0 20px":
         view testId="release" width=`calc(100% - ${gap}px)` height=12 -exact-safe-area-ignore="container left"
         view testId="release-cap" width=`min(${n}px, 40%)` height=12 -exact-safe-area-ignore="container left"
