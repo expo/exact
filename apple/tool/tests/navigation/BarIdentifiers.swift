@@ -1110,7 +1110,6 @@ enum Main {
         c.tabs.count == 7
       else { fail("missing overflow tabs") }
       c.view.layoutIfNeeded()
-      if !hosted { await checkSecondaryClick(c, session, snap, window) }
       let more = c.moreNavigationController
       if c.tabBar.items?.last === more.tabBarItem {
         let host = TabBarHost.attached(to: session)!
@@ -1155,6 +1154,7 @@ enum Main {
         session.layoutTabBarHost()
         check(!more.isNavigationBarHidden, "the root must restore the way back to More")
       }
+      if !hosted { await checkSecondaryClick(c, session, snap, window) }
     }
 
     print(hosted ? "NATIVE_BAR_WINDOW_PASSED" : "NATIVE_BAR_IDENTIFIERS_SIM_PASSED")
