@@ -8,13 +8,14 @@ pub use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::{hosts_spinbutton, AdmissionSite};
+use exact_diag::Range;
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
-    let inspect = macos_checker(map.compiled_app_root(), Some(map), false);
+    let inspect = macos_checker(map.compiled_app_root(), Some(map), false, false, false);
     map.select_native_scroll_views(plan, "macos", inspect);
 }
 
@@ -40,6 +41,17 @@ pub struct MacosAdmissionRefusal {
     pub message: String,
     pub guidance: Option<String>,
     pub gaps: Option<Box<exact_core_link::AppkitGaps>>,
+    /// The place in `app.ts`, whose file is relative to the app.
+    pub range: Option<Range>,
+}
+
+impl From<String> for MacosAdmissionRefusal {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            ..Default::default()
+        }
+    }
 }
 
 pub(super) fn keyed(key: impl Into<String>, message: impl Into<String>) -> MacosAdmissionRefusal {
@@ -426,7 +438,18 @@ pub fn check_macos_plan(
     is_origin: bool,
     check_links: bool,
 ) -> AdmissionResult {
-    macos_checker(app_dir, map, is_origin)(plan, check_links)
+    macos_checker(app_dir, map, is_origin, true, false)(plan, check_links)
+}
+
+/// Check what a build presents, without opening the files of `host.macos.resources`.
+pub(crate) fn check_build_plan(
+    plan: &Plan,
+    app_dir: &Path,
+    map: &contract::SourceMap,
+    is_origin: bool,
+    release: bool,
+) -> AdmissionResult {
+    macos_checker(app_dir, Some(map), is_origin, false, release)(plan, true)
 }
 
 // Scroll selection changes only node kinds. Reuse the manifest and preflight
@@ -435,6 +458,8 @@ fn macos_checker<'a>(
     app_dir: &'a Path,
     map: Option<&'a contract::SourceMap>,
     is_origin: bool,
+    read_resources: bool,
+    release: bool,
 ) -> impl Fn(&Plan, bool) -> AdmissionResult + 'a {
     let config = std::cell::LazyCell::new(move || MacosAppConfig::load(app_dir));
     let preflight = std::cell::OnceCell::<AdmissionResult<_>>::new();
@@ -453,7 +478,9 @@ fn macos_checker<'a>(
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {
-                crate::resources::plan(app_dir, true).map_err(general)?;
+                if read_resources {
+                    crate::resources::plan(app_dir, true).map_err(general)?;
+                }
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
                 local::check_macos(plan, app_dir).map_err(|errors| {
@@ -462,8 +489,8 @@ fn macos_checker<'a>(
                         .map(|e| refusal(e.message, e.node))
                         .collect::<Vec<_>>()
                 })?;
-                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, false)
-                    .map_err(general)?;
+                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release)
+                    .map_err(|refusal| vec![refusal])?;
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;
                 }

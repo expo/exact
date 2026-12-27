@@ -95,6 +95,16 @@ internal class ExactVideoHost(
         var heightPx: Int = -1
         var radiusPx: Float = -1f
         var alpha: Float = 1f
+        /** A stretched list draws the video, so its view behind the canvas stays out of sight. */
+        var recorded = false
+        var inRow = false
+            set(value) {
+                if (field == value) return
+                field = value
+                applyAlpha()
+                // The bar has the opacity of the view.
+                if (EXACT_VIDEO_CONTROLS_ENABLED) controls?.syncGeometry(view, clipRect)
+            }
         var scale: Float = 1f
         var scaleY: Float = 1f
         var rotation: Float = 0f
@@ -102,6 +112,10 @@ internal class ExactVideoHost(
         var surfaceReady: Boolean = false
         /** Its small window was closed, so it has no player until the person comes back. */
         var closed: Boolean = false
+
+        fun applyAlpha() {
+            view.alpha = if (inRow) 0f else alpha
+        }
     }
 
     private val specs = HashMap<Int, VideoSpec>(4)
@@ -123,13 +137,17 @@ internal class ExactVideoHost(
     private var hardwareLayerInstalled = false
 
     init {
+        canvasView.videoPaint = VideoPaint(::drawInRow, ::endFrame, if (VIDEO_ALPHA) ::drawStacked else null)
+        // The bar of the controls lies above the canvas. A world under the canvas keeps a video beside it in sight.
         canvasView.edges.behind += { scroller ->
-            bindings.keys.any { (!VIDEO_ALPHA || specs[it]?.stacked != true) && scene.isWithin(it, scroller) }
+            bindings.values.any {
+                (it.controls != null || canvasView.passThroughUnclaimedTouches && !it.spec.stacked) &&
+                    scene.isWithin(it.nodeId, scroller)
+            }
         }
         if (EXACT_VIDEO_CONTROLS_ENABLED) {
             scene.videoControls = { id -> bindings[id]?.controls }
         }
-        if (VIDEO_ALPHA) canvasView.stackedVideo = ::drawStacked
     }
 
     fun clear() {
@@ -596,6 +614,31 @@ internal class ExactVideoHost(
         return specs[node.id]?.stacked == true
     }
 
+    private var hasStretchedVideo = false
+
+    /** The caller clips the recording and restores its save count. */
+    private fun drawInRow(node: SceneNode, canvas: Canvas, wPx: Float, hPx: Float) {
+        val binding = bindings[node.id] ?: return
+        val view = binding.view
+        val opacity = node.opacity * (canvasView.gestureTransform(node.id)?.opacity ?: 1f)
+        if (view.width == 0 || view.height == 0 || opacity <= 0f) return
+        hasStretchedVideo = true
+        binding.recorded = true
+        if (opacity < 0.999f) canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (opacity * 255f).roundToInt())
+        view.draw(canvas)
+    }
+
+    /** A preview can skip the video altogether on the frame after a stretch. */
+    private fun endFrame() {
+        if (!hasStretchedVideo) return
+        hasStretchedVideo = false
+        for (binding in bindings.values) {
+            binding.inRow = binding.recorded
+            if (binding.recorded) hasStretchedVideo = true
+            binding.recorded = false
+        }
+    }
+
     private fun releaseHardwareLayerIfHeld() {
         if (hardwareLayerInstalled) {
             hardwareLayerInstalled = false
@@ -740,7 +783,7 @@ internal class ExactVideoHost(
 
         if (binding.alpha != projection.alpha) {
             binding.alpha = projection.alpha
-            binding.view.alpha = projection.alpha
+            binding.applyAlpha()
         }
         if (binding.scale != projection.scale || binding.scaleY != projection.scaleY) {
             binding.scale = projection.scale
@@ -1399,59 +1442,6 @@ internal class ExactVideoHost(
                 }
             }
             return next
-        }
-
-        /**
-         * Collect video nodes in canvas paint order while pruning any subtree that neither is
-         * a video nor appears in `ancestors`. Returns the number of scene nodes visited.
-         */
-        fun collectVideoPaintOrder(
-            scene: SceneState,
-            videoIds: Set<Int>,
-            ancestors: Set<Int>,
-            out: MutableList<Int>,
-            hiddenReorderRowId: Int = 0,
-        ): Int {
-            if (videoIds.isEmpty()) return 0
-            var stackIds = IntArray(64)
-            var stackDepths = IntArray(64)
-            var sp = 0
-            fun push(id: Int, depth: Int) {
-                if (sp == stackIds.size) {
-                    stackIds = stackIds.copyOf(stackIds.size * 2)
-                    stackDepths = stackDepths.copyOf(stackDepths.size * 2)
-                }
-                stackIds[sp] = id
-                stackDepths[sp] = depth
-                sp++
-            }
-            for (i in scene.roots.size - 1 downTo 0) {
-                val rootId = scene.roots[i]
-                if (!videoIds.contains(rootId) && !ancestors.contains(rootId)) continue
-                push(rootId, 0)
-            }
-            var visited = 0
-            while (sp > 0) {
-                sp--
-                val id = stackIds[sp]
-                val depth = stackDepths[sp]
-                if (depth >= MAX_SCENE_DEPTH) continue
-                val node = scene.nodes[id] ?: continue
-                visited++
-                if (node.isCovered || node.isDialogRoot || node.opacity <= 0f || (hiddenReorderRowId != 0 && id == hiddenReorderRowId)) continue
-                if (node.kind == KIND_VIDEO && videoIds.contains(id)) {
-                    out.add(id)
-                }
-                if (ancestors.contains(id) && node.children.isNotEmpty() && depth + 1 < MAX_SCENE_DEPTH) {
-                    val children = node.children
-                    for (i in children.size - 1 downTo 0) {
-                        val cid = children[i]
-                        if (!videoIds.contains(cid) && !ancestors.contains(cid)) continue
-                        push(cid, depth + 1)
-                    }
-                }
-            }
-            return visited
         }
 
         fun projectVideoGeometry(

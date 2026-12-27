@@ -492,6 +492,13 @@ pub(crate) fn view_region_styles(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a list asks for the readable guide of its view.
+pub(crate) fn readable_rows(plan: &Plan) -> bool {
+    style_reads(plan, |_, _, text| {
+        text == exact_kernel_style::style::metrics::READABLE_ROW_INSET
+    })
+}
+
 pub(crate) fn group_opacity(plan: &Plan) -> bool {
     container_nodes(plan).any(|id| {
         let node = plan.node(id);

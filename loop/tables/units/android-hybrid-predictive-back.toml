@@ -16,6 +16,7 @@ paths = [
     "android/hybrid/src/flight.rs",
     "android/hybrid/src/jni.rs",
     "android/hybrid/src/lib.rs",
+    "android/hybrid/src/loader.rs",
     "android/hybrid/src/window.rs",
     "android/hybrid/tests/jvm/tools.rs",
     "android/hybrid/tests/predictive_back",
