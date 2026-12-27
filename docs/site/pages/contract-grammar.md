@@ -1966,7 +1966,7 @@ On Android, use `iframe id="credits" src="https://example.com/" width=300 height
 
 An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
 
-To show a whole message in a scrolling page, let the frame take the height of its document. This Android example keeps the message's scripts off.
+To show a whole message in a scrolling page, let the frame take the height of its document. This example keeps scripts off on Android, macOS and standalone iOS. Leave `height` unset. If the message is taller than `max-height`, it scrolls inside the frame.
 
 ```contract
 component App
@@ -1978,9 +1978,11 @@ component App
       text "Reply"
 ```
 
-On Android, `frame-sizing="content-height"` needs no permission from the document, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document loads. It then follows changes to the document's width and content. Leave `height` unset. With `max-height`, a longer document scrolls inside the frame. Heights in the document that depend on the window, such as `100vh`, count as zero.
+On macOS and in a standalone iOS app, use a bundled HTML file or a `data:text/html` URL. Both are local documents, so neither needs a `responsive-embedded-sizing` meta tag. WebKit measures the document when it loads and again when the width changes. With `frame-sizing="auto"` or no `frame-sizing`, the frame still fits the document when you omit `height`. Set `height` for a fixed frame.
 
-In a standalone iOS app and on macOS, Windows and Linux, omit both `frame-sizing` and `height`. The frame takes the height of the app's document. On the web, use `frame-sizing="content-height"` with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes).
+On Android, `frame-sizing="content-height"` needs no permission from the document, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document loads. It then follows changes to the document's width and content. Heights in the document that depend on the window, such as `100vh`, count as zero.
+
+On Windows and Linux, omit both `frame-sizing` and `height`. The frame takes the height of the app's document. On the web, use `frame-sizing="content-height"` with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes). The web publisher refuses `data:` URLs for frames.
 
 On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 

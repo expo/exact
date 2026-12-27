@@ -2,6 +2,8 @@ package exact.android
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.widget.FrameLayout
 import exact.android.NativeViewHostTest.addNode
@@ -104,6 +106,53 @@ internal object NativeHoleTest {
         val cut = hole().first
         check(placed.indices.all { abs(placed[it] - cut[it]) < 0.01f }) { "$place: the view is at $placed, its hole at $cut" }
         return placed
+    }
+
+    private fun checkScrollClip() {
+        page.opacity = 0.4f
+        scroller.clipEnabled = true
+        scroller.clipW = scroller.width
+        scroller.clipH = scroller.height
+        scroller.radiusTL = 40f
+        scroller.scrollY = 2f
+        sync()
+        val order = mutableListOf<Int>()
+        canvasView.primitives.clipContent = { canvas, node, _, _ ->
+            check(canvas.ops.none { it.op == "translate" && it.t < 0f }) { "The clip moved with the rows" }
+            order += node.id
+        }
+        canvasView.nativeViewPreLayerPunch!!(
+            Canvas(), page, W * DENSITY, H * DENSITY, DENSITY, H * DENSITY, 0, { null },
+        ) { _, leaf, _, _ -> order += leaf.id }
+        check(order == listOf(page.id, scroller.id, view.id)) { "Expected both clips before the hole, got $order" }
+    }
+
+    private fun checkGround() {
+        fun draw() = check(!root.viewTreeObserver.dispatchOnPreDraw())
+        draw()
+        val fill = root.background as? GradientDrawable ?: error("No ground behind the native view")
+        check(fill.color == Color.WHITE)
+        canvasView.isDarkMode = true
+        draw()
+        check(root.background === fill && fill.color == Color.BLACK)
+
+        view.opacity = 0f
+        sync()
+        draw()
+        check(root.background == null) { "The last hidden view left a ground behind" }
+        view.opacity = 1f
+        sync()
+        draw()
+        check(root.background != null)
+        val safeArea = GradientDrawable()
+        root.background = safeArea
+        draw()
+        check(root.background === safeArea)
+        host.onDestroy()
+        check(root.background === safeArea) { "Detaching removed the safe area background" }
+        root.background = null
+        draw()
+        check(root.background == null) { "The ground listener survived teardown" }
     }
 
     fun runAll() {
@@ -234,6 +283,7 @@ internal object NativeHoleTest {
             check(hole().second.isEmpty()) { "a view turned by ${moved.rotateDeg} and scaled by ${moved.scale}" }
         }
         canvasView.samples = emptyMap()
-        host.onDestroy()
+        checkScrollClip()
+        checkGround()
     }
 }
