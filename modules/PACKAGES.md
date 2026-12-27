@@ -158,7 +158,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
 | macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -460,7 +460,8 @@ receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
 shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 camera, as in the iOS simulator) or `failed` (the camera did not start, it
 stopped, or it can read none of the `formats`). The camera is then off. Change
-`active` or `facing` to try again. After `denied`, iOS does not ask again.
+`active` or `facing` to try again. On the web, returning to the tab or to the
+view does not ask again. After `denied`, iOS does not ask again.
 Android asks again when `active` next becomes `true`, unless the person has
 refused for good. The person can then allow the camera in Settings. Offer a
 text field for the code in these cases.
@@ -590,8 +591,26 @@ The host takes the picture and writes the PNG.
 
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
-On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
-`Uint8Array`.
+On Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
+with a `Uint8Array`:
+
+```ts
+import { writePng } from "@exact/clipboard";
+
+export const grants = `clipboard.write`;
+
+export async function copyPicture(png: Uint8Array): Promise<boolean> {
+  await writePng({ png });
+  return true;
+}
+```
+
+The other app gets the pixels without the comments, dates and place that a PNG
+can hold. On Android it reads the picture from a file in your app's cache,
+which stays until the next `writePng`. It can read that file only after a
+person pastes, and cannot change it. A call with bytes that are no PNG fails
+with the `code` `INVALID_PNG`, and one with more than 64 MiB with
+`PAYLOAD_TOO_LARGE`. The clipboard then keeps what it had.
 
 #### Copy HTML or an address
 
@@ -739,24 +758,33 @@ Call `selectContacts` directly from a press.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `selectContacts` | `properties: ("name" \| "email" \| "tel")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
+| `selectContacts` | `properties: ("name" \| "email" \| "tel" \| "address")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
 
 The names follow the
 [Contact Picker API](https://developer.mozilla.org/en-US/docs/Web/API/ContactsManager/select).
 List at least one of the `properties`. `multiple` is `false` by default.
-`ContactInfo` is `{ name: string[], email: string[], tel: string[] }`. A
-property is empty if you did not request it or the contact does not have it.
+`ContactInfo` is `{ name: string[], email: string[], tel: string[], address:
+ContactAddress[] }`. A property is empty if you did not request it or the
+contact does not have it.
 Closing the picker returns an empty list. Numbers arrive as the person wrote
 them, so `555-0100` has no country code.
 
+`ContactAddress` is `{ addressLine: string[], dependentLocality: string, city:
+string, region: string, postalCode: string, country: string }`, with the names
+of the [Contact Picker API](https://w3c.github.io/contact-picker/#contact-address).
+`addressLine` is the street, `dependentLocality` a district of the city and
+`region` the state or province. A part that the contact does not have is `""`.
+`country` is a code such as `US` where the system knows it, and otherwise what
+the person wrote.
+
 | Host | What the person can choose |
 |---|---|
-| iOS | One or several contacts, each with all its addresses and numbers |
-| Android 17 or later | One contact, or up to 50, each with its addresses and numbers. If you request only `tel` or only `email`, the person can leave some out |
-| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
-| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
+| iOS | One or several contacts, each with everything you requested |
+| Android 17 or later | One contact, or up to 50, each with everything you requested. If you request only `tel` or only `email`, the person can leave some out |
+| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one email address if you request `email`, otherwise one postal address if you request `address` |
+| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android. A browser can lack a property: the call then fails, and the message names it |
 
-If you request `email` or `tel`, iOS and Android 17 offer only contacts that
+If you request `email`, `tel` or `address`, iOS and Android 17 offer only contacts that
 have at least one of the requested kinds, also when you request `name`. In
 other browsers the call fails, and so does an empty `properties` list on
 every host. Offer a text field as well, as here:
@@ -781,7 +809,7 @@ In `app.test.contract`, supply the reply before the press.
 
 ```contract
 test "Choose a friend":
-  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"]}]
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"],"address":[]}]
   tap "choose"
   expect text "chosen" == "555-0100"
 ```
@@ -1517,12 +1545,15 @@ deletes any remaining clips when it ends.
   `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
   person refuses the microphone, `startAudioRecording` fails with
   `PermissionDenied`. Any other failure to start has no such code.
-- On the web, use `await storage.fs.readFile(path)` and
+- On the web, `startAudioRecording` fails with `PermissionDenied` when the
+  person or the browser refuses the microphone, and with `Unavailable` when
+  there is none or it does not open. Read a clip with
+  `await storage.fs.readFile(path)` and discard it with
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
 `takePhoto` returns a `blob:` URL for the photo. It fails with
-`CameraUnavailable` when the browser refuses camera access or finds no
-camera.
+`PermissionDenied` when the person or the browser refuses the camera, and with
+`CameraUnavailable` when there is none or it gives no picture.
 
 #### Record video on Android
 

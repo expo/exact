@@ -54,7 +54,9 @@ component App
   string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
   `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
-  nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+  nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`),
+  also when `scrollIntoView` or a new layout moved it. Only a finger sends
+  `scrolldragstart` (iOS, Android).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
   (`contract vocab snap`).
 
@@ -1250,9 +1252,8 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
-On iOS and macOS, each `background-image` layer on a view can be linear or radial, with
-percentage stops. Conic and repeating layers and px stops need the web. Android takes one
-linear gradient with percentage stops.
+On iOS, macOS and Android, each `background-image` layer on a view can be linear or radial,
+with percentage stops. Conic and repeating layers and px stops need the web.
 
 ```contract
 component Hatch

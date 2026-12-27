@@ -144,8 +144,8 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 && (presentation::may_have_gesture(plan, &node) || photos.contains(&owner))
             {
                 "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
-            } else if paints {
-                "Android does not play `background-color` keyframes. The view keeps its resting background."
+            } else if exit && paints {
+                "Android does not play the `background-color` of an exit animation. The view keeps its background."
             } else {
                 continue;
             };
@@ -973,7 +973,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field",
                 span,
-                "`android` draws inline atoms in a `text` that is not inside another, and not in a `textarea`. Move the `text` out, or remove `atoms` and `atomFaces` to show the source.".into(),
+                "`android` draws inline atoms in a `text` that is not inside another, and in a `textarea` without `markup=\"markdown\"` or `atompress`. Move the `text` out or remove those from the `textarea`, or remove `atoms` and `atomFaces` to show the source.".into(),
             ));
         }
         if matches!(target, "ios" | "macos" | "android") {

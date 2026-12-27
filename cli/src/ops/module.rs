@@ -77,6 +77,8 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
     };
     let release = if target.is_apple() {
         exact_apple_tool::build::native_views::local::inspect(app, &plan, target)?
+    } else if target == Target::Android {
+        exact_android_tool::inspect(app, &plan)?
     } else {
         local::inspect(app, &plan, target)?
     };

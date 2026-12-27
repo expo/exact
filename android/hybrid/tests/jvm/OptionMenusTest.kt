@@ -2,6 +2,7 @@ package exact.android
 
 import android.content.Context
 import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.text.style.TextAppearanceSpan
 import android.view.Menu
 import android.view.MenuItem
@@ -81,7 +82,7 @@ object OptionMenusTest {
     private fun groups() {
         for (chosen in listOf(0, 2, 4, -1)) {
             val items = Items()
-            items.menu.addSections(Choices(rows, chosen))
+            items.menu.addSections(Choices(rows, chosen)) { it.title }
             same(listOf(0, 1, 2, 3, 4, 6), items.all.map { it.id }, "a press reports the row, and a group's end has none")
             same(rows.filterNot { it.endsGroup }.map { it.title }, items.all.map { it.title }, "titles")
             same(listOf(0, 1, 1, 2, 2, 3), items.all.map { it.group }, "a line stands before each group and after the last")
@@ -130,6 +131,8 @@ object OptionMenusTest {
             same(direction, label.layoutDirection, "a row reads as its select does")
             same(rows[index].enabled || rows[index].isHeading, label.isEnabled, "disabled label")
             same(rows[index].isHeading, fresh.isAccessibilityHeading, "heading")
+            val pale = (text as? Spanned)?.getSpans(0, text.length, ForegroundColorSpan::class.java).orEmpty()
+            same(if (label.isEnabled) emptyList() else listOf(0x42000000), pale.map { it.foregroundColor }, "a disabled title")
             if (index == 2) {
                 check(!label.isHorizontallyScrollable) { "the explanation must wrap beside the radio button" }
                 for (selected in listOf(true, false)) {

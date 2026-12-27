@@ -58,6 +58,8 @@ pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
 mod jni;
 mod jni_measure;
+#[cfg(any(test, exact_app_secrets))]
+mod kept_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
@@ -245,8 +247,11 @@ pub const AX_VALUE_MAX: u32 = 1_000_000;
 #[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
 mod clipboard;
 
-/// The linked `writeHtml` calls the package's sanitizer through JNI.
-#[cfg(all(target_os = "android", feature = "clipboard-html"))]
+/// The linked `writeHtml` or `writePng` calls the package's sanitizer through JNI.
+#[cfg(all(
+    target_os = "android",
+    any(feature = "clipboard-html", feature = "clipboard-png")
+))]
 use exact_pkg_clipboard as _;
 
 type ActiveEngine = core_engine::CoreEngine;

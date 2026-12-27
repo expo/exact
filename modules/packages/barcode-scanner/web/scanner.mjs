@@ -64,6 +64,8 @@ class Scanner {
   shown = false;
   // The camera that was asked for, or false.
   running = false;
+  // The camera that could not run. It waits for a change of `active` or `facing`.
+  refused = null;
   mirrored = false;
   lit = false;
   // Tells the answers of this start from those of an earlier one.
@@ -116,7 +118,8 @@ class Scanner {
   }
 
   sync() {
-    const wanted = this.active && this.shown && !this.document.hidden &&
+    if (!this.active || this.facing !== this.refused) this.refused = null;
+    const wanted = this.active && !this.refused && this.shown && !this.document.hidden &&
       !this.element.closest('[inert],[hidden]') && this.facing;
     if (wanted === this.running) return;
     this.running = wanted;
@@ -155,8 +158,8 @@ class Scanner {
       await Promise.race([lost, this.scan(stopped)]);
     } catch (error) {
       if (stopped()) return;
-      this.turn++;
-      this.stop();
+      this.refused = this.running;
+      this.sync();
       this.events.emit('unavailable', refusal(error));
     }
   }
