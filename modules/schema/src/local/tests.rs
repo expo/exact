@@ -199,13 +199,29 @@ fn named_choices_reach_calls_records_and_importing_modules() {
         (
             mode,
             "view mode-view:\n    prop mode: Mode = \"append\"",
-            "wrong type",
+            "default has wrong type for mode of mode-view",
+        ),
+        (
+            "type Mode = { name: string }",
+            "view mode-view:\n    prop mode: Mode = \"write\"",
+            "default has wrong type for mode of mode-view",
         ),
     ] {
         let error = declare(head, member).unwrap_err();
         assert!(error.contains(message), "{head}: {error}");
     }
     declare(mode, "view mode-view:\n    prop mode: Mode = \"write\"").unwrap();
+
+    let import = |default: &str| {
+        app.file(
+            "modules/scanner/module.contract",
+            &format!("use Mode from \"local/barcode\"\nmodule:\n  view scan-view:\n    prop mode: Mode = {default}\n"),
+        );
+        interface(&app.0, "local/scanner")
+    };
+    import("\"write\"").unwrap();
+    let error = import("\"append\"").unwrap_err();
+    assert!(error.contains("mode of scan-view"), "{error}");
 }
 
 #[cfg(unix)]

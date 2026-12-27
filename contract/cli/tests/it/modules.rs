@@ -1112,6 +1112,61 @@ fn a_module_call_takes_and_answers_named_choices() {
 }
 
 #[test]
+fn a_view_and_an_importing_module_keep_the_choices_they_name() {
+    let app = crate::diagnostics::App::new("module-enum-view");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"sample.door","name":"Door"},"packages":["local/door","local/gate"]}"#,
+    );
+    app.write(
+        "modules/door/module.contract",
+        r#"enum Mode = "read-only" | "write"
+module:
+  view door-view:
+    prop mode: Mode = "write"
+    prop modes: Mode[]
+    event changed(mode: Mode)
+"#,
+    );
+    app.write(
+        "modules/gate/module.contract",
+        r#"use Mode from "local/door"
+module:
+  view gate-view:
+    prop mode: Mode = "write"
+    event changed(mode: Mode)
+"#,
+    );
+    // The app's own `Mode` is another type than the one the view names.
+    for head in [
+        "use door-view from \"local/door\"\nuse gate-view from \"local/gate\"\nenum Mode = \"a\" | \"b\"",
+        "use door-view from \"local/door\"\nuse gate-view from \"local/gate\"\ntype Mode = { a: string }",
+        "use door-view, Mode from \"local/door\"\nuse gate-view, Mode from \"local/gate\"",
+    ] {
+        let source = format!(
+            r#"{head}
+component App:
+  state mode: enum<"read-only", "write"> = "write"
+  action set(m: enum<"read-only", "write">):
+    mode = m
+  view:
+    column:
+      door-view mode=mode modes=[mode] changed=set
+      gate-view mode="read-only" changed=set
+"#
+        );
+        let compile = |source: &str| contract::compile_path(&app.write("app.contract", source));
+        compile(&source).unwrap_or_else(|error| panic!("{head}: {error:?}"));
+        let error = compile(&source.replace(r#"mode="read-only""#, r#"mode="append""#));
+        let error = error.unwrap_err();
+        assert!(
+            error.message.contains("enum<read-only|write>"),
+            "{head}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn only_a_call_that_app_ts_can_make_is_sent_there_for_its_bytes() {
     let app = crate::diagnostics::App::new("module-bytes");
     app.write(

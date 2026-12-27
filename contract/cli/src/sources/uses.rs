@@ -686,7 +686,7 @@ pub(super) type ImportScopes = (UniqueNames, Vec<Scope>);
 impl Loader<'_, '_> {
     pub(super) fn import_scopes(&mut self) -> Result<ImportScopes, Vec<CompileError>> {
         let mut unique = self.unique_names();
-        let mut shapes = HashMap::new();
+        let mut types = HashMap::new();
         for (index, names) in unique.iter_mut().enumerate() {
             let Origin::Pinned(id) = &self.sources.origins[index] else {
                 continue;
@@ -713,15 +713,16 @@ impl Loader<'_, '_> {
             };
             let declaration: serde_json::Value = serde_json::from_str(&self.sources.texts[index])
                 .map_err(|e| error(e.to_string()))?;
-            // One declaration per originating package and shape, even when
-            // two providers share a record through a type-only import.
-            for shape in &self.units[index].file.shapes {
-                let owner = declaration["shapeOrigins"][&shape.name]
-                    .as_str()
-                    .unwrap_or(id);
-                let key = (Kind::Call, shape.name.clone());
-                let name = shapes
-                    .entry((owner.to_owned(), shape.name.clone()))
+            // One declaration per originating package and type, even when
+            // two providers share it through a type-only import.
+            let file = &self.units[index].file;
+            let enums = file.names.vnext().into_iter();
+            let enums = enums.flat_map(|v| v.enum_vocabs.keys());
+            for declared in file.shapes.iter().map(|shape| &shape.name).chain(enums) {
+                let owner = declaration["shapeOrigins"][declared].as_str().unwrap_or(id);
+                let key = (Kind::Call, declared.clone());
+                let name = types
+                    .entry((owner.to_owned(), declared.clone()))
                     .or_insert_with(|| names[&key].clone());
                 names.insert(key, name.clone());
             }
@@ -776,8 +777,6 @@ impl Loader<'_, '_> {
 fn contract_only(m: &contract_syntax::ModuleDecl) -> Option<&'static str> {
     if m.live {
         Some("subscribe to a stream")
-    } else if m.command_view.is_some() {
-        Some("command a view")
     } else if m.kind == contract_syntax::ModuleKind::Source && m.request.starts_with("schema:") {
         Some("read it")
     } else {

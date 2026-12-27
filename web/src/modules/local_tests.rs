@@ -962,6 +962,7 @@ fn a_lazy_import_stays_in_a_file_of_its_own() {
 fn a_file_that_imports_itself_lazily_loads_its_own_output() {
     let tmp = tempfile::tempdir().unwrap();
     let own = r#"export const own = () => import("./index.mjs");
+export const later = () => Promise.resolve().then(() => getSelection());
 export const roster = {"viewer-view": {view: class {}}};
 "#;
     let late = [(
@@ -986,6 +987,10 @@ export const roster = {"viewer-view": {view: class {}}};
                 .map(|file| fs::read_to_string(file.unwrap().path()).unwrap())
                 .collect();
             assert!(texts.iter().all(|text| !text.contains("require_")));
+            assert!(
+                texts.iter().any(|text| text.contains("getSelection()")),
+                "{texts:?}"
+            );
             let loads = |file: &str| {
                 let call = format!("(\"{file}\")");
                 texts.iter().filter(|text| text.contains(&call)).count()

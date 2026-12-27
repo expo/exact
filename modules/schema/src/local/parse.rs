@@ -154,7 +154,6 @@ fn enums(header: &contract_syntax::File) -> Result<Vec<EnumDecl>, String> {
 }
 
 fn view_member(
-    enums: &[EnumDecl],
     view: &mut ViewDecl,
     text: &str,
     defaults: &mut BTreeMap<String, Value>,
@@ -171,15 +170,14 @@ fn view_member(
             if let Some(literal) = default {
                 let v: Value = serde_json::from_str(literal)
                     .map_err(|err| format!("invalid default: {err}"))?;
-                let valid = match &prop.ty {
+                let valid = match prop.ty {
                     TypeRef::String { .. } | TypeRef::Id { .. } => v.is_string(),
                     TypeRef::Int { .. } => v.is_i64(),
                     TypeRef::Float { .. } => v.is_number(),
                     TypeRef::Bool => v.is_boolean(),
                     TypeRef::Option { .. } => v.is_null(),
-                    TypeRef::Named { name } => enums
-                        .iter()
-                        .any(|e| e.name == *name && e.members.iter().any(|m| v == **m)),
+                    // `named_defaults` checks the choice once the imported types are known.
+                    TypeRef::Named { .. } => v.is_string(),
                     _ => false,
                 };
                 if !valid {
@@ -236,6 +234,27 @@ fn view_member(
         }
         _ => return Err(format!("unknown view member {kind}")),
     })
+}
+
+/// Checks each default of a named type, which only an enum can have.
+pub(super) fn named_defaults(unit: &Interface) -> Result<(), String> {
+    for view in &unit.schema.views {
+        for prop in &view.props {
+            let (TypeRef::Named { name }, Some(default)) =
+                (&prop.ty, unit.defaults[&view.name].get(&prop.name))
+            else {
+                continue;
+            };
+            let declared = unit.schema.enums.iter().find(|e| e.name == *name);
+            if !declared.is_some_and(|e| e.members.iter().any(|m| default == m.as_str())) {
+                return Err(format!(
+                    "default has wrong type for {} of {}: {default} is not a choice of {name}",
+                    prop.name, view.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, String> {
@@ -410,7 +429,7 @@ pub(super) fn read(
         if indent == 4 && in_view {
             let v = schema.views.last_mut().unwrap();
             let map = defaults.entry(v.name.clone()).or_default();
-            let name = view_member(&schema.enums, v, line.trim_start(), map).map_err(error)?;
+            let name = view_member(v, line.trim_start(), map).map_err(error)?;
             if !names.insert(format!("{}.{name}", v.name)) {
                 return Err(error(format!("duplicate view member {name}")));
             }

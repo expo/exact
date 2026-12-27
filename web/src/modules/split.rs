@@ -79,6 +79,9 @@ pub(super) fn own_imports(
         let scoping = semantic.scoping();
         let mut edits = Vec::new();
         for (name, references) in scoping.root_unresolved_references() {
+            if !name.starts_with("require_") {
+                continue;
+            }
             let written = format!("Promise.resolve().then(() => {name}())");
             for &id in references {
                 let nodes = semantic.nodes();

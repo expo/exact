@@ -505,6 +505,7 @@ impl Workspace {
         unit.schema
             .validate()
             .map_err(|errors| format!("{}: {}", file.display(), errors[0]))?;
+        parse::named_defaults(&unit).map_err(|e| format!("{}: {e}", file.display()))?;
         self.stack.pop();
         self.cache.insert(id.into(), unit);
         Ok(())
