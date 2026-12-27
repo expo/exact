@@ -777,11 +777,22 @@ impl Native {
         if c.meta.has_hover {
             let controller = gtk4::EventControllerMotion::new();
             let enter = motion.clone();
-            controller.connect_enter(move |_, _, _| {
-                let _ = enter.send(Action::Hover(target, true));
+            controller.connect_enter(move |controller, _, _| {
+                let Some(widget) = controller.widget() else {
+                    return;
+                };
+                let Some(root) = widget.root().and_then(|r| r.downcast::<Window>().ok()) else {
+                    return;
+                };
+                if let Some(r) = widget.compute_bounds(&root) {
+                    let _ = enter.send(Action::Hover(
+                        target,
+                        Some([r.x(), r.y(), r.width(), r.height()]),
+                    ));
+                }
             });
             controller.connect_leave(move |_| {
-                let _ = motion.send(Action::Hover(target, false));
+                let _ = motion.send(Action::Hover(target, None));
             });
             widget.add_controller(controller);
         }

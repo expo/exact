@@ -167,7 +167,7 @@ struct Model {
     fingers: momentum::Track,
     pointer: Option<(f32, f32)>,
     /// The boxes under the pointer that asked to hear about it.
-    hovered: Vec<Target>,
+    hovered: Vec<(Target, Rect)>,
     /// A tool of the title bar someone chose.
     tool: Option<display::Tool>,
     selection: Option<Selection>,

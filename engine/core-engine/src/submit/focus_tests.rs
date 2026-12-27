@@ -19,8 +19,9 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
         r#"component App
   state log = ""
   state active = true
-  action record(tag: string, inside: bool)
-    log = log + tag + (inside ? "+" : "-")
+  action record(tag: string, inside: bool, e: HoverEvent)
+    let box = e.width == 3 && e.x == 1 && e.y == 2 && e.height == 4 && e.pointerType == "mouse"
+    log = log + tag + (inside ? "+" : "-") + (box ? "x" : "")
   action retire(inside: bool)
     active = false
     log = log + (inside ? "!" : "?")
@@ -61,7 +62,7 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
         #[cfg(not(exact_native))]
         let event = Event::Field {
             node,
-            action: exact_engine_api::FieldAction::Hover(entered),
+            action: exact_engine_api::FieldAction::Hover(entered.then_some([1., 2., 3., 4.])),
         };
         #[cfg(exact_native)]
         let event = Event::Native {
@@ -72,7 +73,11 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
                 exact_scene::NativeEvent::HoverLeave
             },
             request: 0,
-            value: String::new(),
+            value: if entered {
+                "1,2,3,4,0".into()
+            } else {
+                String::new()
+            },
         };
         assert_eq!(
             host.engine
@@ -90,7 +95,7 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
     let node = host.node("log");
     assert_eq!(
         host.engine.sync(Question::Text { node }).unwrap(),
-        Answered::Texts(vec!["G+C+C-G-!".to_owned()])
+        Answered::Texts(vec!["G+xC+xC-G-!".to_owned()])
     );
 }
 

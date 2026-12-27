@@ -750,15 +750,22 @@ impl Model {
             for p in self.lineage(p) {
                 let c = &self.frame.controls[p.index];
                 if c.meta.has_hover {
-                    next.push(c.target);
+                    next.push((c.target, p.rect));
                 }
             }
         }
-        for t in self.hovered.iter().filter(|t| !next.contains(t)) {
-            let _ = self.input.send(Action::Hover(*t, false));
+        for (t, _) in self
+            .hovered
+            .iter()
+            .filter(|(t, _)| !next.iter().any(|(n, _)| n == t))
+        {
+            let _ = self.input.send(Action::Hover(*t, None));
         }
-        for t in next.iter().filter(|t| !self.hovered.contains(t)) {
-            let _ = self.input.send(Action::Hover(*t, true));
+        for (t, r) in next.iter().filter(|t| !self.hovered.contains(t)) {
+            let _ = self.input.send(Action::Hover(
+                *t,
+                Some([r.x, r.y, r.w, r.h].map(|v| v as f32)),
+            ));
         }
         self.hovered = next;
     }

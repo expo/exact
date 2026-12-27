@@ -801,6 +801,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
                 E::Hover
                     if !matches!(host, UIKit | AppKit)
+                        && (host != AdmissionHost::Gtk || runs::in_text(&opt_outs.mounts, &n))
                         && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>
                 {
                     Some("handlers.hover-event")

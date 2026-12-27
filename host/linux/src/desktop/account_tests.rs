@@ -947,7 +947,9 @@ fn seeded_collection_hover_stays_with_its_account() {
             ..field
         };
         for (t, entered) in [(stale, true), (field, true), (stale, false), (field, false)] {
-            input.send(Action::Hover(t, entered)).unwrap();
+            input
+                .send(Action::Hover(t, entered.then_some([0.; 4])))
+                .unwrap();
         }
         input.send(Action::Size(520, 460)).unwrap();
         let frame = wait_for(input, pages, |f| f.size == (520, 460));

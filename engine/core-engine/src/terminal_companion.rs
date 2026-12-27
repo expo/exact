@@ -724,8 +724,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Contextmenu, None)
     }
 
-    pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
-        self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
+    pub fn terminal_hover(&mut self, node: u32, bounds: Option<[f32; 4]>) -> Result<(), String> {
+        self.companion_dispatch(
+            node,
+            EventKind::Hover,
+            None,
+            &crate::input::mouse_hover(bounds),
+        )
     }
 
     /// Send a mouse event to the element that the host chose.
