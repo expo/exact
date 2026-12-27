@@ -333,6 +333,7 @@ impl Host {
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
+        hooks.frame_timers = selection::frame_timers(plan);
         let mut bindings = Bindings {
             header: String::new(),
             swift: String::from("import UIKit\n"),
@@ -386,8 +387,7 @@ impl Host {
             *swift += selection::separator_base(key_surface);
         }
         let disclosures = selection::disclosures(plan);
-        files.swift(disclosures, "swift/Disclosure");
-        files.swift(disclosures && hooks.field, "swift/HiddenEditor");
+        files.disclosure(disclosures, hooks.field || key_surface);
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];

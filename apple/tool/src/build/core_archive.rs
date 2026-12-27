@@ -126,6 +126,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
+        (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (streams, "exact_event_streams"),
@@ -303,6 +304,7 @@ pub(super) fn ios_dynamic_recipe(
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),
+        (host.config.app_secrets, "exact_app_secrets"),
     ]));
     catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
@@ -452,6 +454,8 @@ pub struct CoreArchivePlan {
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
+    /// The bytecode keeps secrets, so the session links the Keychain store.
+    pub app_secrets: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     /// The rows of `event_streams`, from `Manifest::native_streams`.
