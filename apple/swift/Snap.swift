@@ -114,9 +114,10 @@ func usesSnap(_: SessionView) -> Bool { true }
   // That also ends a turn, and the app has to hear of its end. No report completes while a
   // revision applies.
   guard turned else { return }
-  DispatchQueue.main.async { [weak host, weak scroll] in
-    guard let host, let scroll, !scroll.isDecelerating else { return }
-    host.scrollViewDidEndDecelerating(scroll)
+  DispatchQueue.main.async { [weak scroll] in
+    guard let scroll, !scroll.isDecelerating else { return }
+    // An app that reads no scroll position links no report, and its delegate hears of no end.
+    scroll.delegate?.scrollViewDidEndDecelerating?(scroll)
   }
 }
 

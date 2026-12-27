@@ -34,6 +34,9 @@ pub(crate) struct InstallHttp {
     /// What the transport does with `exactBodyTo`.
     pub(crate) replies: Result<crate::download::Read, &'static str>,
     stateless: Box<dyn Fn(&mut IbexEngine)>,
+    /// Whether the module may send `exact:http` requests. A module that only keeps secrets
+    /// installs its services too, and sends nothing.
+    fetches: bool,
 }
 
 /// The host services the app's capabilities reach.
@@ -243,6 +246,18 @@ impl IbexAppCarrier {
         carrier.verify_exports(native)
     }
 
+    /// As [`Self::verify_sending`], for a host that also gives `exact:secrets` a store.
+    pub fn verify_sending_and_keeping(
+        plan: &Plan,
+        ibc_bytes: &[u8],
+        native: &[String],
+    ) -> Result<(), String> {
+        let carrier = Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
+        let carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
+        let carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
+        carrier.verify_exports(native)
+    }
+
     fn verify_exports(self, native: &[String]) -> Result<(), String> {
         let mut carrier = self;
         for name in native {
@@ -336,6 +351,7 @@ impl IbexAppCarrier {
             session,
             replies: http.map_or(Err(crate::download::NO_REPLY_FILES), |to| to.file_replies()),
             stateless: Box::new(install),
+            fetches,
         }));
         Ok(())
     }
@@ -397,7 +413,7 @@ impl IbexAppCarrier {
 
     /// Whether an action sends this call, so that it may send `exact:http` requests.
     pub fn sends<C>(&self, call: &Call<C>, kind: Kind) -> bool {
-        self.install_http.is_some()
+        self.install_http.as_ref().is_some_and(|http| http.fetches)
             && one_shot(Some((&call.target, kind))).is_some_and(|target| {
                 sent_operations(&self.plan)
                     .iter()

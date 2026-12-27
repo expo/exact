@@ -339,6 +339,31 @@ impl CoreLayoutDriver {
             aspect_ratio,
             ..Default::default()
         };
+        // A percentage inside min(), max() or calc() has the same basis as
+        // a plain percentage on a route, even when the outlet fills the window.
+        if style.height.math_input().is_some() {
+            if let Some(available) = self.math_slot.and_then(|(slot, _)| {
+                let state = self.observations.as_ref()?;
+                state.owners.get(&slot)?.minimum_margins?;
+                let available = state.containers.get(&slot)?.1?;
+                self.observe_query(slot);
+                Some(available)
+            }) {
+                let height = resolve_length(
+                    out.size[1],
+                    Some(LayoutUnit::from_raw(available)),
+                    self.job.tree().calc_table(),
+                )
+                .map_err(|_| CoreFault::MalformedStyle)?;
+                if let Some(h) = height {
+                    out.size[1] = if h.raw() >= available && style.insets[2] != StyleValue::Auto {
+                        LengthValue::Auto
+                    } else {
+                        LengthValue::Px(h.raw().min(available) as f32 / 64.)
+                    };
+                }
+            }
+        }
         if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
             && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1))
         {

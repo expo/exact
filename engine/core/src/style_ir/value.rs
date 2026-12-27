@@ -43,8 +43,9 @@ pub enum Align {
     FlexEnd,
     Baseline,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
+    #[default]
     Ltr,
     Rtl,
 }

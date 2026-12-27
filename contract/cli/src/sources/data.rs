@@ -627,9 +627,9 @@ fn secret_refusal(
         ));
     }
     let host = host?;
-    // An Apple app that keeps a secret is linked with the Keychain store, which applies no
-    // presence policy yet, so a grant that asks for one is refused (LLP 1172.009.000 D5).
-    if matches!(host, "ios" | "macos") {
+    // An app that keeps a secret is linked with the platform store, which applies no presence
+    // policy yet, so a grant that asks for one is refused (LLP 1172.009.000 D5).
+    if matches!(host, "ios" | "macos" | "android") {
         let message = secrets::unapplied_policy(host, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
     }

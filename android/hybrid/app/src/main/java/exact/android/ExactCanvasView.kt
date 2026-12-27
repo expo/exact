@@ -47,10 +47,15 @@ class ExactCanvasView(
 
     private var showsLooks = false
 
-    /** Put the paint of the pointer, and that of a press over it, on the scene. False where it is there already. */
+    /**
+     * Put the fills of keyframes, the paint of the pointer and that of a press on the scene, each over the last.
+     * False where they are there already.
+     */
     private fun beginLooks(): Boolean {
-        if (showsLooks || gestures.hiddenReorderRowId != 0) return false
+        if (showsLooks) return false
         showsLooks = true
+        if (KEYFRAMES) gestures.swapFills()
+        if (gestures.hiddenReorderRowId != 0) return true
         if (HOVER_LOOK) hover?.beginDraw()
         if (PRESS_FEEDBACK) press?.beginDraw()
         return true
@@ -59,6 +64,7 @@ class ExactCanvasView(
     private fun endLooks() {
         if (PRESS_FEEDBACK) press?.endDraw()
         if (HOVER_LOOK) hover?.endDraw()
+        if (KEYFRAMES) gestures.swapFills()
         showsLooks = false
     }
 
@@ -179,7 +185,7 @@ class ExactCanvasView(
     private val rippleLayer = object : View(context) {
         override fun onDraw(canvas: Canvas) { ripple.drawForTarget(canvas, scene, renderRootOverride, primitives) }
     }
-    private val ripple: PressRipple = PressRipple(rippleLayer, density)
+    internal val ripple: PressRipple = PressRipple(rippleLayer, density)
     private val press = if (PRESS_FEEDBACK) {
         pressFeedback(this, scene) {
             if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
@@ -204,9 +210,11 @@ class ExactCanvasView(
     init {
         if (FIELD_MOTION || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED || WEB_FRAMES) {
             gestures.onTransformUpdated = {
-                nativeTransformListener?.invoke()
-                videoTransformListener?.invoke()
-                if (FIELD_MOTION && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+                withLooks {
+                    nativeTransformListener?.invoke()
+                    videoTransformListener?.invoke()
+                    if (FIELD_MOTION && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+                }
             }
         }
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
@@ -263,7 +271,8 @@ class ExactCanvasView(
             activeScrollId = 0
             activeScrollAxis = SCROLL_AXIS_NONE
         }
-        ripple.dropDeadTarget(scene, renderRootOverride)
+        // A finished press can go along with its page. The next draw knows whether that slides.
+        if (!ExactPredictiveBack.ENABLED || !ripple.released) ripple.dropDeadTarget(scene, renderRootOverride)
         if (PRESS_FEEDBACK) press?.sceneUpdated()
         if (HOVER_LOOK) hover?.sceneUpdated()
         if (SNAP_CHANGES) snaps?.noteStarts()
@@ -286,7 +295,8 @@ class ExactCanvasView(
 
     /** The ripple draws on a layer of its own over the page. */
     private fun followRipple() {
-        if (ripple.targetId != 0) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
+        if (ExactPredictiveBack.ENABLED && ripple.leaves) return ripple.moveLeaving(oldPage())
+        if (!ripple.dropDeadTarget(scene, renderRootOverride)) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
     }
 
     internal fun commitGesture(id: Int, kind: Int, payload: String) {
@@ -577,7 +587,7 @@ class ExactCanvasView(
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
         drawPbFrame = when {
-            pb == null || !pb.isActive -> null
+            pb == null || !pb.isActive || pb.slidesOver -> null
             pb.outgoingNodeId != 0 && outgoingHasRenderConflict(pb) -> {
                 pb.suppressVisualPreviewKeepSwipe()
                 pbRender?.discardExitSnapshot()
@@ -588,7 +598,7 @@ class ExactCanvasView(
         }
         if (HOVER_LOOK) hover?.follow()
         followRipple()
-        val looks = (HOVER_LOOK || PRESS_FEEDBACK) && beginLooks()
+        val looks = (HOVER_LOOK || PRESS_FEEDBACK || KEYFRAMES) && beginLooks()
         try {
             if (onlyRoot != 0) {
                 val root = scene.nodeById(onlyRoot)
@@ -605,7 +615,7 @@ class ExactCanvasView(
                 drawPage(canvas)
                 if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
-                    pbRender?.drawCommitExitOverlay(canvas, density, pb)
+                    drawOldPage(canvas, pb)
                 }
             }
             gestures.drawReorderOverlay(canvas) { rec, row ->
@@ -906,7 +916,7 @@ class ExactCanvasView(
         // An overlay hides an inset shadow, as it hides the background.
         if (BOX_SHADOWS && !isOverlayLeaf) scene.drawShadow(canvas, primitives, node, wPx, hPx, null, inset = true)
 
-        if (stacked) {
+        if (stacked && !recordsPage) {
             val save = canvas.save()
             // The view takes its next frame only when it is drawn, also while the poster hides it.
             if (poster != null) {
@@ -986,7 +996,7 @@ class ExactCanvasView(
                     clipTopDp = visTop, clipBottomDp = visBottom,
                     suppressVideoPunch = suppressVideoPunch, skipCovered = true,
                 )
-                if (scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !(EXIT_MOTION && scene.exits.recording)) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
+                if (scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !recordsPage && !(EXIT_MOTION && scene.exits.recording)) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
                 if (EXIT_MOTION) scene.exits.draw(scene, target, node.id, primitives)
                 target.restoreToCount(scSave)
             }
@@ -1434,7 +1444,7 @@ class ExactCanvasView(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (ExactPredictiveBack.ENABLED && (w != oldw || h != oldh)) {
-            pbRender?.discardExitSnapshot()
+            pbRender?.discardExitSnapshot(resized = true)
             if (predictiveBack?.isActive == true) notifyPredictiveBackTransform()
         }
         if ((w != oldw || h != oldh) && w > 0 && h > 0) {

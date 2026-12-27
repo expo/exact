@@ -8,10 +8,13 @@ mod pickers;
 mod captions;
 #[path = "composition.rs"]
 mod composition;
+#[cfg(feature = "commands")]
 #[path = "dials.rs"]
 mod dials;
 #[path = "faces.rs"]
 mod faces;
+#[path = "fitting.rs"]
+mod fitting;
 #[path = "gestures.rs"]
 mod gestures;
 #[path = "ground_fills.rs"]
@@ -776,7 +779,7 @@ fn worker_frames(
         #[cfg(feature = "event-streams")]
         streams: String::new(),
         settings: options.settings,
-        system: Default::default(),
+        seen: Default::default(),
         entry: Default::default(),
         #[cfg(feature = "commands")]
         commands: options.commands.is_some(),
@@ -1035,6 +1038,8 @@ fn moving_shapes() {
 fn seeded_first_font_is_prepared_only_for_text_and_fields() {
     let font = text::Font {
         row: 27.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };

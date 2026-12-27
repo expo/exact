@@ -2538,9 +2538,9 @@
           "u32",
           [
             0,
-            15
+            31
           ],
-          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2), text replacement (4) or writing suggestions (8)."
+          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2), text replacement (4), writing suggestions (8) or the spaces of a cut and a paste (16)."
         ],
         [
           "search",
@@ -5105,6 +5105,15 @@
           "0 omitted, 1 nowrap (truncate tail), 2 wrap"
         ],
         [
+          "title_scale",
+          "f32",
+          [
+            0.0,
+            1.0
+          ],
+          "the smallest share of its font size that a title too wide for its button shrinks to, 0 when it keeps its size"
+        ],
+        [
           "tint_light",
           "u32"
         ],
@@ -5463,6 +5472,17 @@
         ["node", "u32"],
         ["min", "f32", "finite"],
         ["max", "f32", "finite"]
+      ]
+    },
+    {
+      "name": "Suggestion",
+      "rows": "suggestions",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["text", "str", "The list id on a field or datalist, or the subtitle on an option."]
       ]
     }
   ],
@@ -6403,6 +6423,7 @@
     ]
   },
   "native_props": [
+    "list",
     "scrollLeft",
     "scrollTop",
     "placeholder",
@@ -6414,6 +6435,7 @@
     "smartQuotes",
     "smartDashes",
     "textReplacement",
+    "smartInsertDelete",
     "writingSuggestions",
     "keyboardAccessory",
     "enterKeyHint",
@@ -6703,6 +6725,14 @@
     [
       "capture",
       70
+    ],
+    [
+      "waiting",
+      71
+    ],
+    [
+      "playing",
+      72
     ]
   ],
   "geometry_events": [

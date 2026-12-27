@@ -1449,7 +1449,7 @@ fn markdown_return_mode_tracks_the_live_editor() {
       textarea bind=body testId="body" aria-label="Body" markup=(step == 2 ? "none" : "markdown") data-markdown-paragraphs=(step == 0 ? none : some(step == 3 ? "false" : "true"))
       textarea bind=body testId="blocks" aria-label="Blocks" markup="markdown" -exact-block-handles=true data-markdown-paragraphs=(step == 1 ? some("true") : none)
       textarea bind=body testId="smart" aria-label="Smart" markup="markdown" -exact-smart-dashes=true
-      textarea bind=body testId="own" aria-label="Own words" writingsuggestions=(step == 1)
+      textarea bind=body testId="own" aria-label="Own words" writingsuggestions=(step == 1) -exact-smart-insert-delete=(step == 1)
       button "Next" testId="next" press=advance
 "#;
     let names = ["body", "blocks", "smart", "own", "next"];
@@ -1471,7 +1471,7 @@ fn markdown_return_mode_tracks_the_live_editor() {
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(own).unwrap();
         assert_eq!(
             row.substitutions_off,
-            if step == 1 { 0 } else { 8 },
+            if step == 1 { 0 } else { 24 },
             "step {step}"
         );
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(blocks).unwrap();

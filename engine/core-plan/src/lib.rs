@@ -30,6 +30,7 @@ pub use catalog::AdmissionHost;
 pub use catalog::IMAGE_NODES;
 pub mod backdrops;
 pub mod baked;
+pub mod slider_parts;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
     clipboard_writer_required, copy_image_required, deferred_evaluation_order,
@@ -117,13 +118,16 @@ const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
 ));
-/// Whether this product can draw the system's colour well, as UIKit and AppKit do.
-pub const COLOR_WELLS: bool = cfg!(all(
-    exact_native,
-    not(target_os = "linux"),
-    any(
-        exact_color_input,
-        not(any(exact_core_product, exact_android_canvas))
+/// Whether this product can draw the system's colour well, as UIKit, AppKit and GTK do.
+pub const COLOR_WELLS: bool = cfg!(any(
+    feature = "color-wells",
+    all(
+        exact_native,
+        not(target_os = "linux"),
+        any(
+            exact_color_input,
+            not(any(exact_core_product, exact_android_canvas))
+        )
     )
 ));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).
@@ -193,9 +197,9 @@ pub use sites::{
     keyboard_dismissal, mount_parents, names_shortcut, needs_clips, needs_date_picker,
     needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
     own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look, pressed_row,
-    pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags, shrinks_one_line,
-    sizing_titles, snap_changes, text_fields, unkept_date_step, uses_display_corner,
-    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags, shrinking_titles,
+    shrinks_one_line, sizing_titles, snap_changes, text_fields, unkept_date_step,
+    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -571,11 +575,34 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
-/// Whether a range, or another field, names suggestions with `list`.
-pub fn suggests(plan: &Plan, range: bool) -> bool {
+/// The control that presents a datalist.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SuggestionKind {
+    Range,
+    Text,
+    Picker,
+}
+
+pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
+    use crate::vocab::PropId;
     plan.nodes.iter().any(|n| {
-        range_input(plan, &n) == range
-            && (n.bindings.iter()).any(|id| plan.binding(id).is_prop(crate::vocab::PropId::List))
+        if !n
+            .bindings
+            .iter()
+            .any(|id| plan.binding(id).is_prop(PropId::List))
+        {
+            return false;
+        }
+        let presenter = if range_input(plan, &n) {
+            SuggestionKind::Range
+        } else if n.node_type == exact_schema::NodeType::Control as u8
+            || literal_text(plan, &n, PropId::Type).is_some_and(|v| v.eq_ignore_ascii_case("color"))
+        {
+            SuggestionKind::Picker
+        } else {
+            SuggestionKind::Text
+        };
+        presenter == kind
     })
 }
 
@@ -1070,7 +1097,8 @@ impl Links {
                 .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
-                    && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
+                    && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
+                        || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))

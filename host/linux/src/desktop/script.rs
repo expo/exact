@@ -12,7 +12,7 @@ pub(super) use crate::worker::Worker;
 use crate::worker::QUEUE_CAPACITY;
 #[cfg(feature = "origin")]
 use crate::Answer;
-#[cfg(feature = "script")]
+#[cfg(any(feature = "script", feature = "origin"))]
 use exact_plan::Plan;
 #[cfg(feature = "script")]
 use std::path::PathBuf;
@@ -45,7 +45,7 @@ pub fn run<const MOTION: bool, const TRANSFER: bool, S: Requests + Default>() ->
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
     }
-    entry.check(&plan)?;
+    entry.admit(&plan)?;
     let Some(api::Payload::Script(module)) = app.payload.take() else {
         return Err("Missing app.ts module".into());
     };
@@ -68,9 +68,49 @@ pub(super) fn opener<S: Requests + Default>(
 }
 
 #[cfg(feature = "origin")]
+type Capability = exact_engine_origin::Capability;
+
+/// Opens the calls of a collection's window once its plan is known.
+#[cfg(feature = "origin")]
+pub(super) type Connect =
+    Box<dyn FnOnce(&Plan, Sender<Action>) -> Result<CollectionCalls<Capability>, String> + Send>;
+
+/// Take app.ts out of `app`. Only a program that names its own `S` links an HTTP client.
+#[cfg(all(feature = "origin", feature = "script"))]
+pub(super) fn connect<S: Requests + Default>(app: &mut api::App) -> Option<Connect> {
+    let Some(api::Payload::DeviceScript(_, module)) = &mut app.payload else {
+        return None;
+    };
+    let module = std::mem::take(module);
+    let folder = data_dir(app);
+    Some(Box::new(move |plan, input| {
+        let worker = opener::<S>(folder, module)(plan)?;
+        Ok(CollectionCalls::attach(worker, input))
+    }))
+}
+
+/// The worker of app.ts, whatever it links.
+#[cfg(all(feature = "origin", feature = "script"))]
+trait Script: Send {
+    fn enqueue(&self, request: Request);
+    fn cancel(&mut self, key: u64);
+}
+
+#[cfg(all(feature = "origin", feature = "script"))]
+impl<S: Requests> Script for Worker<false, S> {
+    fn enqueue(&self, request: Request) {
+        Worker::enqueue(self, request);
+    }
+
+    fn cancel(&mut self, key: u64) {
+        crate::Calls::cancel(self, key);
+    }
+}
+
+#[cfg(feature = "origin")]
 enum Destination {
     #[cfg(feature = "script")]
-    Script(Worker<false>),
+    Script(Box<dyn Script>),
     #[cfg(feature = "notifications")]
     Linked(Box<crate::providers::Services>),
 }
@@ -85,18 +125,6 @@ pub(super) struct CollectionCalls<C> {
 
 #[cfg(feature = "origin")]
 impl<C> CollectionCalls<C> {
-    #[cfg(feature = "script")]
-    pub(super) fn open(
-        plan: &Plan,
-        module: Vec<u8>,
-        input: Sender<Action>,
-    ) -> Result<Self, String> {
-        Ok(Self::attach(
-            Worker::open(plan.clone(), module, None, ())?,
-            input,
-        ))
-    }
-
     #[cfg(feature = "notifications")]
     pub(super) fn linked(services: crate::providers::Services, input: Sender<Action>) -> Self {
         Self::new(Destination::Linked(Box::new(services)), move || {
@@ -105,9 +133,9 @@ impl<C> CollectionCalls<C> {
     }
 
     #[cfg(feature = "script")]
-    fn attach(worker: Worker<false>, input: Sender<Action>) -> Self {
+    fn attach<S: Requests>(worker: Worker<false, S>, input: Sender<Action>) -> Self {
         let live = Arc::downgrade(&worker.owner);
-        Self::new(Destination::Script(worker), move || {
+        Self::new(Destination::Script(Box::new(worker)), move || {
             if live.upgrade().is_some() {
                 let _ = input.send(Action::Wake);
             }
@@ -125,12 +153,42 @@ impl<C> CollectionCalls<C> {
         }
     }
 
-    pub(super) fn dispatch(&mut self, calls: Vec<exact_engine_api::Call<C>>) {
+    /// End the app.ts calls that the engine cancelled, and with them their requests.
+    #[cfg(feature = "script")]
+    pub(super) fn retire(&mut self, cancelled: impl Fn(&C) -> bool) {
+        #[cfg_attr(not(feature = "notifications"), allow(irrefutable_let_patterns))]
+        let Destination::Script(worker) = &mut self.worker
+        else {
+            return;
+        };
+        self.pending.retain(|&id, capability| {
+            let live = !cancelled(capability);
+            if !live {
+                worker.cancel(id);
+            }
+            live
+        });
+    }
+
+    /// Only a call that `kind` says is a mutation's can send requests.
+    pub(super) fn dispatch(
+        &mut self,
+        calls: Vec<exact_engine_api::Call<C>>,
+        kind: impl Fn(&C) -> Option<exact_engine_api::Kind>,
+    ) {
         for call in calls {
             let id = self.next;
             self.next = id.checked_add(1).expect("application call id exhausted");
+            let kind = kind(&call.capability);
             self.pending.insert(id, call.capability);
             let answer = Answer::to(id, self.replies.clone());
+            #[cfg(feature = "script-worker")]
+            let answer = match kind {
+                Some(kind) => answer.issued_for(call.target, kind),
+                None => answer,
+            };
+            #[cfg(not(feature = "script-worker"))]
+            let _ = kind;
             match &mut self.worker {
                 #[cfg(feature = "script")]
                 Destination::Script(worker) => worker.enqueue(Request {

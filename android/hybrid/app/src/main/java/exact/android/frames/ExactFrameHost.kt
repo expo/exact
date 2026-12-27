@@ -2,7 +2,6 @@ package exact.android
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Path
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Message
@@ -155,7 +154,7 @@ internal class ExactFrameHost(
     private inner class Mount(node: SceneNode, val page: FrameDocument) : FrameLayout(root.context) {
         private val idAtMount = node.id
         private val token = node.inputIdentity()
-        private val corners = Path()
+        private val corners = BoxPath()
         private val clip = Rect()
         var place: MediaPlace? = null
             private set
@@ -401,18 +400,12 @@ internal class ExactFrameHost(
                 (at.clip.bottom - top).coerceIn(0, h),
             )
             clipBounds = clip
-            fun corner(i: Int, r: Float, x: Float, y: Float) {
-                next[i] = (r * d - inset(x)).coerceAtLeast(0f)
-                next[i + 1] = (r * d - inset(y)).coerceAtLeast(0f)
-            }
-            corner(0, n.radiusTL, n.borderLeft, n.borderTop)
-            corner(2, n.radiusTR, n.borderRight, n.borderTop)
-            corner(4, n.radiusBR, n.borderRight, n.borderBottom)
-            corner(6, n.radiusBL, n.borderLeft, n.borderBottom)
+            n.radii(next, d)
+            val (above, after, below, before) = listOf(n.borderTop, n.borderRight, n.borderBottom, n.borderLeft).map { inset(it).toFloat() }
+            insetRadii(next, w + before + after, h + above + below, above, after, below, before)
             if (radii.contentEquals(next)) return
             next.copyInto(radii)
-            corners.rewind()
-            corners.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radii, Path.Direction.CW)
+            corners.setInnerBox(0f, 0f, w.toFloat(), h.toFloat(), radii)
             invalidate()
         }
 
