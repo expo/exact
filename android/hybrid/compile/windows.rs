@@ -25,8 +25,10 @@ pub(crate) struct Features {
     keyboard: bool,
     keyboard_dismissal: bool,
     scroll_drags: bool,
+    swipe_rows: bool,
     tile_reorder: bool,
     snap_changes: bool,
+    pointer_events: bool,
     key_routes: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -37,6 +39,7 @@ pub(crate) struct Features {
     inline_controls: bool,
     link_role: bool,
     progress: bool,
+    dials: bool,
     decoration: bool,
     language: bool,
     overflow: bool,
@@ -116,6 +119,8 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
+        let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
+        flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
         let localized = plan.locale.is_some();
@@ -157,6 +162,8 @@ impl Features {
         flags.extend(tile_reorder.then_some("--cfg=exact_tile_reorder"));
         let snap_changes = exact_core_plan::snap_changes(plan);
         flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
+        let pointer_events = exact_core_plan::pointer_events(plan);
+        flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
         let key_routes = exact_core_plan::routes_keys(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
@@ -171,8 +178,10 @@ impl Features {
             keyboard,
             keyboard_dismissal,
             scroll_drags,
+            swipe_rows,
             tile_reorder,
             snap_changes,
+            pointer_events,
             key_routes,
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
@@ -180,7 +189,10 @@ impl Features {
             vertical_input,
             caret,
             disclosures: exact_core_plan::disclosures(plan),
-            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
+            tap_positions: plan.uses_tap_positions()
+                || plan.reads_mouse_record()
+                || context
+                || pointer_events,
             images,
             image_sizes,
             image_data: images && contract::uses_image_data(plan),
@@ -223,6 +235,7 @@ impl Features {
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
+            dials: plan.has_dials(),
             decoration,
             language,
             colours,
@@ -310,8 +323,10 @@ impl Features {
             (self.scroll_clip, "scroll", "ScrollClip"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.scroll_drags, "scroll", "ScrollDrags"),
+            (self.swipe_rows, "scroll", "SwipeRows"),
             (self.tile_reorder, "gestures", "TileReorder"),
             (self.snap_changes, "scroll", "SnapChanges"),
+            (self.pointer_events, "press", "PointerInput"),
             (self.pull_refresh, "scroll", "PullRefresh"),
             (self.scroll_zoom, "scroll", "ScrollZoom"),
             (self.rounded_clips, "scroll", "RoundedClips"),
@@ -354,6 +369,7 @@ impl Features {
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
+            (self.dials, "text", "DialPaints"),
             (self.decoration, "text", "TextDecoration"),
             (self.language, "text", "TextLanguage"),
             (self.text_groups, "text", "TextGroups"),
@@ -723,12 +739,7 @@ fn compile_for(
             "Android resource linking requires a plain Contract app with text or images.".into(),
         );
     }
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let providers = scratch.path().join("providers");
-    crate::stage_android_native_views(&plan, app, &providers)?;
-    if providers.exists() {
-        return Err("Android resource linking does not support generated host providers.".into());
-    }
+    crate::native_views::stage_or_check(&plan, app, None, None)?;
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
     images(app, &plan, None)?;
     Ok((plan, pack))

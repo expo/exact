@@ -1188,6 +1188,17 @@ session_jni!(Java_exact_android_Native_resizeWindow(
     bottom.unwrap_or(f32::NAN)
 });
 
+// NaN is a display that reports no round corner.
+#[cfg(exact_display_corner)]
+session_jni!(Java_exact_android_CornerNative_set(
+    _env, session: &mut Session,
+    radius: JFloat,
+    now_ms: JLong,
+) -> (), fallback(()) {
+    let radius = Some(radius).filter(|radius| !radius.is_nan());
+    session.set_display_corner(radius, now_ms.max(0) as u64);
+});
+
 #[cfg(exact_reduced_motion)]
 session_jni!(Java_exact_android_MotionNative_set(
     _env, session: &mut Session,
@@ -1383,7 +1394,7 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     failure: JInt,
     now: JLong,
 ) -> JBoolean, fallback(0) {
-    // Kotlin sends null for a call that failed.
+    // A failed call has no reply, or for 4 its code, a space and its reason.
     let bytes = if reply.is_null() {
         None
     } else {
@@ -1393,6 +1404,10 @@ session_jni!(Java_exact_android_LocalCalls_complete(
         1 => Some("targetGone"),
         2 => Some("TooLarge"),
         3 => Some("PermissionDenied"),
+        4 => {
+            let named = bytes.and_then(|text| String::from_utf8(text).ok());
+            return session.answer_local_call(id as u64, Err(named.as_deref()), now as u64) as JBoolean;
+        }
         _ => None,
     };
     session.answer_local_call(id as u64, bytes.ok_or(failure), now as u64) as JBoolean

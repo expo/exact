@@ -14,7 +14,7 @@ pub(super) fn open(client: &HttpClient, path: &str) -> Result<AppFile, String> {
 }
 
 /// Hand the part over in pieces, until `write` reports that the request failed.
-pub(super) fn send(file: &FilePart, write: impl Fn(&[u8]) -> bool) -> Result<(), String> {
+pub fn send(file: &FilePart, write: impl Fn(&[u8]) -> bool) -> Result<(), String> {
     let mut piece = vec![0; PART];
     let mut sent = 0;
     while sent < file.len {

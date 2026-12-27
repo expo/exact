@@ -222,6 +222,11 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         }
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" | "style.overscroll_behavior_y" if !appkit => None,
+        "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"
+            if !apple =>
+        {
+            None
+        }
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips))]

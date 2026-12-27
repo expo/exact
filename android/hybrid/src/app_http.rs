@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Weak};
 
 #[cfg(exact_app_upload)]
-mod upload;
+pub mod upload;
 
 #[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
 compile_error!("exact_app_http needs ibex-carrier and exact_local_calls");
@@ -299,7 +299,8 @@ impl AppHttp {
                     next: AtomicU64::new(1),
                 };
                 let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
-                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)));
+                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)))
+                    .map(IbexAppCarrier::with_local_arrays);
                 let Ok(carrier) = carrier else {
                     drop(events);
                     return wake();

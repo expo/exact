@@ -21,6 +21,7 @@ mod selection;
 mod smoothing;
 mod store;
 mod text_label;
+mod type_options;
 mod unbound;
 mod video;
 mod zoom;
@@ -242,9 +243,16 @@ fn exercise_scroll_actions(worker: bool) {
       column width=300 height=0 flex-shrink=0
         scroll width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=pagerMoved scrollend=pagerEnded testId="pager"
           row height=40
+            if stage == 2 || stage == 3
+              column width=(stage == 2 ? 0.5 : 40) height=40 flex-shrink=0
             for page in range(4) key=page
               column width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 scroll-snap-align="start"
         text `${pagerAt}:${pagerEnds}` flex-shrink=0 testId="pager-reports"
+        scroll width=200 height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollLeft=(stage == 4 ? 100 : 0) testId="last-card"
+          row height=40
+            column width=(stage == 4 ? 300 : 400) height=40 flex-shrink=0
+            column width=150 height=40 flex-shrink=0 scroll-snap-align="start"
+            column width=(stage == 0 ? 0 : 200) height=40 flex-shrink=0
       scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll-padding-left=(stage == 0 ? 0 : 5) scroll-padding-right=8 testId="other-pages"
         row width=800 height=40 flex-shrink=0
           column width=(stage == 0 ? 180 : 190) height=40

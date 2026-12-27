@@ -105,7 +105,8 @@ internal class CanvasPrimitives(
 ) : BackdropCanvas() {
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private var clearVideoPaint: Paint? = null
-    private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
+    // Paint() can antialias a fraction of the background past the whole-pixel clip.
+    private val rectFillPaint = Paint(0)
     val strokePaint = BorderStroke(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)

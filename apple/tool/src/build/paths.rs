@@ -50,7 +50,8 @@ pub(super) fn sdk_version(sdk: &str) -> Result<(u32, u32)> {
 }
 
 /// Swift files that name declarations of iOS 27, with the first SDK that has them.
-const SDK_SOURCES: [(&str, (u32, u32)); 4] = [
+const SDK_SOURCES: [(&str, (u32, u32)); 5] = [
+    ("fold/BarGuide", (27, 2)),
     ("panes/ReservedRegions", (27, 1)),
     ("panes/TabSidebar", (27, 0)),
     ("swift/ControllerBar", (27, 1)),
@@ -126,12 +127,20 @@ pub(super) trait SwiftFiles {
     fn disclosure(&mut self, enabled: bool, editors: bool);
     /// Add the one writer of an element's actions when a listed file puts actions on one.
     fn element_actions(&mut self);
+    fn sidebar_delegate(&mut self, enabled: bool);
 }
 
 impl SwiftFiles for Vec<PathBuf> {
     fn focus(&mut self, enabled: bool) {
         let linked = self.iter().any(|file| file.ends_with("TakeFocus.swift"));
         self.swift(enabled && !linked, "swift/TakeFocus");
+    }
+
+    fn sidebar_delegate(&mut self, enabled: bool) {
+        let linked = self
+            .iter()
+            .any(|file| file.ends_with("SidebarDelegate.swift"));
+        self.swift(enabled && !linked, "tabs/SidebarDelegate");
     }
 
     fn disclosure(&mut self, enabled: bool, editors: bool) {

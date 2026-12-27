@@ -28,4 +28,5 @@ internal fun SnapSettles.take(node: SceneNode) {}
 internal fun SnapSettles.takeWritten() {}
 internal fun SnapSettles.letSettle() {}
 internal fun SnapSettles.land() {}
+internal fun SceneState.nearestStop(node: SceneNode, across: Boolean, at: Float) = at
 internal fun SceneState.snapTarget(node: SceneNode, across: Boolean, projected: Float, speed: Float = 0f) = projected
