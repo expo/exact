@@ -1,7 +1,9 @@
 import AVKit
 import UIKit
 
-enum SceneNativeEvent { case play, pause, ended, mediaerror, timeupdate, durationchange, ratechange }
+enum SceneNativeEvent {
+  case play, pause, ended, mediaerror, timeupdate, durationchange, ratechange
+}
 struct ExactSceneVideoMedia { let flags, fit: UInt32, volume, rate, position: Float }
 enum SceneTable: UInt32 { case videomedia }
 
