@@ -191,6 +191,8 @@ class WindowEdgesTest {
     @Test fun aModeThatChangesInAPauseShowsAfterIt() {
         val app = Robolectric.buildActivity(ExactActivity::class.java)
         val shown = app.get().apply { setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar) }
+        // This window has no native engine. Keep the owner from opening a plan or loading JNI.
+        shown.owner.close {}
         app.create().start().resume()
         assertEquals(false, shown.canvasView.isDarkMode)
         app.pause()
@@ -205,5 +207,6 @@ class WindowEdgesTest {
         } else {
             assertEquals(true, shown.canvasView.isDarkMode)
         }
+        app.pause().stop().destroy()
     }
 }
