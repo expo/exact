@@ -1424,15 +1424,17 @@ impl crate::Lowerer<'_> {
         children: &[contract_syntax::Node],
     ) -> Option<contract_syntax::Expr> {
         use contract_syntax::{BinOp, Expr, Node, TemplatePart};
-        // Texts, their emphasis and images alone, an `if` or a `for` of
-        // them included.
-        fn words(node: &Node) -> bool {
+        // Texts, their emphasis and images alone, an `if`, a `for` or a
+        // shared component of them included.
+        fn words(node: &Node, shared: &crate::components::Compiled<'_>) -> bool {
+            let all = |nodes: &[Node]| nodes.iter().all(|n| words(n, shared));
             match node {
                 Node::Element { tag, .. } => {
                     paragraph(tag) || matches!(tag.as_str(), "strong" | "em" | "image")
                 }
-                Node::Use { .. } | Node::Children { .. } => false,
-                node => node.children().all(words),
+                Node::Use { name, .. } => shared.view(name).is_some_and(all),
+                Node::Children { .. } => false,
+                node => node.children().all(|n| words(n, shared)),
             }
         }
         let has = |name: &str| attrs.iter().any(|a| a.name == name);
@@ -1442,7 +1444,7 @@ impl crate::Lowerer<'_> {
             && self.profile != crate::Profile::Terminal
             && !has("role")
             && !children.is_empty()
-            && children.iter().all(words);
+            && children.iter().all(|n| words(n, &self.components));
         if !(run || block) {
             return None;
         }

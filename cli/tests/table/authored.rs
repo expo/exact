@@ -80,6 +80,21 @@ fn only_finder_drop_targets_admit_import_errors() {
         )
         .0
     };
+    for host in ["ios", "macos", "android", "linux"] {
+        let out = check(host, r#"dropAccept="image/*, .csv""#);
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        } else {
+            assert_ne!(out.exit_code, 0, "{host}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("dropAccept")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
     let files = r#"dropAccept="x-exact/file" error=failed"#;
     let out = check("macos", files);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
