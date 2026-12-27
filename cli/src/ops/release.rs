@@ -854,7 +854,8 @@ fn build_android(
     {
         let release = request.flag("release");
         let flavor = if release { "release" } else { "host-dev" };
-        let built = std::process::Command::new("sh")
+        let mut builder = std::process::Command::new("sh");
+        builder
             .current_dir(root.ok_or("Missing Android builder directory")?)
             .arg("android/hybrid/build.sh")
             .arg(app)
@@ -864,8 +865,8 @@ fn build_android(
             .args(development.then_some("--all-features"))
             .envs(exact_android_tool::builder_java()?)
             // Show the steps as they start. Standard output carries only the result.
-            .stdout(std::io::stderr())
-            .output()
+            .stdout(std::io::stderr());
+        let built = exact_apple_tool::stage("building for Android", || builder.output())
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {
             let diagnostic = String::from_utf8_lossy(&built.stderr);

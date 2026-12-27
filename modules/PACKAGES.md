@@ -25,9 +25,9 @@ Where this page excludes `worlds`, leave out
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
   [`readText`](#exactclipboard). On iOS, the app must also omit Canvas
-  drawers and `worlds`. Those Linux apps can also copy HTML and
-  addresses with `writeHtml` and `writeUrl`, and follow what the clipboard
-  holds with `clipboardKinds`.
+  drawers and `worlds`. The same Android and Linux apps can copy HTML
+  with `writeHtml`. Android can also mark a copy as sensitive. Linux can copy
+  addresses with `writeUrl` and report changes with `clipboardKinds`.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
@@ -150,7 +150,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
 | macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -160,8 +160,8 @@ Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
-`requestPermission: true` needs a press. `tapUrl`, `at` and `daily` are
-Contract options.
+`requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
+`sensitive` and `expiresIn` are Contract options.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -503,17 +503,17 @@ Every host except Windows supports `readText`. On Windows, let a person
 paste into a text field. To receive what a person pastes into a field, use its
 [`paste` event](BUILTINS.md#read-the-html-of-a-paste), which needs no grant.
 
-Linux and the web support `writeHtml` and `writeUrl`. Only Linux supports
-`clipboardKinds`. On the other hosts, `exact check` refuses each of these
-calls and says what to use instead. On Linux, an app with collections or
-`app.ts` can use only `writeText`.
+Android, Linux and the web support `writeHtml`. Linux and the web support
+`writeUrl`, and only Linux supports `clipboardKinds`. On the other hosts,
+`exact check` refuses each of these calls and says what to use instead. On
+Linux, an app with collections or `app.ts` can use only `writeText`.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
-| `writeText` | `text: string` | none | `clipboard.write` |
-| `writeHtml` | `html: string`, `text: string?` | `string` | `clipboard.write` |
+| `writeText` | `text: string`, `sensitive: boolean?`, `expiresIn: number?` | none | `clipboard.write` |
+| `writeHtml` | `html: string`, `text: string?`, `sensitive: boolean?`, `expiresIn: number?` | `string` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
 
@@ -586,8 +586,8 @@ browsers, also get it as one. The call fails with `INVALID_URL` for an
 address without a scheme, or with a space in it.
 
 On Linux, the calls of a press run in their order, so its last write stays on
-the clipboard. On the web, write once in a press: after two writes, either can
-be the one that stays.
+the clipboard. On Android and the web, make one copy per press. If you
+make two, either can be the one that stays.
 
 ```contract
 use writeHtml, writeUrl from "@exact/clipboard"
@@ -603,6 +603,40 @@ component App:
       button "Copy the message" press=message
       button "Copy the link" press=address
 ```
+
+In a standalone Android app without collections, pass `sensitive=true` to
+either write when a person copies a password or code. Android 13 and later
+[hide the content in the copy preview](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent).
+Other apps can still read it and a keyboard may keep it. Earlier versions
+have no system preview. The flag has no effect on Linux or the web. iOS
+and macOS refuse it. In an app for those hosts too, use
+[a platform condition](#call-a-package-on-some-platforms-only).
+
+```contract
+use writeText from "@exact/clipboard"
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  action copy:
+    if page.platform == "android":
+      writeText(text="314159", sensitive=true)
+    else:
+      writeText(text="314159")
+  view:
+    button "Copy the code" press=copy
+```
+
+The `expiresIn` option specifies a lifetime in milliseconds. No host supports
+it yet. Android offers no way to set it. Starting with Android 13 the system
+clears the clipboard automatically after about an hour.
+
+Android limits the text and HTML together to 1,000,000 bytes per copy. On
+Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
+ASCII text. If the copy is too large, the previous clip stays in place.
+A failed `writeHtml` reports `TooLarge` through `failure(copied)?.code`.
+In `app.ts`, read the `code` of the error that it throws.
+The `writeText` statement has no reply.
 
 #### Show Paste only when it can paste
 

@@ -229,6 +229,10 @@ pub const AX_VALUE_MAX: u32 = 1_000_000;
 #[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
 mod clipboard;
 
+/// The linked `writeHtml` calls the package's sanitizer through JNI.
+#[cfg(all(target_os = "android", feature = "clipboard-html"))]
+use exact_pkg_clipboard as _;
+
 type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
