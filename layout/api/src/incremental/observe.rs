@@ -549,6 +549,15 @@ impl ObservedNode {
         }
         self.clone()
     }
+    fn without_questions(&self, arena: &FragmentArena) -> Self {
+        if let Some(id) = self.accepted() {
+            arena.retain(id);
+        }
+        Self {
+            questions: ObservedQuestions::Empty,
+            ..*self
+        }
+    }
     pub(crate) fn clear_questions(&mut self, arena: &FragmentArena) {
         self.questions.drain_from(0, arena);
         self.standing = 0;
@@ -1011,7 +1020,13 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 }
             }
         }
-        let first = self.state.save_observed_for_txn(node);
+        let first = self.state.txn.saves_observed(node);
+        let mut earlier = None;
+        if first {
+            if let Some(obs) = self.state.caches.observation(&node) {
+                earlier = Some(Box::new(obs.without_questions(&self.state.arena)));
+            }
+        }
         let pending = self.state.txn.pending_obs.remove(&node);
         let layout = match (kind, answer) {
             (
@@ -1058,6 +1073,24 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
             }
         }
         obs.set_mixed(mixed);
+        if first {
+            if let Some(earlier) = &mut earlier {
+                if left == 0 {
+                    obs.standing = 0;
+                    core::mem::swap(&mut earlier.questions, &mut obs.questions);
+                } else {
+                    for entry in obs.questions.iter() {
+                        entry.retain(arena);
+                    }
+                    earlier.questions = obs.questions.clone();
+                }
+            }
+            let undo = TxnUndo::Observed {
+                key: node,
+                old: earlier,
+            };
+            self.state.txn.undo.push(undo);
+        }
         match caller {
             None => {
                 obs.set_parent(None);

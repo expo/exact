@@ -1,4 +1,8 @@
-use exact_canonical_text::{Face, GlyphKey};
+use crate::{
+    Pictures,
+    picture::{Fit, RasterKey},
+};
+use exact_canonical_text::{Face, GlyphKey, line_through};
 use exact_painted::{Clip, Clipper, Drawing};
 use exact_scene::{Paint, exgl::ExglDocument};
 
@@ -48,11 +52,22 @@ pub struct Glyph {
     pub colour: [u8; 4],
 }
 
+/// One picture in its box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Image {
+    pub key: RasterKey,
+    /// The raster's first pixel is the one that holds the top left corner.
+    pub shape: Shape,
+    /// The index of its group in the page.
+    pub group: u32,
+}
+
 /// One thing drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
     Quad(Quad),
     Glyph(Glyph),
+    Image(Image),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -64,6 +79,8 @@ pub struct Group {
     /// The index of the group that the clip moves with.
     pub within: usize,
     pub clip: [f32; 4],
+    /// Whether the content moves in the clip.
+    pub scrolls: bool,
 }
 
 /// Everything a page draws, in paint order, in device pixels.
@@ -107,6 +124,12 @@ pub(crate) struct Placed {
 
 /// The tallest font drawn from the atlas, in device pixels. A larger glyph would fill it.
 const TALLEST: f32 = 512.;
+
+/// `ImageSource`'s kind for a symbol.
+const SYMBOL: u32 = 2;
+
+/// The widest and tallest picture that every device's textures hold, in device pixels.
+const WIDEST: u32 = 8192;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
 const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
@@ -171,6 +194,9 @@ impl Shape {
     }
 }
 
+/// The bit of a run's decorations for a line through it.
+const LINE_THROUGH: u8 = 2;
+
 /// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
 /// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
 /// keep their spacing and share a sharp baseline.
@@ -187,10 +213,11 @@ fn glyphs(
         if let Some(absent) = face.absent() {
             return Err(format!("text {absent}"));
         }
-        if run.decorations != 0 {
-            return Err("underlined or struck text".into());
+        if run.decorations & !LINE_THROUGH != 0 {
+            return Err("underlined text".into());
         }
-        if f32::from_bits(run.size_bits) * scale > TALLEST {
+        let size = f32::from_bits(run.size_bits);
+        if size * scale > TALLEST {
             return Err(format!("text taller than {TALLEST} device pixels"));
         }
         let colour = match run.color_rgba {
@@ -222,6 +249,32 @@ fn glyphs(
                 colour,
             }));
         }
+        if run.decorations & LINE_THROUGH != 0
+            && let Some(first) = run.glyphs.first()
+        {
+            // Whole device pixels down, at least one, as Chrome has it.
+            let [middle, thickness] = line_through(size).map(|length| length * scale);
+            let thickness = thickness.floor().max(1.);
+            let baseline = ((corner[1] + first.y) * scale + 0.5).floor();
+            let top = (baseline - middle - thickness / 2. + 0.5).floor();
+            let ends = run
+                .glyphs
+                .iter()
+                .map(|glyph| [glyph.x, glyph.x + glyph.advance]);
+            let [left, right] = ends.fold([f32::MAX, f32::MIN], |[left, right], [start, end]| {
+                [left.min(start), right.max(end)]
+            });
+            let [left, right] = [left, right].map(|x| (corner[0] + x) * scale);
+            out.push(Item::Quad(Quad {
+                outer: Shape {
+                    edges: [left, top, right, top + thickness],
+                    ..Shape::default()
+                },
+                hole: Shape::default(),
+                group,
+                colour,
+            }));
+        }
     }
     Ok(())
 }
@@ -233,6 +286,7 @@ fn glyphs(
 pub fn lower(
     list: &[Drawing],
     clippers: &[Clipper],
+    pictures: &Pictures,
     scheme: Scheme,
     scale: f32,
 ) -> Result<Page, String> {
@@ -240,6 +294,7 @@ pub fn lower(
         node: 0,
         within: 0,
         clip: UNCLIPPED,
+        scrolls: false,
     }];
     let mut indices = std::collections::HashMap::new();
     for clipper in clippers {
@@ -250,6 +305,7 @@ pub fn lower(
             node: clipper.node,
             within,
             clip: [x, y, x + w, y + h].map(|edge| edge * scale),
+            scrolls: clipper.content.is_some(),
         });
     }
     let mut out = Vec::new();
@@ -265,6 +321,7 @@ pub fn lower(
             font: _,
             heading: _,
             colour,
+            picture,
             drawn_by_role,
             clip,
             within,
@@ -285,6 +342,10 @@ pub fn lower(
         if let Some(paint) = paint {
             fills(*rectangle, paint, *patterns, scheme, scale, group, &mut out).map_err(refuse)?;
         }
+        if let Some(picture) = picture {
+            let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
+            out.extend(image(picture, shape, pictures, group, scale).map_err(refuse)?);
+        }
         // A paragraph of several runs has lines and no text of its own.
         let Some(lines) = lines else {
             if text.as_ref().is_some_and(|text| !text.is_empty()) {
@@ -303,6 +364,50 @@ pub fn lower(
             .map_err(|what| refuse(&what))?;
     }
     Ok(Page { items: out, groups })
+}
+
+/// The box inside the borders, where a picture is drawn.
+fn padding_box(rectangle: exact_painted::Frame, paint: &Paint, scale: f32) -> Shape {
+    let widths = [paint.top, paint.right, paint.bottom, paint.left];
+    Shape::border_box(rectangle, paint, scale).inset(widths.map(|width| width * scale))
+}
+
+/// The picture of an image, or `None` while the host does not have it.
+fn image(
+    picture: &exact_painted::Picture,
+    shape: Shape,
+    pictures: &Pictures,
+    group: u32,
+    scale: f32,
+) -> Result<Option<Item>, &'static str> {
+    if picture.kind == SYMBOL {
+        return Err("a symbol");
+    }
+    if picture.tinted {
+        return Err("a tinted picture");
+    }
+    if picture.extend != 0 {
+        return Err("a picture that extends beyond its box");
+    }
+    let fit = match picture.fit {
+        0 | 1 => Fit::Fill,
+        2 => Fit::Contain,
+        3 => Fit::Cover,
+        4 => Fit::None,
+        5 => Fit::ScaleDown,
+        _ => return Err("a picture that fits its box in an unknown way"),
+    };
+    let Some((index, natural)) = pictures.find(&picture.source) else {
+        return Ok(None);
+    };
+    if shape.is_empty() {
+        return Ok(None);
+    }
+    let key = RasterKey::new(index, natural, fit, &shape, scale);
+    if key.size.iter().any(|&side| side > WIDEST) {
+        return Err("a picture larger than 8192 device pixels");
+    }
+    Ok(Some(Item::Image(Image { key, shape, group })))
 }
 
 /// The background of a box and its border.
@@ -363,6 +468,6 @@ fn fills(
     if drawn.any(|side| side != colour) {
         return Err("a border whose sides differ in colour");
     }
-    fill(outer.inset(widths.map(|width| width * scale)), colour);
+    fill(padding_box(rectangle, paint, scale), colour);
     Ok(())
 }
