@@ -23,6 +23,13 @@ fn pair_modal_blurs(commands: &mut [(String, Vec<Value>)]) {
     }
 }
 
+pub(super) fn mode_pin(field: Field) -> bool {
+    matches!(
+        field,
+        Field::Style(exact_core::style_ir::StylePropId::MODE, _)
+    )
+}
+
 impl StyleTarget {
     pub(super) fn publish(
         &self,
@@ -34,6 +41,11 @@ impl StyleTarget {
         refused: &crate::field::RefusedStyle,
     ) -> Result<(), CoreFault> {
         let Self(site, field, forms, view, binding) = self;
+        // A refused pin inherits the enclosing mode, even when every
+        // authored alternative pins an axis.
+        if value.is_none() && mode_pin(*field) {
+            return turn.set_style_value(*site, exact_core::style_ir::StylePropId::MODE, None);
+        }
         let value = value.ok_or(CoreFault::TypeMismatch)?;
         let result = forms.publish(
             value,
@@ -679,7 +691,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let (value, pc) = match outcome {
                         Err(e)
                             if e.refused()
-                                && matches!(binding.target, Destination::Property(_, f, _) if f.unsets_on_refusal()) =>
+                                && match &binding.target {
+                                    Destination::Property(_, f, _) => f.unsets_on_refusal(),
+                                    Destination::Style(style) => mode_pin(style.1),
+                                    _ => false,
+                                } =>
                         {
                             (None, 0)
                         }

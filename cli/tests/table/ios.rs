@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run, Files};
+use super::{finding, finding_sites, run, with_android_driver, Files};
 
 #[path = "ios/events.rs"]
 mod events;
@@ -840,7 +840,7 @@ export const grants = "net.fetch https://api.example.test";"#;
         "exact build ios --plan",
         "exact build android --plan",
     ] {
-        let (out, _) = run(cmd, files);
+        let out = with_android_driver(run(cmd, files).0);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
         let skipped =
             cmd.starts_with("exact check") && exact_js_ts_build::Tools::resolve().is_err();

@@ -25,7 +25,7 @@ pub struct AppleAccess {
     /// The Bonjour services that the app can search for.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub service_types: BTreeSet<String>,
-    /// The CloudKit container that the grant names. Without one it follows the iOS bundle ID.
+    /// The CloudKit container that the grant names. Without one it follows the app bundle ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icloud_container: Option<String>,
     /// The same for the iCloud Documents grant.
@@ -135,26 +135,25 @@ pub(super) fn check_provider_requirements(
             ));
         }
     }
-    if requires(ICLOUD_DOCUMENTS) && !matches!(target, Target::Ios | Target::Macos) {
-        return Err(format!(
-            "{ICLOUD_DOCUMENTS} requires iOS or macOS. On {}, select a module without it. \
-             That module can read a file that the person picks.",
-            target.as_str()
-        ));
-    }
     for (grant, instead) in [
+        (ICLOUD_DOCUMENTS, "read a file that the person picks"),
         (
             CLOUDKIT,
             "reach the container through CloudKit Web Services",
         ),
-        (HEALTH_BACKGROUND, "read new samples when the app opens"),
     ] {
-        if requires(grant) && target != Target::Ios {
+        if requires(grant) && !matches!(target, Target::Ios | Target::Macos) {
             return Err(format!(
-                "{grant} is iOS only. On {}, select a module without it. That module can {instead}.",
+                "{grant} requires iOS or macOS. On {}, select a module without it. That module can {instead}.",
                 target.as_str()
             ));
         }
+    }
+    if requires(HEALTH_BACKGROUND) && target != Target::Ios {
+        return Err(format!(
+            "{HEALTH_BACKGROUND} is iOS only. On {}, select a module without it. That module can read new samples when the app opens.",
+            target.as_str()
+        ));
     }
     let rows: Vec<_> = capabilities(grants)
         .filter_map(|name| Some((name, row(name)?)))

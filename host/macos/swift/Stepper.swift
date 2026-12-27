@@ -16,9 +16,10 @@ private final class MacStepper: NSStepper {
 final class SceneStepperView: MacFormView, MacRangeControl {
   let stepper: NSStepper = MacStepper(frame: .zero)
   /// The value last shown or sent. AppKit also fires when a step at a limit changes nothing.
-  private var last = 0.0
+  private var last: Float = 0
+  private var range: RangeSteps?
   /// The mouse button is down: the node it went down on and its value then.
-  private var held: (node: UInt32, start: Double)?
+  private var held: (node: UInt32, start: Float)?
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     stepper.valueWraps = false
@@ -33,17 +34,15 @@ final class SceneStepperView: MacFormView, MacRangeControl {
   func updateBounds(_ row: ExactSceneFormControl?) {
     // A worker's answer to an earlier step must not take back a later one.
     guard held?.node != nodeId else { return }
-    // Steps of 0.1 go from 0.3 to 0.2 in decimals. In Float they miss it.
-    let decimal = { (number: Float) in Double(String(number)) ?? 0 }
-    let lower = decimal(row?.min ?? 0)
-    let step = row.map { $0.step > 0 ? decimal($0.step) : 1 } ?? 1
-    // The last whole step, with room for rounding.
-    let steps = ((decimal(row?.max ?? 100) - lower) / step + 1e-4).rounded(.down)
-    stepper.minValue = lower
-    stepper.maxValue = lower + max(steps, 0) * step
-    stepper.increment = step
-    stepper.doubleValue = decimal(row?.value ?? 50)
-    last = stepper.doubleValue
+    let row =
+      row ?? ExactSceneFormControl(node: nodeId, flags: 4, value: 50, min: 0, max: 100, step: 1)
+    let range = RangeSteps(row)
+    self.range = range
+    stepper.minValue = range.low
+    stepper.maxValue = range.snapped(range.high)
+    stepper.increment = range.step
+    stepper.doubleValue = range.snapped(rangeDecimal(row.value))
+    last = Float(stepper.doubleValue)
   }
 
   fileprivate func holdBegan() { held = (nodeId, last) }
@@ -61,11 +60,15 @@ final class SceneStepperView: MacFormView, MacRangeControl {
     speakMacRange(self, host.snapshot)
   }
 
-  private var text: String { String(Float(last)) }
+  private var text: String { String(last) }
 
   @objc private func stepped() {
-    guard stepper.doubleValue != last, held == nil || held?.node == nodeId else { return }
-    last = stepper.doubleValue
+    guard let range, held == nil || held?.node == nodeId else { return }
+    // AppKit adds in binary, so a sum can miss the decimal step it stands for.
+    stepper.doubleValue = range.snapped(stepper.doubleValue)
+    let next = Float(stepper.doubleValue)
+    guard next != last else { return }
+    last = next
     send(text, commit: held == nil)
     speakMacRange(self, host?.snapshot)
   }

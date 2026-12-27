@@ -172,8 +172,8 @@ pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
-    ButtonSite, CaptureSites, Declared, DragPath, EventFields, Expansions, NodeSite, Origin,
-    Presentation, Sites, Written,
+    Backdrop, ButtonSite, CaptureSites, Declared, DragPath, EventFields, Expansions, NodeSite,
+    Origin, Presentation, Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::{local_effect, merge_updates, EFFECTS};
@@ -736,6 +736,7 @@ fn lower_body<'a>(
         sites.access_details = references.details;
         sites.slider_marks = references.marks;
         sites.field_suggestions = references.suggestions;
+        sites.picker_suggestions = references.picker;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.

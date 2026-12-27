@@ -538,6 +538,16 @@ extension ExactWindow {
         include_str!("../../../apple/motion/GestureEvents.swift"),
         include_str!("../swift/GestureInput.swift")
     ]);
+    if gestures {
+        swift_sources!(swift; selected.swipe_cues => [
+            "let changesSwipeCues = true\n",
+            include_str!("../swift/SwipeCues.swift")
+        ] else r#"let changesSwipeCues = false
+@MainActor extension MacGestureInput {
+  func playHaptic(_: UInt32, in _: SessionView, swipe _: Bool) {}
+}
+"#);
+    }
     swift_sources!(swift; selected.reorder => [
         include_str!("../../../apple/motion/AppleReorder.swift"),
         &include_str!("../swift/Reorder.swift").replace("/* $final */", optional(!selected.swipes, "final")),

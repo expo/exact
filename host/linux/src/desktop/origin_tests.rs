@@ -3,6 +3,11 @@ use futures_channel::mpsc::UnboundedReceiver;
 
 #[path = "origin_tests/menus.rs"]
 mod menus;
+#[path = "origin_tests/pickers.rs"]
+mod pickers;
+#[cfg(feature = "script-http")]
+#[path = "origin_tests/requests.rs"]
+mod requests;
 
 pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 
@@ -95,16 +100,45 @@ pub(in crate::desktop) fn compiled(
     let (app, plan) = match std::fs::read_to_string(root.join("app.ts")) {
         #[cfg(feature = "script")]
         Ok(source) => {
-            let module = exact_js_ibex_compile::compile_module("app.ts", &source)
-                .unwrap()
-                .bytes;
-            api::origin::describe_script(root, compiled.envelope, false, module)
+            api::origin::describe_script(root, compiled.envelope, false, module(root, &source))
         }
         _ => api::origin::describe(root, compiled.envelope, false),
     }
     .unwrap();
     let bytes = api::encode(&app, &plan).unwrap();
-    decode(&bytes, app.provider(&plan)).unwrap()
+    let provider = app.provider(&plan);
+    #[cfg(feature = "script-http")]
+    if provider.app_http() {
+        return admitted(api::origin::decode_sending(&bytes).unwrap(), provider).unwrap();
+    }
+    decode(&bytes, provider).unwrap()
+}
+
+/// The bytecode of app.ts, with the `grants` of an app that sends requests.
+#[cfg(feature = "script")]
+fn module(root: &std::path::Path, source: &str) -> Vec<u8> {
+    use exact_js_ibex_compile::{compile_bundle, compile_module, BundleInput};
+    let Ok(grants) = std::fs::read_to_string(root.join("grants")) else {
+        return compile_module("app.ts", source).unwrap().bytes;
+    };
+    let exports = source.rfind("export {").unwrap()..source.len();
+    let names = [("ask".to_owned(), "ask".to_owned())];
+    let input = BundleInput::admit(source, exports.clone(), &names).unwrap();
+    let module = compile_bundle("app.bundle.mjs", &input.with_http(), Some(exports)).unwrap();
+    module.with_fetch_grants(&[grants]).bytes
+}
+
+/// What the program of `app` gives to [`run`].
+#[cfg(any(feature = "script", feature = "notifications"))]
+fn connected(_app: &mut api::App, _plan: &exact_plan::Plan) -> Option<script::Connect> {
+    #[cfg(feature = "script-http")]
+    if _app.provider(_plan).app_http() {
+        return script::connect::<std::sync::Arc<crate::app_files::AppFiles>>(_app);
+    }
+    #[cfg(feature = "script")]
+    return script::connect::<()>(_app);
+    #[cfg(not(feature = "script"))]
+    None
 }
 
 fn launch(
@@ -116,7 +150,11 @@ fn launch(
     Pages,
     std::thread::JoinHandle<Result<(), String>>,
 ) {
-    let (app, envelope) = compiled(root, source);
+    #[cfg_attr(
+        not(any(feature = "script", feature = "notifications")),
+        allow(unused_mut)
+    )]
+    let (mut app, envelope) = compiled(root, source);
     entry.check(envelope.plan()).unwrap();
     #[cfg(feature = "commands")]
     let commands = app.provider(envelope.plan()) != api::Provider::Origin;
@@ -128,9 +166,13 @@ fn launch(
     let input = channels.input.clone();
     let store = root.join("data");
     let drawings = vector::decode(&app).unwrap();
+    #[cfg(any(feature = "script", feature = "notifications"))]
+    let calls = connected(&mut app, envelope.plan());
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
+            edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
@@ -142,8 +184,8 @@ fn launch(
             font,
             channels,
             false,
-            #[cfg(feature = "notifications")]
-            None,
+            #[cfg(any(feature = "script", feature = "notifications"))]
+            calls,
         )
     });
     input.send(Action::Size(540, 480)).unwrap();
@@ -626,123 +668,6 @@ fn seeded_collection_toggle_keeps_only_accepted_writes() {
         },
     );
     assert_eq!(saved, ["Input"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_pickers_validate_ranges_and_consume_each_selection_once() {
-    let saved = saved_by_controls(
-        r#"  action remember(v: string):
-    write notes.add(Note(title=v, updatedAt=1))"#,
-        r#"input type="date" value="2028-02-01" min="2028-02-01" change=remember aria-label="Date"
-        input type="time" value="22:00" min="21:00" max="02:00" change=remember aria-label="Time"
-        input type="date" min="2028-02-01" change=remember aria-label="Later""#,
-        |list, input| {
-            for (name, value) in [
-                ("Date", "2028-02-29"),
-                ("Time", "01:30"),
-                ("Later", "2028-01-31"),
-            ] {
-                let control = list.controls.iter().find(|c| c.name == name).unwrap();
-                let picker = control.picker.as_ref().unwrap();
-                for _ in 0..2 {
-                    input
-                        .send(Action::Pick(control.target, picker.clone(), value.into()))
-                        .unwrap();
-                }
-            }
-        },
-    );
-    assert_eq!(saved, ["01:30", "2028-02-29"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_files_publish_only_accepted_selections() {
-    let folder = tempfile::tempdir().unwrap();
-    let one = folder.path().join("one.txt");
-    let two = folder.path().join("two.txt");
-    std::fs::write(&one, "1").unwrap();
-    std::fs::write(&two, "22").unwrap();
-    let extra = "    write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
-    let saved = saved_by_controls(
-        &format!(
-            r#"  action record(files: Picked[]):
-    write notes.add(Note(title=files.slice(0, 2).map(f => f.name).join("+"), updatedAt=2))
-  action overflow(files: Picked[]):
-{extra}"#
-        ),
-        r#"input type="file" multiple input=record change=overflow aria-label="Save""#,
-        |frame, input| {
-            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
-            let chosen = forms::files::tests::pick(input, save, vec![two, one], None);
-            assert_eq!(chosen.unwrap().unwrap(), "2 files selected");
-        },
-    );
-    assert_eq!(saved, ["two.txt+one.txt"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_files_report_a_dismissal_to_the_cancel_action_alone() {
-    let saved = saved_by_controls(
-        r#"  action record(files: Picked[]):
-    write notes.add(Note(title="picked", updatedAt=1))
-  action failedImport(message: string):
-    write notes.add(Note(title=message, updatedAt=1))
-  action dismissed:
-    write notes.add(Note(title="dismissed", updatedAt=1))"#,
-        r#"input type="file" input=record change=record error=failedImport cancel=dismissed aria-label="Save""#,
-        |frame, input| {
-            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
-            forms::files::tests::dismiss(input, save);
-        },
-    );
-    assert_eq!(saved, ["dismissed"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_files_report_a_failed_copy_to_the_error_action_alone() {
-    let folder = tempfile::tempdir().unwrap();
-    let one = folder.path().join("one.txt");
-    std::fs::write(&one, "1").unwrap();
-    let saved = saved_by_controls(
-        r#"  action record(files: Picked[]):
-    write notes.add(Note(title="picked", updatedAt=1))
-  action failedImport(message: string):
-    write notes.add(Note(title=message, updatedAt=1))"#,
-        r#"input type="file" multiple input=record change=record error=failedImport aria-label="Save""#,
-        |frame, input| {
-            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
-            let chosen = vec![one, folder.path().join("missing.txt")];
-            let answer = forms::files::tests::pick(input, save, chosen, None);
-            assert_eq!(answer, Ok(None));
-        },
-    );
-    assert_eq!(saved, ["copy-failed"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_files_allow_a_caption_without_writing_a_row() {
-    let file = tempfile::NamedTempFile::new().unwrap();
-    let saved = saved_by_controls(
-        "",
-        r#"input type="file" aria-label="Display only""#,
-        |frame, input| {
-            let control = frame
-                .controls
-                .iter()
-                .find(|c| c.name == "Display only")
-                .unwrap();
-            let name =
-                forms::files::tests::pick(input, control, vec![file.path().into()], None).unwrap();
-            let name = name.unwrap();
-            assert_eq!(name, file.path().file_name().unwrap().to_str().unwrap());
-        },
-    );
-    assert!(saved.is_empty());
 }
 
 #[cfg(feature = "commands")]
@@ -1376,6 +1301,8 @@ impl Shown {
         let (app, envelope) = compiled(root, CHANGING_MENUS);
         let font = text::Font {
             row: 20.,
+            edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };

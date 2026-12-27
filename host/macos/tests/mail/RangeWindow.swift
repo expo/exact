@@ -109,6 +109,30 @@ extension ExactMacAppDelegate {
     put("insert beside a selection", "applied 2:5")
     check(note.selectedRange() == NSRange(location: 0, length: 1), "moved \(note.selectedRange())")
 
+    press("example")
+    until("example") { note.string == "今日と今日" }
+    let last = NSRange(location: 4, length: 1)
+    note.setSelectedRange(last)
+    press("edit")
+    until("last character") { text("said") == "4:5" }
+    ask("outside")
+    until("must contain the selection") { text("answer") == "\(asked) invalid" }
+    check(note.selectedRange() == last && note.string == "今日と今日", "changed before conversion")
+    ask("apply")
+    until("whole word") { text("answer") == "\(asked) applied 3:6" && note.string == "今日ときょう" }
+    note.undo(nil)
+    until("undo conversion") { note.string == "今日と今日" }
+    note.setSelectedRange(last)
+    press("edit")
+    ask("preview")
+    until("fresh request") { text("answer") == "\(asked) current 3:5" }
+    type("月", over: last)
+    check(note.string == "今日と今月", "intervening edit")
+    note.undo(nil)
+    until("undo intervening edit") { note.string == "今日と今日" }
+    ask("apply")
+    until("stale after undo") { text("answer") == "\(asked) stale" && note.string == "今日と今日" }
+
     // Two records with the same text in one place are two fields that share one native editor.
     func word() -> SceneTextField { host.views[find("word")!] as! SceneTextField }
     let first = word()

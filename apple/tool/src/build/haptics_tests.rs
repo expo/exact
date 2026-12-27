@@ -35,6 +35,8 @@ fn seeded_haptic_admission_requires_a_cue_source_and_valid_resource() {
     fs::write(app.join("app.json"), config.to_string()).unwrap();
     let check = |plan: &exact_plan::Plan| crate::admit_ios_plan(plan, app, false);
     for text in [
+        r#"box gesture="tap(taps=2)""#,
+        r#"box gesture="swipe(left, haptic=none)""#,
         r#"text "exact-gesture""#,
         r#"text "Hello" data-title="exact-gesture""#,
         r#"text "Hello" data-count=(1 + 2) data-title=(show ? "exact-gesture" : "none")"#,

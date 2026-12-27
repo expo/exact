@@ -26,6 +26,9 @@ mod game;
 mod hybrid_fixture;
 mod hybrid_verify;
 mod ledger;
+#[cfg(test)]
+#[path = "../tests/fixtures/links.rs"]
+mod link_fixture;
 mod native_views;
 pub use native_views::inspect;
 #[path = "../../hybrid/compile/plan.rs"]
