@@ -382,10 +382,12 @@ pub fn symbol(source: &str) -> Option<&'static str> {
 }
 
 use exact_core_plan::native_tables::NativeTables;
-#[cfg(not(feature = "reader"))]
-const WINDOW: NativeTables = NativeTables::GTK.with_full_screen();
-#[cfg(feature = "reader")]
-const WINDOW: NativeTables = NativeTables::GTK.with_full_screen().with_frame_moves();
+const WINDOW: NativeTables = {
+    let window = NativeTables::GTK.with_full_screen().with_intersections();
+    #[cfg(feature = "reader")]
+    let window = window.with_frame_moves();
+    window
+};
 
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
@@ -668,6 +670,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
+    if collection && presenter::editor_answers(p) {
+        return Err(presenter::ANSWERS_REFUSAL.into());
+    }
     if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
@@ -1365,6 +1370,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ListRows
                         | ListItemKey
                         | ReachMargin
+                        | IntersectMargin
                 ) && prop.widget_aria().is_none()
                 {
                     return Err(format!("unsupported Linux property {prop:?}"));

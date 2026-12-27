@@ -1,13 +1,13 @@
 check = '''
 set -e
 export RUSTFLAGS="--cfg exact_canvas_draw --cfg exact_app_calls"
-run="cargo test --locked -p exact-linux --lib --features transfers,canvas-trial,glass-trial,clipboard,clipboard-rich"
-xvfb-run -a $run -- --ignored --test-threads=1 --skip seeded_a_window_fills_its_display
+features="transfers,canvas-trial,glass-trial,clipboard,clipboard-rich"
+xvfb-run -a cargo test --locked -p exact-linux --lib --features "$features" -- --ignored --test-threads=1 --skip seeded_a_window_fills_its_display
 xvfb-run -a sh -ec '
 xfwm4 --compositor=off &
 until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; do kill -0 $!; sleep 0.1; done
 exec "$@"
-' sh $run seeded_a_window_fills_its_display -- --ignored
+' sh cargo test --locked -p exact-linux --lib --features "$features" seeded_a_window_fills_its_display -- --ignored
 '''
 
 builds = "Build the GTK library tests with the drawing and app call paths enabled."

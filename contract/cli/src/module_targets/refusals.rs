@@ -34,6 +34,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::gesture_edges,
+        site: |sites| sites.gesture_edges,
+        message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::list_only,
         site: |sites| sites.list_only,
         message: "cannot limit a date picker to listed days. Remove `-exact-list-only` and check the chosen day in the change action",

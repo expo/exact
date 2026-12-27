@@ -511,6 +511,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(id) = reader.resolve(node) else {
             return Verdict::Dropped;
         };
+        #[cfg(feature = "intersections")]
+        if let exact_engine_api::FieldAction::Intersect { inside, ratio } = *action {
+            let kind = exact_plan::EventKind::Intersect;
+            if session.handler(id, kind).is_none() {
+                return Verdict::Dropped;
+            }
+            let entry = crate::intersections::entry(inside, ratio);
+            drop(reader);
+            return self.deliver_action_args(id, kind, &[entry], writes);
+        }
         if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }
