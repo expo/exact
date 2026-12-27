@@ -41,6 +41,7 @@ class GestureController(
     fun hasActiveTransforms() = false
     fun transformFor(id: Int): TransformState? = scene.transforms.visual(id, null)
     fun isAnimating() = false
+    internal fun showsClear(node: SceneNode) = false
     fun releaseSettlement(id: Int, wireKind: Int): (() -> Unit)? = null
     fun onTouchEvent(event: MotionEvent, chain: IntArray, scrollId: Int) = TouchDecision.PASS_THROUGH
     internal fun retireScrollHandoff(id: Int) = false

@@ -200,6 +200,14 @@ class GestureController(
         return false
     }
 
+    /** Whether a transition or keyframes draw a box of zero opacity, or start to with this revision. */
+    internal fun showsClear(node: SceneNode): Boolean {
+        if (node.motion?.fades != true) return false
+        val slot = styles[node.id]?.takeIf { it.generation == node.generation } ?: return node.hasKeyframes
+        return slot.style != node.motion || slot.opacity != node.opacity || slot.pending || slot.active ||
+            slot.follows || slot.sample.opacityOr(node.opacity) > 0f
+    }
+
     fun isReorderAutoScrolling(): Boolean = autoScrollListId != 0
 
     // Motion has first refusal. Never race its dp threshold with the canvas pixel threshold.

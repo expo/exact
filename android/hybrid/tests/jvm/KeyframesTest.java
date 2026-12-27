@@ -257,6 +257,28 @@ final class KeyframesTest {
         return canvas.contentChangesForTest;
     }
 
+    /** Images under a clear box load from the revision that starts its fade until the fade ends. */
+    private void countsAsShownOnlyWhileItFades() {
+        box.setOpacity(1);
+        box.setMotion$main(timed());
+        scene.getMotionIds$main().add(2);
+        update();
+        box.setOpacity(0);
+        check(canvas.getGestures$main().showsClear$main(box), "a fade that starts now was not counted");
+        draws(0.5);
+        update();
+        check(canvas.getGestures$main().showsClear$main(box), "a running fade was not counted");
+        draws(0);
+        Native.active = false;
+        Choreographer.tick();
+        check(!canvas.getGestures$main().showsClear$main(box), "an ended fade still counts");
+    }
+
+    private static CanvasMotion timed() {
+        var timing = new CanvasTiming(0, 1f, 0f, 0f, 0f, 0f, 0f);
+        return new CanvasMotion(0, 0, 0, 0f, 0f, 1f, null, timing, null, 0f, 0f, 0, null, 0f, 1f, null);
+    }
+
     private void draws(double opacity) {
         Native.style = new double[]{0, 0, 1, 0, opacity, Double.NaN, 0, 0, 1};
     }
@@ -281,6 +303,7 @@ final class KeyframesTest {
         new KeyframesTest().followsADrag();
         new KeyframesTest().followsADragWithAnimatorsOff();
         new KeyframesTest().offersOnlyADrawnButton();
+        new KeyframesTest().countsAsShownOnlyWhileItFades();
         new KeyframesTest().isFoundOnlyWhileDrawn(0);
         new KeyframesTest().isFoundOnlyWhileDrawn(1);
         Native.style = null;

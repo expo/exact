@@ -1350,7 +1350,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         val vpW = if (lastWindow.width > 0f) lastWindow.width else resources.displayMetrics.widthPixels / density
         val vpH = if (lastWindow.height > 0f) lastWindow.height else resources.displayMetrics.heightPixels / density
         val openCheck: (Int) -> Boolean = if (::dialogHost.isInitialized) dialogHost::isDialogOpen else { _ -> false }
-        syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
+        syncSceneImageDemands(scene, images, density, vpW, vpH, canvasView.gestures::showsClear, openCheck)
     }
 
     private fun dispatchHttp(r: DecodedHttpRequest) {

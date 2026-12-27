@@ -14,6 +14,7 @@ internal fun syncSceneImageDemands(
     density: Float,
     vpW: Float,
     vpH: Float,
+    showsClear: (SceneNode) -> Boolean = { false },
     isDialogOpen: (Int) -> Boolean = { false },
 ) {
     if (IMAGE_EVENTS && scene.revision == 0L) return
@@ -38,8 +39,8 @@ internal fun syncSceneImageDemands(
             var depth = 0
             while (pid != 0 && depth < MAX_SCENE_DEPTH) {
                 val p = scene.nodes[pid]
-                // A load handler can reveal a parent whose opacity starts at zero. A timed parent can still be fading.
-                if (p == null || p.isCovered || (!IMAGE_EVENTS && p.opacity <= 0f && p.motion?.fades != true)) {
+                // A load handler can reveal a parent whose opacity starts at zero.
+                if (p == null || p.isCovered || (!IMAGE_EVENTS && p.opacity <= 0f && !showsClear(p))) {
                     hidden = true
                     break
                 }
