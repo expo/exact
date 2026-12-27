@@ -116,6 +116,7 @@ members = [
     "js/native-cache",
     "js/value",
     "kernel/schema",
+    "kernel/sort",
     "kernel/style",
     "location",
     "loader",

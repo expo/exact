@@ -735,6 +735,7 @@ unzip -q "$stage/app-classes.jar" -d "$stage/archive"
     assert!(plain.contains("ElementActionsStubKt"));
     assert!(plain.contains("AccessSetsStubKt"));
     assert!(plain.contains("ButtonValueStubKt"));
+    assert!(plain.contains("DescriptionStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {

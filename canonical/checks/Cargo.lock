@@ -625,6 +625,7 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-route",
+ "exact-sort",
 ]
 
 [[package]]
@@ -788,6 +789,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -811,6 +813,7 @@ name = "exact-layout"
 version = "0.1.0"
 dependencies = [
  "exact-layout-unit",
+ "exact-sort",
  "hashbrown",
  "libm",
 ]
@@ -830,6 +833,7 @@ dependencies = [
  "exact-layout",
  "exact-layout-block",
  "exact-layout-unit",
+ "exact-sort",
  "libm",
 ]
 
@@ -838,6 +842,7 @@ name = "exact-layout-grid"
 version = "0.1.0"
 dependencies = [
  "exact-layout",
+ "exact-sort",
 ]
 
 [[package]]
@@ -855,6 +860,7 @@ version = "0.1.0"
 name = "exact-location"
 version = "0.1.0"
 dependencies = [
+ "exact-sort",
  "serde",
 ]
 
@@ -922,6 +928,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
+ "exact-sort",
  "form_urlencoded",
  "serde",
  "serde_json",
@@ -973,6 +980,7 @@ name = "exact-route"
 version = "0.1.0"
 dependencies = [
  "exact-location",
+ "exact-sort",
  "serde",
 ]
 
@@ -981,6 +989,7 @@ name = "exact-scene"
 version = "0.1.0"
 dependencies = [
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -997,6 +1006,10 @@ dependencies = [
 
 [[package]]
 name = "exact-scroll-placement"
+version = "0.1.0"
+
+[[package]]
+name = "exact-sort"
 version = "0.1.0"
 
 [[package]]

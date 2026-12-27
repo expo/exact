@@ -1,4 +1,5 @@
 use super::*;
+use exact_core::SmallSort;
 use exact_core_plan::host_facts::NATIVE_SHARE;
 use HostCommand::*;
 
@@ -825,7 +826,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
         let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
-        mounted.sort_by_key(|(_, target)| covered(target));
+        mounted.small_sort_by_key(|(_, target)| covered(target));
         for (id, target) in mounted {
             let entry = targets.entry(id);
             entry
