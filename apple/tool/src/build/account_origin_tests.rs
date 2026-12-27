@@ -459,7 +459,7 @@ fn account_build() -> (exact_plan::Plan, contract::SourceMap, origin::Origin) {
 fn account_development_sites_match_the_running_collection_plan() {
     let (plan, map, origin) = account_build();
     let bytes = plan.encode();
-    let sites = development_sites(&map, &bytes, Some(&origin)).unwrap();
+    let sites = publication::development_sites(&map, &bytes, Some(&origin)).unwrap();
     let running = exact_engine_origin::Collecting::running_plan(&origin.envelope).unwrap();
     contract::SourceMap::read_development_table(&sites, &running.encode()).unwrap();
     assert!(contract::SourceMap::read_development_table(&sites, &bytes).is_err());

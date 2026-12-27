@@ -3306,7 +3306,7 @@ component App:
 ```
 
 ```text
-4:5 [type-motion] `motion(transition="none")` is the one form: the changes that this action makes show at once, and the next action plays each element's own `transition` again
+4:5 [type-motion] `motion` has two forms: `motion(transition="none")` shows the changes of this action at once, and `motion("card", then=advance)` runs `action advance` when the element with that `id` has finished the motion that this action starts
 ```
 
 ### `type-named-argument`
@@ -10781,7 +10781,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-stream-target`
 
 ```text
-Only web, iOS and macOS builds read event_streams. For Android, Linux, Windows or a terminal, remove the declaration and read a separate source that answers once.
+Only web, iOS, macOS, Linux and Windows builds read event_streams. For Android or a terminal, remove the declaration and read a separate source that answers once.
 ```
 
 ### `focus-within-target`
