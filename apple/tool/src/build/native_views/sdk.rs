@@ -16,6 +16,7 @@ pub(super) fn run(program: &str, args: &[String]) -> crate::Result<String> {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Graph {
+    extension: bool,
     packages: BTreeMap<String, PathBuf>,
     frameworks: BTreeMap<String, PathBuf>,
     bundles: BTreeMap<String, PathBuf>,
@@ -56,6 +57,21 @@ fn unique(map: &mut BTreeMap<String, PathBuf>, path: &Path, kind: &str) -> Resul
 }
 
 impl Graph {
+    // A distinct SwiftPM root keeps app-only modules out of the extension's import path.
+    pub(super) fn widget(&self, name: &str) -> Result<Self, String> {
+        let key = name.to_ascii_lowercase();
+        let path = self.packages.get(&key)
+            .filter(|path| path.file_name() == Some(OsStr::new(name)))
+            .ok_or_else(|| format!(
+                "host.ios.widgetBundle.product names `{name}`. Use the exact name of a library under ios/SDK/ in a provider the app uses."
+            ))?;
+        Ok(Self {
+            extension: true,
+            packages: BTreeMap::from([(key, path.clone())]),
+            ..Self::default()
+        })
+    }
+
     pub(super) fn has_packages(&self) -> bool {
         !self.packages.is_empty()
     }
@@ -239,6 +255,14 @@ let package = Package(
             "--sdk",
             ctx.sdk,
         ]);
+        if self.extension {
+            args.extend(strings(&[
+                "-Xswiftc",
+                "-application-extension",
+                "-Xcc",
+                "-fapplication-extension",
+            ]));
+        }
         let swift_build = run("xcrun", &strings(&["swift", "build", "--help"]))
             .map_err(|e| format!("{e:?}"))?
             .contains("swiftbuild");
@@ -529,4 +553,48 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
             "AppKit"
         ]
     );
+}
+
+#[test]
+#[ignore = "compiles an extension-unsafe Swift product for the iOS Simulator"]
+fn widget_product_cannot_call_app_only_apis() -> crate::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let package = root.join("SDK/ShelfKit");
+    let sources = package.join("Sources/ShelfKit");
+    fs::create_dir_all(&sources)?;
+    fs::copy(
+        crate::root().join(
+            "apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/SDK/ShelfKit/Package.swift",
+        ),
+        package.join("Package.swift"),
+    )?;
+    fs::write(
+        sources.join("Unsafe.swift"),
+        "import UIKit\n@MainActor public func app() -> UIApplication { UIApplication.shared }",
+    )?;
+    let sdk = run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let ctx = Build {
+        out: root,
+        cache: root,
+        resources: root,
+        sdk: &sdk,
+        sdk_name: "iphonesimulator",
+        triple: "arm64-apple-ios17.0-simulator",
+        has_exact_modules: false,
+    };
+    let mut app = Graph::default();
+    app.select(root)?;
+    let mut widget = app.widget("ShelfKit")?;
+    let error = widget
+        .build(&ctx, &root.join("Package.resolved"), &mut Vec::new())
+        .unwrap_err();
+    assert!(
+        error.contains("shared") && error.contains("unavailable"),
+        "{error}"
+    );
+    Ok(())
 }

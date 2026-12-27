@@ -1234,3 +1234,26 @@ mod atom_tests;
 mod decoration_tests;
 #[path = "picker_tests.rs"]
 mod picker_tests;
+
+#[test]
+fn widget_product_must_come_from_a_linked_provider() {
+    let (app, plan) = compile_ios_plan("component App:\n  view:\n    text \"Shelf\"\n");
+    let root = app.path();
+    fs::create_dir(root.join("Widgets")).unwrap();
+    fs::write(root.join("Widgets/Bundle.swift"), "").unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.shelf","name":"Shelf"},
+        "host":{"ios":{"widgetBundle":{"folder":"Widgets","product":"MissingKit"}}}}"#,
+    )
+    .unwrap();
+    let errors = admit_ios_plan(&plan, root, false).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("host.ios.widgetBundle.product")
+                && e.message.contains("MissingKit")
+                && e.message.contains("ios/SDK/")),
+        "{errors:?}"
+    );
+}

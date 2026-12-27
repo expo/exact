@@ -1,3 +1,4 @@
+import ShelfKit
 import SwiftUI
 import WidgetKit
 
@@ -5,17 +6,6 @@ import WidgetKit
   var body: some Widget {
     LastBook()
     Streak()
-  }
-}
-
-struct Book: Codable {
-  var id = "", title = "No book yet"
-
-  static func last() -> Book {
-    let folder = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: "group.org.example.shelf")
-    let data = folder.flatMap { try? Data(contentsOf: $0.appendingPathComponent("last.json")) }
-    return data.flatMap { try? JSONDecoder().decode(Book.self, from: $0) } ?? Book()
   }
 }
 

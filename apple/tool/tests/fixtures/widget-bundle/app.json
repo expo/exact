@@ -4,7 +4,7 @@
     "ios": {
       "minimumOS": "17.0",
       "appGroups": ["group.org.example.shelf"],
-      "widgetBundle": "ios/Widgets"
+      "widgetBundle": { "folder": "ios/Widgets", "product": "ShelfKit" }
     }
   },
   "packages": ["local/shelf"]
