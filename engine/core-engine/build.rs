@@ -27,6 +27,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
+    println!("cargo:rustc-check-cfg=cfg(exact_pinch)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_later_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_layout_pan)");
@@ -186,6 +187,7 @@ fn main() {
             println!("cargo:rustc-cfg=exact_selection_events");
             println!("cargo:rustc-cfg=exact_scroll_drags");
             println!("cargo:rustc-cfg=exact_snap_changes");
+            println!("cargo:rustc-cfg=exact_pinch");
         }
     }
     let dynamic_canvas = general && enabled("ANDROID_CANVAS");

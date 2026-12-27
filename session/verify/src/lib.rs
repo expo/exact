@@ -117,6 +117,10 @@ pub const BUDGET: u64 = 400;
 pub const UIKIT_MODEL: &str =
     "hostless UIKit model at 390 x 844 with monospace text. The walk omits text selection. The portable preview refused this plan";
 
+/// The model of an app with commands that no hostless model runs. The preview refuses it too.
+pub const PARTIAL_MODEL: &str =
+    "the session's own engine without the commands that need a host, at a 390 x 844 viewport, text measured monospace";
+
 /// Each seeded failure the checks refuse (LLP 1177.010 W1).
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -440,7 +444,17 @@ fn walked(
             }.into(),
         ));
     }
+    if let Some(commands) = compiled.left_out() {
+        props.push(Claim::authored(
+            "host-commands".into(),
+            Outcome::NotProven {
+                reason: format!("the walk presses the controls and does not run {commands}"),
+            },
+            "run the app on its platform to check what they do".into(),
+        ));
+    }
     let engine = match options.built {
+        Built::Development if compiled.left_out().is_some() => PARTIAL_MODEL,
         Built::Development if compiled.preview_refused() => UIKIT_MODEL,
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
         Built::Host(_) => "a host's engine, built from the delivered plan with the links its registry selects, at a 390 x 844 viewport, text measured by the host's platform",

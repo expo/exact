@@ -74,7 +74,7 @@ reason = "A comparison (min, max, clamp) evaluates each term in single precision
 "invalid" = "call 1, field 1"
 "is_header" = "comparison 1, call 1, constant 1, field 2"
 "resolve_comparison" = "named 2, call 2, constant 1"
-"scalar" = "named 4, local 2, arithmetic 4, call 4, constant 1"
+"scalar" = "named 4, local 2, arithmetic 4, call 5, constant 2"
 "upper_bound" = "named 12, local 9, arithmetic 4, comparison 2, call 17, constant 8, field 5"
 "walk" = "cast 1, field 1"
 

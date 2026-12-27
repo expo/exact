@@ -201,7 +201,7 @@ pub(super) fn select_collection(
         reject_if!(exact_core_plan::uses_scroll_metrics(&plan.0) =>
             refusal(source, origin.range, "The iOS origin qualification archive does not support `scrollMetrics`.".into()));
         reject_if!(exact_apple_stamp::classify::unlinked_geometry(&plan.0).is_some() =>
-            refusal(source, origin.range, "The iOS origin qualification archive does not support `resize` or `intersect`.".into()));
+            refusal(source, origin.range, "The iOS origin qualification archive does not support `resize`, `intersect` or `truncationchange`.".into()));
         reject_if!(unsupported_dialogs(&plan.0, false) =>
             refusal(source, origin.range,
                 "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
