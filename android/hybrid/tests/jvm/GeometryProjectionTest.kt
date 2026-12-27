@@ -117,8 +117,42 @@ internal fun testRoundedBoxClips() {
             primitives.clipChildren(canvas, box, 64f, 64f, true)
             primitives.drawBorders(canvas, box, 64f, 64f, true)
         }
-        requireHybridEquals(if (right == 32f) 1 else 2, canvas.clips, "clip count for right border $right")
+        requireHybridEquals(1, canvas.clips, "clip count for right border $right")
         requireHybridEquals(1, canvas.borders, "draw count for right border $right")
+    }
+    // The inner corner is 46 by 44, though the box inside the border is only 26 wide.
+    val uneven = SceneNode(1).apply {
+        width = 60f
+        height = 120f
+        borderLeft = 4f
+        borderTop = 6f
+        borderRight = 30f
+        radiusTL = 50f
+        clipEnabled = true
+        clipX = borderLeft
+        clipY = borderTop
+        clipW = 26f
+        clipH = 114f
+        children = intArrayOf(2)
+    }
+    check(scene.outsideRoundedClip(uneven, 28f, 8f, 120f)) { "the child takes a press on the border" }
+    check(!scene.outsideRoundedClip(uneven, 28f, 13f, 120f)) { "the child misses a press inside the border" }
+    // A 30 by 10 corner beside a 10 by 30 one.
+    val ellipses = SceneNode(1).apply {
+        width = 80f
+        height = 60f
+        radiusTL = 30f
+        radiusTR = 10f
+        radiiY = floatArrayOf(10f, 30f, 0f, 0f)
+        clipEnabled = true
+        clipW = width
+        clipH = height
+        children = intArrayOf(2)
+    }
+    for ((x, y, outside) in listOf(
+        Triple(3f, 3f, true), Triple(8f, 4f, false), Triple(77f, 3f, true), Triple(76f, 8f, false),
+    )) {
+        requireHybridEquals(outside, scene.outsideRoundedClip(ellipses, x, y, 60f), "a press at ($x, $y)")
     }
 }
 

@@ -1013,6 +1013,7 @@ fn check_report(
         }
         if !is_origin {
             findings.extend(admit::app_module(&ctx, request.verb));
+            findings.extend(admit::android_driver(&ctx, request.verb));
         }
         if host == "linux" {
             if !is_origin {

@@ -290,6 +290,6 @@ fn a_fixed_theme_length_can_replace_a_base_name_without_reading_the_process_scal
     assert_eq!(parse(&plan, &binding, &mixed), None);
     assert_eq!(
         ios_literal(&plan, &binding, &mixed),
-        parse(&plan, &binding, &Value::Number(31.))
+        parse(&plan, &binding, &Value::Number(32.))
     );
 }

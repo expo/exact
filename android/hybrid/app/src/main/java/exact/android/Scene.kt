@@ -623,6 +623,7 @@ class SceneState : MotionOwner() {
             val oldRTR = node.radiusTR
             val oldRBR = node.radiusBR
             val oldRBL = node.radiusBL
+            val oldRadiiY = node.radiiY
             val oldTextColor = node.textColor
             val oldFontSize = node.fontSize
             val oldFontWeight = node.fontWeight
@@ -744,7 +745,12 @@ class SceneState : MotionOwner() {
                 node.radiusTR = buf.float
                 node.radiusBR = buf.float
                 node.radiusBL = buf.float
+                val ellipses = node.radiusTL.toRawBits() < 0
+                node.radiusTL = Math.abs(node.radiusTL)
+                node.radiiY = if (ellipses) FloatArray(4) { buf.float } else null
             }
+            val radiiChanged = oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR ||
+                oldRBL != node.radiusBL || !oldRadiiY.contentEquals(node.radiiY)
 
             if (mask and MASK_TEXT_STYLE != 0) {
                 node.readTextStyle(buf)
@@ -854,7 +860,7 @@ class SceneState : MotionOwner() {
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS or INLINE_AX_FLAGS)) != 0 ||
                         opacityChanged ||
                         ((oldBg ushr 24) >= OPAQUE_ALPHA_THRESHOLD) != ((node.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD) ||
-                        ((EXACT_NATIVE_VIEWS_ENABLED || ROUNDED_CLIPS && node.clipEnabled) && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
+                        ((EXACT_NATIVE_VIEWS_ENABLED || ROUNDED_CLIPS && node.clipEnabled) && radiiChanged) ||
                         oldX != node.x ||
                         oldY != node.y ||
                         oldW != node.width ||
@@ -899,10 +905,6 @@ class SceneState : MotionOwner() {
                     if (topoChanged) nvTopologyTouched = true
                 }
                 if (!nvLayoutTouched) {
-                    val radiiChanged = oldRTL != node.radiusTL ||
-                        oldRTR != node.radiusTR ||
-                        oldRBR != node.radiusBR ||
-                        oldRBL != node.radiusBL
                     val geomOrClip = isNew ||
                         oldGen != node.generation ||
                         oldKind != node.kind ||
@@ -1000,10 +1002,7 @@ class SceneState : MotionOwner() {
                 oldBCR != node.borderColorRight ||
                 oldBCB != node.borderColorBottom ||
                 oldBCL != node.borderColorLeft ||
-                oldRTL != node.radiusTL ||
-                oldRTR != node.radiusTR ||
-                oldRBR != node.radiusBR ||
-                oldRBL != node.radiusBL ||
+                radiiChanged ||
                 textChanged ||
                 oldOpacity != node.opacity ||
                 oldObjectFit != node.objectFit ||

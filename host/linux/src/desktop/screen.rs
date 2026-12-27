@@ -64,4 +64,4 @@ impl Screen {
 
 #[cfg(all(test, any(feature = "origin", feature = "commands")))]
 #[path = "screen_tests.rs"]
-mod tests;
+pub(super) mod tests;

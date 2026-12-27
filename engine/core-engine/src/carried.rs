@@ -14,7 +14,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref();
         session.map_or(vec![], |session| session.journal().to_vec())
     }
-    fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
+    pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
         let id = self
             .view

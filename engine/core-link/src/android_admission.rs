@@ -18,9 +18,6 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     }) {
         return Err("Set background-image on a view containing the text or image.".into());
     }
-    if crate::plan_uses_background_layers(plan) {
-        return Err("Android draws a background-image of one linear gradient. Replace the radial gradient or the extra layers, as in background-image=\"linear-gradient(white, black)\".".into());
-    }
     let looks = || plan.looks.iter().flat_map(|look| look.bindings.iter());
     if looks().any(|id| plan.binding(id).is_style(BoxShadow)) {
         return Err("Android draws no box-shadow in a state block such as :hover. Set box-shadow on the view itself.".into());
@@ -377,7 +374,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             ),
             Gap::PivotTracks => (
                 "host.android.animation.transform-origin".into(),
-                "Android keeps a `transform-origin` still only while the keyframes change `scale` and `opacity`.".into(),
+                "Android keeps a `transform-origin` still only while the keyframes leave `rotate` and `translate` alone.".into(),
                 "Move the `rotate` or `translate` keyframes to a box around this one, or remove `transform-origin`.".into(),
             ),
             Gap::OpenBackground => (

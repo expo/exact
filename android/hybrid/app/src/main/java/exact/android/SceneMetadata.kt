@@ -87,6 +87,23 @@ class SceneNode(var id: Int) : ZoomNode() {
     var radiusBR: Float = 0f
     var radiusBL: Float = 0f
 
+    /** The vertical radii in the same order, if a corner is not a circle. */
+    var radiiY: FloatArray? = null
+
+    /** Fills [to] with x and y of each corner, clockwise from the top left. */
+    internal fun radii(to: FloatArray, unit: Float = 1f): FloatArray {
+        // Android squares every corner when one radius is infinite.
+        fun corner(index: Int, radius: Float) {
+            to[2 * index] = minOf(radius * unit, Float.MAX_VALUE)
+            to[2 * index + 1] = minOf((radiiY?.get(index) ?: radius) * unit, Float.MAX_VALUE)
+        }
+        corner(0, radiusTL)
+        corner(1, radiusTR)
+        corner(2, radiusBR)
+        corner(3, radiusBL)
+        return to
+    }
+
     var textColor: Int = 0
     val hasTextColor: Boolean get() = (textFlags and 16) != 0
     var fontSize: Float = 0f
@@ -229,7 +246,7 @@ class SceneNode(var id: Int) : ZoomNode() {
         if (MATERIAL_BACKDROPS) resetBackdrop(0L)
         bgColor = 0; borderTop = 0f; borderRight = 0f; borderBottom = 0f; borderLeft = 0f
         borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
-        radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
+        radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f; radiiY = null
         letterSpacing = 0f
         if (TEXT_LANGUAGE) language = ""
         textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; maxLines = 0; lineHeight = 0f

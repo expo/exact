@@ -196,8 +196,7 @@ internal class ExitMotion {
             if (holder != null) {
                 val (width, height) = holder.shownWidth * density to view.gestureTransform(holder.id).heightOr(holder.shownHeight) * density
                 if (holder.clipEnabled || cuts(holder)) {
-                    val round = holder.radiusTL > 0f || holder.radiusTR > 0f || holder.radiusBR > 0f || holder.radiusBL > 0f
-                    view.primitives.clipChildren(canvas, holder, width, height, round)
+                    view.primitives.clipChildren(canvas, holder, width, height, holder.isRound)
                 }
                 if (holder.isScrollable) {
                     canvas.clipRect(0f, 0f, width, height)
