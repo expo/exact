@@ -672,6 +672,17 @@ pub fn check_ios_plan(
     if is_origin {
         requests.uses.clear();
     }
+    let modes_refused = refusals.len();
+    refusals.extend(
+        modules::refused_background_modes(&manifest.json).map(|(index, message)| {
+            let entry = format!("/host/ios/backgroundModes/{index}");
+            IosAdmissionRefusal {
+                range: build::manifest_range(app_dir, &entry),
+                ..app_error(Some("host.ios.backgroundModes".into()), message, None)
+            }
+        }),
+    );
+    let modes_refused = refusals.len() > modes_refused;
     let background = modules::requests_background_audio(&manifest.json);
     let mode_error = match playback(plan, &manifest.json, standalone) {
         Err((_, message)) if background => Some(message.to_owned()),
@@ -683,7 +694,7 @@ pub fn check_ios_plan(
             ));
             None
         }
-        Ok(elements) if background => modules::ios_background_audio(
+        Ok(elements) if background && !modes_refused => modules::ios_background_audio(
             &manifest.json,
             modules::provider_ids(plan),
             elements.audio || elements.video_policy || elements.picture,
@@ -696,7 +707,7 @@ pub fn check_ios_plan(
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
     ];
-    if invalid.iter().any(|(_, message)| message.is_some()) {
+    if modes_refused || invalid.iter().any(|(_, message)| message.is_some()) {
         for (key, message) in invalid {
             refusals.extend(message.map(|m| app_error(Some(key.into()), m, None)));
         }
