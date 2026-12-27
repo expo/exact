@@ -740,6 +740,13 @@ extension ExactMacAppDelegate {
       10, 20, 30, 40, 48, 54, 59, 63, 66, 68, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82,
       83,
     ]
+    // Momentum reaches the far edge. Each swipe must settle on the next card.
+    let across = quick.map { $0 * 4 }
+    for (direction, stop) in [(1, 152), (1, 304), (-1, 152), (-1, 0)] {
+      _ = swipe("days", across.map { $0 * CGFloat(direction) })
+      waitForOffset("days", Double(stop))
+    }
+    snap("days", 304, 304)
     let paged = host.views[find("pages")!] as! SceneScrollView
     let glides =
       window.occlusionState.contains(.visible)
