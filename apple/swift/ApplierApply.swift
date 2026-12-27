@@ -459,14 +459,12 @@ extension SessionView {
       while at >= 0 && ancestors.insert(UInt32(at)).inserted {
         let aid = UInt32(at)
         if !touched.contains(aid), let v = views[aid] {
-          if paragraphOwner(self, aid) { touched.insert(aid) }
-          let role = snapshot.role(aid)
           #if BUTTON || SELECT_CONTROL
             if v is UIButton || isSearchSegments(v) || isWheelSelect(v) { touched.insert(aid) }
           #endif
-          if role != .none && role != .list && role != .listitem,
-            v.accessibilityLabel != snapshot.name(aid)
-          {
+          let role = snapshot.role(aid)
+          let named = role != .none && role != .list && role != .listitem
+          if paragraphOwner(self, aid) || (named && v.accessibilityLabel != snapshot.name(aid)) {
             touched.insert(aid)
           }
         }
