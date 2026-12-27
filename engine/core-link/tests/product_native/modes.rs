@@ -78,6 +78,12 @@ theme
         assert!(links.contains(THEME_MODES) && links.contains(DIALS));
         assert!(arm(&links, "surface.page").contains("Formula { l: 0.6"));
     }
+    let mixed = design.replace(
+        "oklch(0.6 0.1 hue)",
+        "color-mix(in oklch, #336699, oklch(0.6 0.1 hue) 15%)",
+    );
+    let links = exact_core_link::emit(&compile(source, &mixed)).unwrap();
+    assert!(arm(&links, "surface.page").contains("Colour::Mix(Mix { how:"));
     let fixed = "theme\n  surface.page = oklch(0.6 0.1 295)\n";
     let links = exact_core_link::emit(&compile(source, fixed)).unwrap();
     assert!(!links.contains(DIALS) && !links.contains("dials::"));
@@ -128,6 +134,53 @@ theme
     when brand=green: oklch(0.6 0.1 hue)
   ink.still = oklch(0.6 0.1 295)
 ";
+
+/// The colours of a range on each host whose editor keeps them, from a plan as it is saved.
+#[test]
+fn a_saved_decoration_refuses_each_colour_that_follows_a_dial_by_name() {
+    let source = r##"decoration mention color="#112233" ROW
+component App:
+  state note = ""
+  action edit(value: string):
+    note = value
+  view:
+    textarea aria-label="Note" value=note input=edit decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=0, end=1)])
+"##;
+    use exact_core_plan::AdmissionHost::{AndroidCanvas, UIKit};
+    let mix = "  ink.mix = color-mix(in oklab, ink.dial, white)\n  ink.pair = light-dark(#112233, #ddeeff)\n";
+    let design = format!("{DIAL}{mix}");
+    for host in [UIKit, AndroidCanvas] {
+        let check = |row: &str| {
+            let plan = compile(&source.replace("ROW", row), &design);
+            let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+            exact_core_link::check_decorations(&saved, host)
+        };
+        for ink in [
+            "#445566",
+            "light-dark(#112233, #ddeeff)",
+            "ink.still",
+            "ink.pair",
+        ] {
+            check(&format!("background-color=\"{ink}\"")).unwrap();
+        }
+        for ink in [
+            "ink.dial",
+            "ink.both",
+            "ink.mix",
+            "light-dark(ink.dial, #ffffff)",
+        ] {
+            let error = check(&format!("background-color=\"{ink}\"")).unwrap_err();
+            assert!(
+                error.contains(&format!("`{ink}` follows a dial")),
+                "{error}"
+            );
+            assert!(
+                error.contains("Use a token that reads no such dial."),
+                "{error}"
+            );
+        }
+    }
+}
 
 /// The face of a chip and the paint of a range each keep one colour.
 #[test]

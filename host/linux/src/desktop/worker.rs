@@ -261,10 +261,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
     let mut images = images.into();
+    // A refused account has no plan to read until a retry opens it.
     #[cfg(feature = "reader")]
-    let installed = reader::Documents::installed(host.surface().engine.plan(), &mut images.inputs);
-    #[cfg_attr(not(feature = "signed-live"), allow(unused_mut))]
-    let mut detailed = exact_core_plan::access_details(host.surface().engine.plan());
+    let (documents, installed) = (
+        Cell::new(std::mem::take(&mut images.inputs.documents)),
+        std::cell::OnceCell::new(),
+    );
+    let mut detailed = None;
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
@@ -431,7 +434,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if step != Step::None {
                 changed = true;
                 if step == Step::Replace {
-                    detailed = exact_core_plan::access_details(host.surface().engine.plan());
+                    detailed = None;
                     shown = None;
                     previous = None;
                     live = LiveRegions::default();
@@ -590,7 +593,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         #[cfg(feature = "showcase")]
                         registry: host.provider().regions(),
                         #[cfg(feature = "reader")]
-                        documents: host.provider().documents().or(installed.as_ref()),
+                        documents: host.provider().documents().or_else(|| {
+                            let read = || {
+                                let plan = surface.engine.plan();
+                                reader::Documents::installed(plan, documents.take())
+                            };
+                            installed.get_or_init(read).as_ref()
+                        }),
                         drawings,
                         photos,
                         images: rows,
@@ -601,10 +610,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 #[cfg(feature = "commands")]
                 let controls = pickers.stage(controls, active);
                 let mut controls = controls;
-                let details = match detailed {
-                    true => details::read(&surface, &mut controls),
-                    false => Default::default(),
-                };
+                let plan = surface.engine.plan();
+                let details =
+                    match detailed.get_or_insert_with(|| exact_core_plan::access_details(plan)) {
+                        true => details::read(&surface, &mut controls),
+                        false => Default::default(),
+                    };
                 #[cfg(feature = "transfers")]
                 transfers.remember_lifts(&controls);
                 if MOTION {
@@ -796,7 +807,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.settle()?;
                     #[cfg(feature = "reader")]
                     {
-                        changed |= installed.is_some() || host.provider().documents().is_some();
+                        changed |= installed.get().is_some_and(Option::is_some)
+                            || host.provider().documents().is_some();
                     }
                     #[cfg(feature = "transfers")]
                     {
@@ -1048,7 +1060,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             #[cfg(feature = "reader")]
             {
-                changed |= installed.is_some() || host.provider().documents().is_some();
+                changed |= installed.get().is_some_and(Option::is_some)
+                    || host.provider().documents().is_some();
             }
             activated = action.activates();
             host.input(action)?;

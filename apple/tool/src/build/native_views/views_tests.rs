@@ -10,6 +10,25 @@ fn seeded_widget_failures_keep_input_out_of_uikit_logs() {
     check_widget_failures(true);
 }
 
+#[test]
+fn a_prop_with_a_default_always_has_a_value_in_swift() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("modules/editor");
+    fs::create_dir_all(&dir).unwrap();
+    let packages = r#"{"packages":["local/editor"]}"#;
+    fs::write(temp.path().join("app.json"), packages).unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "module:\n  view text-editor:\n    prop paused: boolean = false\n    prop note: option<string> = null\n",
+    )
+    .unwrap();
+    let schema = exact_module_schema::local::interface(temp.path(), "local/editor").unwrap();
+    let mut source = String::new();
+    super::emit(&schema, "LocalEditor", "EditorModule", &mut source);
+    let props = "    let paused: Bool\n    let note: String?\n";
+    assert!(source.contains(props), "{source}");
+}
+
 fn details_after<'a>(output: &'a str, prefix: &str) -> Vec<&'a str> {
     output
         .lines()

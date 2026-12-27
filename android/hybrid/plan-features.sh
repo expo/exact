@@ -60,6 +60,7 @@ read_plan_features() {
         has_keyboard_dismissal:--has-keyboard-dismissal \
         has_keyframes:--has-keyframes \
         has_layout_motion:--has-layout-motion \
+        has_line_room:--has-line-room \
         has_link_role:--has-link-role \
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
@@ -96,6 +97,7 @@ read_plan_features() {
         has_scroll_snap:--has-scroll-snap \
         has_scroll_zoom:--has-scroll-zoom \
         has_select:--has-select \
+        has_selection_events:--has-selection-events \
         has_set_scheme:--has-set-scheme \
         has_share:--has-share \
         has_shared_elements:--has-shared-elements \
