@@ -251,7 +251,7 @@ const SLEEP: &str =
 const PHONE: &str = r#"
 import Foundation
 @MainActor final class Phone {
-  enum State { case inactive, background }
+  enum State { case inactive, active, background }
   var applicationState = State.inactive
   var (observed, enabled, locked) = (0, 0, false)
   var query: HKObserverQuery?
@@ -321,7 +321,7 @@ struct LocalSleep_ShownArgs { let kept: Bool }
     }
     // Each process makes a new module but reads the same defaults.
     let launches: [(Phone.State, Int)] = [
-      (.inactive, 0), (.background, 1), (.background, 2), (.inactive, 2)
+      (.inactive, 0), (.background, 1), (.background, 2), (.inactive, 2), (.active, 2)
     ]
     for (index, (state, count)) in launches.enumerated() {
       phone.applicationState = state

@@ -4963,8 +4963,8 @@ export async function keepNights(): Promise<boolean> {
 
 [SleepProbe](../apple/tool/tests/fixtures/sleep-probe/) is the whole app. Its
 `read` returns the samples of the last day as JSON.
-Show “Access requested” when `allow()` returns because HealthKit can skip
-the prompt if the person has already granted access.
+Show “Access requested” when `allow()` returns because HealthKit skips
+the prompt if the person has already granted or denied access to sleep data.
 
 - Declare the handler in Contract as an iOS background task, as
   `contract/reference/APP-JSON.md` describes under "Background tasks on
