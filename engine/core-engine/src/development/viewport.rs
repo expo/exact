@@ -143,22 +143,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if handler.is_none() && !tells {
                 continue;
             }
-            if !self
+            let displayed = self
                 .judge_wake(&reader, &shown, id)
-                .is_some_and(|r| r.eligible)
-            {
-                continue;
-            }
+                .is_some_and(|r| r.eligible);
             let target = mount(&row, &session.style_reader());
             if tells {
-                let cut = core.layout_driver().is_some_and(|d| d.cuts_text(id));
+                let cut = displayed && core.layout_driver().is_some_and(|d| d.cuts_text(id));
                 cuts.insert(target, cut);
                 if sizes.cut.get(&target) != Some(&cut) {
                     let args = vec![Value::Bool(cut)];
                     changes.push((target, row.number, EventKind::Truncationchange, args));
                 }
             }
-            let Some(handler) = handler else {
+            let Some(handler) = handler.filter(|_| displayed) else {
                 continue;
             };
             let [_, _, width, height] = row.frame().map(f64::from);

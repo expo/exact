@@ -14,12 +14,11 @@ use exact_scene::text::line_offer;
 /// Rounding moves a height by less than this, 1 px. No line is as low.
 const ROUNDING: i32 = 64;
 
-/// Both `nowrap` and `pre` can lose words at the end of a line.
-fn unwrapped(rows: &TypographyRows) -> bool {
-    matches!(rows.whitespace, 2 | 4)
-}
-
-pub(super) fn cuts(leaf: &TypographicLeaf, room: [LayoutUnit; 2]) -> Result<bool, LeafFailure> {
+pub(super) fn cuts(
+    leaf: &TypographicLeaf,
+    room: [LayoutUnit; 2],
+    ellipsis: bool,
+) -> Result<bool, LeafFailure> {
     let Some(rows) = leaf.typography.as_ref() else {
         return Ok(false);
     };
@@ -31,7 +30,7 @@ pub(super) fn cuts(leaf: &TypographicLeaf, room: [LayoutUnit; 2]) -> Result<bool
         typography: Some(rows),
         runs: leaf.runs.as_deref(),
     };
-    if unwrapped(rows) && text.words(&measurer, font(rows))?.width > line_offer(width) {
+    if ellipsis && text.words(&measurer, font(rows))?.width > line_offer(width) {
         return Ok(true);
     }
     if rows.clamp == 0 {
@@ -53,8 +52,10 @@ impl CoreLayoutDriver {
             return false;
         };
         let rows = meta.style.typography();
-        let ellipsis = rows.overflow != 0 && meta.style.overflow[0] != 0;
-        if rows.clamp == 0 && !(ellipsis && unwrapped(&rows)) {
+        // Only a clipped nowrap or pre line can end in an ellipsis.
+        let ellipsis =
+            matches!(rows.whitespace, 2 | 4) && rows.overflow != 0 && meta.style.overflow[0] != 0;
+        if rows.clamp == 0 && !ellipsis {
             return false;
         }
         let Some(key) = meta.key else {
@@ -63,26 +64,28 @@ impl CoreLayoutDriver {
         let Some(room) = self.content_room(key) else {
             return false;
         };
+        let ellipsis = ellipsis && room[0].raw() > 0;
         if self.is_tier2_text(meta.kind, &meta.style) {
-            return self.shaped_text_is_cut(id, meta, &rows, room);
+            return self.shaped_text_is_cut(id, meta, rows.clamp, room, ellipsis);
         }
         // Changing the words of a fixed box can leave its old leaf in the solver.
         if meta.leaf_stale {
             let leaf = self.make_leaf(id, meta.kind, &meta.style, &meta.text, meta.markdown);
-            return leaf.cuts_text(room).unwrap_or(false);
+            return leaf.cuts_text(room, ellipsis).unwrap_or(false);
         }
         self.job
             .tree()
             .measured_leaf(key)
-            .is_some_and(|leaf| leaf.cuts_text(room).unwrap_or(false))
+            .is_some_and(|leaf| leaf.cuts_text(room, ellipsis).unwrap_or(false))
     }
 
     fn shaped_text_is_cut(
         &self,
         id: SlotId,
         meta: &NodeMeta,
-        rows: &TypographyRows,
+        clamp: u32,
         room: [LayoutUnit; 2],
+        ellipsis: bool,
     ) -> bool {
         let Some(&lines) = self
             .inline
@@ -93,20 +96,17 @@ impl CoreLayoutDriver {
         };
         let [width, height] = room.map(LayoutUnit::raw);
         self.job.with_lines(lines, |lines| {
-            if unwrapped(rows)
-                && width > 0
-                && lines.iter().any(|l| l.used.raw() > line_offer(width))
-            {
+            if ellipsis && lines.iter().any(|l| l.used.raw() > line_offer(width)) {
                 return true;
             }
-            let Some(last) = lines.last().filter(|_| rows.clamp > 0) else {
+            let Some(last) = lines.last().filter(|_| clamp > 0) else {
                 return false;
             };
             let used = last.origin.y - lines[0].origin.y + last.height;
             if used.raw() > height.saturating_add(ROUNDING) {
                 return true;
             }
-            crate::inline::clamped(lines, rows.clamp as usize, || {
+            crate::inline::clamped(lines, clamp as usize, || {
                 match self.text_runs.get(&id).filter(|runs| !runs.is_empty()) {
                     Some(runs) => runs.iter().map(|run| run.text.len()).sum(),
                     None => {

@@ -729,7 +729,7 @@ test('element geometry tracks border boxes, transformed frames and natural heigh
 });
 
 registerReveals(publish, visit, settled);
-registerTruncation(publish, visit, settled);
+registerTruncation(publish, visit, settled, build);
 
 test('a context menu can run an action without taking the browser menu', async () => {
   const html = publish('context-menu', `component App:

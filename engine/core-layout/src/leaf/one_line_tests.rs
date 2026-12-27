@@ -300,12 +300,21 @@ fn measured_and_shaped_lines_report_the_same_cuts() {
     let clamp = (P::LINE_CLAMP, V::Integer(2));
     let low = (P::HEIGHT, V::Length(20 * 64));
     let text = "one two three four";
+    let zero = (P::WIDTH, V::Length(0));
+    let tall = (P::HEIGHT, V::Length(80 * 64));
+    let narrow = (P::WIDTH, V::Length(60 * 64));
     let width = 110 * 64;
     for (style, expected) in [
         (&[nowrap, end, hidden][..], true),
         (&[pre, end, hidden], true),
         (&[nowrap, end], false),
         (&[clamp, low], true),
+        (&[clamp, narrow, tall], true),
+        (&[clamp, nowrap], false),
+        (&[clamp, pre, end], false),
+        (&[clamp, nowrap, hidden], false),
+        (&[clamp, pre, end, hidden], true),
+        (&[zero, nowrap, end, hidden], false),
         (&[clamp], false),
     ] {
         let rules: Vec<_> = [FONT, (P::LINE_HEIGHT, V::Length(20 * 64))]

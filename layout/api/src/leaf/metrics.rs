@@ -102,7 +102,7 @@ pub trait MeasureLeaf {
     fn reused_at(&self, _: U) {}
     /// Whether a line limit or an ellipsis leaves out part of the text in a content box of this size.
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-    fn cuts_text(&self, _: [U; 2]) -> Result<bool, LeafFailure> {
+    fn cuts_text(&self, _: [U; 2], _ellipsis: bool) -> Result<bool, LeafFailure> {
         Ok(false)
     }
     fn measure(&self, known: [Option<U>; 2]) -> Result<LeafMetrics, LeafFailure>;

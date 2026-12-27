@@ -262,10 +262,10 @@ impl MeasureLeaf for FittingLeaf {
         self.own.drawn.baseline_stays_in_box()
     }
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-    fn cuts_text(&self, room: [LayoutUnit; 2]) -> Result<bool, LeafFailure> {
+    fn cuts_text(&self, room: [LayoutUnit; 2], ellipsis: bool) -> Result<bool, LeafFailure> {
         let shrunk = self.shrunk(room.map(LayoutUnit::raw))?;
         let text = shrunk.as_deref().unwrap_or(&self.own);
-        text.drawn.cuts_text(room)
+        text.drawn.cuts_text(room, ellipsis)
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let asked = &self.own.drawn.base.asked;

@@ -1,4 +1,5 @@
 // `truncationchange` against the lines that a browser draws.
+import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 
@@ -89,6 +90,8 @@ async function hiddenLabel(page, url, settled) {
     ['overflow:hidden!important', true],
     ['white-space:normal!important;display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;height:40px', false],
     ['height:20px', true],
+    ['display:block!important;width:60px!important;height:80px', false],
+    ['display:-webkit-box!important', true],
   ]) {
     await page.addStyleTag({content: `[data-testid=label]{${css}}`});
     log += `${cut},`;
@@ -103,8 +106,96 @@ async function hiddenLabel(page, url, settled) {
   expect(await page.evaluate(() => window.watching())).toBe(0);
 }
 
-export function registerTruncation(publish, visit, settled) {
+// Match the measured and shaped cases in one_line_tests.rs and the authored test.
+const cases = [
+  [60, 'line-clamp=2', true],
+  [60, 'line-clamp=2 line-height=0.5', true],
+  [110, 'line-clamp=2', false],
+  [110, 'line-clamp=2 white-space="nowrap"', false],
+  [110, 'line-clamp=2 white-space="pre" text-overflow="ellipsis" testId="visible"', false],
+  [110, 'line-clamp=2 white-space="nowrap" overflow="hidden" text-overflow="clip"', false],
+  [110, 'line-clamp=2 white-space="pre" overflow="hidden" text-overflow="ellipsis"', true],
+  [0, 'white-space="nowrap" overflow="hidden" text-overflow="ellipsis"', false],
+];
+const labels = `component App:
+${cases.map((_, i) => `  state report${i} = ""
+  action record${i}(cut: bool):
+    report${i} = cut.toString()`).join('\n')}
+  view:
+    column:
+${cases.map(([width, style], i) => `      text "one two three four" width=${width} height=80 flex-shrink=0 font-size=16 font-family="monospace" ${style} truncationchange=record${i}
+      text report${i} testId="report-${i}"`).join('\n')}
+`;
+
+const fontLabel = `component App:
+  state reports = ""
+  action record(cut: bool):
+    reports = \`\${reports}\${cut},\`
+  view:
+    column:
+      text "iiiiiiiiiiiiiiiiiiiiiiii" testId="label" font-family="Card, monospace" width=200 height=60 font-size=28 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" truncationchange=record
+      text reports testId="log"
+`;
+
+const frames = page => page.evaluate(() => new Promise(done =>
+  requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+async function lateFont(page, url, settled) {
+  // WebKit can resolve ready without dispatching loadingdone.
+  await page.addInitScript(() => document.fonts.addEventListener('loadingdone', e => e.stopImmediatePropagation()));
+  await page.goto(url.href);
+  await settled(page, 'log', 'true,');
+  await frames(page);
+  await page.route('**/card.ttf', route => route.fulfill({path: join(import.meta.dir, '../fixtures/InterVariable.ttf')}));
+  await page.evaluate(async () => {
+    const face = new FontFace('Card', 'url(/card.ttf)');
+    document.fonts.add(face);
+    await face.load();
+    await document.fonts.ready;
+  });
+  await frames(page);
+  expect(await page.getByTestId('label').evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
+  expect(await page.getByTestId('log').textContent()).toBe('true,false,');
+}
+
+export function registerTruncation(publish, visit, settled, build) {
+  test('truncationchange sees new words inside a shadow root', async () => {
+    const {out} = build('shadow-cut', source, false, {}, ['--embed']);
+    await visit('<div id="host"></div>', async (page, url) => {
+      await page.goto(url.href);
+      await page.evaluate(async () => (await import('/index.js')).mount(document.querySelector('#host')));
+      const reports = page.getByTestId('reports');
+      await frames(page);
+      expect(await reports.textContent()).toBe('false,');
+      await page.getByRole('button', {name:'Lengthen'}).click();
+      await frames(page);
+      expect(await reports.textContent()).toBe('false,true,');
+    }, path => path === '/index.js' ? new Response(Bun.file(join(out, 'index.js'))) : null);
+  });
   for (const engine of ['chromium', 'firefox', 'webkit']) {
+    test(`truncationchange measures lines in a tall box in ${engine}`, async () => {
+      const browser = await suiteBrowser(engine);
+      try {
+        await visit(publish('cut-lines-' + engine, labels, false), async (page, url) => {
+          await page.goto(url.href);
+          // The clamp supplies overflow:hidden. Let the preformatted line overflow visibly.
+          await page.addStyleTag({content: '[data-testid=visible]{overflow:visible!important}'});
+          await frames(page);
+          const reports = await page.locator('[data-testid^="report-"]').allTextContents();
+          expect(reports).toEqual(cases.map(row => String(row[2])));
+        }, undefined, browser);
+      } finally {
+        await browser.close();
+      }
+    });
+    test(`truncationchange follows a late font in ${engine}`, async () => {
+      const browser = await suiteBrowser(engine);
+      try {
+        await visit(publish('cut-font-' + engine, fontLabel, false), (page, url) => lateFont(page, url, settled), undefined, browser);
+      } finally {
+        await browser.close();
+      }
+    });
     test(`a text says when words are cut from a box that keeps its size in ${engine}`, async () => {
       const html = publish(`truncation-${engine}`, source, false);
       const browser = await suiteBrowser(engine);
