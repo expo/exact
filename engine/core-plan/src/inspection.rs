@@ -729,6 +729,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             let plays = matches!(host, UIKit | AndroidCanvas);
             if sound && !(plays && native_tables::foreground_audio(p, &n)) {
+                site(AdmissionSite::Node(node_id), "node.Audio");
                 a.count_str("node.Audio", 1, true);
             }
             // The linker checks player options before it emits a product.
@@ -872,6 +873,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     if media.is_some() && !listening && links.property_mask & IMAGE_ERRORS == 0 =>
                 {
                     Some("handlers.error-target")
+                }
+                event if reports && uikit && native_tables::buffer_event(event) => {
+                    (!native_tables::is_audio(p, &n)).then_some("handlers.audio-target")
                 }
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
@@ -1068,7 +1072,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let refused = match b.style_id() {
                 Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) if apple => {
+                Some(StyleId::Fit) if apple || host == AdmissionHost::Gtk => {
                     let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
                     !sites::shrinks_lines(p, node_id, &b, runs)
                 }

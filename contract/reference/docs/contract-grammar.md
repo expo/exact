@@ -443,16 +443,22 @@ A child that also owns a data resource or a task has fewer places:
 - With a data resource, do not use a component `key=` or a `some` or `none`
   arm. In a row, use one `for` that is not virtualized, and put no `if`,
   `match` or second `for` around the loop or around the child in its row.
-- With a task, use the child only at a fixed place, under an `if` or in a
-  `match` arm other than `some` and `none`.
+- With a task, keep the child outside route screens. Use it only at a fixed
+  place, under an `if`, in a `match` arm other than `some` and `none`, or in a
+  tab panel as described below.
+- A tab panel can hold a child with a data resource or a task when the panel is
+  outside every other tab panel, no `for`, `if` or `match` surrounds the panel
+  or the child, and neither the child nor a component around it has a `key=`.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
 result and status. A late reply cannot run that send's handlers, even if
 the child appears again.
 
-The mutation's `refreshes` can name only the child's own resources, which
-request nothing while the child is hidden.
+The mutation's `refreshes` can name only the child's own resources. Under
+an `if` or view `match` arm, those resources request nothing while the
+child is hidden. In a tab panel, they do not wait for the tab to be
+selected and continue while another tab is selected.
 
 To refresh a root resource after the child closes, declare the mutation in
 the root component and pass the action that sends it as a prop.

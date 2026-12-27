@@ -56,6 +56,7 @@ export class RouteNode extends Node {
     if (name === 'data-route-top') this.dataset.routeTop = String(value);
   }
   matches(selector) {
+    if (selector === '[data-route-pane]') return this.getAttribute('data-route-pane') !== null;
     if (selector === '[data-route-top=false]') return this.dataset.routeTop === 'false';
     if (selector === ':disabled') return Boolean(this.disabled || this.getAttribute('disabled') !== null);
     if (selector === '[inert],[inert] *') return Boolean(this.closest('[inert]'));
