@@ -17,4 +17,3 @@ extension SessionView: UIScrollViewDelegate {
 
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
 private func interruptEndReveal(_: some UIScrollView) {}
-private func endRevealTravel(_: some UIScrollView) {}
