@@ -627,7 +627,7 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Linux,
                     "org.freedesktop.portal.Notification",
-                    vec!["local".into(), "dismiss".into()],
+                    vec!["local".into(), "dismiss".into(), "badge".into()],
                 ),
                 refused(Target::Windows, desktop),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),

@@ -106,6 +106,10 @@ pub(super) struct Inner {
 }
 
 pub(super) struct Modal {
+    pub target: Target,
+    pub dark: bool,
+    pub opacity: f32,
+    pub motion: Option<Box<motion::Motion>>,
     pub veil: Option<u32>,
     pub material: Option<u32>,
     pub radius: f32,
@@ -293,6 +297,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut pickers = input::Pickers::default();
         #[cfg(feature = "commands")]
         cache.revoke(host);
+        #[cfg(feature = "tray")]
+        icons.retire();
         let mut pending = None;
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
@@ -334,6 +340,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if let Some(port) = &mut port {
                 if epoch != ticket.epoch() {
                     epoch = ticket.epoch();
+                    #[cfg(feature = "tray")]
+                    icons.retire();
                     queued.clear();
                     pending = None;
                     shown = None;
@@ -372,6 +380,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "account")]
             {
                 if screen.expired() {
+                    #[cfg(feature = "tray")]
+                    icons.retire();
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
@@ -435,6 +445,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if step != Step::None {
                 changed = true;
                 if step == Step::Replace {
+                    #[cfg(feature = "tray")]
+                    icons.retire();
                     detailed = None;
                     shown = None;
                     previous = None;
@@ -496,6 +508,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if MOTION && receipt.deliveries != host.deliveries() {
                 changed = true;
                 hold = None;
+                receipt.hold = None;
             }
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
@@ -810,6 +823,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 #[cfg(feature = "tray")]
+                Action::Status(issued, ..) if issued != icons.era() => continue,
+                #[cfg(all(feature = "tray", feature = "account"))]
+                Action::Status(..) if screen.expired() => continue,
+                #[cfg(feature = "tray")]
                 Action::Status(..) | Action::Kept(..) => {
                     host.input(action)?;
                     continue;
@@ -963,21 +980,28 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
                 #[cfg(feature = "context-menus")]
-                Action::Context(t, _) if live(*t) => {}
+                Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
-                    if MOTION
-                        && live(*t)
-                        && !changed
-                        && !host.stale()
-                        && receipt.accepts(*t, *frame) =>
+                    if MOTION && live(*t) && receipt.accepts(*t, *frame) =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{LongPress, PanRelease};
-                    if *frame != receipt.id && !matches!(kind, PanRelease { .. }) {
+                    use exact_motion::gesture::GestureCommitKind::{
+                        LongPress, PanRelease, TransformRelease,
+                    };
+                    // A pan can follow the hold, and a photo's transform its pan. The first
+                    // action stages a frame that the second must outlive.
+                    let still = !changed && !host.stale();
+                    let admitted = match kind {
+                        // Pictures that the pan's action shows can ask for a frame of their own.
+                        TransformRelease { .. } if *frame != receipt.id => true,
+                        PanRelease { .. } => still,
+                        _ => still && *frame == receipt.id,
+                    };
+                    if !admitted {
                         continue;
                     }
-                    if *kind == LongPress {
+                    if matches!(kind, LongPress | PanRelease { .. }) {
                         hold = Some((*t, *frame));
                     }
                     changed = true;
