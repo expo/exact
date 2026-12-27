@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "watch_state.rs"]
 mod watch_state;
+#[path = "widgets/values.rs"]
+mod widget_values;
 
 #[derive(Debug)]
 /// A product with a session archive of its own: Hello on the incremental core, the same
@@ -209,6 +211,7 @@ impl Selected {
         if self.watch_state.is_some() {
             manifest.admit_watch_sync(true)?;
         }
+        self.config.uikit.widget_values = false;
         self.own = None;
         Ok(())
     }

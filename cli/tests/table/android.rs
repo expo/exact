@@ -1272,6 +1272,30 @@ fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
     );
 }
 
+#[test]
+fn linux_check_accepts_a_stopped_key_and_no_stopped_press() {
+    for (handler, code) in [("keydown", 0), ("press", 1)] {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action stop:
+    last = "x"
+    stopPropagation()
+  view:
+    column:
+      button "Go" {handler}=stop
+      text last
+"#
+        );
+        let source = match handler {
+            "keydown" => source.replace("action stop:", "action stop(key: string):"),
+            _ => source,
+        };
+        let out = run_app("exact check linux", &source);
+        assert_eq!(out.exit_code, code, "{handler}: {:?}", out.findings);
+    }
+}
+
 const COPY: &str = include_str!("../../../modules/packages/clipboard/tests/sensitive/app.contract");
 const COPY_CONFIG: &[u8] =
     include_bytes!("../../../modules/packages/clipboard/tests/sensitive/app.json");
@@ -1333,6 +1357,14 @@ component App:
             &secret,
             &[&[sensitive, "works on Android"]],
         );
+    }
+    let marked = r#"    if page.platform == "android":
+      put(text="314159", sensitive=true)
+    else:
+      put(text="314159")"#;
+    let arms = text.replace(r#"    put(text="314159"OPTION)"#, marked);
+    for host in ["android", "ios", "macos"] {
+        copies(&format!("exact check {host}"), &arms, &[]);
     }
     let expiring = text.replace("OPTION", ", expiresIn=60000");
     let expiry = "Remove `expiresIn` from `writeText`";
