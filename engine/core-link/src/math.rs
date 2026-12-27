@@ -103,6 +103,7 @@ fn to_kernel_env(env: &LayoutEnv) -> Env {
         k.regions = Some(env.regions.edges);
     }
     k.titlebar_area = env.titlebar_area.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+    k.display_corner = env.display_corner;
     k.cols = env.fold.cols.max(1);
     k.rows = env.fold.rows.max(1);
     if env.fold.segment_count > 0 {
@@ -240,6 +241,10 @@ fn lower_node_op(node: &Node, ops: &mut Vec<MathOp>) -> Option<MathOp> {
             let fallback = (f32::from_bits(*p), f32::from_bits(*px));
             Some(Op::TitleBar(*var as u8, Some(fallback)))
         }
+        Node::Env(EnvTerm::DisplayCorner(fallback)) => {
+            let fallback = fallback.map(|(p, px)| (f32::from_bits(p), f32::from_bits(px)));
+            Some(Op::DisplayCorner(fallback))
+        }
         Node::Negate(inner) => lower_node(inner, ops).map(Op::Negate),
         Node::Invert(inner) => lower_node(inner, ops).map(Op::Invert),
         Node::Sum(children)
@@ -329,6 +334,7 @@ pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
                 | MathOp::Segment(..)
                 | MathOp::SegmentPlus(..)
                 | MathOp::TitleBar(..)
+                | MathOp::DisplayCorner(_)
         )
     })
 }

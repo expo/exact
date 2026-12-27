@@ -59,6 +59,7 @@ pub enum PaintValue {
     Percent(u32),
     /// The least radius of a corner that follows the box around.
     Concentric(u32),
+    Display(DisplayRadius),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -163,7 +164,9 @@ mod accents;
 pub use accents::{AccentPairs, AccentUse};
 #[path = "paint/concentric.rs"]
 mod concentric;
+mod display;
 pub use concentric::{Concentric, Corners, Declared, Following};
+pub use display::DisplayRadius;
 #[path = "gradients.rs"]
 mod gradients;
 #[cfg(any(
@@ -682,6 +685,10 @@ impl Op {
                     V::Role(id) | V::AccentRole(id) => {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
+                    }
+                    V::Display(radius) => {
+                        detail = [radius.least, radius.without];
+                        [radius.by, radius.plus]
                     }
                     V::Index(z) => [z.unwrap_or_default() as u32, z.is_some().into()],
                     V::Opacity(n)

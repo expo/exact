@@ -16,6 +16,7 @@ CompositionStubKt.class
 ContextPressStubKt.class
 DeliveryStubKt.class
 DisclosureStubKt.class
+DisplayCornerStubKt.class
 ElementActionsStubKt.class
 EventStreamsStubKt.class
 ExactAudioHostStubKt.class

@@ -36,9 +36,14 @@ pub struct Concentric {
 }
 
 impl Concentric {
+    /// Compare the box's corners at each publication, as for a corner that follows a box.
+    pub(super) fn watch(&mut self) {
+        self.code = Some(&FOLLOWING);
+    }
+
     pub(super) fn follow(&mut self, corner: u8) {
         self.corners |= 1 << corner;
-        self.code = Some(&FOLLOWING);
+        self.watch();
     }
 }
 
@@ -97,6 +102,9 @@ fn resolve(
     row: &TextNode,
     input: &PaintInputs<'_>,
 ) -> Corners {
+    if input.concentric.corners == 0 {
+        return input.corners;
+    }
     let [mut left, mut top, width, height] = core.host_frame(row);
     let mut out = input.corners;
     let around = |row: &TextNode| core.reader().get(row.layout?.parent?);

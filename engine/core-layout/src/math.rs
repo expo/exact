@@ -153,15 +153,11 @@ impl MathEnv<'_> {
     }
 
     fn title_bar(&self, var: u8, fallback: Option<(f32, f32)>) -> Option<CalcExpression> {
-        let (percent, px) = match self.titlebar_area {
-            Some(area) => (0., *area.get(usize::from(var))?),
-            None => fallback?,
+        let reported = match self.titlebar_area {
+            Some(area) => Some(*area.get(usize::from(var))?),
+            None => None,
         };
-        Some(if percent == 0. {
-            CalcExpression::pixels(f64::from(px))
-        } else {
-            linear(f64::from(percent), f64::from(px))
-        })
+        reported_or(reported, fallback)
     }
 
     fn region_depth(&self, region: u8, edge: u8) -> Option<f64> {
@@ -195,6 +191,16 @@ pub enum ViewportAxis {
     Height,
     Min,
     Max,
+}
+
+/// What the host reports, else the `(percent, px)` fallback.
+fn reported_or(value: Option<f32>, fallback: Option<(f32, f32)>) -> Option<CalcExpression> {
+    let (percent, px) = value.map(|px| (0., px)).or(fallback)?;
+    Some(if percent == 0. {
+        CalcExpression::pixels(f64::from(px))
+    } else {
+        linear(f64::from(percent), f64::from(px))
+    })
 }
 
 /// Compact `#![no_std]`-compatible immutable expression IR emitted into generated
@@ -244,6 +250,8 @@ pub enum MathOp {
     SegmentPlus(u8, u8, u8, f32),
     /// Index into `[x, y, width, height]` and optional `(percent, px)` fallback.
     TitleBar(u8, Option<(f32, f32)>),
+    /// The display's corner radius, with a fallback as in [`Self::TitleBar`].
+    DisplayCorner(Option<(f32, f32)>),
     Sum(u16, u16),
     Product(u16, u16),
     Negate(u16),
@@ -387,6 +395,7 @@ fn eval_scalar(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<f64> {
     match op {
         MathOp::Number(v) => Some(v),
         MathOp::TitleBar(var, fallback) => Some(env.title_bar(var, fallback)?.px),
+        MathOp::DisplayCorner(fallback) => Some(reported_or(env.display_corner, fallback)?.px),
         MathOp::Sum(start, len) | MathOp::Product(start, len) => {
             let mul = matches!(op, MathOp::Product(..));
             let mut total = if mul { 1.0 } else { 0.0 };
@@ -492,6 +501,9 @@ fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
         MathOp::PercentF64(p) => Some(CalcValue::Linear(linear(p, 0.))),
         MathOp::Number(v) => Some(CalcValue::Number(v)),
         MathOp::TitleBar(var, fallback) => Some(CalcValue::Linear(env.title_bar(var, fallback)?)),
+        MathOp::DisplayCorner(fallback) => {
+            reported_or(env.display_corner, fallback).map(CalcValue::Linear)
+        }
         MathOp::Calc(p, v) => Some(CalcValue::Linear(linear(f64::from(p), f64::from(v)))),
         MathOp::Sum(start, len) | MathOp::Product(start, len) => {
             let end = start.checked_add(len)?;
@@ -610,6 +622,7 @@ fn scalar_check(ops: &[MathOp], idx: u16, percent: &mut bool) -> Option<(i8, usi
         | MathOp::PercentF64(_)
         | MathOp::Calc(..)
         | MathOp::TitleBar(..)
+        | MathOp::DisplayCorner(_)
         | MathOp::Auto => None,
         MathOp::Number(_) => Some((0, 1)),
         MathOp::Input(i) => scalar_check(ops, i, percent),

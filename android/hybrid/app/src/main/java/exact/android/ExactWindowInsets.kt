@@ -26,7 +26,7 @@ internal open class ExactWindowInsets(
     private val activity: Activity,
     val density: Float,
     private val onResize: (WindowSample) -> Unit,
-) {
+) : CornerInsets() {
     private var top = 0f
     private var right = 0f
     private var bottom = 0f
@@ -46,6 +46,7 @@ internal open class ExactWindowInsets(
             val metrics = activity.windowManager.currentWindowMetrics
             val bounds = metrics.bounds
             readSafeArea(metrics.windowInsets.getInsetsIgnoringVisibility(safeTypes))
+            if (DISPLAY_CORNER) readCorner(metrics.windowInsets, density)
             return sample(bounds.width() / density, bounds.height() / density)
         }
         val dm = activity.resources.displayMetrics
@@ -94,6 +95,7 @@ internal open class ExactWindowInsets(
             readLegacyInsets(view, insets)
         }
         updateSize(view)
+        if (DISPLAY_CORNER && readCorner(view, insets, density)) onResize(current)
     }
 
     protected open fun updateSize(view: View) {

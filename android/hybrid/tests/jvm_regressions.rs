@@ -305,6 +305,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PhotoTimingTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/HoverLookTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/WindowBarsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/DisplayCornerTest.java"));
+    gestures
+        .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/CornerNative.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -641,6 +644,7 @@ object PlainStubParityTest {
         "CompositionStubKt.class",
         "ContextPressStubKt.class",
         "DisclosureStubKt.class",
+        "DisplayCornerStubKt.class",
         "ElementActionsStubKt.class",
         "EventStreamsStubKt.class",
         "ExactControlsStubKt.class",
@@ -751,6 +755,8 @@ object PlainStubParityTest {
                 "setSystemGestureExclusionRects",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
+                "CornerNative",
+                "getRoundedCorner",
                 "BorderPatternStubKt",
                 "BoxShadowStubKt",
                 "ImageBlurStubKt",
@@ -786,6 +792,7 @@ object PlainStubParityTest {
                 // Only a class reference has the name's length before it.
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",

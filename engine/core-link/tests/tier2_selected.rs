@@ -1077,6 +1077,8 @@ component App
 
 #[path = "../../../layout/api/tests/support/allocations.rs"]
 mod allocations;
+#[path = "tier2_selected/display_corner.rs"]
+mod display_corner;
 #[path = "tier2_selected/title_bar.rs"]
 mod title_bar;
 

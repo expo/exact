@@ -245,6 +245,24 @@ The inner radius is 16, the radius of the card less the 8 points between the two
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
 
+### Follow the corners of the display
+
+A card near the edge of the screen looks right when its corners run parallel to those of the display. On Android 12 and later, `env(-exact-display-corner-radius)` is the largest corner radius of the display, in the same points as every length.
+
+```contract
+component App:
+  view:
+    column viewport-fit="cover" height="100%" padding=8:
+      column flex-grow=1 background-color="-exact-secondary-background" border-radius="max(16px, env(-exact-display-corner-radius, 0px) - 8px)"
+```
+
+On a display with corners of 48 points, the card's radius is 40: the display's radius less the 8 points between the two edges. Where the radius is not known, the length after the comma applies, and `max()` keeps the card at 16.
+
+- It is one number for all four corners. It changes when the window moves away from a corner, as in split screen.
+- In a corner, use it alone, in `calc()` with numbers and pixels, or in `max()` with them. A percentage is a fallback only for the name alone. `width`, `padding` and the other lengths take it too.
+- Android 11 and earlier, macOS, Windows, Linux and the web do not report a radius, so the fallback applies. Without a fallback the corner is square.
+- `exact check` refuses the name on iOS. Write a length there, such as `border-radius=44`.
+
 ### Cast a shadow from text or artwork
 
 `box-shadow` follows the box of an element. To follow the letters of a label, use `text-shadow`. To follow everything that an element draws, including its children, use `filter` with `drop-shadow()`.
@@ -876,6 +894,7 @@ Native hosts refuse `position="fixed"`. Use `position="absolute"` directly insid
 | `-exact-readable-content-inset-<edge>` | A width comfortable for reading, inside the margins. |
 | `-exact-safe-area-corners-inset-<edge>`, `-exact-layout-margins-corners-inset-<edge>`, `-exact-readable-content-corners-inset-<edge>` | The same region, also clear of the display's or window's corners. |
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
+| `-exact-display-corner-radius` | The largest corner radius of the display. See [below](#follow-the-corners-of-the-display). |
 
 An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
 

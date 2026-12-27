@@ -672,12 +672,16 @@ impl Calc {
         }
         self.owner_read = true;
         // Core always supplies the safe area. A missing region inherits
-        // that edge. Segments can be undefined. A title-bar area keeps a
-        // px or percentage fallback for a host that reports none.
+        // that edge. Segments can be undefined. A title-bar area and the
+        // display's corner keep a px or percentage fallback for a host that reports none.
         let term = match term {
             EnvTerm::Inset(_) | EnvTerm::Region(..) => term,
-            EnvTerm::TitleBar(var) => match title_bar_fallback(&fallback) {
+            EnvTerm::TitleBar(var) => match plain_fallback(&fallback) {
                 Some((percent, px)) => EnvTerm::TitleBarOr(var, percent.to_bits(), px.to_bits()),
+                None => return why(p, refusal::FALLBACK),
+            },
+            EnvTerm::DisplayCorner(_) => match plain_fallback(&fallback) {
+                Some(value) => EnvTerm::DisplayCorner(Some((value.0.to_bits(), value.1.to_bits()))),
                 None => return why(p, refusal::FALLBACK),
             },
             _ => return why(p, refusal::FALLBACK),
@@ -686,9 +690,9 @@ impl Calc {
     }
 }
 
-/// A title-bar fallback a host can read without a font, `0`, px or a
+/// A fallback a host can read without a font, `0`, px or a
 /// percentage, as `(percent, px)`.
-fn title_bar_fallback(text: &str) -> Option<(f32, f32)> {
+fn plain_fallback(text: &str) -> Option<(f32, f32)> {
     let mut input = ParserInput::new(text);
     let mut p = Parser::new(&mut input);
     let value = match p.next().ok()? {
@@ -789,6 +793,7 @@ pub(super) fn env_parts(
     let indices: Vec<&str> = indices.iter().map(String::as_str).collect();
     let term = match env::TitleBarVar::from_name(&name) {
         Some(var) if indices.is_empty() => EnvTerm::TitleBar(var),
+        _ if name == env::DISPLAY_CORNER && indices.is_empty() => EnvTerm::DisplayCorner(None),
         _ => match env::named(&name, &indices)? {
             Dimension::Env(edge, _) => EnvTerm::Inset(edge),
             Dimension::Segment(var, x, y, _) => EnvTerm::Segment(var, x, y),
