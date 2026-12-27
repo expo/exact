@@ -1232,3 +1232,34 @@ mod decoration_tests;
 mod picker_tests;
 #[path = "role_tests.rs"]
 mod role_tests;
+
+#[test]
+fn a_fitted_page_needs_a_height_its_children_can_set() {
+    for (stop, height, accepted) in [
+        ("large", r#"height="100%""#, true),
+        ("fit-content", "inset=0", true),
+        ("fit-content", r#"height="100%""#, false),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    main:
+      column navigationKey="details" navigationPresentation="modal" navigationDetent="{stop}" position="absolute" {height}:
+        text "Details"
+"#
+        );
+        let (dir, plan) = compile_ios_plan(&source);
+        let result = admit_ios_plan(&plan, dir.path(), false);
+        if accepted {
+            result.unwrap();
+        } else {
+            let refused = result.unwrap_err();
+            assert!(
+                refused
+                    .iter()
+                    .any(|r| r.key.as_deref() == Some("navigationDetent.page-height")),
+                "{refused:?}"
+            );
+        }
+    }
+}

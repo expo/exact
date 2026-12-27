@@ -53,6 +53,9 @@ impl SwiftHooks {
         self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
+        if sheets && !reloadable {
+            self.page_detents = exact_core_plan::native_tables::page_stops(plan).collect();
+        }
         self.sheet_options = window_hooks::sheet_options(plan);
         self.route_grabber = self.live_routes()
             || sheets

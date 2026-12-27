@@ -812,6 +812,19 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 a.count_str(key, 1, true);
             }
         }
+        if uikit
+            && native_tables::page_detents(p, &n).is_some_and(|words| words.contains("fit-content"))
+        {
+            if let Some(id) = n.bindings.iter().find(|&id| {
+                let size = p.binding(id);
+                size.is_style(StyleId::Height)
+                    && !matches!(size.direct_text(p), Some("auto" | "fit-content"))
+            }) {
+                let key = "navigationDetent.page-height";
+                site(NodeBinding(node_id, id), key);
+                a.count_str(key, 1, true);
+            }
+        }
         for id in n.handlers.iter() {
             if let Some(key) = match p.handler(id).event {
                 E::Contextmenu

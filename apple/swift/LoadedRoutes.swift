@@ -21,7 +21,8 @@ private final class LoadedRoutes {
   var sizes: [UInt32: (style: UIModalPresentationStyle, width: CGFloat)] = [:]
   var preferences: [UInt32: Preferences] = [:]
   var routes: [UInt32: [Stop]] = [:]
-  var fitted: Set<UInt32> = []
+  var hasFit = false
+  var pages: [UInt32: [Stop]] = [:]
 
   init(_ session: UnsafeMutableRawPointer) {
     insets = exact_session_inset_readers(session)
@@ -40,21 +41,40 @@ private final class LoadedRoutes {
           edgeAttached: edge, scrollExpands: expands?.pointee,
           widthFollows: follows?.pointee, undimmed: limit)
       })
-    exact_session_route_stops(session, context) {
-      raw, route, index, unit, value in
+    exact_session_route_stops(session, context) { raw, route, index, unit, value in
       guard let raw, let unit else { return }
       let table = Unmanaged<LoadedRoutes>.fromOpaque(raw).takeUnretainedValue()
-      let name = String(cString: unit)
-      let id: Detent.Identifier
-      switch name {
-      case "medium": id = .medium
-      case "large": id = .large
-      default: id = .init("exact.route.\(route).\(name).\(index)")
-      }
-      if name == "fit" { table.fitted.insert(route) }
       table.routes[route, default: []].append(
-        Stop(declared: index, unit: name, value: value, id: id))
+        table.stop(route, index, String(cString: unit), value))
     }
+    exact_session_page_stops(session, context) { raw, page, index, unit, value in
+      guard let raw, let unit else { return }
+      let table = Unmanaged<LoadedRoutes>.fromOpaque(raw).takeUnretainedValue()
+      table.pages[page, default: []].append(table.stop(page, index, String(cString: unit), value))
+    }
+  }
+
+  private func stop(_ route: UInt32, _ index: Int, _ name: String, _ value: Double) -> Stop {
+    if name == "fit" { hasFit = true }
+    let id: Detent.Identifier
+    switch name {
+    case "medium": id = .medium
+    case "large": id = .large
+    default: id = .init("exact.route.\(route).\(name).\(index)")
+    }
+    return Stop(declared: index, unit: name, value: value, id: id)
+  }
+
+  @MainActor private func stops(_ host: SessionView, _ route: UInt32, _ visit: UInt64) -> [Stop]? {
+    if let declared = routes[route] { return declared }
+    guard !pages.isEmpty, let tag = host.controllers[visit]?.viewIfLoaded?.tag,
+      let node = UInt32(exactly: tag), let page: ExactSceneSite = host.snapshot?.row(node, .site)
+    else { return nil }
+    return pages[page.site]
+  }
+
+  @MainActor func fits(_ host: SessionView, _ entry: ExactSceneEntry) -> Bool {
+    stops(host, entry.route, entry.visit)?.contains { $0.unit == "fit" } == true
   }
 
   func identifier(_ route: UInt32, _ index: Int) -> Detent.Identifier? {
@@ -79,7 +99,7 @@ private final class LoadedRoutes {
 
   @MainActor
   func detents(_ host: SessionView, _ route: UInt32, _ visit: UInt64) -> [Detent]? {
-    routes[route]?.map { stop in
+    stops(host, route, visit)?.map { stop in
       switch stop.unit {
       case "medium": return .medium()
       case "large": return .large()

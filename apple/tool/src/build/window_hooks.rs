@@ -304,25 +304,46 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let activity = hooks.window_host && !hooks.account_view;
     let scenes = hooks.window_host && hooks.account_windows;
     let live = hooks.live_routes() && hooks.window_host;
-    let mut cases = String::new();
-    if hooks.window_host && !live {
-        for (route, words) in &hooks.route_detents {
+    let cases = |specs: &[(u32, Vec<String>)]| {
+        let mut cases = String::new();
+        for (key, words) in specs {
             let detents = route_order(words)
                 .into_iter()
-                .map(|(i, stop)| swift_detent(stop, *route, i))
+                .map(|(i, stop)| swift_detent(stop, *key, i))
                 .collect::<Vec<_>>();
             if !detents.is_empty() {
-                let _ = writeln!(cases, "    case {route}: return [{}]", detents.join(", "));
+                let _ = writeln!(cases, "    case {key}: return [{}]", detents.join(", "));
             }
+        }
+        cases
+    };
+    let mut body = String::new();
+    if live {
+        body.push_str("loadedRoutes(self)?.detents(self, route, visit)");
+    } else if hooks.window_host {
+        for (key, specs) in [
+            ("route", &hooks.route_detents),
+            ("page.site", &hooks.page_detents),
+        ] {
+            let arms = cases(specs);
+            if arms.is_empty() {
+                continue;
+            }
+            if key == "page.site" {
+                body.push_str("\n    guard let tag = controllers[visit]?.viewIfLoaded?.tag, let node = UInt32(exactly: tag), let page: ExactSceneSite = snapshot?.row(node, .site) else { return nil }");
+            }
+            let _ = write!(
+                body,
+                "\n    switch {key} {{\n{arms}    default: break\n    }}"
+            );
+        }
+        if !body.is_empty() {
+            body.push_str("\n    return nil\n  ");
         }
     }
     methods! { out;
-        live || !cases.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
-            &if live {
-                "loadedRoutes(self)?.detents(self, route, visit)".to_owned()
-            } else {
-                format!("\n    switch route {{\n{cases}    default: return nil\n    }}\n  ")
-            }, "nil";
+        !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
+            &body, "nil";
     }
     out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
     methods! { out;
@@ -575,7 +596,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || owner_keyboard
             || keyboard_reader
             // Fitted sheets need the controller's safe area before their content resizes.
-            || fitted_routes(&route_detent_specs(plan)).next().is_some(),
+            || fitted_routes(&route_detent_specs(plan)).next().is_some()
+            || exact_core_plan::native_tables::page_stops(plan).any(|(_, words)| words.iter().any(|word| word == "fit-content")),
         document_regions: insets.regions
             || selection::style_reads(plan, |_, _, s| selection::reads_layout_region(s)),
         owner_keyboard: owner_keyboard || keyboard_reader,
@@ -608,12 +630,28 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
 /// The Swift test that the route of `entry` fits its sheet to its content.
 fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
     if hooks.live_routes() {
-        return Some(format!(
-            "loadedRoutes({host})?.fitted.contains(entry.route) == true"
-        ));
+        return Some(format!("loadedRoutes({host})?.fits({host}, entry) == true"));
     }
     let fit: Vec<_> = fitted_routes(&hooks.route_detents).collect();
-    (!fit.is_empty()).then(|| format!("({fit:?} as [UInt32]).contains(entry.route)"))
+    let pages: Vec<_> = fitted_routes(&hooks.page_detents).collect();
+    let mut choices = Vec::new();
+    if !fit.is_empty() {
+        choices.push(format!("({fit:?} as [UInt32]).contains(entry.route)"));
+    }
+    if !pages.is_empty() {
+        let overrides: Vec<_> = hooks
+            .route_detents
+            .iter()
+            .map(|(route, _)| *route)
+            .collect();
+        let guard = if overrides.is_empty() {
+            String::new()
+        } else {
+            format!("!({overrides:?} as [UInt32]).contains(entry.route) && ")
+        };
+        choices.push(format!("{guard}({host}.snapshot?.row(entry.node, .site) as ExactSceneSite?).map({{ ({pages:?} as [UInt32]).contains($0.site) }}) == true"));
+    }
+    (!choices.is_empty()).then(|| choices.join(" || "))
 }
 
 /// Continue the surface of a dialog or a route through the sheet that shows it.
@@ -907,7 +945,7 @@ func lendPixels(_ view: UIView, from source: UIView) {
         live => [r#"@MainActor func usesLoadedOwners(_ view: SessionView, routed: Bool = false) -> Bool {
   if readsNativeHierarchy(view, routed: routed) { return true }
   guard let routes = loadedRoutes(view) else { return false }
-  return !routes.fitted.isEmpty || (routes.insets.controller && (!routed || routes.insets.routed))
+  return routes.hasFit || (routes.insets.controller && (!routed || routes.insets.routed))
 }
 "#];
         live || (owner && hooks.window_host && insets.routed) =>
