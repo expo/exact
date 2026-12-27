@@ -560,6 +560,7 @@ for option in \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
     "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
+    "$has_pointer_events:--cfg exact_pointer_events" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_scroll_zoom:--cfg exact_scroll_zoom" \
     "$has_select:--cfg exact_select_control" \
@@ -1008,6 +1009,7 @@ for f in "$host_dir"/*.kt; do
         HoverLookStub.kt) [ "$has_hover_look" = 0 ] || f="$host_dir/hover/HoverLook.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
+        DialPaintsStub.kt) [ "$has_dials" = 0 ] || f="$host_dir/text/DialPaints.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
@@ -1021,6 +1023,7 @@ for f in "$host_dir"/*.kt; do
         SwipeRowsStub.kt) [ "$has_swipe_rows" = 0 ] || f="$host_dir/scroll/SwipeRows.kt" ;;
         TileReorderStub.kt) [ "$has_tile_reorder" = 0 ] || f="$host_dir/gestures/TileReorder.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
+        PointerInputStub.kt) [ "$has_pointer_events" = 0 ] || f="$host_dir/press/PointerInput.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
         ScrollZoomStub.kt) [ "$has_scroll_zoom" = 0 ] || f="$host_dir/scroll/ScrollZoom.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
