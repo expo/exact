@@ -303,7 +303,11 @@ pub fn schema() -> ModuleSchema {
                 sync_from_owner: false,
                 args: vec![],
                 result: TypeRef::Unit,
-                errors: vec!["AlreadyRecording".into(), "Unavailable".into()],
+                errors: vec![
+                    "AlreadyRecording".into(),
+                    "PermissionDenied".into(),
+                    "Unavailable".into(),
+                ],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "microphone")],
                 coordinators: vec!["audio-capture-session".into()],
                 contention: ContentionPolicy::Busy,

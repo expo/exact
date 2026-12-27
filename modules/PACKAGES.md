@@ -1473,6 +1473,10 @@ deletes any remaining clips when it ends.
   In the Swift provider, use `try await self.context.readFile(path, for: call)`
   for the bytes and `try await self.context.removeFile(path, for: call)`
   to discard them. Pass the operation's `CallContext` as `call`.
+- On Android, explain the microphone use in
+  `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
+  person refuses the microphone, `startAudioRecording` fails with
+  `PermissionDenied`. Any other failure to start has no such code.
 - On the web, use `await storage.fs.readFile(path)` and
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
