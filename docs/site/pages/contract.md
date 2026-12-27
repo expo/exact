@@ -234,7 +234,7 @@ A build for iOS reads `hint.ios.contract` if it exists beside `hint.contract`. A
 
 - The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux` or `.windows`. The compiler also reads `.tvos` with `contract build --target tvos`, but no `exact` command builds for tvOS.
 - `hint.contract` must exist. `exact check` without a host reads it, so run `exact check ios app.contract` to check the iOS file.
-- Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). A prop with a default in `hint.contract` needs a default in the platform's file too. The platform's file can add a prop that has a default.
+- Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). A prop with a default in `hint.contract` needs a default in the platform's file too, and a `where` in the platform's file must accept every value that `hint.contract` accepts. The platform's file can add a prop that has a default.
 - A `by platform` line loads only the chosen file and that file's own imports, so an iOS file can use a `local/` module that has no web version.
 - The line can also name styles, functions, types, enums, data and keyframes. See [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 

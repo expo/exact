@@ -280,6 +280,9 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
         include_str!("../../../apple/motion/LocalTransfer.swift"),
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift"),
+        include_str!("../swift/LinkFiles.swift"),
+        include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
+        include_str!("../../../apple/motion/SavedLinkFile.swift"),
         include_str!("../swift/SpringLinks.swift"),
         include_str!("SpringLinkProbe.swift"),
     ]);

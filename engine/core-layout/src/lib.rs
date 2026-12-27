@@ -695,7 +695,7 @@ impl CoreLayoutDriver {
         system_spacing! { let style = self.spaced(id, style); }
         let space = meta.root_space().unwrap_or_default();
         let mut solved = self.solve_uncached(id, kind, &style, space)?;
-        if self.tables.is_some() && kind.is_table_part() {
+        if cfg!(exact_grid_solver) && self.tables.is_some() && kind.is_table_part() {
             let mut out = match solved {
                 Some(out) => out,
                 None => self.box_style(kind, &style)?,

@@ -501,7 +501,7 @@ Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
-  wired into the core evaluator. `rangeFrame` and `scrollMetrics` answer on iOS and macOS.
+  wired into the core evaluator. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS and macOS.
   `frame`, `measure` and `langOf` answer on every host. On the web, iOS, macOS, Android
   and Linux, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text). `exact check`
@@ -687,7 +687,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 ### Input, time and device steps
 
 Use `burst` when the next input must reach the app before a reply. Indent one or
-more plain taps, edits or key presses. Each runs in its own turn and sees the
+more plain taps, edits, key presses or `emit` steps. Each runs in its own turn and sees the
 previous turn’s writes and focus changes. The test holds replies, including
 fixture failures, until the last input commits. It then waits for data once.
 A request assertion after the block sees requests from the whole block.
@@ -838,16 +838,30 @@ bring an element into view. `exact test` and `exact verify` report the test as `
 | `tap "<id>" dragenter OFFER…`, `tap "<id>" drop OFFER… [refused]` | Holds an offer over the node, or drops it there. An offer is `text "<text>"`, `url "<url>"`, `file "<path>"` or `item "<type>" "<data>"`. A path starts at the test file's directory and stays inside it. `refused` passes only if the node declines the offer. | `tap "inbox" drop file "note.txt" text "Soup"` |
 | `tap "<id>" drag DX DY [OPTION]… [then DX DY [OPTION]…]…` | A drag of up to eight moves by one finger, or by the left button with `mouse`. | `tap "card" drag 0 120 press 500 over 300 then 40 0 hold 100` |
 | `tap "<id>" drag to "<id>" [at X Y] [OPTION]…` | Drags to the middle of another node, or to a point from its top left. | `tap "card" drag to "bin" at 10 10 mouse` |
+| `tap "<id>" pinch SCALE [at X Y]` | Two fingers land around the node's middle or the point, move until their distance is `SCALE` times what it was, and lift. They spread as far as the visible part of the node allows. | `tap "photo" pinch 2 at 10 10` |
 | `type "<id>" key "<key>" down`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Sends one half of a key press or holds the key. `down` and `for` need the focus in the node. A held key does not repeat. | `type "game" key "ArrowLeft" for 200` |
 | `type "<id>" copy`, `type "<id>" cut` | Selects the node's text, then copies or cuts it. | `type "draft" copy` |
 
-`at`, `modifiers`, `hover`, `dblclick` and `wheel` can end with `expect refusal`.
+`at`, `modifiers`, `hover`, `dblclick`, `wheel` and `pinch` can end with `expect refusal`.
 
 A drag's options are `mouse`, `from X Y`, `press MS` and `into keyboard`, once each in the
-first move, and `over MS`, `hold MS` and `during "<op>"…` once in each move. `during` comes
-last in its move and takes `tree`, `layout`, `state`, `logs`, `screenshot`, `clock` and up to
-32 of `expect state`, `expect tree` and `expect text`. No command runs `into keyboard` or
-`during` yet.
+first move, and `over MS`, `hold MS` and `during "<op>"…` once in each move.
+
+`during` comes last in its move. Its checks run when the pointer arrives, before `hold` and
+before it lifts. In a browser it takes `clock data`, `clock settle`, `clock +MS` and up to 32 of
+`expect state`, `expect tree` and `expect text`. After a failed check the drag still ends and the
+test goes on. The grammar also accepts `tree`, `layout`, `state`, `logs` and `screenshot`, which
+no command runs.
+
+```contract-test
+test "The card follows the finger" on web:
+  tap "card" drag 40 0 during "expect state left == 40" then -40 0
+  expect state left == 0
+```
+
+`into keyboard` is for a finger that ends on the software keyboard, so `mouse` cannot stand with
+it. The focus must be in a text field, and the drag can end below the page. The test's browser
+shows no keyboard, so the page keeps its size.
 
 In a browser the times in a drag or in `for` pass both for the person and on the page's
 clock, up to 20,000 milliseconds each. A finger's drag scrolls the page unless the node sets
@@ -858,13 +872,12 @@ test as `unknown` before launch if it has an `on` list, a gesture listed below o
 held key or key phase. The other forms below fail when the test reaches
 them. Both `exact verify` and `exact test web` report unsupported steps as `unknown`.
 
-`pinch` and `mediasession` can end with `expect refusal`.
+`mediasession` can end with `expect refusal`.
 
 | Form | Rule | Example |
 | --- | --- | --- |
 | `seed N` | Sets `exactTime().seed` at launch to a whole number from 0 through 4294967295. | `seed 7` |
 | `fresh ["<path>"]` | Empties the development data service at launch and loads rows from the file if given. | `fresh "seed.json"` |
-| `tap "<id>" pinch SCALE [at X Y]` | Pinches about the node's middle or the point. | `tap "photo" pinch 2 at 10 10` |
 | `tap "<id>" mediasession "<action>" [SECONDS]` | Sends `play`, `pause`, `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack` or `stop`. Only the seeks take seconds, and `seekto` needs them. | `tap "player" mediasession "seekto" 600` |
 | `clock MS` | Moves the clock to this reading. | `clock 5000` |
 | `clock held [RESOURCE]… [BOUND]` | Waits in real time for the replies to held requests, 20 s unless a bound in `s` or `ms` follows. | `clock held meals 5s` |

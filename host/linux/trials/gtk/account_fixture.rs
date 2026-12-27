@@ -43,6 +43,7 @@ pub fn notebook_at(
     let provider = TestIdp::spawn(IdpConfig {
         accounts: vec!["north".into(), "south".into()],
         mount,
+        api_key: manifest.contains("tokenRequest").then_some("public-key"),
         allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
         ..Default::default()
     })
@@ -77,6 +78,11 @@ pub fn notebook_at(
             scopes: auth.scopes,
             callback_uri: auth.callback,
             access_secret: auth.secret,
+            token_request: auth
+                .token_request
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| error.to_string())?,
         },
         envelope: c.envelope,
         read: CollectionPlan::decode_extended,
