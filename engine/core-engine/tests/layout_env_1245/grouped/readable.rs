@@ -28,10 +28,10 @@ component App:
             text "Note" testId="note"
 "#;
 
-fn compiled(style: &str, target: &str) -> Plan {
+fn compiled(source: &str, target: &str) -> Plan {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.contract");
-    std::fs::write(&path, LIST.replace("STYLE", style)).unwrap();
+    std::fs::write(&path, source).unwrap();
     match contract::compile_path_ported_for_target(&path, target).unwrap() {
         contract::PortCompiled::Ordinary(plan, _) => Plan::decode(&plan.encode()).unwrap(),
         contract::PortCompiled::Collection(_) => unreachable!("the app has no collection"),
@@ -39,8 +39,12 @@ fn compiled(style: &str, target: &str) -> Plan {
 }
 
 fn open(style: &str) -> (CoreEngine, Snapshot) {
+    launch(&compiled(&LIST.replace("STYLE", style), "ios"))
+}
+
+fn launch(plan: &Plan) -> (CoreEngine, Snapshot) {
     let inputs = host(sample_at(1032., 800.).viewport());
-    let mut engine = uikit(&compiled(style, "ios"), inputs);
+    let mut engine = uikit(plan, inputs);
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
@@ -127,8 +131,65 @@ fn only_a_readable_list_on_ios_measures_a_guide() {
     guide(&mut engine, &mut scene, 68., 68.);
     assert_eq!(sides(&mut engine, &scene, "word").0, 20.);
     for target in ["macos", "android", "linux", "windows"] {
-        let [readable, plain] =
-            ["plain readable", "plain"].map(|s| compiled(&format!("listStyle=\"{s}\""), target));
+        let [readable, plain] = ["plain readable", "plain"].map(|s| {
+            compiled(
+                &LIST.replace("STYLE", &format!("listStyle=\"{s}\"")),
+                target,
+            )
+        });
         assert_eq!(readable.encode(), plain.encode(), "{target}");
     }
+}
+
+#[test]
+fn readable_swipes_and_destructive_rows() {
+    let source = r#"
+component App:
+  state on = true
+  action toggle(e: ToggleEvent):
+    on = e.newState == "open"
+  action go:
+    on = !on
+  view:
+    scroll overflow-x="scroll" overflow-y="hidden" width=800:
+      list listStyle="plain readable" testId="list" width=1032 flex-shrink=0 height=600:
+        section:
+          button destructive=true press=go:
+            text "Remove" testId="remove"
+          details delete=go open=on toggle=toggle:
+            summary:
+              text "Details" testId="details"
+            text "Body" testId="body"
+          scroll swipeContent="r" swipeLeading="pin" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory":
+            button "Pin" id="pin" press=go width="100%" flex-shrink=0 testId="action"
+            row width="100%" flex-shrink=0:
+              row id="r" width="100%" testId="content":
+                text "Wrapped" testId="wrapped"
+          row:
+            text "Last"
+"#;
+    let plan = compiled(source, "ios");
+    let policy = exact_core_plan::presentation::resolve_for(
+        &plan,
+        None,
+        exact_core_plan::AdmissionHost::UIKit,
+    );
+    let (mut engine, mut scene) = launch(&plan);
+    let list = mounted(&mut engine, &scene, "list");
+    assert_eq!(engine.next_view_geometry(&mut 0), Some((list, 2)));
+    assert_eq!(guide(&mut engine, &mut scene, 68., 90.), Verdict::Accepted);
+    assert_eq!(sides(&mut engine, &scene, "remove"), (68., 90.));
+    assert_eq!(sides(&mut engine, &scene, "details").0, 68.);
+    assert_eq!(sides(&mut engine, &scene, "body").0, 68.);
+    assert_eq!(node_frame(&mut engine, &scene, "wrapped").0, 68.);
+    for name in ["action", "content"] {
+        assert_eq!(node_frame(&mut engine, &scene, name).2, 1032.);
+    }
+    // Four separators and the two cells inside swipes, including the disclosure's summary.
+    let marks: Vec<_> = policy
+        .iter()
+        .map(|(_, row)| row.grouped_edges & 9)
+        .filter(|m| *m != 0)
+        .collect();
+    assert_eq!(marks, [9, 9, 8, 9, 8, 9]);
 }

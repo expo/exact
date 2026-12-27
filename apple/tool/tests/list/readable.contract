@@ -20,7 +20,7 @@ component App:
           section:
             header:
               text "Heading"
-            button press=pick("Plain"):
+            row:
               text "Plain"
               text "Value"
             if !deleted:

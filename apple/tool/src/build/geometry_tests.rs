@@ -553,6 +553,16 @@ fn a_readable_list_measures_views_on_ios_only() {
         let contract::PortCompiled::Ordinary(plan, _) = compiled else {
             unreachable!("the app has no collection")
         };
+        let mut hooks = crate::build::swift_hooks::SwiftHooks {
+            appearance: true,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ReadableLines.swift")),
+            enabled
+        );
         assert_eq!(
             owner_policy(&plan).view_geometry,
             enabled,

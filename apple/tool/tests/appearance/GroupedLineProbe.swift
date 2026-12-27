@@ -67,7 +67,8 @@ final class Snapshot {
     case 2: return arrow ? [7, 5] : [5]
     case 3: return boxed ? [6, 13] : [6, 7]
     case 13: return [7]
-    case 4: return [16, 14]
+    case 4: return [16, 17]
+    case 17: return [14]
     case 14: return [15]
     default: return []
     }
@@ -85,7 +86,7 @@ final class Snapshot {
       return id == 6 || id == 5 && arrow ? ExactSceneImageSource(kind: sourceKind) as? T : nil
     }
   }
-  func parent(_ id: UInt32) -> Int64 { [1: 21, 21: 20, 20: -1][id] ?? 1 }
+  func parent(_ id: UInt32) -> Int64 { [1: 21, 21: 20, 20: 22, 22: -1][id] ?? 1 }
   func pixelRect(_ rect: CGRect, in parent: Int64) -> CGRect {
     precondition(parent == 1)
     return rect
@@ -125,7 +126,8 @@ final class SessionView: UIView {
 }
 
 final class Guide: UILayoutGuide {
-  override var layoutFrame: CGRect { CGRect(x: 560, y: 0, width: 270, height: 400) }
+  var width: CGFloat = 270
+  override var layoutFrame: CGRect { CGRect(x: 560, y: 0, width: width, height: 400) }
 }
 final class List: UIScrollView {
   let guide = Guide()
@@ -231,8 +233,11 @@ final class List: UIScrollView {
     let list = List(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
     list.contentSize = CGSize(width: 2000, height: 400)
     list.contentOffset.x = 500
+    host.snapshot = scene
     host.views[20] = list
+    host.views[22] = UIScrollView()
     let box = SceneKind.box.rawValue
+    scene.nodes[22] = ExactSceneNode(node: 22, kind: box, frame: list.frame)
     scene.nodes[20] = ExactSceneNode(node: 20, kind: box, frame: list.frame)
     scene.nodes[21] = ExactSceneNode(
       node: 21, kind: box, frame: CGRect(x: 4, y: 0, width: 390, height: 159))
@@ -241,15 +246,24 @@ final class List: UIScrollView {
     scene.marks = [2: 1 | 8, 3: 1 | 8, 4: 1]
     painter.apply(host, scene, [2, 3], [])
     check(20..<320, 50..<302)
+    list.guide.width -= 20
+    refreshReadableLines(host, 22)
+    check(20..<320, 50..<302)
+    refreshReadableLines(host, 20)
+    check(20..<300, 50..<302)
     scene.marks = [2: 1, 3: 1, 4: 1]
     painter.apply(host, scene, [2, 3], [])
     check(20..<342, 20..<302)
-    // The second row is the swipe of a row with an action at its start.
+    // A full-width action precedes a wrapped swipe cell.
     let (row, frame) = (scene.nodes[4]!, scene.nodes[3]!.frame)
     scene.nodes[4]?.flags = SceneFlag.scrolls
     scene.nodes[4]?.frame = frame
     scene.nodes[16] = ExactSceneNode(
-      node: 16, kind: box, frame: CGRect(x: -80, y: 0, width: 80, height: 53))
+      node: 16, kind: box, frame: CGRect(x: -362, y: 0, width: 362, height: 53))
+    scene.nodes[17] = ExactSceneNode(
+      node: 17, kind: box, frame: CGRect(origin: .zero, size: frame.size))
+    scene.marks[4] = 1 | 8
+    scene.marks[14] = 8
     scene.nodes[14] = ExactSceneNode(
       node: 14, kind: box, frame: CGRect(origin: .zero, size: frame.size))
     scene.nodes[15] = ExactSceneNode(
@@ -257,7 +271,9 @@ final class List: UIScrollView {
     scene.rows = [2, 4, 3]
     scene.nodes[3]?.frame.origin.y = 200
     painter.apply(host, scene, [1, 2, 3, 4], [])
-    check(20..<342, 40..<342)
+    check(20..<342, 40..<300)
+    scene.marks[4] = 1
+    scene.marks[14] = nil
     scene.nodes[3]?.frame = frame
     scene.nodes[4] = row
     scene.rows = [2, 3, 4]

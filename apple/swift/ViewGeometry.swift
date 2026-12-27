@@ -12,24 +12,7 @@ import UIKit
     left: Float(max(0, frame.minX - bounds.minX)))
 }
 
-// How far before the end of its card a line stops, in a list whose rows keep to its readable guide.
-@MainActor func readableEnd(
-  _ host: SessionView, _ snapshot: Snapshot, _ card: UInt32, _ rtl: Bool
-) -> CGFloat {
-  guard let frame = snapshot.node(card)?.frame else { return groupedSeparatorEnd }
-  var edge = rtl ? frame.minX : frame.maxX
-  var next = card
-  while let id = UInt32(exactly: snapshot.parent(next)), let node = snapshot.node(id) {
-    if let list = host.views[id] as? UIScrollView {
-      let guide = readableGuideInsets(list)
-      let taken = rtl ? CGFloat(guide.left) - edge : edge - node.frame.width + CGFloat(guide.right)
-      return max(groupedSeparatorEnd, taken)
-    }
-    edge += node.frame.minX
-    next = id
-  }
-  return groupedSeparatorEnd
-}
+@inline(__always) private func refreshReadableLines<T: UIView>(_: T, _: UInt32) {}
 
 // Use the same settled revision as scroll geometry. Reading a view never
 // writes a margin, changes its constraints or requests a layout pass.
@@ -57,6 +40,7 @@ import UIKit
     if fields & 2 != 0 {
       var guide = readableGuideInsets(view)
       result = exact_session_update_view_geometry(session, revision, id, &regions, &guide)
+      if result > 0 { refreshReadableLines(host, id.node) }
     } else {
       result = exact_session_update_view_geometry(session, revision, id, &regions, nil)
     }

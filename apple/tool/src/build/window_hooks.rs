@@ -1135,6 +1135,10 @@ impl super::SwiftHooks {
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             sources.swift(true, "list-placement/GroupedTitle");
+            sources.swift(
+                dynamic || selection::readable_rows(plan),
+                "list-placement/ReadableLines",
+            );
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");

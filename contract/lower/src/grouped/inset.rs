@@ -182,10 +182,16 @@ pub(super) fn widen(nodes: &mut [Node]) {
         "row-padding-end",
         "label-inset-plain",
         "swipe-padding",
+        "button-padding-start",
+        "button-padding-end",
     ]
     .map(metric);
     for node in nodes {
-        if let Node::Element { attrs, .. } = node {
+        if let Node::Element { tag, attrs, .. } = node {
+            // A swiped disclosure already pads its summary and indents its body.
+            if tag == "details" {
+                attrs.retain(|a| a.name != "ua:padding-left");
+            }
             for a in attrs.iter_mut().filter(|a| a.name.starts_with(super::MARK)) {
                 if let Expr::Str(value, _) = &mut a.value {
                     if insets.contains(value) {

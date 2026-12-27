@@ -774,12 +774,18 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         for b in node_bindings(plan, &node) {
             if uikit && readable(plan, &b) {
-                // The box of a swipe has the line, and the row inside it has the insets.
-                let near = [Some(NodesId(i as u32)), enclosing(plan, NodesId(i as u32))];
-                let lined =
-                    |id: &NodesId| node_bindings(plan, &plan.node(*id)).any(|b| grouped_row(&b));
-                if let Some(id) = near.into_iter().flatten().find(lined) {
+                // The scroll owns the line. Its cell can be inside a wrapper or disclosure.
+                let cell = NodesId(i as u32);
+                let mut path = core::iter::successors(Some(cell), |&id| enclosing(plan, id));
+                if let Some(id) = path.find(|&id| {
+                    node_bindings(plan, &plan.node(id)).any(|b| {
+                        grouped_row(&b) && crate::literal_value(plan, &b) == Some(Value::Bool(true))
+                    })
+                }) {
                     rows.entry(id.0).or_default().grouped_edges |= 8;
+                    if id != cell && has_swipe(plan, &plan.node(id)) {
+                        row.grouped_edges |= 8;
+                    }
                 }
             }
             if let Some(edges) = swipe_group(plan, &b) {

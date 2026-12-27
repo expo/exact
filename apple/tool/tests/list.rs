@@ -288,7 +288,7 @@ fn pages_at_the_start_leave_the_reader_on_their_row() -> Result<()> {
 #[test]
 #[ignore = "drives the linked release app on an owned iPad simulator"]
 fn readable_rows_keep_their_text_to_the_guide_and_their_width_to_the_list() -> Result<()> {
-    let (app, name) = ("readable", format!("readable-{}", std::process::id()));
+    let (app, name) = ("readable", format!("li-readable-{}", std::process::id()));
     let mut device = Simulator::pad(&name)?;
     let result = observes_on(
         &device,

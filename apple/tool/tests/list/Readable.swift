@@ -1,14 +1,16 @@
+import UIKit
 import XCTest
 
-/// The insets are those of a `UITableView` 1,032 points wide with
-/// `cellLayoutMarginsFollowReadableWidth`. The readable width grows with the text, and a narrow pane
-/// has the ordinary row inset.
+/// At S and L the guide narrows a 1,032-point pane. At XXXL and in a narrow pane
+/// the platform's ordinary row margin is larger than the guide inset.
 final class Observe: XCTestCase {
   @MainActor func testReadable() {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
-    for (size, wide) in [("S", 116.0), ("L", 68), ("XXXL", 20)] {
+    let inset = UITableView(frame: .zero, style: .insetGrouped).separatorInset
+    let ordinary = max(inset.left, inset.right)
+    for (size, wide) in [("S", CGFloat(116)), ("L", 68), ("XXXL", ordinary)] {
       let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
       app.launchArguments = [
         "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)",
@@ -26,8 +28,9 @@ final class Observe: XCTestCase {
           .firstMatch
       }
       func check(_ pane: CGFloat, _ inset: CGFloat) {
-        settle("the heading and footer start at \(inset)") {
-          ["Heading", "Footer"].allSatisfy { abs(label($0).frame.minX - inset) < 1 }
+        settle("the heading, title, value and footer align at \(inset)") {
+          ["Heading", "Plain", "Footer"].allSatisfy { abs(label($0).frame.minX - inset) < 1 }
+            && abs(label("Value").frame.maxX - (pane - inset)) < 1
         }
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.lifetime = .keepAlways
@@ -55,7 +58,7 @@ final class Observe: XCTestCase {
       XCTAssertTrue(app.buttons["Resize"].waitForExistence(timeout: 15))
       check(1032, wide)
       app.buttons["Resize"].tap()
-      check(375, 20)
+      check(375, ordinary)
       app.buttons["Resize"].tap()
       check(1032, wide)
       app.terminate()

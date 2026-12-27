@@ -26,7 +26,7 @@ import UIKit
 // Moving the scroll view or its adjusted edge never moves individual lines.
 @MainActor final class GroupedLines {
   let sidebars = SidebarLists()
-  private var shapes: [UInt32: CAShapeLayer] = [:]
+  private(set) var shapes: [UInt32: CAShapeLayer] = [:]
 
   func retire(_ id: UInt32, _ departing: Bool) {
     let old = shapes.removeValue(forKey: id)
@@ -94,9 +94,10 @@ import UIKit
         #endif
         let frame = row.frame
         let rtl = row.flags & SceneFlag.layoutRtl != 0
-        let lead = contentEdge(groupedCell(snapshot, row), snapshot, rtl)
-        let end =
-          site.grouped_edges & 8 == 0 ? groupedSeparatorEnd : readableEnd(host, snapshot, card, rtl)
+        let (cell, end) =
+          site.grouped_edges & 8 == 0
+          ? (row, groupedSeparatorEnd) : readableLine(host, snapshot, card, row, rtl)
+        let lead = contentEdge(groupedCell(snapshot, cell), snapshot, rtl)
         let left = frame.minX + (rtl ? end : lead)
         let right = frame.maxX - (rtl ? lead : end)
         guard right > left else { continue }
@@ -119,13 +120,6 @@ import UIKit
   // symbol. Its position includes the current text size, the row's gap and any padding the author
   // supplied.
   private func contentEdge(_ row: ExactSceneNode, _ snapshot: Snapshot, _ rtl: Bool) -> CGFloat {
-    // A swipe holds its row, as wide as itself, beside its actions.
-    if row.flags & SceneFlag.scrolls != 0,
-      let cell = snapshot.children(row.node).lazy.compactMap(snapshot.node)
-        .first(where: { $0.frame.width == row.frame.width })
-    {
-      return contentEdge(groupedCell(snapshot, cell), snapshot, rtl)
-    }
     if let title = groupedTitle(snapshot, row.node, width: row.frame.width) {
       return rtl ? row.frame.width - title.maxX : title.minX
     }
@@ -155,6 +149,6 @@ import UIKit
 @inline(__always) private func sidebarCard<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func updateSidebars<T: UIView>(_: T, _: Set<UInt32>, _: Set<UInt32>) {}
 @inline(__always) private func groupedCell<T>(_: Snapshot, _ row: T) -> T { row }
-@inline(__always) private func readableEnd<T: UIView>(
-  _: T, _: Snapshot, _: UInt32, _: Bool
-) -> CGFloat { groupedSeparatorEnd }
+@inline(__always) private func readableLine<T: UIView>(
+  _: T, _: Snapshot, _: UInt32, _ row: ExactSceneNode, _: Bool
+) -> (ExactSceneNode, CGFloat) { (row, groupedSeparatorEnd) }

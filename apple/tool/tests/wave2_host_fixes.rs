@@ -945,6 +945,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "swift/GroupedLines",
         "image-pipeline/GroupedSymbol",
         "list-placement/GroupedTitle",
+        "list-placement/ReadableLines",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
@@ -991,10 +992,11 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("readable", "site.grouped_edges & 8 == 0", "true"),
         (
             "window",
-            "readableGuideInsets(list)",
+            "readableGuideInsets(p.list)",
             "readableGuideInsets(host)",
         ),
-        ("section", "edge += node.frame.minX", "_ = edge"),
+        ("section", "frame.origin.x += node.frame.minX", "_ = frame"),
+        ("guide", "lines.draw(host, scene, Set(cards))", "_ = cards"),
         ("site", "for site in sites { changed(site.node) }", ""),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
