@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.os.Build
+import android.os.LocaleList
 import android.text.Editable
 import android.text.NoCopySpan
 import android.text.SpannableStringBuilder
@@ -65,7 +66,7 @@ internal class FieldAtoms(
 /** What a pill is drawn from. A pill that is still the same keeps its span, so its line is not laid out again. */
 private data class PillStyle(
     val atoms: FieldAtoms, val look: Int, val label: String, val name: String, val rtl: Boolean,
-    val size: Float, val font: Typeface?, val ink: Int, val limit: Int,
+    val size: Float, val font: Typeface?, val spacing: Float, val locales: LocaleList, val ink: Int, val limit: Int,
 )
 
 /** Draws a pill over its source, which stays in the editor. The clipboard receives the source alone. */
@@ -120,6 +121,10 @@ internal open class PillEditText(context: Context) : EditText(context) {
 
     override fun onSelectionChanged(start: Int, end: Int) {
         super.onSelectionChanged(start, end)
+        passPills(start, end)
+    }
+
+    private fun passPills(start: Int, end: Int) {
         val text = text ?: return
         if (start < 0 || end < 0) return
         val (from, to) = text.whole(start, end, before ?: start..end)
@@ -213,6 +218,12 @@ internal open class PillEditText(context: Context) : EditText(context) {
         val to = maxOf(selectionStart, selectionEnd)
         if (!isFocused || from == to) return
         val brush = Paint().apply { color = highlightColor }
+        canvas.save()
+        // The text of a scrolled editor stops at its padding.
+        canvas.clipRect(
+            scrollX + compoundPaddingLeft, scrollY + extendedPaddingTop,
+            scrollX + width - compoundPaddingRight, scrollY + height - extendedPaddingBottom,
+        )
         for (pill in text.pills(from, to)) {
             val range = text.rangeOf(pill)
             if (range.first < from || range.last >= to || Color.alpha(pill.atom!!.fill) < 255) continue
@@ -220,6 +231,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
             shape.offset(compoundPaddingLeft.toFloat(), extendedPaddingTop.toFloat())
             canvas.drawPath(shape, brush)
         }
+        canvas.restore()
     }
 
     /** Draw again the pills whose picture has arrived. Setting a span again makes Android draw its line. */
@@ -236,20 +248,25 @@ internal open class PillEditText(context: Context) : EditText(context) {
         if (atoms == null && pillsFor == null || BaseInputConnection.getComposingSpanStart(text) >= 0) return
         val limit = (width - compoundPaddingLeft - compoundPaddingRight).coerceAtLeast(1)
         val source = text.toString()
-        val wanted = atoms?.let { listOf(source, it, size, typeface, currentTextColor, limit) }
+        val wanted = atoms?.let { listOf(source, it, size, typeface, letterSpacing, textLocales, currentTextColor, limit) }
         if (wanted == pillsFor) return
         pillsFor = wanted
         val old = text.pills(0, source.length).associateBy { text.rangeOf(it) }.toMutableMap()
         val new = atoms?.tokens(source).orEmpty().mapNotNull { token ->
             val atom = atoms!!.atom(token.look, size, token.name)
             val rtl = if (atom.direction == 0) source.isRtlAt(token.range.first) else atom.direction == 2
-            val style = PillStyle(atoms, token.look, token.label, token.name, rtl, size, typeface, currentTextColor, limit)
+            val style = PillStyle(
+                atoms, token.look, token.label, token.name, rtl,
+                size, typeface, letterSpacing, textLocales, currentTextColor, limit,
+            )
             if (old[token.range]?.style == style) old.remove(token.range).let { null }
             else token.range to PillSpan(style, TextPaint(paint), density, atom, icons)
         }
         if (old.isEmpty() && new.isEmpty()) return
         old.values.forEach(text::removeSpan)
         for ((range, pill) in new) text.setSpan(pill, range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        // The caret can be in text that was no pill until now.
+        passPills(selectionStart, selectionEnd)
         // A keyboard remembers the words around the caret.
         if (isFocused) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }

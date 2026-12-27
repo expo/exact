@@ -60,6 +60,13 @@ class FieldRangeTest {
         assertEquals("Hi 👋 red sky", edit.text.toString())
     }
 
+    @Test fun aReadonlyFieldThatWasTappedSelectsToo() {
+        open("Hi blue", FLAG_FIELD_READONLY)
+        assertTrue(edit.requestFocus())
+        fields.selectRange(1, 3, 7)
+        assertEquals(3 to 7, selection)
+    }
+
     @Test fun offsetsStayInTheTextAndOutOfACharacter() {
         open("Hi 👋 blue")
         fields.applyFieldCommand(1, blur = false)

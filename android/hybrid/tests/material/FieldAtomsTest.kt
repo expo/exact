@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.text.TextPaint
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.View
@@ -245,6 +246,45 @@ class FieldAtomsTest {
         assertEquals("a $hidden b", keyboard.getTextAfterCursor(20, 0).toString())
     }
 
+    @Config(sdk = [36])
+    @Test fun aKeyboardThatOpensLearnsTheSelection() {
+        open("a @ada b")
+        edit.setSelection(2, 7)
+        val info = EditorInfo()
+        edit.onCreateInputConnection(info)
+        val hidden = PLACE.toString().repeat(4)
+        assertEquals(2 to 7, info.initialSelStart to info.initialSelEnd)
+        assertEquals("a ", info.getInitialTextBeforeCursor(20, 0).toString())
+        assertEquals("$hidden ", info.getInitialSelectedText(0).toString())
+        assertEquals("b", info.getInitialTextAfterCursor(20, 0).toString())
+    }
+
+    @Test fun aCaretInTextThatBecomesAMentionLeavesIt() {
+        open("a @bo b", row("@ada"))
+        edit.setSelection(4)
+        field.text = "a @ada b"
+        fields.sync(darkMode = false)
+        assertEquals("a <@ada>| b", shown())
+        field.fieldAtoms = null
+        fields.sync(darkMode = false)
+        edit.setSelection(4, 7)
+        field.fieldAtoms = FieldAtoms("""["kinds","faces",[${row("")},${row("@ada")}]]""", false, ::read)
+        fields.sync(darkMode = false)
+        assertEquals("a [<@ada> ]b", shown())
+    }
+
+    @Test fun aLabelFollowsTheLanguageAndTheSpacingOfItsField() {
+        open("a @ada b")
+        val style = AtomSpan::class.java.getDeclaredField("style").apply { isAccessible = true }
+        val paint = { style.get(edit.text!!.getSpans(0, 8, AtomSpan::class.java).single()) as TextPaint }
+        field.language = "ja"
+        field.letterSpacing = 4f
+        fields.sync(darkMode = false)
+        assertEquals("ja", edit.textLocale.toLanguageTag())
+        assertEquals("ja", paint().textLocale.toLanguageTag())
+        assertEquals(edit.letterSpacing, paint().letterSpacing, 0f)
+    }
+
     /** An icon that has to load asks for its picture, and a filled pill still shows that it is selected. */
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aPillDrawsOverTheHighlightAndAsksForItsPicture() {
@@ -260,6 +300,25 @@ class FieldAtomsTest {
         assertEquals("a.png", pill.atom!!.picture)
         edit.redrawPills()
         assertEquals("a [<@ada>] b", shown())
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun theHighlightOfAPillStaysWhereTheTextIs() {
+        val opaque = row("@ada").replace("0,-1,null,null", "0,-1,null,[4278190335,4278190335]")
+        open("a @ada b" + "\nx".repeat(30), opaque)
+        edit.setPadding(20, 40, 20, 40)
+        layout()
+        val row = { edit.layout.getLineBottom(0) + edit.extendedPaddingTop - edit.scrollY }
+        val picture = { Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).also { edit.draw(Canvas(it).apply { translate(0f, -edit.scrollY.toFloat()) }) } }
+        edit.setSelection(0)
+        // The first line is in the padding, above the text that shows.
+        edit.scrollTo(0, edit.layout.getLineBottom(0) + 10)
+        assertTrue("${row()}", row() in 20..40)
+        val plain = picture()
+        edit.setSelection(2, 6)
+        edit.scrollTo(0, edit.layout.getLineBottom(0) + 10)
+        val selected = picture()
+        for (y in 0 until 40) for (x in 0 until edit.width) assertEquals("$x $y", plain.getPixel(x, y), selected.getPixel(x, y))
     }
 
     @Test fun aMentionFollowsTheTextAndTheLooksOfTheApp() {
