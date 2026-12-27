@@ -246,7 +246,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Preload => Attribute("preload", Printer::String, media),
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
-        P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
+        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::Paused | P::PreservesPitch
         | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
             Elsewhere("the media controller synchronizes live playback properties")
         }

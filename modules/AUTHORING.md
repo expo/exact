@@ -431,9 +431,10 @@ component App:
       text `Skipped ${capture.skipped}`
 ```
 
-The stream reports `choosing`, `running`, `paused` or `ended`. A still picture
-leaves the count alone. A new frame that replaces a waiting frame adds one
-to `skipped`. When capture ends, `reason` is `cancelled`, `window-closed`,
+The stream reports `choosing`, `running`, `paused` or `ended`. A waiting frame
+adds one to `skipped` if a newer frame replaces it, the window goes blank
+or capture is suspended. A still picture leaves the count alone.
+When capture ends, `reason` is `cancelled`, `window-closed`,
 `stopped`, `invalid-selection`, `failed` or `unsupported`. Another start while
 the picker or capture is open ends with `busy`.
 
@@ -2977,21 +2978,20 @@ around it a height, such as `height="100%"` on the app's outermost `column`.
 `exact check` warns about a `flex=1` with no space to fill
 (`lower-view-no-height`).
 
-If an Android widget draws text, add the distance in dp from its top to the
-baseline of its first line, as in
-`events.intrinsicSize(width, height, firstBaseline)`. A row with
-`align-items="baseline"` then lines that text up with the text beside the
-widget.
+If a widget draws text, add the distance from its top to the baseline of its
+first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
+Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
+macOS. A row with `align-items="baseline"` then lines that text up with the text
+beside the widget. [The recipe](../contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+shows how to measure it.
 
-- The baseline must lie between 0 and the height, or the call throws an
-  `IllegalArgumentException`.
+- The baseline must lie between 0 and the height. Otherwise the call throws an
+  `IllegalArgumentException` on Android, and iOS and macOS ignore the report
+  and log why.
 - Report again when only the baseline changes, for example after a font
   change.
 - A call without a baseline clears the last one, and the row then uses the
   bottom edge of the widget.
-
-On iOS and macOS, `events.intrinsicSize` takes a size only, so such a row uses
-the bottom edge there.
 
 On Android, a widget is a view behind the page, seen through an opening cut
 in it. The opening also removes text, images and borders that come before the
@@ -4057,7 +4057,9 @@ and request it from a foreground `present` operation.
 For camera capture, supply a localized, nonblank purpose in
 `apple.permissions.NSCameraUsageDescription`. On Android, declare
 `android.permission.CAMERA` as a literal `uses-permission` in the package's
-`android/AndroidManifest.xml` and approve it in `android.permissions`.
+`android/AndroidManifest.xml` and approve it in the array
+`android.permissions` of `app.json`. The top-level `permissions`, with usage
+text for each name, is for the [standard packages](PACKAGES.md).
 Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.

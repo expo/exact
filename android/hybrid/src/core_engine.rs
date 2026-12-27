@@ -104,6 +104,7 @@ pub(crate) fn boot_with_plan(
 #[cfg(all(exact_vectors, not(exact_core_product)))]
 fn binds_unlinked_shapes(plan: &Plan) -> bool {
     !cfg!(exact_bound_shapes) && exact_vector::lower::binds_shapes(plan)
+        || !cfg!(exact_bound_dashes) && exact_vector::has_live_dashes(plan)
 }
 
 #[cfg(not(any(exact_vectors, exact_core_product)))]
@@ -205,7 +206,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     } else if !cfg!(exact_vectors) && link::plan_uses_vectors(plan) {
         "inline SVG requires --cfg exact_vectors on Android"
     } else if binds_unlinked_shapes(plan) {
-        "a bound SVG shape requires --cfg exact_bound_shapes on Android"
+        "a bound SVG shape requires --cfg exact_bound_shapes on Android, and exact_bound_dashes for its dashes"
     } else if !(native && cfg!(exact_layout_motion)) && presentation::uses_layout_motion(plan) {
         "Android layout transitions require the layout motion presenter"
     } else if cfg!(all(target_os = "android", not(exact_exit_motion)))

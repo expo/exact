@@ -631,24 +631,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let left = horizontal && style.scrolls_left();
         drop(style);
         let flip = |at: f64| if left { maximum - at } else { at };
-        let previous = self.view.numbers.reported_scroll_offset(id);
-        let next = apply(flip(previous.max(0.)), maximum)?;
+        let (previous, last_reported) = self.view.numbers.scroll_offsets(id);
+        let next = apply(flip(previous), maximum)?;
         let ends = matches!(motion, ScrollMotion::Start | ScrollMotion::End);
         let next = if ends { flip(next) } else { next };
         let shown = next.clamp(0.0, maximum);
         let offset = flip(shown);
+        // A host can rest on the whole pixel after a fractional end.
+        let elastic = next < 0. || next >= maximum + 1.;
         let reported = if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 }
             && native_maximum.is_some()
             && !horizontal
-            && next < 0.
+            && elastic
             && session.handler(id, Scroll).is_some()
         {
             next
         } else {
             offset
         };
-        self.view.numbers.remember_offset(id, reported);
-        if previous != reported {
+        self.view.numbers.remember_offsets(id, offset, reported);
+        if previous != offset {
             self.view.forget_frames();
         }
         let observed = ScrollPosition {
@@ -660,16 +662,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             Along::Column
         };
-        let prior_action = self.scroll_action(id, previous, observed, 0., axis, writes)?;
+        let prior_action = self.scroll_action(id, last_reported, observed, 0., axis, writes)?;
         let position = ScrollPosition {
             offset: shown,
             maximum,
         };
-        Ok(Some(outcome(
-            position,
-            previous.max(0.) != offset,
-            prior_action,
-        )))
+        Ok(Some(outcome(position, previous != offset, prior_action)))
     }
 
     /// Where the children of a scroller end, from the start of its port.

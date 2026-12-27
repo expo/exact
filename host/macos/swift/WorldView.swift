@@ -181,7 +181,7 @@ class MacWorldView: NSView, WorldGamepadHost {
     guard let mounted else {
       // Release retained wake object if mount returned null before taking ownership.
       Unmanaged<MacWorldWake>.fromOpaque(wakePtr).release()
-      return finish("exact_world_mount returned null for surface \(surfaceName)")
+      return fail("exact_world_mount returned null for surface \(surfaceName)")
     }
     handle = mounted
     if Self.wantsSnapshotCapture {
@@ -425,12 +425,12 @@ class MacWorldView: NSView, WorldGamepadHost {
       audio.stop()
       removeLifecycleObservers()
       exact_world_close(handle)
-      return finish(lastRefusal ?? "the world ended", reasons)
+      return fail(lastRefusal ?? "the world ended", reasons)
     }
     for reason in reasons { onRefusal?(reason) }
   }
 
-  private func finish(_ message: String, _ reasons: [String] = []) {
+  func fail(_ message: String, _ reasons: [String] = []) {
     guard failure == nil else { return }
     failure = message
     if reasons.isEmpty { onRefusal?(message) }

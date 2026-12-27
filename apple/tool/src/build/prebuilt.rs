@@ -719,7 +719,7 @@ pub(super) fn stamp_with<'a>(
     let mut opts = publication::plist_options(
         &identifier,
         &manifest.name,
-        false,
+        crate::selection::frame_timers(&plan),
         publication::supports_multiple_scenes(&plan),
         app_fonts,
         &manifest,

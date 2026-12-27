@@ -114,6 +114,10 @@ pub(super) struct Sites<const SELECT: u32> {
     pointer: bool,
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
+    /// The style whose changes alone publish only a transform: `translate`, where the plan
+    /// computes one. Snap points read the boxes that it moves.
+    #[cfg(exact_native)]
+    pub moves: Option<u16>,
     #[cfg(exact_accent_roles)]
     accents: Option<Box<accents::Accents>>,
     #[cfg(exact_native)]
@@ -886,8 +890,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
         #[cfg(all(exact_native, exact_list_selection))]
-        if bound_list {
-            state.0 |= exact_scene::state::BOUNDLIST;
+        if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
+            use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
+            // With `delete=` this state of the list says that a row is selected.
+            let deletes = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
+            state.0 &= !SELECTED;
+            state.0 |= if bound_list { BOUNDLIST } else { 0 };
+            state.0 |= if deletes { SELECTIONMODE } else { 0 };
         } else if row
             .properties
             .flag(PropId::AccessibilitySelected as u16)
