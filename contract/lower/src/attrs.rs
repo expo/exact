@@ -127,6 +127,15 @@ fn is_string_list(ty: &Ty) -> bool {
     matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
 }
 
+/// Whether an author writes this element as a button in every state, so that no other role
+/// gives it a value of its own.
+fn is_button(tag: &str, attrs: &[Attr]) -> bool {
+    match attrs.iter().find(|a| a.name == "role") {
+        Some(role) => matches!(&role.value, Expr::Str(word, _) if word == "button"),
+        None => tag == "button",
+    }
+}
+
 /// The paths that `files` can hold, as far as the source says them.
 fn drag_paths(files: &Expr, found: &mut Vec<DragPath>) {
     let (text, whole) = match files {
@@ -879,6 +888,25 @@ impl Lowerer<'_> {
                     let code = self.input_labels(tag, a, scope, locals)?;
                     bindings.push(prop_row(prop, code, a.written));
                     return Ok(());
+                }
+                if prop == PropId::AccessibilityValueText && is_button(tag, siblings) {
+                    return err(
+                        "lower-attr-tag",
+                        "ARIA gives a button no `aria-valuetext`. Write `-exact-accessibility-value` for iOS, macOS and Android, or put the value into `aria-label`.",
+                        a.span,
+                    );
+                }
+                if prop == PropId::AccessibilityValue {
+                    if !is_button(tag, siblings) {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-accessibility-value` is the value of a `button`, or of an element with `role=\"button\"`. A slider or a spinbutton takes `aria-valuetext`.",
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.button_value.get_or_insert(a.span);
+                    }
                 }
                 if prop == PropId::Lang {
                     if let Some(sites) = &mut self.sites {

@@ -33,11 +33,9 @@ test "read":
 }
 
 #[test]
-fn only_the_web_publisher_takes_a_websocket_source() {
+fn only_the_web_and_apple_targets_open_a_websocket_source() {
     let app = App::new("socket-target");
-    app.write(
-        "app.contract",
-        r#"type Update = {
+    let source = r#"type Update = {
   message: string,
 }
 source updates() -> Update:
@@ -50,26 +48,56 @@ component App:
     count = count + 1
   view:
     text `${count} ${value.message}`
-"#,
-    );
+"#;
+    app.write("app.contract", source);
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.test","name":"Test"},
           "grants":["net.websocket wss://example.test"],
           "event_streams":{"value":{"on_event":"record","idle_ms":30000}}}"#,
     );
-    let mut args = PLAIN.to_vec();
-    args.extend(["--target", "ios"]);
-    let errors = diagnostics(&app.run(&args), 1);
-    assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
-    assert_eq!(errors[0]["line"], 4);
+    let run = |target| {
+        let mut args = PLAIN.to_vec();
+        args.extend(["--target", target]);
+        app.run(&args)
+    };
+    let publish = || {
+        let path = app.0.join("app.contract");
+        contract::compile_path_mapped_with_omissions_and_warnings(&path, false, &mut Vec::new())
+    };
+    assert_eq!(publish().unwrap().0.fetches.len(), 1);
+    for target in ["ios", "macos"] {
+        assert!(run(target).status.success(), "{target}");
+    }
+    std::fs::remove_file(app.0.join("out.plan")).unwrap();
+    for target in ["android", "linux", "windows"] {
+        let errors = diagnostics(&run(target), 1);
+        assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
+        assert_eq!(errors[0]["line"], 4);
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(message.contains("requires the web publisher or an iOS or macOS build"));
+        assert!(!app.0.join("out.plan").exists());
+    }
+    // A browser cannot set a request header.
+    let header = |line: &str| {
+        let line = format!("/updates\"\n  header {line}\n");
+        app.write("app.contract", &source.replace("/updates\"\n", &line));
+    };
+    header(r#""Authorization" "Bearer key""#);
+    for target in ["ios", "macos"] {
+        assert!(run(target).status.success(), "{target}");
+    }
+    let refused = publish().err().unwrap();
+    assert!((refused[0].message).contains("A browser cannot set `Authorization`"));
+    header(r#""Sec-WebSocket-Key" "key""#);
+    assert_eq!(diagnostics(&run("ios"), 1)[0]["id"], "source-line");
+    let protocol = r#""Sec-WebSocket-Protocol" "prices""#;
+    header(protocol);
+    assert!(run("ios").status.success());
+    header(&format!("{protocol}\n  header {protocol}"));
+    let errors = diagnostics(&run("ios"), 1);
     let message = errors[0]["message"].as_str().unwrap();
-    assert!(message.contains("`updates` requires the web publisher"));
-    assert!(!app.0.join("out.plan").exists());
-    let path = app.0.join("app.contract");
-    let web =
-        contract::compile_path_mapped_with_omissions_and_warnings(&path, false, &mut Vec::new());
-    assert_eq!(web.unwrap().0.fetches.len(), 1);
+    assert!(message.contains("is written twice"), "{message}");
 }
 
 #[test]
@@ -132,7 +160,7 @@ fn the_accept_header_of_a_stream_selects_ndjson_and_nothing_else() {
         let plan = contract::compile(&source).unwrap();
         contract::Manifest::read(&app.0)
             .unwrap()
-            .native_streams(&plan, true)
+            .native_streams(&plan, true, false)
     };
     assert_eq!(rows("").unwrap(), "value record - - 60000 0 0");
     let ndjson = rows("  header \"accept\" \"Application/X-NDJSON\"\n");
