@@ -418,8 +418,7 @@ impl Loader<'_, '_> {
                 }
                 let manifest = manifest.map(|m| &m.json);
                 let target = self.cx.page_target.as_deref();
-                let provider =
-                    !self.cx.authored_test && matches!(target, Some("ios" | "macos" | "android"));
+                let clipboard_target = target.filter(|_| !self.cx.authored_test);
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -430,7 +429,7 @@ impl Loader<'_, '_> {
                         crate::dials::expand(file, &scopes, dial_words)?;
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
                         crate::placed::name_kinds(file)?;
-                        crate::modules::desugar(file, &scopes, provider)?;
+                        crate::modules::desugar(file, &scopes, clipboard_target)?;
                         crate::modules::service_types(file, manifest)?;
                         crate::modules::programs(file, manifest, target)
                     };

@@ -356,7 +356,7 @@ component App:
     assert_eq!(package(&plan(secret, "linux")), "@exact/clipboard");
     let local = ", localOnly=true";
     for (target, linked) in [
-        ("android", "local/@exact/clipboard"),
+        ("android", "@exact/clipboard"),
         ("ios", "local/@exact/clipboard"),
         ("macos", "local/@exact/clipboard"),
         ("linux", "@exact/clipboard"),

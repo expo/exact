@@ -69,6 +69,14 @@ final class Observe: XCTestCase {
     holds([["public.utf8-plain-text": "words", "public.html": "<b>words</b>"]], "text html")
     holds([["public.url": link, "public.utf8-plain-text": "words"]], "text url")
     holds([["public.png": picture]], "image")
+    let file: [String: Any] = [
+      "public.file-url": URL(fileURLWithPath: "/tmp/note.txt"),
+      "public.utf8-plain-text": "note.txt",
+    ]
+    holds([file], "url")
+    holds([file, ["public.png": picture]], "url image")
+    holds([file, ["public.utf8-plain-text": "words"]], "text url")
     holds([], "nothing")
+    holds([["public.url": link]], "text url")
   }
 }

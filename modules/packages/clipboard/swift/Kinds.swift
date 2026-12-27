@@ -81,8 +81,10 @@ private final class ClipboardFollower: NSObject {
       func items(with type: UTType) -> IndexSet {
         board.itemSet(withPasteboardTypes: [type.identifier]) ?? []
       }
+      let readable = items(with: .plainText).union(items(with: .url))
+        .subtracting(items(with: .fileURL))
       return ClipboardKinds(
-        text: board.hasStrings && items(with: .fileURL).count < board.numberOfItems,
+        text: !readable.isEmpty,
         url: board.hasURLs, html: !items(with: .html).isEmpty, image: board.hasImages)
     #endif
   }

@@ -518,8 +518,9 @@ Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
 On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS, macOS and Android, an app with collections can use
-only `writeText` without options. On Linux, an app with collections or
-`app.ts` can use only `writeText`.
+only `writeText`. Omit the options on iOS and macOS. On Android, only
+`localOnly` may be present and it has no effect. On Linux, an app with
+collections or `app.ts` can use only `writeText`.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -641,8 +642,9 @@ component App:
       button "Copy the link" press=address
 ```
 
-On iOS and macOS, `writeHtml` and `writeUrl` fail when the app is not in
-front, unless a press made the call.
+On iOS and macOS, `writeHtml`, `writeUrl` and `writeText` with options need
+the app in front unless a press made the call. The view must still be in a
+window.
 
 #### Keep a copy short or private
 
@@ -737,9 +739,11 @@ paste, so check the text that `readText` returns. On Android, Windows and the
 web, always offer to paste.
 
 On iOS, macOS and Linux, `clipboardKinds` tells an app what the clipboard
-holds without reading it, and the system shows the person nothing. It has
-four bools: `text`, `url`, `html` and `image`. `url` is also true for copied
-files. The values update when the app becomes active. While it is active, they
+holds without reading its contents or asking for permission. Its four flags
+are `text`, `url`, `html` and `image`. A copied file sets `url`. On iOS and
+macOS its name does not count as text, even beside a picture.
+
+The values update when the app becomes active. While it is active, they
 follow the clipboard on Linux, and on iOS they follow what the app itself
 copies. macOS does not report a change, so there they also update when a menu
 opens.

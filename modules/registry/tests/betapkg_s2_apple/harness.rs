@@ -311,6 +311,28 @@ pub fn run_probe(
             source
         }
     });
+    if probe.name == "clipboard" {
+        // UIKit exposes no getter for localOnly. Record the options at setItems instead.
+        let swift = modules_root().join("packages/clipboard/swift");
+        let source = std::fs::read_to_string(swift.join("Write.swift")).unwrap();
+        let writer = out.join("Write.swift");
+        std::fs::write(
+            &writer,
+            mutated(
+                source,
+                &[
+                    ("UIApplication.shared.applicationState == .active", "false"),
+                    ("UIPasteboard.general.setItems", "self.setItems"),
+                ],
+            ),
+        )
+        .unwrap();
+        files.extend([
+            writer,
+            swift.join("WriteText.swift"),
+            swift.join("WriteHtml.swift"),
+        ]);
+    }
     files.push(probes_dir().join("Checks.swift"));
     files.extend(probe.support.iter().map(|s| probes_dir().join(s)));
     files.push(probes_dir().join(probe.swift));

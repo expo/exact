@@ -6,6 +6,11 @@ extension NSPasteboard {
   @objc class func fixtureBoard() -> NSPasteboard {
     NSPasteboard(name: .init(fixtureBoardName))
   }
+
+  @objc dynamic func prepareLocalCopy(with options: ContentsOptions) -> Int {
+    guard options.contains(.currentHostOnly) else { fatalError("missing currentHostOnly") }
+    return prepareLocalCopy(with: options)
+  }
 }
 
 extension ExactMacAppDelegate {
@@ -66,12 +71,20 @@ extension ExactMacAppDelegate {
     }
     until("no first look") { label("offered") == "nothing" }
 
+    // AppKit has no getter for the options of a copy. Observe them at the call.
+    let prepare = class_getInstanceMethod(
+      NSPasteboard.self, #selector(NSPasteboard.prepareForNewContents(with:)))!
+    let local = class_getInstanceMethod(
+      NSPasteboard.self, #selector(NSPasteboard.prepareLocalCopy(with:)))!
+    method_exchangeImplementations(prepare, local)
+    copy("note", ["public.utf8-plain-text": "Tea at four"])
     let meta = #"<meta charset="utf-8">"#
     copy(
       "styled",
       [
         "public.html": meta + "<b>Tea</b> at six", "public.utf8-plain-text": "*Tea* at six",
       ])
+    method_exchangeImplementations(prepare, local)
     until("no answer") { label("copied") == "<b>Tea</b> at six" }
     copy(
       "derived",

@@ -15,6 +15,15 @@ func code(_ body: () async throws -> Void) async -> String? {
   }
 }
 
+@MainActor
+final class ExactClipboardModule {
+  var localOnly: Bool?
+
+  func setItems(_ items: [[String: Any]], options: [UIPasteboard.OptionsKey: Any]) {
+    localOnly = options[.localOnly] as? Bool
+  }
+}
+
 @main
 struct Probe {
   @MainActor
@@ -26,6 +35,18 @@ struct Probe {
     let background = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 3, origin: .userGesture,
       userActivation: true, foreground: false)
+
+    let writer = ExactClipboardModule()
+    let inactive = await code {
+      try await writer.writeText(context: app, args: .init(text: "hidden", localOnly: true))
+    }
+    checks.that(inactive != nil && writer.localOnly == nil, "a background copy reached UIKit")
+    try await writer.writeText(context: gesture, args: .init(text: "note", localOnly: true))
+    checks.that(writer.localOnly == true, "writeText omitted localOnly")
+    writer.localOnly = nil
+    _ = try await writer.writeHtml(
+      context: gesture, args: .init(html: "<b>note</b>", localOnly: true))
+    checks.that(writer.localOnly == true, "writeHtml omitted localOnly")
 
     let wrote = await code {
       try await session.writeText(context: app, args: .init(text: "probe text"))
