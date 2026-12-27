@@ -1354,6 +1354,19 @@ async fn session(
             window.close();
             continue;
         }
+        #[cfg(feature = "commands")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    ranges: Some(ask), ..
+                })),
+                _,
+            )) => {
+                ask.answer(&state.widgets);
+                continue;
+            }
+            event => event,
+        };
         #[cfg(feature = "surfaces")]
         let event = match event {
             Either::Right((Some(Ok(Frame { drawn, .. })), _)) if !drawn.is_empty() => {

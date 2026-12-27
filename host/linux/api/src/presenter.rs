@@ -23,7 +23,7 @@ pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. A
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
 
-pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected. Remove `then=` from `setSelectionRange` in this entry.";
+pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
 pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
 
@@ -80,11 +80,17 @@ pub(super) struct Commands {
 
 /// Whether an action hears from the window's own editors.
 pub(super) fn editor_answers(plan: &Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, _| name.starts_with(exact_plan::SELECTION_THEN))
+    exact_core_plan::uses_range_frame(plan)
+        || exact_core_plan::any_command(plan, |name, _| {
+            name.starts_with(exact_plan::SELECTION_THEN)
+        })
 }
 
 pub(super) fn commands(plan: &Plan) -> Commands {
-    let mut found = Commands::default();
+    let mut found = Commands {
+        editor: exact_core_plan::uses_range_frame(plan),
+        ..Default::default()
+    };
     exact_core_plan::any_command(plan, |name, _| {
         found.editor |= exact_core_plan::text_method(name).is_some();
         found.open_window |= name == "openWindow";

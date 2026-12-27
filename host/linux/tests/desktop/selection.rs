@@ -54,19 +54,19 @@ fn selection(editor: &Widget) -> (i32, i32) {
     }
 }
 
-struct Shown {
-    window: Window,
+pub(super) struct Shown {
+    pub(super) window: Window,
     editors: Rc<native::Editors>,
-    widgets: HashMap<Target, Native>,
-    editor: Widget,
+    pub(super) widgets: HashMap<Target, Native>,
+    pub(super) editor: Widget,
     controls: Vec<Control>,
-    field: Target,
+    pub(super) field: Target,
     input: mpsc::Sender<Action>,
     heard: mpsc::Receiver<Action>,
 }
 
 impl Shown {
-    fn new(controls: Vec<Control>) -> Self {
+    pub(super) fn new(controls: Vec<Control>) -> Self {
         let (input, heard) = mpsc::channel();
         let c = controls.iter().find(|c| c.kind == Kind::Field).unwrap();
         let field = c.target;
@@ -93,7 +93,7 @@ impl Shown {
     }
 
     /// Hear what the display has to say about the primary selection.
-    fn sync(&self) {
+    pub(super) fn sync(&self) {
         for _ in 0..5 {
             WidgetExt::display(&self.window).sync();
             wait_for_editor_frame(&self.window);

@@ -806,8 +806,9 @@ component App:
         }
         for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
             expected.remove(key);
-            assert_eq!(lookup(key).is_some(), apple, "{key}");
-            if apple {
+            let reads = apple || host == AdmissionHost::Gtk && key == "stdlib.rangeFrame";
+            assert_eq!(lookup(key).is_some(), reads, "{key}");
+            if reads {
                 expected.insert(key.into());
             }
         }

@@ -5,6 +5,9 @@ mod caret;
 #[path = "length.rs"]
 mod length;
 #[cfg(feature = "commands")]
+#[path = "ranges.rs"]
+mod ranges;
+#[cfg(feature = "commands")]
 #[path = "selection.rs"]
 mod selection;
 #[path = "sideways.rs"]
