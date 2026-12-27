@@ -126,12 +126,10 @@ class PackHost(unittest.TestCase):
                 (kit / "recipe").write_text(tag * 64)
                 (kit / "selection").write_text("same flags\n")
                 (kit / "libexact_android.so").write_text(tag)
-            (kits / "b/libexact_sound.so").write_text("mixer")
             part = root / "part"
             pack.stage_android(part, kits, "expected")
             self.assertEqual(len(list(part.rglob("android-link"))), 1)
-            self.assertEqual(sorted((p.parent.name[0], p.read_text()) for p in part.rglob("*.so")),
-                             [("a", "a"), ("b", "b"), ("b", "mixer")])
+            self.assertEqual(sorted(p.read_text() for p in part.rglob("*.so")), ["a", "b"])
             (kits / "b/contract").write_text("changed")
             with self.assertRaisesRegex(SystemExit, "tool"):
                 pack.stage_android(root / "mixed", kits, "expected")

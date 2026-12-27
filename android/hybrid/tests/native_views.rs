@@ -959,6 +959,7 @@ class ExactFieldHost {
 open class AudioActivity : android.app.Activity()
 class ExactDialogHost
 typealias LabelPaint = android.text.TextPaint
+internal const val FONT_LINES = false
 internal val SceneNode.isRound get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
 class CanvasPrimitives {
     val themeState = this
@@ -1106,7 +1107,6 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoAlphaStub.kt"))
-            .arg(root.join("app/src/main/java/exact/android/VideoPartStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoPosterStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactFrameHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldScrollLayout.kt"))

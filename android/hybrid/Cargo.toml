@@ -137,7 +137,6 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_motion_transaction)',
   'cfg(exact_audio_level)',
   'cfg(exact_video_alpha)',
-  'cfg(exact_video_part)',
   'cfg(exact_video_poster)',
   'cfg(exact_dialogs)',
   'cfg(exact_dialog_backdrop)',
