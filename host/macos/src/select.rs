@@ -264,6 +264,7 @@ selection_flags! {
         worker_haptics: false,
         inline_atoms: false from exact_core_plan::atom_faces(plan),
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
+        copy_image: true from exact_core_plan::copy_image_required(plan),
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
