@@ -164,7 +164,7 @@ struct VideoReportsProbe {
     wait("no pause in the background") { session.log.contains("pause") }
     applicationState = .active
 
-    // A looping video has no end. Another `loop` brings a new player, and the video goes on.
+    // Changing `loop` during playback should deliver no pause, play or end event.
     author(paused: true, position: 1)
     run(0.4)
     session.log = []
@@ -234,9 +234,12 @@ struct VideoReportsProbe {
     wait("no move with controls") { shown.currentTime().seconds == 4 }
     func chosen() -> Bool { !shown.isMuted && shown.volume == 0.3 && shown.defaultRate == 1.5 }
     for loop in [true, false, true, false] {
+      let player = shown
+      let item = shown.currentItem
       author(paused: false, loop: loop, controls: true)
       holds("a stopped video, loop \(loop)") {
-        chosen() && shown.rate == 0 && abs(shown.currentTime().seconds - 4) < 0.05
+        shown === player && shown.currentItem !== item && chosen() && shown.rate == 0
+          && abs(shown.currentTime().seconds - 4) < 0.05
       }
     }
     shown.play()

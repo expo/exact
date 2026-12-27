@@ -135,6 +135,7 @@ fn an_app_hears_the_speed_that_a_person_chose() {
         for (host, player, repair) in [
             ("android", video, "has no speed menu"),
             ("ios", audio, "Put `ratechange` on a `video`"),
+            ("macos", audio, "Put this handler on a `video`."),
         ] {
             let out = run(host, player, action);
             assert_eq!(out.exit_code, 1, "{host} {player}");

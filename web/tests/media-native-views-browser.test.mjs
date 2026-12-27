@@ -454,22 +454,31 @@ test('the system controls name the last audible player, and only a player that m
 }, 60000);
 
 test('ratechange hands over the speed that the listener chose, and the next source starts at it', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/lesson/`, `!!document.querySelector('[data-testid="lesson"]')`);
-  const reads = async (text, rate) => {
-    await fixtureReady({ evaluate }, text, `document.querySelector('[data-testid="speed"]').textContent===${JSON.stringify(text)}`);
-    // Every event of the change has arrived by the time that the browser has the new file.
-    await fixtureReady({ evaluate }, `${text} loaded`, `document.querySelector('[data-testid="lesson"]').readyState>0`);
-    await evaluate('new Promise(done => setTimeout(done, 200))');
-    expect(await evaluate(`[document.querySelector('[data-testid="speed"]').textContent, document.querySelector('[data-testid="lesson"]').playbackRate, document.querySelector('[data-testid="lesson"]').paused]`))
-      .toEqual([text, rate, true]);
+  await openUrl(`http://127.0.0.1:${server.port}/lesson/`, `document.querySelector('video')?.readyState>0`);
+  const check = async (lesson, rate, counts) => {
+    await fixtureReady({ evaluate }, `lesson ${lesson} at ${rate}`, `document.querySelector('audio').playbackRate===${rate}`);
+    // Queue a volume event behind the rate events on each player, including any from writing the speed back.
+    await evaluate(`Promise.all([...document.querySelectorAll('video,audio')].map(el => new Promise(done => {
+      el.addEventListener('volumechange', () => done(), { once: true });
+      el.muted = !el.muted;
+    })))`);
+    expect(await evaluate(`[
+      document.querySelector('[data-testid="speed"]').textContent,
+      document.querySelector('video').playbackRate,
+      document.querySelector('video').paused,
+      document.querySelector('[data-testid="changes"]').textContent
+    ]`)).toEqual([`${lesson}: ${rate}`, rate, true, counts]);
   };
-  // As the speed menu of the browser's own controls does.
-  await evaluate(`document.querySelector('[data-testid="lesson"]').playbackRate = 1.5`);
-  await reads('1: 1.5', 1.5);
-  await evaluate(`document.querySelector('[data-testid="next"]').click()`);
-  await reads('2: 1.5', 1.5);
-  // An action that takes no speed hears of the change too.
-  expect(await evaluate(`Number(document.querySelector('[data-testid="changes"]').textContent)`)).toBeGreaterThan(0);
+  // The video action takes the speed and writes it back. The audio action takes no argument.
+  await evaluate(`document.querySelector('video').playbackRate = 1.5`);
+  await check(1, 1.5, '1/1');
+  await evaluate(`new Promise(done => {
+    document.querySelector('video').addEventListener('loadedmetadata', () => done(), { once: true });
+    document.querySelector('[data-testid="next"]').click();
+  })`);
+  await check(2, 1.5, '1/1');
+  await evaluate(`document.querySelector('[data-testid="slow"]').click()`);
+  await check(2, 0.75, '2/2');
 }, 60000);
 
 test('video picture in picture follows browser entry, exit, refusal and removal', async () => {

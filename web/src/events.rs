@@ -1368,6 +1368,13 @@ fn runtime_for(
     }
     // The attachments finish first.
     out.push_str(&hooks.early_media);
+    // Setting playbackRate and the default for the next source can queue two
+    // events. Report each distinct speed once, even when the app writes it back.
+    out.push_if(
+        kinds.contains(&EventKind::Ratechange),
+        "if(row.event[0]==='ratechange'){let rate;n.addEventListener('ratechange',e=>{\
+         if(rate!==n.playbackRate){rate=n.playbackRate;run(e)}});return;}",
+    );
     out.push_str("n.addEventListener(row.event[0],");
     // A short key handler stops propagation implicitly. A stopped key still
     // gets its default action unless the handler canceled it.

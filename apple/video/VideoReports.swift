@@ -57,7 +57,7 @@ private final class PlayerObservers {
     objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
-  /// A new `loop` brings a new player for the same source, which goes on where the last one was.
+  /// Changing `loop` replaces the queued items on the same player. Keep the reports for that source.
   func watch(_ player: AVPlayer?, _ source: String, _ looper: AVPlayerLooper?) {
     if !self.source.utf8.elementsEqual(source.utf8) {
       (running, ended, failed, length, time) = (false, false, false, 0, 0)

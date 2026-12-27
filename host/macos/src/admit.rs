@@ -553,7 +553,7 @@ pub fn refusal_guidance<'a>(
     key: &str,
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
-    if key == "handlers.player-target" {
+    if matches!(key, "handlers.player-target" | "handlers.ratechange-target") {
         return Some("Put this handler on a `video`.".into());
     }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)
