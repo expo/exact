@@ -86,7 +86,7 @@ fn recording_providers(check: impl Fn(&Packages)) {
         if photos {
             source.insert_str(
                 0,
-                "use Viewfinder as camera-preview from \"@exact/media\"\n",
+                &format!("use Viewfinder as camera-preview from \"{PACKAGE_ID}\"\n"),
             );
             source.push_str(
                 "  mutation shot as shape string\n  action shutter:\n    send shot = takePhoto()\n",
