@@ -35,8 +35,8 @@ enum Command {
 enum Step {
     /// It waits in `fetch` until the reply is sent, or fails when the sender is dropped.
     Requested(HttpRequest, SyncSender<Reply>),
-    /// It tried to send an app file, and its `fetch` fails.
-    Uploaded,
+    /// It tried to send an app file. Its `fetch` fails once the sender is dropped.
+    Uploaded(SyncSender<()>),
     Replied(Reply),
     /// The actor ended its turn.
     Turned(Turn),
@@ -68,7 +68,9 @@ impl HttpTransport for Transport {
     }
 
     fn open_file(&self, _: &str) -> Result<upload::AppFile, String> {
-        let _ = self.0.send(Step::Uploaded);
+        let (seen, wait) = sync_channel(1);
+        let _ = self.0.send(Step::Uploaded(seen));
+        let _ = wait.recv();
         Err("`exact open` and `exact test` have no app files to send. Try the rest of the function here, and the upload in the app".into())
     }
 
@@ -100,6 +102,8 @@ impl HttpTransport for Transport {
 pub(crate) struct Script {
     steps: Receiver<Step>,
     commands: Sender<Command>,
+    /// Whether the function that runs is one whose reply the walk withholds.
+    withheld: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -113,9 +117,19 @@ impl Script {
         let (commands, received) = channel::<Command>();
         let (step, steps) = channel();
         let (opened, open) = sync_channel(1);
+        let withheld = Arc::new(AtomicBool::new(false));
+        let left = withheld.clone();
         let run = move || {
             let http = Arc::new(Transport(step.clone()));
-            let local = local.map(Rc::new);
+            let local = local.map(|local| {
+                Rc::new(Box::new(move |request| {
+                    if left.load(Relaxed) {
+                        let why = "the function waits for a withheld reply";
+                        return Err(CallFailure::new(CallFailureKind::Unavailable, why));
+                    }
+                    local(request)
+                }) as Local)
+            });
             let answers = local.clone().map(|local| Box::new(move |r| local(r)) as _);
             let secrets = Some(Arc::new(secrets) as _);
             let carrier = HostlessCarrier::open(&plan, bytecode, http, answers, secrets);
@@ -148,6 +162,7 @@ impl Script {
         Ok(Self {
             steps,
             commands,
+            withheld,
             thread: Some(thread),
         })
     }
@@ -184,18 +199,18 @@ impl Script {
     }
 
     /// The verifier's walk withholds the reply to a request, as it does for a Contract source.
+    /// The function still waits in the walk, so nothing it does after its `fetch` fails reaches a
+    /// module.
     pub fn withholding(self) -> ModuleWorker {
         Box::new(move |issued, source, args| {
             self.call(&issued, source, args);
             match self.next() {
                 Step::Replied(reply) => Some(reply),
-                Step::Requested(_, reply) => {
-                    drop(reply);
+                step @ (Step::Requested(..) | Step::Uploaded(_)) => {
+                    self.withheld.store(true, Relaxed);
+                    drop(step);
                     self.abandon();
-                    None
-                }
-                Step::Uploaded => {
-                    self.abandon();
+                    self.withheld.store(false, Relaxed);
                     None
                 }
                 Step::Turned(_) | Step::Fetched(_) => unreachable!("the walk has no actor"),
@@ -567,7 +582,7 @@ impl Scripts {
                         }
                     }
                 }
-                Step::Uploaded => {}
+                Step::Uploaded(seen) => drop(seen),
                 Step::Replied(reply) => return self.finish(call, reply, faults),
                 Step::Turned(_) | Step::Fetched(_) => unreachable!("a function runs"),
             }

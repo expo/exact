@@ -2,8 +2,10 @@
 //! receipt states every fact once, each claim's evidence is no stronger than its walk, and a
 //! false claim's counterexample is replayed by a fresh session to the walk's state. Each
 //! check is a function; a `seeded_` test runs it on a seeded piece and must see it refuse.
-use exact_engine_api::Engine;
+use exact_engine_api::{CallFailureKind, CapabilityInfo, Engine, Kind, Reply};
 use exact_session::cli::{AppBuilder, TypeScriptInput};
+use exact_session::test_driver::{NativeAnswers, SuitePlan};
+use exact_session::Issued;
 use exact_session_verify::api::{
     CoverageOutcome, Evidence, ExecutionOutcome, Fact, Merge, Outcome, Receipt, Walked,
 };
@@ -815,17 +817,23 @@ fn a_schema_package_is_in_scope_only_when_the_app_uses_it() {
     }
 }
 
-#[test]
-fn verification_worker_routes_package_calls() {
-    use exact_engine_api::{CapabilityInfo, Kind, Reply};
-    use exact_session::{test_driver::SuitePlan, Issued};
-
+/// Calls `quote`, `load` or `upload` of an app whose `app.ts` asks `local/desk`. The last two
+/// ask it when their `fetch` fails.
+fn desk(native: Option<NativeAnswers>) -> impl Fn(&str) -> Option<Reply> {
     fn build(_: TypeScriptInput) -> Result<Vec<u8>, String> {
         use exact_js_ibex_compile::{compile_bundle, BundleInput};
-        let script = r#"let finish;
+        let script = r#"import { fetch } from "exact:http";
+let finish;
 function quote() {
   __exact_turn_host("local/desk#ask", "{}");
   return new Promise(resolve => { finish = resolve; });
+}
+function load() {
+  try { return fetch("https://api.example.test/item"); } catch { return quote(); }
+}
+function upload() {
+  const init = { method: "PUT", exactBodyFrom: "app:/tmp/a" };
+  try { return fetch("https://api.example.test/item", init); } catch { return quote(); }
 }
 function __exactLocalPump() {
   const reply = __exact_turn_host("poll", "");
@@ -834,11 +842,14 @@ function __exactLocalPump() {
   finish(JSON.parse(reply.slice(3)));
   return true;
 }
-export { quote, __exactLocalPump };"#;
+export { quote, load, upload, __exactLocalPump };"#;
         let range = script.find("export").unwrap()..script.len();
-        let names = ["quote", "__exactLocalPump"].map(|name| (name.into(), name.into()));
-        let bundle = BundleInput::admit(script, range.clone(), &names).unwrap();
-        Ok(compile_bundle("app.ts", &bundle, Some(range)).unwrap().bytes)
+        let names = ["quote", "load", "upload", "__exactLocalPump"];
+        let names = names.map(|name| (name.into(), name.into()));
+        let bundle = BundleInput::admit(script, range.clone(), &names).unwrap().with_http();
+        let module = compile_bundle("app.ts", &bundle, Some(range)).unwrap();
+        let grants = ["net.fetch https://api.example.test", "fs.read app:/tmp"].map(String::from);
+        Ok(module.with_fetch_grants(&grants).bytes)
     }
 
     let dir = tempfile::tempdir().unwrap();
@@ -847,36 +858,64 @@ export { quote, __exactLocalPump };"#;
     std::fs::create_dir_all(app.join("modules/desk")).unwrap();
     write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
     write("modules/desk/module.contract", "module:\n  async ask() -> string\n");
-    write("app.ts", "import { ask } from \"local/desk\";\nexport const quote = async (): Promise<string> => await ask();\n");
-    write("app.contract", "component App:\n  resource said = quote() as shape string else empty()\n  view:\n    text said\n");
+    let mut script = "import { ask } from \"local/desk\";\n".to_string();
+    let (mut mutations, mut sends) = (String::new(), String::new());
+    for name in ["quote", "load", "upload"] {
+        script += &format!("export const {name} = async (): Promise<string> => await ask();\n");
+        mutations += &format!("  mutation {name}d as shape string\n");
+        sends += &format!("    send {name}d = {name}()\n");
+    }
+    write("app.ts", &script);
+    let view = "  view:\n    button \"Go\" press=go\n";
+    write("app.contract", &format!("component App:\n{mutations}  action go:\n{sends}{view}"));
     let (plan, map) = contract::CompileSession::for_target(None)
         .compile_path_for_verification(&app.join("app.contract"))
         .unwrap();
     let builder = AppBuilder { typescript: build, rust: |_, _| Ok(None), web: |_| false };
     let suite = SuitePlan::verification(&plan, map, Some(builder), None);
-    let ask = |worker: &exact_session::ModuleWorker| {
+    let worker = match native {
+        Some(native) => suite.module_worker_with_native(app, native),
+        None => suite.module_worker(app),
+    };
+    let worker = worker.unwrap().unwrap();
+    move |source| {
         let capability =
             CapabilityInfo { ticket: 1, session: 1, generation: 1, owner: 1, kind: Kind::OneShot };
-        let issued = Issued { capability, target: "said".into() };
-        worker(issued, "quote".into(), exact_plan::Value::list(vec![]).to_bytes()).unwrap()
-    };
-    let worker = suite.module_worker(app).unwrap().unwrap();
-    assert!(
-        matches!(ask(&worker), Reply::Called(Err(error)) if error.kind == exact_engine_api::CallFailureKind::Unavailable)
-    );
-    let calls = std::sync::atomic::AtomicUsize::new(0);
-    let provider = Box::new(move |request: exact_session::test_driver::LocalRequest| {
-        assert_eq!(request.package, "local/desk");
-        assert_eq!(request.operation, "ask");
-        let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(exact_plan::Value::str(if call == 0 { "open" } else { "closed" }).to_bytes())
-    });
-    let modeled = suite.module_worker_with_native(app, Some(provider)).unwrap().unwrap();
-    for expected in ["open", "closed"] {
-        let result = ask(&modeled);
-        assert!(
-            matches!(result, Reply::Called(Ok(ref bytes)) if *bytes == exact_plan::Value::str(expected).to_bytes()),
-            "{result:?}"
-        );
+        let issued = Issued { capability, target: format!("{source}d") };
+        worker(issued, source.into(), exact_plan::Value::list(vec![]).to_bytes())
     }
+}
+
+/// Answers `call 0`, `call 1` and so on.
+fn counting() -> NativeAnswers {
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    Box::new(move |request| {
+        assert_eq!((&*request.package, &*request.operation), ("local/desk", "ask"));
+        let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(exact_plan::Value::str(&format!("call {call}")).to_bytes())
+    })
+}
+
+fn called(text: &str) -> Option<Reply> {
+    Some(Reply::Called(Ok(exact_plan::Value::str(text).to_bytes())))
+}
+
+#[test]
+fn a_provider_answers_package_calls_from_app_ts() {
+    let reply = desk(None)("quote");
+    assert!(
+        matches!(&reply, Some(Reply::Called(Err(why))) if why.kind == CallFailureKind::Unavailable),
+        "{reply:?}"
+    );
+    let ask = desk(Some(counting()));
+    assert_eq!(ask("quote"), called("call 0"));
+    assert_eq!(ask("quote"), called("call 1"));
+}
+
+#[test]
+fn a_function_whose_request_is_withheld_does_not_reach_the_provider() {
+    let ask = desk(Some(counting()));
+    assert_eq!(ask("load"), None);
+    assert_eq!(ask("upload"), None);
+    assert_eq!(ask("quote"), called("call 0"));
 }

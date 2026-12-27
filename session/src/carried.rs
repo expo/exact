@@ -796,7 +796,10 @@ impl crate::startup::SuiteBuild {
             (Module::TypeScript(bytes), Some(provider)) => Ok(Some(
                 script(plan, bytes, None, Some(provider))?.withholding(),
             )),
-            _ => Err("a native model needs a hostless app.ts worker".into()),
+            _ => Err(
+                "a provider answers package calls from app.ts, and this app's calls run elsewhere"
+                    .into(),
+            ),
         }
     }
 

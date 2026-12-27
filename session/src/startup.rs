@@ -323,16 +323,24 @@ impl<'a> SuitePlan<'a> {
     }
 
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {
-        self.module_worker_with_native(app, None)
+        self.worker(app, None)
     }
 
-    /// Route package calls from app.ts to the verifier's provider. The caller owns its
-    /// state, resets it on replay and includes it in the walk's state key. Installing a
-    /// provider makes no claim about protocol coverage.
+    /// As [`Self::module_worker`], with `native` answering the package calls from app.ts. The
+    /// caller owns the provider's state: it resets the state on replay and includes it in the
+    /// walk's state key. A provider makes no claim about protocol coverage.
     pub fn module_worker_with_native(
         &self,
         app: &Path,
-        native: Option<crate::test_driver::NativeAnswers>,
+        native: test_driver::NativeAnswers,
+    ) -> Result<Option<carried::ModuleWorker>, String> {
+        self.worker(app, Some(native))
+    }
+
+    fn worker(
+        &self,
+        app: &Path,
+        native: Option<test_driver::NativeAnswers>,
     ) -> Result<Option<carried::ModuleWorker>, String> {
         let Source::Shared(plan, map) = &self.source else {
             return Err("missing suite plan".into());

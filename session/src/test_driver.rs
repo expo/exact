@@ -23,7 +23,8 @@ pub use exact_js_ibex::LocalRequest;
 pub use fetch::checks_requests;
 use fetch::take_requests;
 
-/// A verifier's provider for package calls from app.ts. Arguments and replies use plan values.
+/// Answers the package calls from app.ts for a verifier. Arguments and replies use plan values.
+/// The request names the package as the plan links it: `local/@exact/…` for an Exact package.
 pub type NativeAnswers =
     Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, exact_engine_api::CallFailure> + Send>;
 
