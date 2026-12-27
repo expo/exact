@@ -185,15 +185,20 @@ export function registerPressRoles(publish, visit, build) {
       await page.evaluate(() => getSelection().selectAllChildren(document.body));
       await page.getByText('Grace').click();
       await heard('ROOOOOG');
-      // Shift extends a selection from the log into the row. The next click and key are presses.
+      const log = page.getByTestId('log');
+      if (engine === 'webkit') {
+        // WebKit clears a selection when the row gains focus. Focus it before selecting the log.
+        await row.focus();
+        await log.evaluate(node => getSelection().selectAllChildren(node));
+      } else await select(page, log);
       const selected = () => page.evaluate(() => String(getSelection()));
-      await page.evaluate(() => getSelection().removeAllRanges());
-      await page.getByTestId('log').click({position: {x: 12, y: 5}});
+      expect(await selected()).toBe('ROOOOOG');
       await name.click({modifiers: ['Shift'], position: {x: 20, y: 5}});
       const short = await selected();
-      expect(short).toContain('d');
+      expect(short).toContain('Lind');
       await name.click({modifiers: ['Shift'], position: {x: 5, y: 5}});
       expect((await selected()).length).toBeGreaterThan(short.length);
+      await heard('ROOOOOG');
       await name.click();
       await heard('ROOOOOGO');
       await row.press('Enter');
