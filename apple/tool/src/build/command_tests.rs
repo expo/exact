@@ -649,3 +649,67 @@ fn only_a_callable_image_copy_needs_the_grant_and_capture() {
         );
     }
 }
+
+#[test]
+fn only_uikit_links_the_picker_command_and_only_on_demand() {
+    let source = r#"component App:
+  action choose:
+    showPicker("target")
+  view:
+    column:
+      button "Choose" press=choose
+      input id="target" type="file" aria-label="Attachment"
+"#;
+    for input in ["file", "date", "time", "datetime-local", "color", "select"] {
+        let source = if input == "select" {
+            source.replace(
+                r#"input id="target" type="file" aria-label="Attachment""#,
+                "select id=\"target\" aria-label=\"Choice\":\n        option \"A\" value=\"a\"",
+            )
+        } else {
+            source.replace("file", input)
+        };
+        let plan = contract::compile(&source).unwrap();
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        for host in [
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+            AdmissionHost::Portable,
+        ] {
+            let gaps = exact_core_link::DYNAMIC
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing;
+            assert!(gaps.contains_key("command.showPicker"), "{gaps:?}");
+        }
+        let command = select(&plan, false, false, false).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            command,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_sources(&sources, &["FieldCommands.swift", "ShowPicker.swift"]);
+    }
+    let tap = contract::compile(
+        "component App:\n  view:\n    input type=\"file\" aria-label=\"Attach\"\n",
+    )
+    .unwrap();
+    for reloadable in [false, true] {
+        let command = select(&tap, false, false, reloadable).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            command,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ShowPicker.swift")),
+            reloadable
+        );
+    }
+}

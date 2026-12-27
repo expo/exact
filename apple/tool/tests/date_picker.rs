@@ -335,6 +335,48 @@ fn empty_day_is_unselected_until_chosen() {
 mod ui;
 
 #[test]
+#[ignore = "opens the time and file pickers from presses in a release app on an iOS Simulator"]
+fn show_picker_only_opens_a_live_enabled_control() {
+    tap_release_app(
+        "show-picker",
+        r#"component App:
+  state log = "Waiting"
+  state visible = true
+  state locked = true
+  state time = "08:00"
+  action choose:
+    showPicker("attachment")
+  action picked(files: Picked[]):
+    log = files.slice(0, 1).map(f => f.name).join(",")
+  action cancelled:
+    log = "Cancelled"
+  action clock:
+    showPicker("time")
+  action remove:
+    visible = false
+    showPicker("time")
+  action restore:
+    locked = false
+    visible = true
+    showPicker("time")
+  view:
+    column padding=60 gap=14:
+      button "Choose" press=choose
+      input type="file" id="attachment" change=picked cancel=cancelled aria-label="Attachment"
+      text log
+      button "Clock" press=clock
+      button "Remove" press=remove
+      button "Restore" press=restore
+      if visible:
+        input type="time" id="time" step="900" bind=time disabled=locked aria-label="Time"
+      text `Time is ${time}`
+"#,
+        "testShowPicker",
+        include_str!("ReminderPicker.swift"),
+    );
+}
+
+#[test]
 #[ignore = "taps the pickers of a release app on an iOS Simulator"]
 fn read_only_pickers_keep_their_values() {
     tap_release_app(

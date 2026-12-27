@@ -3,6 +3,29 @@ import XCTest
 final class Observe: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "BUNDLE")
 
+  func testShowPicker() {
+    continueAfterFailure = false
+    app.launch()
+    let clock = app.buttons["Clock"].firstMatch
+    XCTAssertTrue(clock.waitForExistence(timeout: 15), app.debugDescription)
+    let wheel = app.pickerWheels.firstMatch
+    clock.tap()
+    XCTAssertFalse(wheel.exists)
+    app.buttons["Remove"].tap()
+    XCTAssertFalse(wheel.exists)
+    app.buttons["Restore"].tap()
+    XCTAssertTrue(wheel.waitForExistence(timeout: 10), app.debugDescription)
+    app.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: "45")
+    app.navigationBars["Time"].buttons["Done"].tap()
+    XCTAssertTrue(
+      app.staticTexts["Time is 08:45"].waitForExistence(timeout: 5), app.debugDescription)
+    app.buttons["Choose"].tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    cancel.tap()
+    XCTAssertTrue(app.staticTexts["Cancelled"].waitForExistence(timeout: 5), app.debugDescription)
+  }
+
   func testQuarter() {
     continueAfterFailure = false
     app.launch()

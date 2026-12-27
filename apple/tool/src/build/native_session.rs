@@ -179,6 +179,11 @@ impl Host {
             .any(|node| super::bridge_events(plan, &node).next().is_some());
         let commands = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?;
+        if commands.show_picker {
+            return Err(Failure::check(
+                "command.showPicker requires the iOS product builder to link the native picker controls",
+            ));
+        }
         if exact_core_plan::any_command(plan, |name, _| name == "format") {
             return Err(Failure::check(
                 "command.format requires the product builder, which links the Markdown editor",
