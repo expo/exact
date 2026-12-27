@@ -41,16 +41,42 @@ function dress(box,{child,look,block,touch}){
   if(block)child.style.display='block';
   if(touch)box.style.touchAction=touch;
 }
+// Scroll offsets can already be clamped to the new layout when ResizeObserver runs.
+function remember(box,state){
+  state.offset=[box.scrollLeft,box.scrollTop];
+}
+function fitted(child,size){
+  const w=child.naturalWidth,h=child.naturalHeight;
+  if(!w||!h)return size;
+  const fit=getComputedStyle(child).objectFit;
+  if(fit!=='contain'&&fit!=='cover')return size;
+  const scale=(fit==='contain'?Math.min:Math.max)(size[0]/w,size[1]/h);
+  return [w*scale,h*scale];
+}
 function draw(box,state,z=state.z){
   z=inside(z,most(box));
   const m=measure(box,state);
   if(!m.port[0]||!m.size[0])return null;
   const to=place(m,z,state.rtl),moved=to.map((value,i)=>value-m.start[i]);
   const still=z===1&&moved.every(value=>Math.abs(value)<.5);
+  const old=state.layout;
+  state.layout={...m,to};
+  const resized=old&&z>1&&state.z===z&&[0,1].some(i=>
+    old.port[i]!==m.port[i]||Math.abs(old.size[i]-m.size[i])>.01);
   state.z=z;
   state.moved=still?[0,0]:moved;
   state.look=still?'':`translate(${moved[0]}px,${moved[1]}px) scale(${z})`;
   dress(box,state);
+  if(resized){
+    stop(state);
+    const before=fitted(state.child,old.size),after=fitted(state.child,m.size);
+    const [left,top]=state.offset.map((offset,i)=>{
+      const distance=offset+old.port[i]/2-old.to[i]-old.size[i]*z/2;
+      return to[i]+m.size[i]*z/2+distance*after[i]/before[i]-m.port[i]/2;
+    });
+    box.scrollTo({left,top,behavior:'instant'});
+  }
+  remember(box,state);
   return {to,size:m.size};
 }
 // The point of the child, from 0 to 1 on each axis, under `at` in the port.
@@ -64,6 +90,7 @@ function zoom(box,state,z,point,at){
   if(!shown)return;
   const [left,top]=[0,1].map(i=>shown.to[i]+point[i]*shown.size[i]*state.z-at[i]);
   box.scrollTo({left,top,behavior:'instant'});
+  remember(box,state);
 }
 function glide(box,state,z,at){
   const point=under(box,state,at),from=state.z,start=performance.now();
@@ -82,6 +109,11 @@ function stop(state){
 }
 function listen(box,state,signal){
   const active={passive:false,signal};
+  box.addEventListener('scroll',()=>{
+    const m=state.layout;
+    if(state.z>1&&m&&box.clientWidth===m.port[0]&&box.clientHeight===m.port[1]&&
+      state.child.offsetWidth===Math.round(m.size[0])&&state.child.offsetHeight===Math.round(m.size[1]))remember(box,state);
+  },{signal});
   const spot=e=>{
     const outer=box.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;
     return [(e.clientX-outer.left)/around-box.clientLeft,(e.clientY-outer.top)/around-box.clientTop];

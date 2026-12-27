@@ -239,3 +239,21 @@ test('a zoomed photo scrolls to its edge before the row pages', () => open('row'
   await page.mouse.wheel(300, 0);
   await until(async () => (await offsets())[0] === 300, 'the next photo');
 }));
+
+test('the centre of a contained photo follows a turn in either direction', () => open('live', async page => {
+  const turn = (width, height) => page.evaluate(([width, height]) => {
+    const box = document.querySelector('[data-testid=box]');
+    box.style.width = width + 'px';
+    box.style.height = height + 'px';
+    return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.frame('box')))));
+  }, [width, height]);
+  await until(() => page.evaluate(() => document.querySelector('[data-testid=photo]').naturalWidth > 0), 'photo dimensions');
+  await doubleTap(page, 120, 90);
+  const portrait = await turn(200, 300);
+  // The square stays 200 wide as the two 50px margins move from the sides to the ends.
+  near(portrait.left, -70);
+  near(portrait.top, -140);
+  const back = await turn(300, 200);
+  near(back.left, -120);
+  near(back.top, -90);
+}, true));
