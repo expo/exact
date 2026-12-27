@@ -122,6 +122,7 @@ pub fn build_target_origin_archive_with_options(
             ]));
         }
     }
+    super::streams::archive(&plan.event_streams, &mut args, &mut flags);
     if plan.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }

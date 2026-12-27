@@ -688,6 +688,7 @@ pub(super) fn archive_command(
     let mut flags = Vec::new();
     if let Some(account) = account {
         let app = account.origin;
+        super::streams::archive(&app.account_streams, &mut args, &mut flags);
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),

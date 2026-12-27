@@ -98,7 +98,7 @@ final class EventStreams: NSObject {
       DispatchQueue.main.asyncAfter(wallDeadline: .now() + .milliseconds(Int(wait))) {
         [weak self, weak stream] in
         guard let self, let stream else { return }
-        self.open(stream, id, parts)
+        connectStream(self, stream, id, parts)
       }
     case 1: connections[id]?.read()
     case 3: connections[id]?.send(String(decoding: request, as: UTF8.self))
@@ -106,7 +106,9 @@ final class EventStreams: NSObject {
     }
   }
 
-  private func open(_ stream: any StreamConnection, _ id: UInt64, _ parts: [String]) {
+  var sessionForStream: UnsafeMutableRawPointer? { view?.session }
+
+  func open(_ stream: any StreamConnection, _ id: UInt64, _ parts: [String]) {
     guard let url = URL(string: parts[0]) else {
       end(id, .failed, "The address is not a URL")
       return

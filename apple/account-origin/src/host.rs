@@ -583,6 +583,46 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             .ok_or_else(|| "StaleGeneration; the account changed: show the view now mounted".into())
     }
 
+    #[cfg(feature = "account-streams")]
+    pub(crate) fn inside(&self) -> bool {
+        self.phase() == Some(exact_auth_door::Phase::Inside)
+            && self.door.as_ref().is_some_and(|d| !d.leaving())
+    }
+
+    #[cfg(feature = "account-streams")]
+    pub(crate) fn connect_stream(
+        &mut self,
+        mount: u64,
+        request: &crate::view::streams::Request,
+        stop: std::rc::Weak<dyn Fn()>,
+        open: &mut dyn FnMut(Vec<(String, String)>),
+    ) -> Result<(), exact_auth_door::Unopened> {
+        use exact_auth_door::Unopened;
+        if !self.inside() {
+            return Err(Unopened::Retired);
+        }
+        let door = self.door.as_mut().ok_or(Unopened::Retired)?;
+        let mut target = url::Url::parse(&request.url)
+            .map_err(|_| Unopened::Refused("Invalid stream address".into()))?;
+        let scheme = match target.scheme() {
+            "ws" | "http" => "http",
+            "wss" | "https" => "https",
+            _ => return Err(Unopened::Refused("Invalid stream scheme".into())),
+        };
+        target
+            .set_scheme(scheme)
+            .map_err(|_| Unopened::Refused("Invalid stream scheme".into()))?;
+        door.open_window_stream(
+            door.generation(),
+            |door| W::shown(door, &self.shown, mount),
+            target.as_str(),
+            request.headers.clone(),
+            open,
+        )?;
+        door.retire_stream(stop);
+        Ok(())
+    }
+
     pub fn snapshot(&self) -> Option<&AccountSnapshot> {
         self.door.as_ref().map(|door| door.snapshot())
     }

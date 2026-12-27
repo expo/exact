@@ -589,11 +589,13 @@ fn admit_manifest(
     app_dir: &Path,
     plan: &Plan,
     standalone: bool,
+    account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
     let manifest = contract::Manifest::read(app_dir)?;
     manifest.admit_data_actor(standalone, !release)?;
-    let streams = manifest.native_streams(plan, standalone, !release)?;
+    let streams =
+        exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
 }
 
@@ -653,7 +655,13 @@ fn build_compiled(
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let standalone = !use_pack && origin.is_none();
-    let (manifest, streams) = admit_manifest(app_dir, plan, standalone, options.release)?;
+    let (manifest, streams) = admit_manifest(
+        app_dir,
+        plan,
+        standalone,
+        !use_pack && compiled.account.is_some(),
+        options.release,
+    )?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
         plan,
         app_dir,

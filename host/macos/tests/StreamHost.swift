@@ -72,3 +72,9 @@ func sendEventStream(
   engine.receive(id, kind, status, text)
   return true
 }
+
+func connectStream(
+  _ owner: EventStreams, _ stream: any StreamConnection, _ id: UInt64, _ parts: [String]
+) {
+  owner.open(stream, id, parts)
+}
