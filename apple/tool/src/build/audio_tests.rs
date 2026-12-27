@@ -147,7 +147,8 @@ fn foreground_audio_agrees_at_check_and_build() {
         ("preload=\"auto\"", false),
         ("play=finish pause=finish ended=finish error=failed", true),
         ("timeupdate=tick durationchange=tick", true),
-        ("playing=finish", false),
+        ("playing=finish", true),
+        ("waiting=finish", true),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -601,8 +602,30 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
     foreground["host"] = serde_json::json!({});
     let mut mix = manifest.clone();
     mix["audio_session"] = "playback-mix".into();
+    let lesson =
+        compile(r#"audio "clip.mp3" currentTime=0 waiting=toggle playing=toggle"#).unwrap();
+    for (json, remote) in [(&manifest, true), (&mix, false), (&foreground, false)] {
+        let playback = check(&lesson, json, true).config.playback;
+        assert!(playback.audio_buffering && playback.audio_reports && !playback.audio_ticks);
+        assert_eq!(playback.remote_seek, remote);
+    }
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    for leaf in [r#"video "clip.mp4""#, "column"] {
+        let plan = compile(&format!("{leaf} waiting=toggle")).unwrap();
+        assert!(exact_core_link::admit_ios(&plan, false).is_err());
+        assert!(!exact_core_plan::native_tables::uses_player_events(&plan));
+        for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AppKit] {
+            let missing = links.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert_eq!(missing.len(), 1, "{leaf}: {missing:?}");
+            assert!(missing.contains_key("handlers.event.waiting"));
+        }
+        let errors = crate::admit_ios_plan(&plan, dir.path(), true).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].key.as_deref(), Some("handlers.audio-target"));
+    }
     let check_playback = |selected: &Selected, background: bool, mix: bool| {
         use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
+        assert!(!selected.config.playback.remote_seek);
         let swift = selected.config.playback.swift();
         assert!(swift.contains(&format!("background = {background}")));
         assert!(swift.contains(&format!("mix = {mix}")));
