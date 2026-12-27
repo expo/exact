@@ -275,6 +275,12 @@ fn build_at(
             app_worlds: &app_worlds,
         },
     )?;
+    let manifest = compiled
+        .as_ref()
+        .map_or(std::borrow::Cow::Borrowed(&manifest), |((plan, _), ..)| {
+            activities::for_plan(&manifest, plan)
+        });
+    let declares_activities = manifest.json.pointer("/live_activities/0").is_some();
     if let Some(origin) = origin.as_mut().filter(|_| own.config.any_expression) {
         origin.archive.code = origin.archive.code.with_any_expression();
     }
@@ -296,6 +302,7 @@ fn build_at(
         development.then_some(app_dir),
     );
     if let Some(archive) = &mut session_archive {
+        archive.activities &= declares_activities;
         archive.app_http = app_http;
         archive.app_upload = app_upload;
         archive.app_download = app_download;
@@ -342,7 +349,7 @@ fn build_at(
         shared_host,
         output.as_ref().filter(|_| simulator_dev),
     )?;
-    let app_target = (resident.is_none() && !reference).then_some(&manifest);
+    let app_target = (resident.is_none() && !reference).then_some(&*manifest);
     let (triple, minimum_os) = swift_link::deployment_target(simulator, app_target)?;
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
     let identifier = publication::identifier(
@@ -831,9 +838,10 @@ fn build_at(
             development,
             dynamic_core,
         );
+        own.config.uikit.activities &= declares_activities;
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
-            own.is_core() && own.watch_state.is_none() && !own.config.uikit.widget_values,
+            own.is_core() && !own.has_companions(),
             own.config.uikit.button_metrics,
             simulator,
         ) && !is_resident
@@ -897,13 +905,7 @@ fn build_at(
         own.emit_page(page, worker_engine, &mut header, &mut registry);
         let activities = session_archive.is_some_and(|archive| archive.activities)
             || canvas_config.is_some_and(|canvas| canvas.activities);
-        own.emit_activities(
-            activities,
-            worker_engine,
-            app_dir,
-            &manifest,
-            (&mut header, &mut registry),
-        )?;
+        own.emit_activities(activities, app_dir, &manifest, (&mut header, &mut registry))?;
         if hooks.field && own.config.range_frames {
             let prefix = origin.as_ref().map(origin::Origin::view_prefix);
             let prefix = prefix

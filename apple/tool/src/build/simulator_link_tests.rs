@@ -42,7 +42,7 @@ fn simulator_embeds_push_or_mail_alone_without_modules() {
         return;
     }
     let mut packages = local::Packages::default();
-    packages.start_activities_by_push(false);
+    packages.show_activities(true, false);
     let push = requirements(&packages, false);
     let mut mail = requirements(&local::Packages::default(), false);
     mail.mail_client = true;

@@ -101,7 +101,7 @@ impl Files {
 fn files(app: &Path, manifest: &contract::Manifest) -> Result<Option<Files>> {
     let_or_return!(Some(name) = manifest.json.pointer("/host/ios/widgetBundle") => Ok(None));
     let name = name.as_str().unwrap_or_default();
-    for key in ["widgets", "controls"] {
+    for key in ["widgets", "live_activities", "controls"] {
         if manifest.json.get(key).is_some() {
             return Err(Failure::check(format!(
                 "Both {key} and host.ios.widgetBundle define the widget extension. Move the {key} into `{name}`, or remove host.ios.widgetBundle."

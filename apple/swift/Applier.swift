@@ -586,6 +586,7 @@ final class SessionView: UIView {
           }
         #endif
         (session, committed) = (raw, true)
+        followActivities(self)
         attachWorkerHost(self, raw)
         attachRangeReader(self, raw)
         runTier2BenchIfNeeded(raw)
@@ -610,6 +611,7 @@ final class SessionView: UIView {
             try Self.requireSession(raw, installAppInputs(raw))
             session = raw
             committed = true
+            followActivities(self)
             attachRangeReader(self, raw)
             #if !VIEWPORT
               take()
@@ -853,6 +855,7 @@ final class SessionView: UIView {
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
@@ -1290,5 +1293,7 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
   (.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), nil)
 }
 
+@MainActor private func followActivities(_: some UIView) {}
+@MainActor private func closeActivities(_: some UIView) {}
 private func moveIntersections(_: some UIView, _: UInt32?) {}
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }

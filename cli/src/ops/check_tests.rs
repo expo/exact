@@ -231,6 +231,29 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
     assert!(findings.iter().any(named), "{findings:?}");
 }
 
+const REST: &str = r#"component Rest
+  props
+    set: string
+  view
+    view slot="lockScreen"
+      text set
+    view slot="compactLeading"
+      text set
+    view slot="compactTrailing"
+      text set
+    view slot="minimal"
+      text set
+    view slot="expanded"
+      view slot="leading"
+        text set
+      view slot="trailing"
+        text set
+      view slot="center"
+        text set
+      view slot="bottom"
+        text set
+"#;
+
 #[test]
 fn an_empty_widget_bundle_is_refused_by_the_check() {
     let app = tempfile::TempDir::new().unwrap();
@@ -325,6 +348,23 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
     );
     write("app.contract", &canvas);
     assert!(warned(false).contains("An app with canvas drawers"));
+    // An activity needs the same build, and takes the extension's rules.
+    let activity = r#"{"app": {"id": "org.example.gym", "name": "Gym"},
+        "live_activities": [{"kind": "rest", "component": "Rest", "state": "NextProps",
+            "preview": {"set": "Set 1"}}]}"#;
+    let widgets_json = std::fs::read_to_string(app.path().join("app.json")).unwrap();
+    write("app.json", activity);
+    write("app.contract", &(text + REST));
+    let findings = run("check ios --strict");
+    assert!(findings.is_empty(), "{findings:?}");
+    assert!(warned(true).contains("live activity rest: an iPhone app with a collection"));
+    let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    let said = "live_activities needs a standalone iOS development build";
+    assert!(
+        findings.iter().any(|f| f.message.contains(said)),
+        "{findings:?}"
+    );
+    write("app.json", &widgets_json);
     source(next, "video \"set.mp4\"");
     let findings = run("check ios");
     let range = findings[0].range.as_ref().unwrap();
