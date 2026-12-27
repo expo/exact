@@ -3,19 +3,23 @@ mod pictures;
 #[path = "tiles_tests.rs"]
 mod tiles;
 
-use crate::{atlas::Atlas, lower::placed, *};
+use crate::{
+    atlas::{Atlas, MaskKey},
+    lower::placed,
+    *,
+};
 use exact_canonical_text::InterShaper;
 use exact_gpu_device::*;
 use exact_layout::{
     BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, Shaper,
 };
-use exact_painted::{Clip, Clipper, Drawing};
+use exact_painted::{Clip, Clipper, Drawing, Figure};
 use exact_scene::{
     Paint, Role, TextColour,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
 };
 
-fn boxed(paint: Paint) -> Drawing {
+pub(crate) fn boxed(paint: Paint) -> Drawing {
     Drawing {
         node: 7,
         rectangle: (10., 20., 100., 40.),
@@ -26,7 +30,7 @@ fn boxed(paint: Paint) -> Drawing {
         font: None,
         heading: None,
         colour: None,
-        picture: None,
+        figure: None,
         drawn_by_role: None,
         unread: None,
         clip: Clip::Unclipped,
@@ -59,9 +63,16 @@ fn bordered(width: f32) -> Paint {
 }
 
 fn one(drawing: Drawing, scheme: Scheme) -> Quad {
-    match lower(&[drawing], &[], &Pictures::default(), scheme, 2.)
-        .unwrap()
-        .items[..]
+    match lower(
+        &[drawing],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        scheme,
+        2.,
+    )
+    .unwrap()
+    .items[..]
     {
         [Item::Quad(quad)] => quad,
         ref items => panic!("not one box: {items:?}"),
@@ -125,7 +136,15 @@ fn glyphs(drawing: Drawing, scheme: Scheme, scale: f32) -> Vec<Glyph> {
         Item::Glyph(glyph) => glyph,
         other => panic!("no glyph: {other:?}"),
     };
-    let page = lower(&[drawing], &[], &Pictures::default(), scheme, scale).unwrap();
+    let page = lower(
+        &[drawing],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        scheme,
+        scale,
+    )
+    .unwrap();
     page.items.into_iter().map(glyph).collect()
 }
 
@@ -170,7 +189,15 @@ fn a_line_through_text_spans_it_on_whole_pixels_over_its_letters() {
         let mut struck = written("$158", &style);
         run(&mut struck).decorations = 2;
         let end = run(&mut struck).glyphs[3];
-        let page = lower(&[struck], &[], &Pictures::default(), Scheme::Light, scale).unwrap();
+        let page = lower(
+            &[struck],
+            &[],
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            scale,
+        )
+        .unwrap();
         let [.., Item::Glyph(_), Item::Quad(line)] = page.items[..] else {
             panic!("no line last: {:?}", page.items)
         };
@@ -235,7 +262,15 @@ fn seeded_undrawn_parts_are_refused_by_name() {
     let refused = |change: &dyn Fn(&mut Drawing), part: &str| {
         let mut drawing = boxed(bordered(4.));
         change(&mut drawing);
-        let why = lower(&[drawing], &[], &Pictures::default(), Scheme::Light, 1.).unwrap_err();
+        let why = lower(
+            &[drawing],
+            &[],
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            1.,
+        )
+        .unwrap_err();
         assert!(
             why.starts_with("node 7: ") && why.contains(part) && why.contains("fix: "),
             "{why}"
@@ -285,7 +320,7 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         move |d: &mut Drawing| {
             let mut picture = pictures::shown(1);
             change(&mut picture);
-            d.picture = Some(Box::new(picture));
+            d.figure = Some(Box::new(Figure::Picture(picture)));
         }
     };
     refused(&shows(|p| p.kind = 2), "a symbol");
@@ -363,9 +398,16 @@ impl Host {
 
 /// `items` in one group that the window does not clip.
 fn page(items: Vec<Item>) -> Page {
-    let groups = lower(&[], &[], &Pictures::default(), Scheme::Light, 1.)
-        .unwrap()
-        .groups;
+    let groups = lower(
+        &[],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
+    .groups;
     Page { items, groups }
 }
 
@@ -383,7 +425,15 @@ fn list(count: usize) -> Page {
         clip: (0., 0., 64., 64.),
         content: Some((64., count as f32 * 40.)),
     };
-    lower(&rows, &[scroller], &Pictures::default(), Scheme::Light, 1.).unwrap()
+    lower(
+        &rows,
+        &[scroller],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
 }
 
 fn count(frame: &Frame, what: impl Fn(&Command) -> bool) -> usize {
@@ -533,6 +583,7 @@ fn a_nested_scroller_moves_and_is_clipped_with_the_one_around_it() {
         &[],
         &[around, nested],
         &Pictures::default(),
+        &Vectors::default(),
         Scheme::Light,
         2.,
     )
@@ -568,7 +619,15 @@ fn clipped(count: u32, width: f32) -> Page {
     };
     let clippers: Vec<_> = (1..=count).map(clipper).collect();
     let rows: Vec<_> = (1..=count).map(row).collect();
-    lower(&rows, &clippers, &Pictures::default(), Scheme::Light, 1.).unwrap()
+    lower(
+        &rows,
+        &clippers,
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -610,6 +669,7 @@ fn text(text: &str, style: &FontStyle) -> Vec<Item> {
         &[written(text, style)],
         &[],
         &Pictures::default(),
+        &Vectors::default(),
         Scheme::Light,
         2.,
     );
@@ -673,7 +733,11 @@ fn a_full_atlas_grows_and_keeps_the_frame() {
         let items = letters(size);
         host.show(&page(items.clone()), 0);
         let held = |item: &Item| match item {
-            Item::Glyph(glyph) => host.renderer.atlas.places.contains_key(&glyph.key),
+            Item::Glyph(glyph) => host
+                .renderer
+                .atlas
+                .places
+                .contains_key(&MaskKey::Glyph(glyph.key)),
             _ => false,
         };
         assert!(items.iter().all(held));

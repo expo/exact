@@ -16,7 +16,9 @@ For example, a sound produces this message.
 Linux alpha supports static controls without tools, embedded surfaces or sounds
 ```
 
-Linux also refuses [`:active` looks](../styles.md#states) and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples.
+Linux also refuses `input type="radio"`. For one choice among several, use a [`select`](../controls.md#switches-pickers-and-radio-buttons). An [`:active` look](../styles.md#states) can set `background-color`, `opacity` and `scale`. Linux refuses `color` and `cursor` there.
+
+The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples.
 
 ## Install the tools
 
@@ -77,7 +79,9 @@ exact build linux
 
 Add `--release` to also write a Debian package, `<app.id>_<version>_amd64.deb`, with `libgtk-4-1` 4.14 or later and `libc6` 2.39 or later as its base dependencies (optional features such as symbols, camera, accounts, Vulkan or updates add extra packages). Pass `--version` with a dotted numeric version to set the `.deb` version; `--build-number` also needs `--release` and is only accepted when the app reads `exactDelivery.buildNumber`.
 
-On Wayland, an app built with the `wayland-desktop` presenters draws its own window when it uses only boxes, text, pictures, vertical scrolling, plain text fields and buttons that set `appearance` to `none`. This keeps long lists and window resizing smooth. Every other app, and any app on X11 or in `exact dev linux`, opens in a GTK window. Fields without a background color and buttons without `appearance="none"` take the platform's look, so they also need GTK. To compare the two, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
+On Wayland, an app built with the `wayland-desktop` presenters draws its own window when it uses only boxes, text, pictures, vertical scrolling, plain text fields and buttons that set `appearance` to `none`. This keeps long lists and window resizing smooth. Every other app, and any app on X11 or in `exact dev linux`, opens in a GTK window.
+
+An app also opens in GTK if it has a field without a background color, a button without `appearance="none"`, a `symbol:` picture, an `:active` look or `-exact-press-opacity`. A `:hover` or `:focus-visible` look does the same, unless it sets only `box-shadow` or `outline`. To compare the two windows, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
 
 A built or installed app keeps its data, including root state declared with `persist`, in `exact/apps/<app.id>` under `$XDG_DATA_HOME` (or `$HOME/.local/share` when that is unset), and `exact dev linux` keeps a separate directory at `exact/dev/<app.id>`.
 

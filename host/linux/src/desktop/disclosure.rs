@@ -55,10 +55,12 @@ fn select(field: &Widget, (anchor, cursor): (i32, i32)) {
     }
 }
 
-/// Selects again what the `editors` of the window lose while some of them leave it. GTK drops
-/// the selection of an editor that leaves. A detached editor takes it back without claiming
-/// PRIMARY.
-pub(super) fn selections<'a>(editors: impl Iterator<Item = &'a Native>) -> impl FnOnce() {
+/// What the `editors` of the window have selected before some of them leave it, for `reselect`.
+/// GTK drops the selection of an editor that leaves. A detached editor takes it back without
+/// claiming PRIMARY.
+pub(super) fn selections<'a>(
+    editors: impl Iterator<Item = &'a Native>,
+) -> Vec<(Widget, (i32, i32))> {
     let fields = editors.filter(|n| n.holds_text()).map(|n| &n.widget);
     let held: Vec<_> = fields
         .filter_map(|field| Some((field.clone(), ends(field)?)))
@@ -74,11 +76,13 @@ pub(super) fn selections<'a>(editors: impl Iterator<Item = &'a Native>) -> impl 
             let _ = primary.set_content(Some(&nothing));
         }
     }
-    move || {
-        for (field, at) in held {
-            if ends(&field) != Some(at) {
-                select(&field, at);
-            }
+    held
+}
+
+pub(super) fn reselect(held: Vec<(Widget, (i32, i32))>) {
+    for (field, at) in held {
+        if ends(&field) != Some(at) {
+            select(&field, at);
         }
     }
 }

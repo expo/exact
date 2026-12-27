@@ -83,7 +83,8 @@ fn type_only_import_shares_the_contract_without_pulling_in_a_provider() {
     );
     assert_eq!(schema.published_values[0].ty, TypeRef::Bool);
     assert_eq!(schema.views[0].name, "barcode-scanner");
-    assert!(schema.views[0].props[0].optional);
+    // Lowering writes the default into every placement, so a provider always gets a value.
+    assert!(!schema.views[0].props[0].optional);
     assert_eq!(schema.views[0].commands[0].replay, ViewReplayPolicy::Once);
     let exported: serde_json::Value =
         serde_json::from_str(&declaration(&app.0, "local/scanner").unwrap()).unwrap();
@@ -92,6 +93,8 @@ fn type_only_import_shares_the_contract_without_pulling_in_a_provider() {
         exported["views"]["barcode-scanner"]["events"][0]["name"],
         "scanned"
     );
+    let defaults = &exported["views"]["barcode-scanner"]["defaults"];
+    assert_eq!(defaults["paused"], false);
     assert!(inputs(&app.0, "local/scanner")
         .unwrap()
         .iter()

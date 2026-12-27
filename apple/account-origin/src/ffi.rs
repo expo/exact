@@ -12,6 +12,7 @@ use exact_apple_auth::{KeychainBackend, Security, SheetEnd};
 use exact_auth_door::Many as Windows;
 #[cfg(not(feature = "windows"))]
 use exact_auth_door::One as Windows;
+use exact_auth_oauth::AccountState;
 use exact_engine_api::{FailureKind, Viewport};
 use exact_store_file_host::NativeDirectory;
 use std::ffi::{c_char, c_void, CStr};
@@ -249,6 +250,19 @@ pub unsafe extern "C" fn exact_account_origin_refused(
     product.lent = why;
     *len = product.lent.len();
     product.lent.as_ptr()
+}
+
+/// The login committed now: 1 signed out, 2 signed in, and 0 while that is not known.
+///
+/// # Safety
+/// The origin is live.
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_login(raw: *mut c_void) -> u32 {
+    match product(raw).origin.snapshot().map(|login| login.state) {
+        Some(AccountState::SignedOut) => 1,
+        Some(AccountState::SignedIn) => 2,
+        _ => 0,
+    }
 }
 
 /// Protected data became available: the origin reads the store again on a thread of its own

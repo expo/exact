@@ -24,7 +24,8 @@ fn square(left: f64, top: f64, side: f64) -> [Point; 4] {
 }
 
 fn covered(contours: &[&[Point]]) -> Vec<u8> {
-    fill(&outline(contours)).unwrap().coverage
+    let mask = fill(&outline(contours), Rule::NonZero, ANYWHERE);
+    mask.unwrap().coverage
 }
 
 #[test]
@@ -52,6 +53,75 @@ fn a_contour_wound_the_other_way_is_a_hole() {
 fn lines_that_cross_inside_a_pixel_cover_both_triangles() {
     let bow: [Point; 4] = [[0., 0.], [1., 1.], [1., 0.], [0., 1.]];
     assert_eq!(covered(&[&bow]), [128]);
+}
+
+#[test]
+fn an_outline_wound_twice_is_empty_by_the_even_odd_rule_alone() {
+    let (outer, inner) = (
+        outline(&[&square(0., 0., 3.)]),
+        outline(&[&square(1., 1., 1.)]),
+    );
+    let both = [outer, inner].concat();
+    let middle = |rule| fill(&both, rule, ANYWHERE).unwrap().coverage[3..6].to_vec();
+    assert_eq!(middle(Rule::NonZero), [255; 3]);
+    assert_eq!(middle(Rule::EvenOdd), [255, 0, 255]);
+}
+
+/// Edges that cross at random, against the winding number at 32 by 32 points of each pixel.
+#[test]
+fn crossing_outlines_cover_what_they_enclose() {
+    let mut seed = 7u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        f64::from(seed >> 16) / 65536.
+    };
+    for corners in [5, 9, 14] {
+        let points: Vec<Point> = (0..corners)
+            .map(|_| [random() * 9., random() * 9.])
+            .collect();
+        let lines = outline(&[&points]);
+        for rule in [Rule::NonZero, Rule::EvenOdd] {
+            let mask = fill(&lines, rule, [0., 0., 9., 9.]).unwrap();
+            for (i, &part) in mask.coverage.iter().enumerate() {
+                let x = mask.left + i as i32 % mask.width as i32;
+                let y = mask.top + i as i32 / mask.width as i32;
+                let inside = (0..1024).filter(|sample| {
+                    let at = |i: i32, start: i32| f64::from(start) + (f64::from(i) + 0.5) / 32.;
+                    let (x, y) = (at(sample % 32, x), at(sample / 32, y));
+                    let beyond =
+                        |line: &&Line| line.from[1] <= y && line.to[1] > y && line.x(y) < x;
+                    let winding: i32 = lines.iter().filter(beyond).map(|line| line.winding).sum();
+                    match rule {
+                        Rule::NonZero => winding != 0,
+                        Rule::EvenOdd => winding % 2 != 0,
+                    }
+                });
+                let (part, inside) = (f64::from(part) / 255., inside.count() as f64 / 1024.);
+                assert!(
+                    (part - inside).abs() < 0.03,
+                    "{corners}, {rule:?}, {x}, {y}: {part} is not {inside}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_mask_holds_what_is_within_its_edges_as_it_would_whole() {
+    let bow: [Point; 4] = [[0.3, 0.1], [5.6, 4.9], [5.2, 0.4], [0.2, 4.7]];
+    let lines = outline(&[&bow]);
+    let whole = fill(&lines, Rule::NonZero, ANYWHERE).unwrap();
+    let part = fill(&lines, Rule::NonZero, [2., 1., 5., 4.]).unwrap();
+    assert_eq!([part.left, part.top], [2, 1]);
+    let rows = whole.coverage.chunks(whole.width as usize);
+    let same: Vec<u8> = rows
+        .skip(1)
+        .take(3)
+        .flat_map(|row| &row[2..5])
+        .copied()
+        .collect();
+    assert_eq!(part.coverage, same);
+    assert_eq!(fill(&lines, Rule::NonZero, [9., 1., 12., 4.]), None);
 }
 
 fn key(ch: char, size: f32, weight: u16) -> GlyphKey {

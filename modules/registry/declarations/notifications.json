@@ -298,7 +298,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_badge",
       "targetRefusals": {
-        "android": "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
+        "android": "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
         "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web."
       }
     },
@@ -323,8 +323,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_events",
       "targetRefusals": {
-        "android": "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
-        "ios": "Remove pushEvents() on iOS. Use it on the web.",
+        "ios": "Remove pushEvents() on iOS. Use it on Android and the web.",
         "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
         "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
       }
@@ -389,7 +388,7 @@
         "capacity": 128,
         "kind": "lossless"
       },
-      "doc": "Visible push receipts and clicks on the web.",
+      "doc": "Pushes that arrive while the page is open, and clicks on the web.",
       "grants": [
         {
           "kind": "capability",
@@ -425,7 +424,7 @@
   },
   "targetRefusals": {
     "tvos": "tvOS does not show interactive notification banners.",
-    "windows": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web."
+    "windows": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on Android and the web."
   },
   "version": "0.1.0",
   "views": {}

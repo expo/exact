@@ -386,7 +386,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
     );
     let _ = writeln!(
         w,
-        "        let design = |r: &ThemeRow| !self.str(r.value).contains(\"(--\");"
+        "        let design = |r: &ThemeRow| !self.names_property(r.value);"
     );
     let _ = writeln!(
         w,
@@ -396,7 +396,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         w,
         "        for r in &self.theme {{ if design(r) {{ values[r.value.0 as usize] = true; }} }}"
     );
-    let _ = writeln!(w, "        for r in &self.theme_slices {{ if !self.str(r.value).contains(\"(--\") {{ values[r.value.0 as usize] = true; }} }}");
+    let _ = writeln!(w, "        for r in &self.theme_slices {{ if !self.names_property(r.value) {{ values[r.value.0 as usize] = true; }} }}");
     for t in &schema.tables {
         for f in &t.fields {
             if !matches!(parse_codec(&f.codec), Codec::Str)
@@ -575,7 +575,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
             if f.name == "value" && (t.name == "theme" || t.name == "theme_slices") {
                 let _ = writeln!(
                     w,
-                    "            if self.str(r.value).contains(\"(--\") {{ w.string(self.str(r.value)); }}"
+                    "            if self.names_property(r.value) {{ w.string(self.str(r.value)); }}"
                 );
                 continue;
             }
