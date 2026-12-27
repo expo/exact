@@ -399,7 +399,7 @@ pub struct Site {
     /// The literal control type, as the plan's string.
     pub control: Option<StrId>,
     pub root: bool,
-    pub clips: bool,
+    pub clips: Clips,
     pub hidden: bool,
     pub placeholder_colour: Option<[u32; 2]>,
     pub press: bool,
@@ -475,7 +475,7 @@ impl Site {
             declaration: id.0,
             node_type: node.node_type,
             hidden: false,
-            clips: axes(clips, p, &node) == [true, true],
+            clips: scroll::clips(clips, p, &node),
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
             #[cfg(exact_native)]
@@ -576,7 +576,7 @@ pub fn vertical_input(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(PropId::TextAxis))
 }
 
-pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
+pub fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
     let textarea = crate::native_tables::editor(plan, node, false);
     if !textarea && !vertical_input(plan, node) {
         return false;
@@ -741,7 +741,7 @@ pub(super) fn authored_scroller(p: &Plan, n: &NodesRow) -> bool {
     node_bindings(p, n).any(|b| {
         (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
             && !matches!(b.direct_text(p), Some("visible" | "hidden" | "clip"))
-    })
+    }) && !clip_choice(p, n)
 }
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     if n.node_type != NodeType::View as u8 {

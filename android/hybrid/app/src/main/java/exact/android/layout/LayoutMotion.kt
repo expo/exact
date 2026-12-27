@@ -103,6 +103,9 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     /** Whether the element has a layout transition of its own. */
     fun hasTransition(id: Int) = slots[id]?.once == false
 
+    /** Whether the element has a layout transition of its own that takes no time. */
+    fun staysStill(id: Int) = slots[id]?.let { !it.once && it.timing.duration + it.timing.delay <= 0f } == true
+
     /** Move a box in from another place. One without a layout transition of its own takes this timing once. */
     fun fly(node: SceneNode, x: Float, y: Float, w: Float, h: Float, timing: CanvasTiming) {
         val slot = slots.getOrPut(node.id) {

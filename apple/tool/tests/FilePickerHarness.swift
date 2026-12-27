@@ -10,6 +10,11 @@ precondition(PickedFiles.types("audio/*,video/*") == [.audio, .movie])
 precondition(PickedFiles.types(" image/*, .PNG, text/plain ") == [.image, .png, .plainText])
 precondition(PickedFiles.types("") == [.data])
 
+let mp4 = PickedFiles.types(".mp4, .MP4, video/mp4")
+precondition(mp4.contains(.mpeg4Movie) && mp4.contains(.mpeg4Audio))
+precondition(Set(mp4).count == mp4.count)
+precondition(!mp4.contains { UTType.pdf.conforms(to: $0) })
+
 let manager = FileManager.default
 let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try manager.createDirectory(at: root, withIntermediateDirectories: true)

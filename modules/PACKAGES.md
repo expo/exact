@@ -132,7 +132,7 @@ Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
-`@exact/local-network` and, on the web, the `pushEvents`
+`@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress` or
 `Viewfinder`, `exact check` reports
@@ -1770,7 +1770,7 @@ and registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS and macOS), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -1804,7 +1804,7 @@ replaces it.
 
 #### Remind at a set time
 
-On iOS and macOS, pass `at` to show a reminder once, as epoch milliseconds, or
+On iOS, macOS and Android, pass `at` to show a reminder once, as epoch milliseconds, or
 `daily` to show it every day at a local time.
 
 ```contract
@@ -1835,11 +1835,18 @@ also shows while the app is in front.
   reminder stays at 08:30 when the time zone or daylight saving time changes.
 - iOS keeps [the 64 reminders](https://developer.apple.com/documentation/uikit/uilocalnotification)
   of an app that are due first. One with `daily` counts once.
+- Android 12 and later can show a reminder
+  [up to an hour late](https://developer.android.com/develop/background-work/services/alarms#inexact),
+  or later while the phone saves battery. No reminder shows early.
+- A reminder that came due while an Android phone was off shows when the phone
+  starts. For this the build adds the permission `RECEIVE_BOOT_COMPLETED`, which
+  shows no request. After a person force-stops the app in Settings, its
+  reminders wait until the app next calls `scheduleLocal` or `cancelLocal`.
 
-`exact check` refuses `at` and `daily` for Android, Linux and the web, where a
-reminder shows when the call runs. Windows has no `scheduleLocal`. An app that
-also ships for one of them makes the call under
-`if page.platform == "ios" || page.platform == "macos":`, as
+`exact check` refuses `at` and `daily` for Linux and the web, where a reminder
+shows when the call runs. Windows has no `scheduleLocal`. An app that also ships
+for one of them makes the call under
+`if page.platform == "ios" || page.platform == "android":`, as
 [Call a package on some platforms only](#call-a-package-on-some-platforms-only)
 shows.
 
@@ -1848,8 +1855,8 @@ under `permissions` in `app.json`. Android 13 and later show the
 [system request](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
 after a press that passes `requestPermission=true`. Earlier versions allow
 notifications from installation. The call fails while notifications are
-off for the app or for the channel. A reminder shows at once. Reuse an id
-to replace a reminder.
+off for the app or for the channel. Without `at` or `daily`, a reminder shows
+at once. Reuse an id to replace a reminder.
 
 A reminder shows on an Android channel with the app's name. To give some
 reminders their own importance and sound, declare a channel in `app.json`
@@ -1878,6 +1885,11 @@ Settings. To change them in an update, declare a channel with a new id.
 You can replace the contents of the sound file. To change the channel with
 the app's name, declare one with the id `default`. Other hosts ignore
 `channelId`.
+
+A reminder shows a bell beside its title. To show your own icon, set
+`host.android.notificationIcon` to a file such as `assets/notification.png`.
+[Use a white shape on a transparent background](../contract/reference/APP-JSON.md#identity-and-install),
+because Android draws the opaque parts in one color.
 
 Pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
@@ -2117,16 +2129,48 @@ The message shows whether the app is open, in the background or closed.
 `channel_id` names a channel that `app.json` declares. Without one, or with one
 that `app.json` lacks, the message shows on the channel `default`. A tap opens
 the route in `navigate`, as `tapUrl` does for a reminder. A message replaces an
-earlier one with the same `tag`. While the app is not open, the small icon is
-your app icon, drawn in one color. Android delivers nothing to an app that the
+earlier one with the same `tag`. Its small icon is
+`host.android.notificationIcon`. Without that setting it is your app icon, drawn
+in one color, or a bell while the app is open. Android delivers nothing to an app that the
 person stopped in Settings, until they open it.
 
 A message without `notification` can also show: put `title`, `body`,
 `channelId`, `tag` and `navigate` in `data`. Without a title and a body it
-shows nothing and does not run the app's code.
+shows nothing.
 
-The app gets no event for a message. Read the new data in the route that the
-tap opens, and when `page.visibilityState` becomes `"visible"`.
+An open app hears of each message through `pushEvents`, so it can read the new
+data at once:
+
+```contract
+use PushEvent, pushEvents from "@exact/notifications"
+
+type Alarm = { id: string, house: string }
+
+source openAlarms() -> Alarm[]:
+  url "https://api.example.com/alarms"
+
+component Alarms:
+  resource alarms = openAlarms() as shape Alarm[] else empty()
+  resource arrived = pushEvents() as shape PushEvent
+  task heard when current(arrived) key=arrived.data:
+    after(1, reload)
+  action reload:
+    refresh alarms
+  view:
+    scroll width="100%" height="100%":
+      column:
+        for alarm in alarms key=alarm.id:
+          text alarm.house
+```
+
+The event has the fields that [Web Push](#web-push) lists. `kind` is always
+`push`, `navigate` is a path, and `data` is the message's `data` as JSON text.
+The task runs when `data` changes, so give each message something of its own
+there, such as an id or the time. A message that shows nothing also gives an
+event. A tap gives none: it opens its route. Android shows a message with a
+`notification` by itself while the app is in the background and tells the app
+nothing, so also read the new data when `page.visibilityState` becomes
+`"visible"`.
 
 #### Web Push
 

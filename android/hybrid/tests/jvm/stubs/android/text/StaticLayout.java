@@ -42,6 +42,10 @@ public class StaticLayout {
             return this;
         }
 
+        public Builder setUseLineSpacingFromFallbacks(boolean fallbacks) {
+            return this;
+        }
+
         public Builder setLineSpacing(float add, float multiplier) {
             if (multiplier != 1f) throw new AssertionError(multiplier);
             layout.extra = add;

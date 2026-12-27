@@ -113,7 +113,7 @@ internal class FocusStops(private val view: StopCanvas) {
         fun visit(id: Int) {
             val node = scene.nodes[id]?.takeIf { !it.isAxHidden } ?: return
             add(id)
-            node.readingChildren.forEach(::visit)
+            (if (PAINT_ORDER) node.readingChildren else node.children).forEach(::visit)
         }
         val root = canvas.renderRootOverride
         if (root != 0) visit(root) else scene.roots.forEach(::visit)
@@ -148,7 +148,7 @@ internal class FocusStops(private val view: StopCanvas) {
     private fun take(id: Int): Boolean {
         val node = scene.nodes[id]?.takeIf(::isStop) ?: return false
         leave()
-        if (isSlider(node)) scene.keySlider(canvas, node)
+        if (SLIDERS && isSlider(node)) scene.keySlider(canvas, node)
         if (KEY_SURFACES && node.takesKeys) {
             if (!canvas.focusKeys(id)) return false
         } else {

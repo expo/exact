@@ -89,6 +89,18 @@ fn local_display<const OPTIONAL: bool>(
             .all(|word| Value::str(word).conforms(p, p.slot(slot).ty))
 }
 
+/// Whether a node is a text outside any other. Layout measures it whole, so block and flex are
+/// the same to it. A run is part of the line around it, which block would break.
+fn paragraph(p: &Plan, id: NodesId) -> bool {
+    let text = |id| p.node(id).node_type == NodeType::Text as u8;
+    text(id)
+        && match crate::sites::enclosing(p, id) {
+            Some(parent) => !text(parent),
+            // The root of a component, which a text can use.
+            None => p.node(id).arm.is_none() || !crate::sites::mount_parents(p).any(text),
+        }
+}
+
 /// For each binding that can select block, `choice` says whether it can also select none.
 pub fn unsupported_blocks<const OPTIONAL: bool>(
     p: &Plan,
@@ -107,15 +119,23 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
         else {
             continue;
         };
-        let safe = !block_token
+        let alone = !block_token
             && !(none && none_token)
-            && node.node_type == NodeType::View as u8
             && !node
                 .bindings
                 .iter()
-                .any(|o| o != id && p.binding(o).is_style(StyleId::Display))
-            && local_display::<OPTIONAL>(p, &p.binding(id), column)
-            && flow_box(p, &node);
+                .any(|o| o != id && p.binding(o).is_style(StyleId::Display));
+        let local = local_display::<OPTIONAL>(p, &p.binding(id), column);
+        // A terminal carries a keyword from another plan, and a saved or late string can hold one
+        // that the app never writes.
+        let foreign = column == Some(StyleColumn::Terminal) && !local
+            || crate::code::value_expr(p, &p.binding(id))
+                .and_then(|expr| crate::direct(&p.code_at(expr), exact_plan::Opcode::LoadSlot))
+                .is_some_and(|slot| crate::code::external_slot(p, exact_plan::SlotsId(slot)));
+        if alone && !foreign && paragraph(p, NodesId(index as u32)) {
+            continue;
+        }
+        let safe = alone && node.node_type == NodeType::View as u8 && local && flow_box(p, &node);
         panels.push((NodesId(index as u32), id, safe));
     }
     if panels.is_empty() {
@@ -187,9 +207,12 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
                         || matches!(kind, Some(Text | View)) && *passive,
                 );
             }
-            let excluded = match (self.preview || self.host == AppKit, kind) {
-                (true, Some(View | Text | Image | ScrollView | List | Pressable)) => true,
-                (_, Some(Text)) => *passive && !grouped_inline_run(&self.mounts, &node),
+            let excluded = match (self.preview || matches!(self.host, AppKit | UIKit), kind) {
+                (true, Some(Text)) if self.host != UIKit => true,
+                (wide, Some(Text)) => {
+                    (wide || *passive) && !grouped_inline_run(&self.mounts, &node)
+                }
+                (true, Some(View | Image | ScrollView | List | Pressable)) => true,
                 (_, Some(View)) => *passive,
                 _ => uikit_control,
             };

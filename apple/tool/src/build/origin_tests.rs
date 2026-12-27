@@ -1183,6 +1183,12 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             "    column:\n      text page.visibilityState",
         );
     let kept = ORIGIN.replace("  view:", "  state choice = true persist\n  view:");
+    let pan = cards
+        .replace(
+            "  view:",
+            "  state x = 0\n  action move(dx: number, dy: number):\n    x = x + dx\n  view:",
+        )
+        .replace("    column:", "    column pan=(x > 0 ? none : move):");
     let limited = cards.replace(
         "    column:",
         "    column:\n      input type=\"range\" -exact-enabled-max=40 aria-label=\"Level\"",
@@ -1217,6 +1223,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         (App::new("versioned-origin", &versioned), &["-version"]),
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
         (App::new("tagged-origin", &tagged), &["-language"]),
+        (
+            App::new("pan-cards", &pan),
+            &["-list-selection", "-conditional-pan"],
+        ),
         (App::new("cards", &cards), &["-list-selection"]),
         (
             App::new("limited-cards", &limited),
@@ -1299,6 +1309,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 "-secrets",
                 "-localized",
                 "-language",
+                "-conditional-pan",
                 "-slider-limits",
                 "-version",
                 "-spacing",
@@ -1314,6 +1325,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_bundle_version", selects.contains(&"-version")),
                 ("exact_no_system_spacing", !spacing),
                 ("exact_text_language", language),
+                ("exact_layout_pan", selects.contains(&"-conditional-pan")),
                 ("exact_slider_limits", selects.contains(&"-slider-limits")),
                 ("exact_typography", spacing || bound || language),
                 ("exact_list_selection", selects.contains(&"-list-selection")),

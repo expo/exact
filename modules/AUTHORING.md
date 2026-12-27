@@ -1134,7 +1134,7 @@ component App:
   holds the file in memory. The path starts with `app:/data/`, and
   `importDocument` makes its folders. If an import fails or the page closes,
   the app's earlier file stays. To upload the copy, pass its path to
-  [`exactBodyFrom`](../docs/site/pages/typescript.md#send-an-app-file).
+  [`exactBodyFrom`](https://exact.expo.dev/docs/typescript#send-an-app-file).
 - **Work in a folder.** `listFolder` answers the `documents`, sorted by name.
   While `loading` is true, the provider still fetches more. `addDocument`,
   `addFolder`, `renameDocument` and `removeDocument` change the folder.
@@ -3404,7 +3404,7 @@ If a widget draws text, add the distance from its top to the baseline of its
 first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
 Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
 macOS. A row with `align-items="baseline"` then lines that text up with the text
-beside the widget. [The recipe](https://github.com/expo/exact/blob/main/contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+beside the widget. [The recipe](../contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
 shows how to measure it.
 
 - The baseline must lie between 0 and the height. Otherwise the call throws an

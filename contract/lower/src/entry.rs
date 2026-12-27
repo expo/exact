@@ -531,6 +531,7 @@ fn lower_expanded<'a>(
         .and_then(|manifest| manifest.get("lang")?.as_str())
         .filter(|lang| !lang.is_empty())
         .map(Into::into);
+    cx.drawn_controls = crate::drawn::chosen(manifest);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
         reads.targets = targets.clone();
