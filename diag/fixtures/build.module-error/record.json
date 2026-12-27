@@ -5,9 +5,9 @@
   "message": "value of type 'String' has no member 'missingMethod'",
   "range": {
     "file": "modules/reader/ios/Reader.swift",
-    "start": 214,
-    "end": 214,
-    "line": 5,
+    "start": 216,
+    "end": 216,
+    "line": 7,
     "column": 16
   },
   "lost": "The module did not compile.",
@@ -17,7 +17,7 @@
   "host_fact": null,
   "fixes": [
     {
-      "title": "Correct the code at modules/reader/ios/Reader.swift:5 and try again",
+      "title": "Correct the code at modules/reader/ios/Reader.swift:7 and try again",
       "applicability": "none",
       "action": {
         "kind": "command",

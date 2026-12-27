@@ -2278,10 +2278,12 @@ Failing input:
   $ exact build ios --sdk simulator
 exact dev ios --once
   --- compiler-output
-  modules/reader/ios/Reader.swift:5:16: error: value of type 'String' has no member 'missingMethod'
+  modules/reader/ios/Reader.swift:7:16: error: value of type 'String' has no member 'missingMethod'
   --- modules/reader/ios/Reader.swift
   import ExactAppModules
+  
   import struct ExactModules.CallContext
+  
   final class ReaderModule: ExactModule {
     func normalize(context: CallContext, args: LocalReader_NormalizeArgs) async throws -> String {
       args.value.missingMethod()
@@ -2294,9 +2296,9 @@ exact dev ios --once
 Its record:
   error[build.module-error] finding: An app module failed to compile
     [build.module-error] value of type 'String' has no member 'missingMethod'
-    at        modules/reader/ios/Reader.swift:5:16 (bytes 214..214)
+    at        modules/reader/ios/Reader.swift:7:16 (bytes 216..216)
     lost      The module did not compile.
-    fix       Correct the code at modules/reader/ios/Reader.swift:5 and try again: exact build ios --sdk simulator [a step to complete]
+    fix       Correct the code at modules/reader/ios/Reader.swift:7 and try again: exact build ios --sdk simulator [a step to complete]
     doc       diag/REFERENCE.md#build.module-error
 
 It has no machine-applicable fix: its fixes are steps to complete.
