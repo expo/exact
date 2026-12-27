@@ -162,7 +162,15 @@ export async function near(label: string): Promise<{ text: string }> {
   return { text: label + place.status }
 }
 "#;
-    for (contract, script) in [(direct, None), (scripted, Some(script))] {
+    let collection = "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:";
+    let list = "      list virtualized=true height=96 estimated-item-height=48:\n        for n in notes:\n          text n.title height=48\n";
+    let recorded = |contract: &str| contract.replacen("component App:", collection, 1) + list;
+    for (contract, script) in [
+        (direct.to_owned(), None),
+        (recorded(direct), None),
+        (scripted.to_owned(), Some(script)),
+        (recorded(scripted), Some(script)),
+    ] {
         if script.is_some() && !typescript {
             continue;
         }
@@ -171,9 +179,11 @@ export async function near(label: string): Promise<{ text: string }> {
         let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
         write(
             "app.json",
-            r#"{"app":{"id":"example.near","name":"Near"},"packages":["@exact/location"],"grants":["geolocation"]}"#,
+            r#"{"app":{"id":"example.near","name":"Near"},"packages":["@exact/location"],"grants":["geolocation"],
+"apple":{"permissions":{"NSLocationWhenInUseUsageDescription":"Shows what is near you."}},
+"permissions":{"android.permission.ACCESS_COARSE_LOCATION":"Shows what is near you."}}"#,
         );
-        write("app.contract", contract);
+        write("app.contract", &contract);
         if let Some(script) = script {
             write("app.ts", script);
         }
@@ -190,7 +200,7 @@ export async function near(label: string): Promise<{ text: string }> {
         ];
         exact(&["close"]);
         let [opened, pressed, shown, requests] = said;
-        assert_eq!(opened["verdict"], "pass", "{opened}");
+        assert_eq!(opened["verdict"], "pass", "{contract}{opened}");
         assert_eq!(pressed["verdict"], "pass", "{pressed}");
         assert!(shown.to_string().contains("No place"), "{shown}");
         let settled = requests["result"]["calls"][0]["settled"].as_str().unwrap();

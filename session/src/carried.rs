@@ -240,6 +240,10 @@ impl<C> Carried<C> {
         vec![]
     }
 
+    fn is_module(&self) -> bool {
+        matches!(self.running, Some(Running::Module(_)))
+    }
+
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn scripts(&mut self) -> Option<&mut crate::scripts::Scripts> {
         match &mut self.running {
@@ -986,8 +990,11 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                     }
                     table.carrier_asks += usize::from(carried.is_some());
                 }
-                if let Some(why) = state.lacks_host(&asked.source) {
-                    return vec![(capability, failed(&asked.source, &why))];
+                // A host's own module answers packages too.
+                if !carried.as_ref().is_some_and(Carried::is_module) {
+                    if let Some(why) = state.lacks_host(&asked.source) {
+                        return vec![(capability, failed(&asked.source, &why))];
+                    }
                 }
                 let Some(carrier) = carried.as_mut() else {
                     let why = "no app carrier is configured; start the session with the app's data carrier";
