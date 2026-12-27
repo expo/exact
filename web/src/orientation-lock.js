@@ -4,7 +4,14 @@ const root=/*root*/null,KINDS=['portrait-primary','portrait-secondary','landscap
 const FAMILIES={portrait:3,landscape:12,any:15};
 // Where each request for the current orientation began.
 const began=new Map();
+// The part of `root` that full screen shows.
+let stage;
 let asked='',conflict=false;
+function shownPart(){
+  const full=root.getRootNode().fullscreenElement??document.fullscreenElement;
+  if(root.contains(full))return full;
+  for(let node=root;full&&node;node=node.parentNode??node.host)if(node===full)return root;
+}
 function natural({type,angle}){
   return type.startsWith('portrait')===(angle%180===0)?'portrait-primary':'landscape-primary';
 }
@@ -15,7 +22,7 @@ function allowed(){
   for(const node of root.querySelectorAll('[data-exact-orientationlock]')){
     let word=node.dataset.exactOrientationlock;
     // A sheet of a route is a page, also when a `dialog` draws it.
-    const shown=node.checkVisibility({visibilityProperty:true})&&!node.closest('dialog:not([data-route-modal]),[popover],/*covered*/');
+    const shown=(stage.contains(node)||node.closest('dialog:modal'))&&node.checkVisibility({visibilityProperty:true})&&!node.closest('dialog:not([data-route-modal]),[popover],/*covered*/');
     if(word!=='current'||!shown)began.delete(node);
     if(word==='none'||!shown)continue;
     if(word==='current'&&!began.has(node))began.set(node,screen.orientation?.type);
@@ -46,7 +53,8 @@ const changes=new MutationObserver(settle);
 function turn(){
   changes.disconnect();
   removeEventListener('resize',settle);
-  if(!document.fullscreenElement){
+  stage=shownPart();
+  if(!stage){
     began.clear();
     conflict=false;
     return ask('');

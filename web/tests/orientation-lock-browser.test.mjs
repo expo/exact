@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
-import { publishedPage, until } from './support/browser.mjs';
+import { publishedPage, until, webPublisher } from './support/browser.mjs';
 
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
 const source = `routes nav:
@@ -38,6 +38,7 @@ component App:
     other = other
     shown = shown
     close = close
+    open = open
   view:
     column:
       button "enter" press=enter
@@ -57,10 +58,15 @@ component Home:
     lock: string
     other: string
     shown: bool
+    open: action(string)
+  action watch:
+    requestFullscreen("player")
   view:
     column:
-      column display=(shown ? "flex" : "none"):
+      column id="player" display=(shown ? "flex" : "none"):
         text "Clip" orientationlock=lock
+        button "watch" press=watch
+        button "rate" press=open("/sheet")
       text "Caption" orientationlock=other
 component Detail:
   view:
@@ -81,7 +87,8 @@ let work, browser, site = 0;
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'orientation-lock-'));
   const split = source.replace('home "/" Home\n  detail', 'home "/" split Home width=280 minWidth=600:\n    detail');
-  for (const [name, contract] of [['app', source], ['split', split]]) {
+  const fluid = split.replace('width=(wide ? 800 : 400)', 'width="100%"');
+  for (const [name, contract] of [['app', source], ['split', split], ['fluid', fluid]]) {
     mkdirSync(join(work, name));
     writeFileSync(join(work, name, 'app.contract'), contract);
     writeFileSync(join(work, name, 'app.json'), '{"app":{"name":"Turn","id":"org.example.turn"}}');
@@ -126,6 +133,7 @@ async function open(run, init = phone, app = 'app') {
       page, press, log, warnings,
       enter: () => full('enter'),
       leave: () => full('leave'),
+      watch: () => full('watch'),
     });
     expect(errors).toEqual([]);
   } finally {
@@ -199,6 +207,59 @@ test.serial('a split list asks only while visible beside the detail', () => open
   await page.getByText('Clip').waitFor();
   expect(await log()).toEqual(['landscape']);
 }, phone, 'split'), 60000);
+
+test.serial('an element in full screen hides the requests around it, and a sheet above it counts', () => open(async ({ press, log, warnings, watch }) => {
+  await press('portrait');
+  await press('also landscape-secondary');
+  await watch();
+  expect(await log()).toEqual(['portrait']);
+  await press('rate');
+  expect(await log()).toEqual(['portrait-primary']);
+  await press('done');
+  expect(await log()).toEqual(['portrait']);
+  expect(warnings).toEqual([]);
+}), 60000);
+
+test.serial('an embedded app asks only while the element in full screen shows it, at the width it has', async () => {
+  const site = join(work, 'embed');
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', join(work, 'fluid'), '--out', site, '--embed', '--history', 'memory']);
+  expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+  const page = await browser.newPage();
+  try {
+    await page.route('https://app.test/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      return path === '/'
+        ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><video></video><section><article style="width:800px"><div></div></article></section><button>show</button>' })
+        : route.fulfill({ path: join(site, path) });
+    });
+    await page.addInitScript(phone);
+    await page.goto('https://app.test/');
+    await page.evaluate(async () => (await import('/index.js')).mount(document.querySelector('div')));
+    const log = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.log.splice(0))))));
+    const show = async (name) => {
+      await page.evaluate(name => {
+        document.querySelector('button').onclick = () => document.querySelector(name).requestFullscreen();
+      }, name);
+      await page.getByRole('button', { name: 'show', exact: true }).click();
+      await page.waitForFunction(name => document.fullscreenElement?.localName === name, name);
+    };
+    const leave = () => page.evaluate(() => document.exitFullscreen());
+    await show('video');
+    expect(await log()).toEqual([]);
+    await leave();
+    await show('section');
+    expect(await log()).toEqual(['landscape']);
+    await page.getByRole('button', { name: 'detail', exact: true }).click();
+    await page.getByText('Detail page').waitFor();
+    expect(await log()).toEqual([]);
+    await page.evaluate(() => { document.querySelector('article').style.width = '400px'; });
+    await page.getByText('Clip').waitFor({ state: 'hidden' });
+    expect(await log()).toEqual(['unlock']);
+    await leave();
+  } finally {
+    await page.close();
+  }
+}, 60000);
 
 test.serial('a refused or missing lock says so once, and a replaced one says nothing', async () => {
   await open(async ({ page, press, log, warnings, enter }) => {
