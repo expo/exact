@@ -64,7 +64,7 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
   const given={renderScale:1,maxFps:0,playbackRate:1,...values};
   const timed=kinds.has('time');
   timeline.rate=given.playbackRate;
-  let device,target,box,inView=false,dirty=true,busy=true,drawn=false,losses=0,raf=0,due=0,submission=0n,record=0,reported;
+  let device,target,box,inView=false,dirty=true,busy=true,drawn=false,losses=0,attempt=0,raf=0,due=0,submission=0n,record=0,reported;
   let refused='',failure='';
 
   const report=()=>{
@@ -141,6 +141,7 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
     device.free();
     device=target=null;
     drawn=false;
+    attempt++;
     if(++losses>1){fail(Error('The GPU device was lost'));return;}
     start();
   }
@@ -151,8 +152,11 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
     report();
   }
   function start() {
+    const own=attempt;
     busy=true;
-    return open().catch(fail).finally(()=>{busy=false;release();change();});
+    // After a loss, the attempt that it interrupted still ends, with an error that no longer counts.
+    open().catch(error=>{if(own===attempt)fail(error);})
+      .finally(()=>{if(own!==attempt)return;busy=false;release();change();});
   }
   /** Gives the memory and the device back once the canvas is closed and no frame is under way. */
   function release() {

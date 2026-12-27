@@ -305,6 +305,24 @@ test('the canvases of a page share a device, which outlives the first to leave a
   }finally{await page.close();}
 },30000);
 
+// The first device is lost while it makes the first pipeline.
+const LOST_IN_SETUP=`
+  const make=GPUDevice.prototype.createRenderPipelineAsync;
+  GPUDevice.prototype.createRenderPipelineAsync=function(...args){
+    const made=make.apply(this,args);
+    GPUDevice.prototype.createRenderPipelineAsync=make;
+    lose();
+    return made;
+  };`;
+test('canvases that lose their device while they set up draw with the next one',async()=>{
+  const page=await open({contract:PAIR,setup:OBSERVE+LENT+LOST_IN_SETUP});
+  try{
+    await page.until('a picture or a reason',`pictures>3||document.querySelector('[data-testid=error]').textContent!==''`);
+    expect(await page.text('error')).toBe('');
+    expect(await page.evaluate('made.length')).toBe(2);
+  }finally{await page.close();}
+},30000);
+
 test('a browser without WebGPU shows the background and says why',async()=>{
   const page=await open({contract:fog('level=1'),setup:`Object.defineProperty(Navigator.prototype,'gpu',{value:undefined});`});
   try{
