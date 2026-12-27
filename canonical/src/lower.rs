@@ -103,6 +103,8 @@ pub struct Group {
     /// The index of the group that the clip moves with.
     pub within: usize,
     pub clip: [f32; 4],
+    /// Those of the clip.
+    pub corners: Corners,
     /// Whether the content moves in the clip.
     pub scrolls: bool,
 }
@@ -123,17 +125,26 @@ pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Ve
         let around = out.get(group.within).copied().unwrap_or(Placed {
             offset: [0.; 2],
             clip: UNCLIPPED,
+            edges: UNCLIPPED,
+            round: 0,
+            next: 0,
         });
         let [x, y] = around.offset;
-        let clip = [x, y, x, y];
-        let clip: [f32; 4] = std::array::from_fn(|i| group.clip[i] + clip[i]);
+        let edges: [f32; 4] = std::array::from_fn(|i| group.clip[i] + [x, y][i % 2]);
+        let rounded = group.corners != Corners::default();
         let moved = scrolled(group.node).map(|by| by as f32);
         out.push(Placed {
             offset: [x + moved[0], y + moved[1]],
-            clip: std::array::from_fn(|i| match i {
-                0 | 1 => clip[i].max(around.clip[i]),
-                _ => clip[i].min(around.clip[i]),
+            // A rounded box cuts by itself what is in the pixels of its edges.
+            clip: std::array::from_fn(|i| match (i, rounded) {
+                (0 | 1, true) => edges[i].floor().max(around.clip[i]),
+                (0 | 1, false) => edges[i].max(around.clip[i]),
+                (_, true) => edges[i].ceil().min(around.clip[i]),
+                (_, false) => edges[i].min(around.clip[i]),
             }),
+            edges,
+            round: if rounded { out.len() } else { around.round },
+            next: around.round,
         });
     }
     out
@@ -144,6 +155,12 @@ pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Ve
 pub(crate) struct Placed {
     pub offset: [f32; 2],
     pub clip: [f32; 4],
+    /// The edges of its own clip alone.
+    pub edges: [f32; 4],
+    /// The index of the nearest group with a rounded clip, this one or around it, or 0.
+    pub round: usize,
+    /// That of the nearest one around this.
+    pub next: usize,
 }
 
 /// The tallest font drawn from the atlas, in device pixels. A larger glyph would fill it.
@@ -319,8 +336,19 @@ pub fn lower(
         node: 0,
         within: 0,
         clip: UNCLIPPED,
+        corners: Corners::default(),
         scrolls: false,
     }];
+    // The scene gives a clip's edges. Its corners are those inside the box's border.
+    let corners = |drawing: &Drawing| {
+        let paint = drawing.paint.as_ref()?;
+        let corners = padding_box(drawing.rectangle, paint, scale).corners;
+        (corners != Corners::default()).then_some((drawing.node, corners))
+    };
+    let corners: std::collections::HashMap<u32, Corners> = match clippers {
+        [] => Default::default(),
+        _ => list.iter().filter_map(corners).collect(),
+    };
     let mut indices = std::collections::HashMap::new();
     for clipper in clippers {
         let within = clipper.within.map_or(0, |node| indices[&node]);
@@ -330,6 +358,7 @@ pub fn lower(
             node: clipper.node,
             within,
             clip: [x, y, x + w, y + h].map(|edge| edge * scale),
+            corners: corners.get(&clipper.node).copied().unwrap_or_default(),
             scrolls: clipper.content.is_some(),
         });
     }

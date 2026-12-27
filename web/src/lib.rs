@@ -490,6 +490,7 @@ fn prepare_inner(
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
     plan.facts.route_options.embedded = census.embed.is_some();
+    plan.facts.route_options.hosted = census.embed.is_some() || options.fragment.is_some();
     if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {
         let key = route_window::app_id_hash(&plan, census.app_id.as_deref());
         let script = concat!("<script>", include_str!("past-page.js"), "</script>");

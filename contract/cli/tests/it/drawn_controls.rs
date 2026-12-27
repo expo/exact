@@ -90,10 +90,10 @@ fn an_alerts_buttons_stay_the_platforms() {
 #[test]
 fn a_host_that_cannot_draw_it_refuses_the_app() {
     let app = App::new("host", "canonical", &button(""));
-    for host in ["ios", "macos", "android", "linux", "windows"] {
-        let refused = contract::compile_path_ported_for_target(&app.page(), host)
-            .err()
-            .unwrap();
+    let compiled = |host| contract::compile_path_ported_for_target(&app.page(), host);
+    assert!(compiled("macos").is_ok());
+    for host in ["ios", "android", "linux", "windows"] {
+        let refused = compiled(host).err().unwrap();
         assert!(
             refused[0].message.contains("`renderer`"),
             "{host}: {refused:?}"

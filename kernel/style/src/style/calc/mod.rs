@@ -268,8 +268,9 @@ impl Node {
     fn font_operands(&self, id: StyleId) -> bool {
         !self.any(&|n| match n {
             Node::Value(_, unit) | Node::Env(EnvTerm::Input(unit)) => {
-                matches!(unit, Unit::Container(_) | Unit::Lh)
-                    || (id == StyleId::LineHeight && *unit == Unit::Percent)
+                *unit == Unit::Lh
+                    || (id == StyleId::LineHeight
+                        && matches!(unit, Unit::Container(_) | Unit::Percent))
             }
             Node::Env(_) => true,
             _ => false,
@@ -855,7 +856,11 @@ mod tests {
                 Node::Env(EnvTerm::Input(Unit::Px))
             ]))
         );
-        for (suffix, unit) in [("rem", Unit::Rem), ("%", Unit::Percent)] {
+        for (suffix, unit) in [
+            ("rem", Unit::Rem),
+            ("%", Unit::Percent),
+            ("cqw", Unit::Container(ContainerUnit::Cqw)),
+        ] {
             assert_eq!(
                 font_size_template("max(0px, ", &format!("{suffix})")),
                 Some(Node::Max(vec![
@@ -866,12 +871,16 @@ mod tests {
         }
         let width = Node::Env(EnvTerm::Input(Unit::Viewport(ViewportUnit::Vw)));
         assert_eq!(font_size_template("", "vw"), Some(width));
+        assert_eq!(
+            font_size_template("", "cqw"),
+            Some(Node::Env(EnvTerm::Input(Unit::Container(
+                ContainerUnit::Cqw
+            ))))
+        );
         for (prefix, suffix) in [
             ("1", "vw"),
-            ("", "cqw"),
             ("calc(1", "px)"),
             ("min(0px, ", "em)"),
-            ("min(0px, ", "cqw)"),
             ("min(0px, ", ".5px)"),
             ("min(0px, ", "e2rem)"),
             ("calc(0px /* ", "px */)"),

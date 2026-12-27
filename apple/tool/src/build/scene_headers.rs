@@ -63,6 +63,13 @@ pub(super) fn write(
     Ok(())
 }
 
+/// Whether the dialog rows of a product hold a `::backdrop`. The fields change the size of the row,
+/// so the Rust archive and the Swift host of each product both take this answer. A `reloadable`
+/// host has the fields before it knows its plan.
+pub(super) fn holds_backdrops(plan: &exact_plan::Plan, reloadable: bool) -> bool {
+    reloadable || exact_core_plan::backdrops::has_backdrops(plan)
+}
+
 /// Select the generated C and Swift scene header pair for the build's active catalogue.
 pub fn scene_headers(
     admission: bool,

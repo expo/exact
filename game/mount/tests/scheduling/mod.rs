@@ -172,18 +172,20 @@ fn a_draw_request_on_a_silent_display_asks_for_updates_once() {
 
 #[test]
 fn no_update_inside_the_bound_rests_and_a_size_wakes_it() {
-    let mut h = Host::new();
+    let (mut h, wake) = at_rest();
+    let waits = h.trace.borrow().waits;
+    wake.request_draw();
     assert!(matches!(
         h.mount.turn(Duration::ZERO).unwrap(),
-        Turn::Wait(Next::Rest)
+        Turn::Wait(Next::Rest | Next::Sleep(_))
     ));
     for _ in 0..8 {
         assert!(matches!(
             h.mount.turn(BOUND).unwrap(),
-            Turn::Wait(Next::Rest)
+            Turn::Wait(Next::Rest | Next::Sleep(_))
         ));
     }
-    assert_eq!(h.trace.borrow().waits, 1);
+    assert_eq!(h.trace.borrow().waits, waits + 1);
     let mut f = facts();
     f.scale = 3.;
     h.handle.size(WindowId(1), f).unwrap();
@@ -369,6 +371,42 @@ fn a_window_end_racing_a_taken_frame_submits_before_it_completes() {
             .collect::<Vec<_>>(),
         ["submit", "detach"]
     );
+}
+
+/// The display can stay silent past the bound while a cold start is slow. Resting then would leave
+/// the window empty until an input, and a host takes none before the first picture.
+#[test]
+fn a_silent_display_rests_no_window_before_its_first_picture() {
+    let (mut mount, mut handle, t) = script::open("{}", None, Format::Rgba8Unorm).unwrap();
+    for window in 1..=2 {
+        assert!(matches!(
+            mount.turn(BOUND).unwrap(),
+            Turn::Wait(Next::Frame)
+        ));
+        // An upload can precede the picture, and the window is still empty after it.
+        for update in 10 * window.. {
+            t.borrow_mut().update = Some(clock(update, update, P));
+            match mount.turn(BOUND).unwrap() {
+                Turn::Frame(answer) if answer.picture.is_some() => break,
+                Turn::Ended => panic!("the mount ended before a picture"),
+                _ => assert!(update < 10 * window + 9, "no picture in nine updates"),
+            }
+        }
+        // Once it has its picture, silence rests it until the picture's receipt expires.
+        handle.size(WindowId(window), facts()).unwrap();
+        assert!(matches!(
+            mount.turn(BOUND).unwrap(),
+            Turn::Wait(Next::Rest | Next::Sleep(_))
+        ));
+        handle
+            .window(
+                WindowId(window + 1),
+                script::Window::default(),
+                facts(),
+                WallTime(window),
+            )
+            .unwrap();
+    }
 }
 
 #[test]

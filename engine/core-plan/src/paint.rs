@@ -179,6 +179,16 @@ pub mod hover;
 pub use exact_schema::gradient as shape;
 pub use gradients::{paints_layers, Gradient, LinearFill, Ramps, LAYERS};
 
+/// The authored pivot of a scale, relative to the centre of the mounted box.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct ScaleOrigin {
+    /// The place in the box that is mounted now.
+    pub at: [f32; 2],
+    /// The same place in a box of any size: a length and a percentage of the box on each axis.
+    pub length: [f32; 2],
+    pub percent: [f32; 2],
+}
+
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
@@ -226,8 +236,7 @@ pub struct PaintInputs<'a> {
     pub transition: Option<&'a crate::presentation::CssList>,
     /// The duration a mount's layout choice selects, in seconds.
     pub layout_duration: Option<f32>,
-    /// Position of the authored pivot relative to the centre of the mounted box.
-    pub scale_origin: Option<[f32; 2]>,
+    pub scale_origin: Option<ScaleOrigin>,
     pub color_scheme: Option<u8>,
     pub accent_color: Option<ScopeColor>,
     pub caret_color: Option<ScopeColor>,
@@ -540,16 +549,19 @@ impl PaintOp {
             PaintField::TransformOrigin,
             PaintValue::Origin(bits, percent),
             |out, bits, [percent, _], basis| {
-                out.scale_origin = Some(core::array::from_fn(|i| {
-                    let size = basis.size[i];
+                let mut origin = ScaleOrigin::default();
+                for i in 0..2 {
                     let value = f32::from_bits(bits[i]);
-                    let point = if percent & (1 << i) != 0 {
-                        value * 0.01 * size
+                    let (length, share) = if percent & (1 << i) != 0 {
+                        (0., value)
                     } else {
-                        value
+                        (value, 0.)
                     };
-                    point - 0.5 * size
-                }));
+                    origin.length[i] = length;
+                    origin.percent[i] = share - 50.;
+                    origin.at[i] = length + (share - 50.) * 0.01 * basis.size[i];
+                }
+                out.scale_origin = Some(origin);
             },
         )
     }
