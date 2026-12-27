@@ -17,8 +17,8 @@ const BROWSER: &str =
     encodeURIComponent eval fetch getComputedStyle getSelection globalThis history innerHeight \
     innerWidth isFinite localStorage location matchMedia navigation navigator onmessage \
     parseFloat parseInt performance postMessage queueMicrotask registration removeEventListener \
-    requestAnimationFrame scrollTo scrollX scrollY self sessionStorage setInterval setTimeout \
-    structuredClone undefined window";
+    requestAnimationFrame screen scrollTo scrollX scrollY self sessionStorage setInterval \
+    setTimeout structuredClone undefined window";
 /// Functions and tables of the runtime that a page can leave out, although a function that nothing
 /// calls or a branch that its rows never take still names them. An expression of the app names none.
 const RUNTIME: &str =

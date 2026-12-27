@@ -496,6 +496,28 @@ fn a_rust_provider_answers_calls_and_streams() {
 mod runtime;
 
 #[test]
+fn a_thread_that_cannot_start_answers_with_the_system_error() {
+    use runtime::{later, Json};
+    use std::{io, sync::mpsc};
+
+    struct Reply(mpsc::Sender<Result<Json, String>>);
+    impl later::Reply for Reply {
+        fn cancelled(&self) -> bool {
+            false
+        }
+        fn give(self: Box<Self>, result: Result<Json, String>) {
+            self.0.send(result).unwrap();
+        }
+    }
+
+    let (sender, answer) = mpsc::channel();
+    let error = io::Error::from(io::ErrorKind::WouldBlock);
+    let reason = error.to_string();
+    later::dispatch(Box::new(Reply(sender)), |_| Err(error));
+    assert_eq!(answer.recv().unwrap(), Err(reason));
+}
+
+#[test]
 fn a_provider_reads_only_the_canonical_text_of_bytes() {
     use runtime::Json;
     let read = |text: &str| Json::String(text.into()).to_bytes();

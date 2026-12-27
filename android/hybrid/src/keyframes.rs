@@ -26,7 +26,11 @@ fn easing(wire: &WireEasing) -> Easing {
     }
 }
 
-/// The canvas keeps the resting background, so its track is left out.
+fn colour([r, g, b, a]: [u8; 4]) -> Value {
+    Value::rgba8(r, g, b, a)
+}
+
+/// The delta has already chosen the background of the box's colour scheme.
 fn keyframe(stop: &WireStop) -> Keyframe {
     let four = |v: [f32; 4]| {
         let [x, y, z, w] = v.map(f64::from);
@@ -43,6 +47,10 @@ fn keyframe(stop: &WireStop) -> Keyframe {
             stop.scale.map(|[x, y]| four([x, y, 0., 0.])),
         ),
         (Property::Rotate, stop.rotate.map(|v| four([v, 0., 0., 0.]))),
+        (
+            Property::BackgroundColor,
+            (stop.background).map(|[rgba, _]| colour(rgba.to_be_bytes())),
+        ),
     ];
     Keyframe {
         offset: stop.offset.into(),
@@ -119,6 +127,15 @@ impl crate::gestures::HybridGestureSession {
             }
         }
         self.set_animations(node, &list, now).then_some(follows)
+    }
+
+    /// The ARGB fill that a box with this resting one shows at the last sampled time.
+    pub fn sample_fill(&mut self, node: u64, resting: u32) -> u32 {
+        let base = colour(resting.rotate_left(8).to_be_bytes());
+        match self.sample_over(node, Property::BackgroundColor, base) {
+            Some(shown) if shown != base => u32::from_be_bytes(shown.to_rgba8()).rotate_right(8),
+            _ => resting,
+        }
     }
 }
 

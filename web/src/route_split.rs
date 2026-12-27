@@ -160,7 +160,7 @@ pub(crate) fn any_asks(plan: &Plan) -> bool {
     (0..plan.nodes.len()).any(|site| asks(plan, site))
 }
 
-/// Each pair of declared splits whose lists can stand side by side, the enclosing one first.
+/// The pairs a URL can open before activation, the enclosing split first.
 fn nested(plan: &exact_plan::Plan) -> impl Iterator<Item = (&RouteSplitsRow, &RouteSplitsRow)> {
     plan.route_splits.iter().flat_map(move |parent| {
         let within = move |child: &&RouteSplitsRow| {
@@ -172,7 +172,7 @@ fn nested(plan: &exact_plan::Plan) -> impl Iterator<Item = (&RouteSplitsRow, &Ro
     })
 }
 
-/// Whether the lists of a nested pair, at `width` each, can leave no room for the detail.
+/// Whether two lists at the given widths can leave no room for the detail.
 /// The compiler refuses a single list that does.
 fn crowded(pair: (&RouteSplitsRow, &RouteSplitsRow), width: fn(&RouteSplitsRow) -> u32) -> bool {
     let (parent, child) = pair;
@@ -180,11 +180,11 @@ fn crowded(pair: (&RouteSplitsRow, &RouteSplitsRow), width: fn(&RouteSplitsRow) 
     lists.saturating_add(2) > threshold(parent).max(threshold(child))
 }
 
-/// Whether the runtime has to fit the declared columns to the outlet. A list with bounds
-/// already gives way, down to its minimum.
+/// A live stack can visit any list twice. If two lists overflow together, two visits
+/// to the wider one overflow at its own threshold too.
 fn overflows(plan: &Plan) -> bool {
     let least = |s: &RouteSplitsRow| if s.max_pane == 0 { s.width } else { s.min_pane };
-    nested(plan).any(|pair| crowded(pair, least))
+    plan.route_splits.iter().any(|s| crowded((s, s), least))
 }
 
 pub(crate) fn pane_width(plan: &Plan, site: usize, attrs: &mut Vec<String>) -> bool {
@@ -737,6 +737,7 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
                 entry.push(tuple);
             }
         }
+        let has_empty = (0..plan.nodes.len()).any(|site| is_placeholder(plan, site));
         for (min_w, Layout { widths, nested }) in by_min {
             style.push_str(&format!("@container exact-split (min-width:{min_w}px){{"));
             for w in widths {
@@ -746,6 +747,12 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
                 let list_empty = format!("{top}:has(~[data-route-split-empty])");
                 let detail = format!("{list}~[data-route-top=true]:not([data-route-modal])");
                 let empty = format!("{top}~[data-route-split-empty]");
+                // Outranks `detail`: a list beside its empty pane is no detail of a list before it.
+                let list_empty = if has_empty {
+                    format!("{list_empty},[data-route-list][data-route-top=false]~{list_empty}")
+                } else {
+                    list_empty
+                };
                 style.push_str(&format!(
                     "{list},{list_empty},{detail},{empty}{{{container}position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important}}\
 {list},{list_empty}{{visibility:visible;pointer-events:auto;inset-inline-start:var(--exact-col-offset,0px)!important;inset-inline-end:auto!important;inline-size:var(--exact-col-width,{w}px)!important}}\
@@ -931,16 +938,13 @@ fn cold_decl_split_info(
     let hidden = |visit: &str| collapsed.contains(&visit);
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
     let mut column = 0;
-    let mut owner = None;
     let mut previous = None;
     let mut below_hidden = false;
     let mut found = None;
     for (i, entry) in stack.iter().enumerate() {
         let route = visit_route_name(entry).and_then(route_idx);
         if let Some(index) = route {
-            // Only a column's first route can open the next column.
             if column < 2
-                && previous == owner
                 && previous.is_some_and(|prev| {
                     !below_hidden
                         && split_for(prev).is_some()
@@ -948,12 +952,8 @@ fn cold_decl_split_info(
                 })
             {
                 column += 1;
-                owner = None;
             }
             below_hidden = visit_key(entry).is_some_and(|visit| hidden(&visit));
-            if !below_hidden {
-                owner.get_or_insert(index);
-            }
             previous = route;
         }
         if let Some((_, selected, pane)) = &mut found {
@@ -1137,6 +1137,11 @@ pub(crate) fn runtime_for(
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
+    // `routeSplitColumns` counts columns as `exact_route::project_stacks_with_presentation_requests`
+    // does. As in `active_split_layout`, a list can grow until the one after it has its minimum, which
+    // `others` keeps for the separators. Two visits to one route have a separator each.
+    // Each stays with its visit, so it keeps focus and a drag when the other closes. A visit that
+    // replaces its owner takes it over.
     let asks = any_asks(plan);
     let mut source = include_str!("route-split.js").to_owned();
     // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.

@@ -157,6 +157,8 @@ impl Features {
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
+        let layers = link::plan_uses_background_layers(plan);
+        flags.extend(layers.then_some("--cfg=exact_background_layers"));
         let exits = link::plan_uses_exits(plan);
         flags.extend(exits.then_some("--cfg=exact_exit_motion"));
         let live_options = exact_core_plan::select_mounts(plan).next().is_some();
@@ -288,6 +290,9 @@ impl Features {
         if self.key_routes {
             map.push_str(" Java_exact_android_KeyNative_send;");
         }
+        if self.atoms {
+            map.push_str(" Java_exact_android_AtomNative_tokens;");
+        }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
         }
@@ -295,7 +300,7 @@ impl Features {
             map.push_str(" Java_exact_android_images_ImageNative_report;");
         }
         if self.keyframes {
-            map.push_str(" Java_exact_android_KeyframesNative_play;");
+            map.push_str(" Java_exact_android_KeyframesNative_*;");
         }
         if self.exits {
             map.push_str(" Java_exact_android_ExitNative_*;");
@@ -364,6 +369,7 @@ impl Features {
             (self.descriptions, "controls", "Description"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
+            (self.atoms, "atoms", "FieldAtoms"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
@@ -415,6 +421,11 @@ impl Features {
                 sources.retain(|p| !p.ends_with(&stub));
                 sources.push(src.join(directory).join(format!("{name}.kt")));
             }
+        }
+        if self.gradients {
+            let layers = self.link_flags.contains(&"--cfg=exact_background_layers");
+            let suffix = if layers { "" } else { "Stub" };
+            sources.push(src.join(format!("gradients/BackgroundLayers{suffix}.kt")));
         }
         if self.select {
             for (selected, name) in [

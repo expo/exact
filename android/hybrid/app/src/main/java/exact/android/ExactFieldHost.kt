@@ -463,7 +463,12 @@ internal class ExactFieldHost(
             val node = scene.nodes[id] ?: continue
             val binding = bindings[id]
             if (place(node, cv.renderRootOverride, density) != (binding != null)) return sync(cv.isDarkMode)
-            if (binding != null) syncGeometry(binding, node, density)
+            if (binding == null) continue
+            syncGeometry(binding, node, density)
+            if (KEYFRAMES && node.hasKeyframes && binding.bgColorSet && binding.bgColor != node.bgColor) {
+                binding.bgColor = node.bgColor
+                (binding.view.background as GradientDrawable).setColor(node.bgColor)
+            }
         }
         if (LAYOUT_MOTION && ExactPredictiveBack.ENABLED && predictiveBackFrame != null) refreshPredictiveBackTransforms()
     }
@@ -536,7 +541,7 @@ internal class ExactFieldHost(
             } else {
                 syncGeometry(binding, node, density)
             }
-            if (HOVER_LOOK && canvasView != null) {
+            if ((HOVER_LOOK || KEYFRAMES && node.hasKeyframes) && canvasView != null) {
                 canvasView.withLooks { syncVisualStyle(binding, node, axHidden, darkMode, density) }
             } else syncVisualStyle(binding, node, axHidden, darkMode, density)
             syncTraitsAndPolicy(binding, node, forceApply = isNewBinding)
@@ -548,6 +553,7 @@ internal class ExactFieldHost(
             reconcileEngineText(binding, node.fieldText)
 
             if (FIELD_DECORATIONS) syncDecorations(binding)
+            if (INLINE_ATOMS) syncPills(binding)
 
             if (isNewBinding) {
                 installListeners(binding)
@@ -849,6 +855,7 @@ internal class ExactFieldHost(
                 maybeReleaseHeldEngineText(binding)
             }
             if (FIELD_DECORATIONS) syncDecorations(binding)
+            if (INLINE_ATOMS) syncPills(binding)
         }
         edit.setOnFocusChangeListener { _, hasFocus ->
             val target = scene.nodes[id]
@@ -895,6 +902,7 @@ internal class ExactFieldHost(
                     // The start goes out before the first edit, and the end after the last.
                     if (marked && !isComposing(edit)) edit.onCompositionChanged?.invoke() else startComposition(binding)
                 }
+                if (INLINE_ATOMS && !edit.inImeBatchEdit) syncPills(binding)
                 if (binding.changeOnlyMode) {
                     binding.changeDraftDirty = !android.text.TextUtils.equals(s ?: "", binding.changeDraftOriginal)
                     return
@@ -1075,7 +1083,7 @@ internal class ExactFieldHost(
             edit.contentDescription = desc.ifEmpty { null }
         }
         if (DESCRIPTIONS && !axHidden) node.tellDescription(edit)
-        val fSize = if (node.fontSize > 0f) node.fontSize else 14f
+        val fSize = node.fieldFontSize
         if (binding.fontSize != fSize) {
             binding.fontSize = fSize
             edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fSize)
@@ -1085,6 +1093,7 @@ internal class ExactFieldHost(
         binding.typefaceKey = node.syncFieldTypeface(binding.typefaceKey) { family, weight, italic ->
             if (fonts != null) edit.typeface = fonts.resolveTypeface(family, weight, italic)
         }
+        if (TEXT_LANGUAGE) edit.speak(node.language)
         val field = node.fieldHints
         val darkMode = if (FIELD_SCHEME && field != null) field.traits and DARK_FIELD_BIT != 0 else windowDark
         if (FIELD_SCHEME && edit.isFocused) binding.syncSelection(edit, field, fieldTheme)
@@ -1107,7 +1116,8 @@ internal class ExactFieldHost(
             binding.hintColor = hColor
             edit.setHintTextColor(hColor)
         }
-        val bg = resolveFieldBackground(node, darkMode)
+        // A transparent frame is a colour in its own right. The resting field already has its surface.
+        val bg = if (KEYFRAMES && node.hasKeyframes) node.bgColor else resolveFieldBackground(node, darkMode)
         val rad = node.radiusTL * density
         val bPx = if (node.borderTop > 0f && node.borderColorTop != 0) {
             (node.borderTop * density).roundToInt().coerceAtLeast(1)
@@ -1262,6 +1272,7 @@ internal class ExactFieldHost(
             binding.changeStart = null
             setEditTextSafely(binding, value, preserveCursor = binding.view.hasFocus())
             if (FIELD_DECORATIONS) syncDecorations(binding)
+            if (INLINE_ATOMS) syncPills(binding)
         }
     }
 

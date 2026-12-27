@@ -1,5 +1,6 @@
 package exact.android
 
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 
@@ -15,7 +16,8 @@ internal fun MotionEvent.pressFacts(index: Int): Int {
     var facts = when (getToolType(index)) {
         MotionEvent.TOOL_TYPE_MOUSE -> 0
         MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> PEN
-        else -> TOUCH
+        // Android 10 can send a mouse source without a mouse tool.
+        else -> if (isFromSource(InputDevice.SOURCE_MOUSE)) 0 else TOUCH
     }
     if (metaState and KeyEvent.META_CAPS_LOCK_ON != 0) facts = facts or CAPS
     if (metaState and KeyEvent.META_NUM_LOCK_ON != 0) facts = facts or NUM

@@ -493,6 +493,11 @@ pub(crate) fn script(
     let scoped = crate::bindings::scoped(plan) && !root_only;
     let mut head = std::mem::take(&mut js);
     let bare = delivery && crate::tx_opt::no_resources(plan, development);
+    let split_reads = if data_module {
+        crate::routes::requests::split_reads(plan)
+    } else {
+        vec![]
+    };
     let transport = crate::routes::requests::Transport {
         startup,
         eager: page.request_head.eager,
@@ -510,6 +515,7 @@ pub(crate) fn script(
         shares: crate::commands::sends_share(plan),
         ranges: crate::text_ranges::commits(plan),
         timeouts: plan.has_timeouts(),
+        split_reads: &split_reads,
     };
     if transport.mutations {
         stages::mutation_tables(plan, &mut js);

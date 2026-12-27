@@ -5,6 +5,9 @@ use futures_channel::mpsc::UnboundedReceiver;
 mod menus;
 #[path = "origin_tests/pickers.rs"]
 mod pickers;
+#[cfg(feature = "script-http")]
+#[path = "origin_tests/requests.rs"]
+mod requests;
 
 pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 
@@ -71,7 +74,7 @@ pub(in crate::desktop) fn channels(
         #[cfg(feature = "event-streams")]
         streams: String::new(),
         settings: None,
-        system: Default::default(),
+        seen: Default::default(),
         entry,
         #[cfg(feature = "commands")]
         commands,
@@ -97,16 +100,45 @@ pub(in crate::desktop) fn compiled(
     let (app, plan) = match std::fs::read_to_string(root.join("app.ts")) {
         #[cfg(feature = "script")]
         Ok(source) => {
-            let module = exact_js_ibex_compile::compile_module("app.ts", &source)
-                .unwrap()
-                .bytes;
-            api::origin::describe_script(root, compiled.envelope, false, module)
+            api::origin::describe_script(root, compiled.envelope, false, module(root, &source))
         }
         _ => api::origin::describe(root, compiled.envelope, false),
     }
     .unwrap();
     let bytes = api::encode(&app, &plan).unwrap();
-    decode(&bytes, app.provider(&plan)).unwrap()
+    let provider = app.provider(&plan);
+    #[cfg(feature = "script-http")]
+    if provider.app_http() {
+        return admitted(api::origin::decode_sending(&bytes).unwrap(), provider).unwrap();
+    }
+    decode(&bytes, provider).unwrap()
+}
+
+/// The bytecode of app.ts, with the `grants` of an app that sends requests.
+#[cfg(feature = "script")]
+fn module(root: &std::path::Path, source: &str) -> Vec<u8> {
+    use exact_js_ibex_compile::{compile_bundle, compile_module, BundleInput};
+    let Ok(grants) = std::fs::read_to_string(root.join("grants")) else {
+        return compile_module("app.ts", source).unwrap().bytes;
+    };
+    let exports = source.rfind("export {").unwrap()..source.len();
+    let names = [("ask".to_owned(), "ask".to_owned())];
+    let input = BundleInput::admit(source, exports.clone(), &names).unwrap();
+    let module = compile_bundle("app.bundle.mjs", &input.with_http(), Some(exports)).unwrap();
+    module.with_fetch_grants(&[grants]).bytes
+}
+
+/// What the program of `app` gives to [`run`].
+#[cfg(any(feature = "script", feature = "notifications"))]
+fn connected(_app: &mut api::App, _plan: &exact_plan::Plan) -> Option<script::Connect> {
+    #[cfg(feature = "script-http")]
+    if _app.provider(_plan).app_http() {
+        return script::connect::<std::sync::Arc<crate::app_files::AppFiles>>(_app);
+    }
+    #[cfg(feature = "script")]
+    return script::connect::<()>(_app);
+    #[cfg(not(feature = "script"))]
+    None
 }
 
 fn launch(
@@ -118,7 +150,11 @@ fn launch(
     Pages,
     std::thread::JoinHandle<Result<(), String>>,
 ) {
-    let (app, envelope) = compiled(root, source);
+    #[cfg_attr(
+        not(any(feature = "script", feature = "notifications")),
+        allow(unused_mut)
+    )]
+    let (mut app, envelope) = compiled(root, source);
     entry.check(envelope.plan()).unwrap();
     #[cfg(feature = "commands")]
     let commands = app.provider(envelope.plan()) != api::Provider::Origin;
@@ -130,6 +166,8 @@ fn launch(
     let input = channels.input.clone();
     let store = root.join("data");
     let drawings = vector::decode(&app).unwrap();
+    #[cfg(any(feature = "script", feature = "notifications"))]
+    let calls = connected(&mut app, envelope.plan());
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
@@ -146,8 +184,8 @@ fn launch(
             font,
             channels,
             false,
-            #[cfg(feature = "notifications")]
-            None,
+            #[cfg(any(feature = "script", feature = "notifications"))]
+            calls,
         )
     });
     input.send(Action::Size(540, 480)).unwrap();

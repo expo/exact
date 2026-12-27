@@ -24,6 +24,20 @@ private final class SeveralContacts: OneContact {
   }
 }
 
+extension ContactAddress {
+  init(_ address: CNPostalAddress) {
+    self.init(
+      addressLine: address.street.split(whereSeparator: \.isNewline)
+        .filter { !$0.allSatisfy(\.isWhitespace) }.map(String.init),
+      dependentLocality: address.subLocality,
+      city: address.city,
+      region: address.state,
+      postalCode: address.postalCode,
+      country: address.isoCountryCode.isEmpty
+        ? address.country : address.isoCountryCode.uppercased())
+  }
+}
+
 extension ContactInfo {
   init(_ contact: CNContact, _ properties: [ContactProperty]) {
     let name =
@@ -32,7 +46,9 @@ extension ContactInfo {
     self.init(
       name: name.map { [$0] } ?? [],
       email: properties.contains(.email) ? contact.emailAddresses.map { $0.value as String } : [],
-      tel: properties.contains(.tel) ? contact.phoneNumbers.map(\.value.stringValue) : [])
+      tel: properties.contains(.tel) ? contact.phoneNumbers.map(\.value.stringValue) : [],
+      address: properties.contains(.address)
+        ? contact.postalAddresses.map { ContactAddress($0.value) } : [])
   }
 }
 
@@ -43,7 +59,7 @@ final class ExactContactsModule: ExactModule {
     let properties = args.properties
     guard !properties.isEmpty else {
       throw ModuleCallError.invalidArgument(
-        field: "properties", detail: "Name at least one of name, email and tel.")
+        field: "properties", detail: "Name at least one of name, email, tel and address.")
     }
     return try await context.present(call) { presenter, reply in
       let picker = CNContactPickerViewController()
@@ -55,6 +71,7 @@ final class ExactContactsModule: ExactModule {
       picker.presentationController?.delegate = delegate
       let addresses = [
         (ContactProperty.email, "emailAddresses.@count > 0"), (.tel, "phoneNumbers.@count > 0"),
+        (.address, "postalAddresses.@count > 0"),
       ].filter { properties.contains($0.0) }.map(\.1)
       if !addresses.isEmpty {
         picker.predicateForEnablingContact = NSPredicate(

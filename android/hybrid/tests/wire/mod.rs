@@ -83,6 +83,10 @@ pub struct Node {
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
+    /// The vertical radii, where a corner is not a circle.
+    pub radii_y: Option<[f32; 4]>,
+    /// The keyframes that the box plays.
+    pub keyframes: Option<String>,
     pub border_widths: [f32; 4],
     pub border_colors: [u32; 4],
     pub text_color: u32,
@@ -115,6 +119,9 @@ pub struct Node {
     pub choices: Option<(i32, Vec<(i64, String, String, bool)>)>,
     /// A slider's value, minimum, maximum and step.
     pub range: Option<[f32; 4]>,
+    /// The words of a slider's styled parts: the colours of its track, fill and thumb, the height
+    /// of the track and the width of the thumb.
+    pub slider_parts: [Option<u32>; 5],
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
     pub field_dark: bool,
@@ -399,6 +406,9 @@ impl Mirror {
                 node.border_widths = std::array::from_fn(|_| r.f32());
                 node.border_colors = [r.u32(), r.u32(), r.u32(), r.u32()];
                 node.radii = std::array::from_fn(|_| r.f32());
+                node.radii_y =
+                    (node.radii[0].is_sign_negative()).then(|| std::array::from_fn(|_| r.f32()));
+                node.radii[0] = node.radii[0].abs();
                 node.backdrop = 0.0;
                 node.solid = 0;
             }
@@ -580,6 +590,9 @@ impl Mirror {
                     }
                     10 => {
                         node.range = Some(std::array::from_fn(|_| r.f32()));
+                        let set = r.u8();
+                        node.slider_parts =
+                            std::array::from_fn(|i| (set & 1 << i != 0).then(|| r.u32()));
                         None
                     }
                     7 => {
@@ -604,7 +617,8 @@ impl Mirror {
             r.take(4);
             let count = r.u32() as usize;
             for _ in 0..count {
-                r.take(32);
+                let id = r.u32();
+                r.take(28);
                 let timing = r.u32();
                 for _ in 0..(1 + (timing & 14).count_ones()) {
                     let curve = r.u32();
@@ -620,8 +634,9 @@ impl Mirror {
                 if timing & (64 | 256) != 0 {
                     r.take(4);
                 }
-                if timing & 128 != 0 {
-                    let _ = r.string();
+                let keyframes = (timing & 128 != 0).then(|| r.string());
+                if let Some(node) = self.nodes.get_mut(&id) {
+                    node.keyframes = keyframes;
                 }
             }
         }

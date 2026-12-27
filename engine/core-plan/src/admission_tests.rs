@@ -604,13 +604,13 @@ fn only_a_host_that_plays_a_swipe_cue_takes_the_choice() {
     let built = "`swipe(both, haptic=${n > 1 ? \"both\" : \"none\"})`";
     for (gesture, refused) in [
         (r#""swipe(both)""#, &[][..]),
-        (both, &[UIKit, AppKit, Gtk]),
-        (none, &[UIKit]),
-        (bound, &[UIKit, AppKit, Gtk]),
-        (quiet, &[UIKit]),
-        (cut, &[UIKit]),
-        (built, &[UIKit, AppKit, Gtk]),
-        (r#""swipe(both, haptic=outward)""#, &[UIKit, AppKit, Gtk]),
+        (both, &[Gtk]),
+        (none, &[]),
+        (bound, &[Gtk]),
+        (quiet, &[]),
+        (cut, &[]),
+        (built, &[Gtk]),
+        (r#""swipe(both, haptic=outward)""#, &[Gtk]),
     ] {
         let source =
             format!("component App:\n  state n = 0\n  view:\n    column gesture={gesture}\n");
@@ -665,13 +665,18 @@ component App
 
 #[cfg(exact_native)]
 #[test]
-fn a_native_drop_target_takes_one_type_of_the_app() {
+fn only_appkit_takes_file_filters_on_native_drop_targets() {
     for (accepted, gap) in [
         ("x-exact/card", None),
         ("x-exact/card, x-exact/note", Some(&1)),
         ("x-exact/card ", Some(&1)),
         ("X-Exact/card", Some(&1)),
+        ("text/plain", Some(&1)),
+        ("text/uri-list", Some(&1)),
+        ("x-exact/card,.csv", Some(&1)),
         ("files", Some(&1)),
+        ("text/csv", Some(&1)),
+        ("text/csv,.csv", Some(&1)),
         ("image/*, .csv", Some(&1)),
     ] {
         let plan = contract::compile(&format!(
@@ -691,7 +696,16 @@ fn a_native_drop_target_takes_one_type_of_the_app() {
             AdmissionHost::AndroidCanvas,
         ] {
             let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
-            assert_eq!(missing.get("value.prop.dropAccept"), gap, "{accepted}");
+            let filter = matches!(
+                accepted,
+                "files" | "text/csv" | "text/csv,.csv" | "image/*, .csv"
+            );
+            let expected = if host == AdmissionHost::AppKit && filter {
+                None
+            } else {
+                gap
+            };
+            assert_eq!(missing.get("value.prop.dropAccept"), expected, "{accepted}");
         }
     }
 }
