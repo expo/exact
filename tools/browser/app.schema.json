@@ -2055,7 +2055,7 @@
             },
             "mailClient": {
               "type": "boolean",
-              "description": "Let a person choose the app as their default mail app (`com.apple.developer.mail-client`). Apple grants this entitlement on request. The app must register the mailto scheme in protocol_handlers.",
+              "description": "Let a person choose the app as their default mail app (`com.apple.developer.mail-client`). Apple grants this entitlement on request. Register mailto in every build through protocol_handlers or host.ios.urlSchemes.",
               "x-ios-impact": "stamp-entitlements"
             },
             "associatedDomains": {

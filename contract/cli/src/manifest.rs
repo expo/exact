@@ -875,17 +875,22 @@ impl Manifest {
         if ios["mailClient"] != true {
             return Ok(());
         }
-        let list = |value: &serde_json::Value| value.as_array().cloned().unwrap_or_default();
-        let handlers = list(&self.json["protocol_handlers"]);
-        let schemes = handlers.iter().map(|handler| &handler["protocol"]);
-        let registered = list(&ios["urlSchemes"]);
+        let handlers = self.json["protocol_handlers"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        let schemes = handlers
+            .filter(|handler| handler["distribution_only"] != true)
+            .map(|handler| &handler["protocol"]);
+        let registered = ios["urlSchemes"].as_array().into_iter().flatten();
         let mailto = schemes
-            .chain(&registered)
+            .chain(registered)
             .filter_map(serde_json::Value::as_str)
             .any(|scheme| scheme.eq_ignore_ascii_case("mailto"));
         if !mailto {
             return Err(
-                "host.ios.mailClient needs the mailto scheme. Add { \"protocol\": \"mailto\", \
+                "host.ios.mailClient needs the mailto scheme in every build. \
+                 Remove distribution_only or add { \"protocol\": \"mailto\", \
                  \"url\": \"/compose?to=%s\" } to protocol_handlers, with a route of your app."
                     .into(),
             );

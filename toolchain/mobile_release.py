@@ -821,11 +821,20 @@ def require_simple_app(info, signed, entries, selected=()):
           "missing compiled device metadata or AppIcon")
 
 
+def has_mailto(schemes):
+    return isinstance(schemes, list) and any(isinstance(s, str) and s.lower() == "mailto" for s in schemes)
+
+
 def apple_files(app, meta, signed):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     check(info["CFBundleIdentifier"] == meta["id"] and info["CFBundleVersion"] == meta["build"]
           and info["CFBundleShortVersionString"] == meta["version"] and info["CFBundlePackageType"] == "APPL",
           "Apple product identity mismatch")
+    if meta.get("mail_client"):
+        types = info.get("CFBundleURLTypes", [])
+        check(isinstance(types, list) and any(isinstance(t, dict) and has_mailto(t.get("CFBundleURLSchemes"))
+                                              for t in types),
+              "Rebuild the mail app with CFBundleURLTypes registering mailto in Info.plist.")
     executable = info["CFBundleExecutable"]
     check(executable and executable == Path(executable).name, "invalid bundle executable")
     binary = app / executable
@@ -1040,6 +1049,12 @@ def approve(app, root, approval, platform, version, build):
         mail_client = ios.get("mailClient", False)
         check(isinstance(mail_client, bool), "Set host.ios.mailClient to true or false.")
         if mail_client:
+            handlers = config.get("protocol_handlers", [])
+            routes = isinstance(handlers, list) and [h.get("protocol") for h in handlers
+                                                     if isinstance(h, dict) and not h.get("distribution_only")]
+            check(has_mailto(ios.get("urlSchemes")) or has_mailto(routes),
+                  "host.ios.mailClient needs mailto in host.ios.urlSchemes or a protocol_handlers "
+                  "entry without distribution_only. Register it and rebuild.")
             meta["mail_client"] = True
         domains = ios.get("associatedDomains", False)
         if not isinstance(domains, bool):

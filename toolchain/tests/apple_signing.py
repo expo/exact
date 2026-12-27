@@ -148,15 +148,15 @@ class AppleSigning:
                             release.distribution(self.root, {**request, "product": product})
 
     def test_store_mail_client(self):
-        root, meta, _, _ = self.unsigned_archive()
+        root, meta, app, info = self.unsigned_archive()
         config = json.loads((self.app / "app.json").read_bytes())
         identity = {"application-identifier": "T.dev.exact.shop", "get-task-allow": False,
                     "com.apple.developer.team-identifier": "T"}
         profile = dict(TeamIdentifier=["T"], UUID="U", DeveloperCertificates=[b"leaf"],
                        ExpirationDate=release.datetime.datetime(2099, 1, 1))
 
-        def approve(value):
-            config["host"] = {"ios": {"mailClient": value}}
+        def approve(value, **ios):
+            config["host"] = {"ios": {"mailClient": value, **ios}}
             (self.app / "app.json").write_bytes(release.encode(config))
             meta["source"] = release.source_id(self.app)
             return self.preview(root, meta)
@@ -170,6 +170,18 @@ class AppleSigning:
         with self.assertRaisesRegex(ValueError, "host.ios.mailClient"):
             approve("yes")
         self.assertNotIn("mail_client", approve(False))
+        with self.assertRaisesRegex(ValueError, "CFBundleURLTypes.*mailto"):
+            approve(True, urlSchemes=["mailto"])
+        info["CFBundleURLTypes"] = [{"CFBundleURLSchemes": ["shop"]}, {"CFBundleURLSchemes": ["MailTo"]}]
+        (app / "Info.plist").write_bytes(plistlib.dumps(info))
+        with self.assertRaisesRegex(ValueError, "host.ios.mailClient.*mailto"):
+            approve(True)
+        self.assertTrue(approve(True, urlSchemes=["MailTo"])["mail_client"])
+        handler = {"protocol": "mailto", "url": "/compose?to=%s"}
+        config["protocol_handlers"] = [dict(handler, distribution_only=True)]
+        with self.assertRaisesRegex(ValueError, "host.ios.mailClient.*mailto"):
+            approve(True)
+        config["protocol_handlers"] = [handler]
         request = approve(True)
         with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U",
                                                  EXACT_STORE_CERT_SHA256=release.digest(b"leaf"))), \

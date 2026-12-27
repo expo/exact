@@ -513,10 +513,16 @@ fn seeded_a_mail_app_registers_mailto_and_requests_the_entitlement() {
         json!({"app":{"id":id,"name":"Mail"},"host":{(host):{"mailClient":value}},
             "protocol_handlers":[{"protocol":protocol,"url":"/compose?to=%s"}]})
     };
-    write_hello_app(app.path(), manifest("ios", true, "mail"));
-    let error = contract::Manifest::read(app.path()).unwrap_err();
-    assert!(error.contains("/host/ios/mailClient"), "{error}");
-    assert!(error.contains("needs the mailto scheme"), "{error}");
+    let mut archived = manifest("ios", true, "mailto");
+    archived["protocol_handlers"][0]["distribution_only"] = true.into();
+    for invalid in [manifest("ios", true, "mail"), archived] {
+        write_hello_app(app.path(), invalid);
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/mailClient"), "{error}");
+        assert!(error.contains("needs the mailto scheme"), "{error}");
+    }
+    write_hello_app(app.path(), manifest("ios", true, "mailto"));
+    contract::Manifest::read(app.path()).unwrap();
     for host in [
         "android", "macos", "linux", "windows", "tvos", "watchos", "web",
     ] {
