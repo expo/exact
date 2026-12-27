@@ -211,6 +211,8 @@ pub enum Target {
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub struct Call {
     pub forced: bool,
+    /// A `refresh` asks again what the resource already asked. A closed resource has no question.
+    pub refresh: bool,
     pub target: String,
     pub source: String,
     pub args: Vec<u8>,
@@ -359,6 +361,7 @@ impl Resource {
                 .baked
                 .as_ref()
                 .is_some_and(|b| b.args.as_slice() == slice);
+        let refresh = force && held.asked.as_deref() == Some(slice);
         let args = take_items(self.args.len(), &mut stack, heap);
         if baked_hit {
             if let Some(value) = Value::from_bytes(plan.bytes(self.baked.as_ref().unwrap().bytes))
@@ -368,13 +371,21 @@ impl Resource {
                 return Ok(Some(Question::Baked { args, value }));
             }
         }
-        Ok(Some(self.request(
+        let mut question = self.request(
             plan,
             args,
             held.in_flight_http.as_ref(),
             force || held.closed,
             seal,
-        )))
+        );
+        if let Question::Ask {
+            work: Work::Call(call),
+            ..
+        } = &mut question
+        {
+            call.refresh = refresh;
+        }
+        Ok(Some(question))
     }
     fn eval_args<'a>(
         &self,
@@ -442,6 +453,7 @@ impl Resource {
         } else {
             Work::Call(Call {
                 forced,
+                refresh: false,
                 target: self.name.clone(),
                 source: self.source.clone(),
                 args: encode_list(&args),

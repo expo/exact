@@ -192,6 +192,60 @@ fn refreshing_one_reader_restarts_the_shared_call_for_both() {
 }
 
 #[test]
+fn a_reader_that_leaves_and_returns_between_two_takes_rejoins_the_running_call() {
+    // The host takes its calls only after the last press of a path. A closed resource has nothing
+    // to refresh.
+    for (path, seen, page) in [
+        (&["close-list", "open-list"][..], "", true),
+        (&["blue", "red"], "", true),
+        (&["close-list", "open-list", "close-list"], "", false),
+        (
+            &["close-list", "open-list", "close-list", "open-list"],
+            "",
+            true,
+        ),
+        (&["close-list", "refresh", "open-list"], "", true),
+        (&["refresh"], "+red -red", true),
+        (&["close-list", "open-list", "refresh"], "+red -red", true),
+        (&["refresh", "close-list", "open-list"], "+red -red", true),
+        (&["refresh", "close-list"], "+red -red", false),
+        // Nobody read the call for a while.
+        (&["close", "open-list", "open-count"], "+red -red", true),
+    ] {
+        let (_, mut engine, _) = boot_with_source(TWO_READERS);
+        let mut provider = Provider::default();
+        provider.pump(&mut engine);
+        let first = provider.call("red").clone();
+        publish(&mut engine, &first, 1, "robin");
+        provider.seen();
+        for button in path {
+            press(&mut engine, button);
+        }
+        provider.pump(&mut engine);
+        assert_eq!(provider.seen(), seen, "{path:?}");
+        let red = provider.call("red").clone();
+        let sequence = if seen.is_empty() {
+            assert_eq!(red.ticket(), first.ticket(), "{path:?}");
+            expect_text(&mut engine, "total", "robin false false true");
+            if page {
+                expect_text(&mut engine, "page", "robin false false true");
+            }
+            2
+        } else {
+            1
+        };
+        publish(&mut engine, &red, sequence, "kite");
+        expect_text(&mut engine, "total", "kite false false true");
+        if page {
+            expect_text(&mut engine, "page", "kite false false true");
+        }
+        press(&mut engine, "close");
+        provider.pump(&mut engine);
+        assert_eq!(provider.seen(), "-red", "{path:?}");
+    }
+}
+
+#[test]
 fn a_shared_call_ends_for_every_reader_and_a_refresh_opens_the_next() {
     let end = Reply::Called(Ok(sample("robin").to_bytes()));
     for (reply, state) in [
