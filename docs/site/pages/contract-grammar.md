@@ -934,6 +934,7 @@ component App:
 - On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time. `delete=ask` on that `list` runs the action for the selected rows on macOS: Edit > Delete and the two Delete keys send it.
 - `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
   - Declare an optional state that starts as `none` in the same component, such as `state pending: string? = none`, without `persist`. Give each dialog its own state, and put the dialog outside repeated rows.
+  - A `button` in it with `value="remove"`, `commandfor` and `command="close"` gives that value to the dialog's `close` action, as in `action finish(choice: string?)`. Any other close gives `none`.
 - A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.
@@ -1092,6 +1093,8 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. Check the contents before importing.
 
 On macOS, a file input is a button with the title from `aria-label`, or "Choose File" without one. It opens the file panel as a sheet on its own window, so two windows can pick files at the same time. The app gets copies, which last until the window closes. The macOS view of an Origin app refuses the input.
+
+On Linux, a file input's `cancel` action runs once when the person closes the file dialog without a choice, or presses the button again to stop an import. The button keeps the name of the earlier selection, and `input`, `change` and `error` do not run. An input that the app removes while its dialog is open sends nothing.
 
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 

@@ -346,7 +346,7 @@ impl HostConfig {
         }
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
-            #[cfg(exact_markdown_runs)]
+            #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
             {
                 inputs.markdown_runs = Some(crate::carried::markdown::runs);
             }

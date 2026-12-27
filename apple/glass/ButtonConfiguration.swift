@@ -242,7 +242,7 @@ func applyButtonImage(
         (deco, kern) = (textRow.decoration, textRow.spacing)
         hasFontDelta =
           explicitFont == nil
-          && (textRow.weight != 0 || textRow.slant != 0 || textRow.numeric != 0
+          && (textRow.weight != 0 || textRow.slant != 0 || textRow.numeric & 7 != 0
             || textRow.family != 0)
         customFamilyFont = textRow.family != 0 ? familyFont() : nil
       #else

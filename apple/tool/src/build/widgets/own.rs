@@ -5,9 +5,6 @@ use exact_apple_stamp::{
     plist::{Entitlements, PlistOptions},
 };
 
-/// What Xcode reads of App Intents in a Swift module.
-const INTENTS: &str = r#"["AnyResolverProviding", "AppEntity", "AppEnum", "AppIntent", "AppIntentsPackage", "AppShortcutProviding", "AppShortcutsProvider", "DynamicOptionsProvider", "EntityQuery", "IntentValueQuery", "Resolver", "TransientEntity"]"#;
-
 /// The files of one extension: what Swift compiles, and what the bundle holds.
 #[derive(Debug, Default, PartialEq)]
 struct Files {
@@ -170,9 +167,17 @@ pub(super) fn package(
         ctx.options.simulator,
         &app.widget_extension(ctx.manifest),
     )?;
+    let symbols = swift_link::device_symbols(&mut args, ctx.options);
     run_swift(&args, ctx.swift_cache_root)?;
+    if let Some(path) = symbols {
+        swift_link::save_dsym(
+            &executable,
+            &path.with_file_name(format!("{NAME}.appex.dSYM")),
+        )?;
+    }
     sections.remove()?;
-    extract(ctx, &extension, NAME, "widget", &files.swift)?;
+    let system = (ctx.minimum_os, ctx.triple);
+    extract(ctx, system, &extension, NAME, "widget", &files.swift)?;
     publication::finish_extension(&extension, &executable, ctx.options.simulator)?;
     Ok(true)
 }

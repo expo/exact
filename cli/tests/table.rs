@@ -461,7 +461,6 @@ fn the_reopen_schema_admits_scoped_text_verification() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn the_test_operation_describes_a_mixed_suite() {
     let app = b"component App:\n  view:\n    text \"Hello\" testId=\"greeting\"\n";
@@ -633,11 +632,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         let (envelope, _scratch) = run(line, files);
         let verb = envelope.verb.clone().unwrap();
         covered.insert(verb.clone());
-        if cfg!(not(unix)) && verb == "test" {
-            assert_eq!(envelope.verdict, Verdict::Usage);
-            assert_eq!(envelope.exit_code, Verdict::Usage.exit_code());
-            assert_eq!(envelope.findings[0].id, "cli.host-unsupported");
-        } else if envelope.verdict != Verdict::Pass || envelope.exit_code != 0 {
+        if envelope.verdict != Verdict::Pass || envelope.exit_code != 0 {
             failures.push(format!(
                 "`{line}`: {:?}\n{:#?}",
                 envelope.verdict, envelope.findings
