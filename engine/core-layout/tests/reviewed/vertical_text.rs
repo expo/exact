@@ -166,6 +166,49 @@ fn a_column_is_as_wide_as_vertical_text_in_its_row() {
     }
 }
 
+/// The height of a grid does not cut what vertical text gives to its rows, neither alone in a
+/// `max-content` row nor in a row that grows for an item over two: the boxes of Chromium and Firefox.
+#[test]
+fn a_row_takes_vertical_text_longer_than_its_grid() {
+    use exact_core_layout::templates::{install, Breadth::*, Track::*};
+    for (row, spanning, height) in [(MaxContent, 0, 152), (Auto, 0, 60), (Auto, 120, 64)] {
+        let mut s = CoreSession::new(1);
+        let tracks = [(1, vec![Size(Auto); 2]), (2, vec![Size(row), Size(Auto)])];
+        let driver = install(driver_all_without_inline(), tracks.into()).unwrap();
+        s.set_layout_driver(Some(driver));
+        let text = s
+            .turn(|t| {
+                let (all, text) = (LayoutKind::Container, LayoutKind::Text);
+                let grid = site(&[
+                    (StylePropId::DISPLAY, StyleValue::Display(Display::Grid)),
+                    (StylePropId::GRID_COLUMNS, StyleValue::GridTracks(1)),
+                    (StylePropId::GRID_ROWS, StyleValue::GridTracks(2)),
+                    (StylePropId::HEIGHT, px(60)),
+                ]);
+                let both = site(&[(
+                    StylePropId::GRID_ROW,
+                    StyleValue::GridPlacement([1 << 30 | 1, 1 << 30 | 3]),
+                )]);
+                let window = Constraints::new(320 * 64, 600 * 64);
+                let page = t.layout_node("", None, all, window, css(""))?;
+                let grid = t.layout_node("", Some(page), all, NONE, grid)?;
+                let text = t.layout_node(
+                    WORDS,
+                    Some(grid),
+                    text,
+                    NONE,
+                    css("writing-mode: vertical-rl; min-height: 8px"),
+                )?;
+                let beside = t.layout_node("", Some(grid), all, NONE, both)?;
+                let tall = site(&[(StylePropId::HEIGHT, px(spanning))]);
+                t.layout_node("", Some(beside), all, NONE, tall)?;
+                Ok(text)
+            })
+            .unwrap();
+        assert_eq!(rect(&s, text).height, height * 64, "{row:?} {spanning}");
+    }
+}
+
 /// The first line of a list, which vertical text is not, gives the baseline for the text beside it,
 /// also after an edit further down: Chromium's boxes. Firefox takes the upper edge of the
 /// vertical text.

@@ -427,9 +427,36 @@ pub type RouteStop = extern "C" fn(*mut c_void, u32, usize, *const core::ffi::c_
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteStop) {
+    let routes = plan.routes.iter().enumerate().map(|(route, row)| {
+        (
+            route as u32 + 1,
+            plan.sheet_stops(row).map(str::to_owned).collect(),
+        )
+    });
+    emit_stops(routes, context, emit);
+}
+
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_core_dynamic)
+))]
+#[doc(hidden)]
+pub fn page_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteStop) {
+    emit_stops(
+        exact_core_plan::native_tables::page_stops(plan),
+        context,
+        emit,
+    );
+}
+
+#[cfg(not(exact_core_no_std))]
+fn emit_stops(
+    stops: impl Iterator<Item = (u32, Vec<String>)>,
+    context: *mut c_void,
+    emit: RouteStop,
+) {
     use exact_schema::detents::{route_order, Detent};
-    for (route, row) in plan.routes.iter().enumerate() {
-        let words: Vec<_> = plan.sheet_stops(row).map(str::to_owned).collect();
+    for (key, words) in stops {
         for (index, stop) in route_order(&words) {
             let (unit, value) = match stop {
                 Detent::Medium => (c"medium", 0.),
@@ -438,7 +465,7 @@ pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteSto
                 Detent::Points(v) => (c"pt", v),
                 Detent::Percent(v) => (c"pct", v / 100.),
             };
-            emit(context, route as u32 + 1, index, unit.as_ptr(), value);
+            emit(context, key, index, unit.as_ptr(), value);
         }
     }
 }
@@ -602,6 +629,21 @@ macro_rules! viewport_entries {
         ) {
             if let Ok(e) = (*raw.cast::<$session>()).engine() {
                 $crate::route_stops(e.engine.plan(), context, emit);
+            }
+        }
+
+        /// # Safety
+        /// The session is exclusive. The callback accepts its context synchronously
+        /// and does not call back into the session.
+        #[cfg(all(any(not(exact_core_product), exact_core_dynamic), not(any(exact_core_no_std, exact_apple_canvas))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "page_stops"))]
+        pub unsafe extern "C" fn exact_session_page_stops(
+            raw: *mut c_void,
+            context: *mut c_void,
+            emit: $crate::RouteStop,
+        ) {
+            if let Ok(e) = (*raw.cast::<$session>()).engine() {
+                $crate::page_stops(e.engine.plan(), context, emit);
             }
         }
 

@@ -542,7 +542,12 @@ fn step_json(step: &Step, s: &mut String) {
                 s.push_str(&format!(",\"for\":{ms}"));
             }
         }
-        Step::Pick { target, paths, .. } => {
+        Step::Pick {
+            target,
+            paths,
+            failed,
+            ..
+        } => {
             s.push_str("{\"op\":\"pick\",\"target\":");
             q(target, s);
             s.push_str(",\"paths\":[");
@@ -553,6 +558,9 @@ fn step_json(step: &Step, s: &mut String) {
                 q(path, s);
             }
             s.push(']');
+            if *failed {
+                s.push_str(",\"error\":true");
+            }
         }
         Step::Authorize { cancel, .. } => {
             s.push_str(&format!("{{\"op\":\"authorize\",\"cancel\":{cancel}"));
@@ -799,7 +807,11 @@ fn step_json(step: &Step, s: &mut String) {
             }
         }
         Step::ExpectRequest {
-            method, url, body, ..
+            method,
+            url,
+            body,
+            file,
+            ..
         } => {
             s.push_str("{\"op\":\"expect-request\",\"method\":");
             q(method, s);
@@ -809,6 +821,13 @@ fn step_json(step: &Step, s: &mut String) {
             match body {
                 Some(b) => q(b, s),
                 None => s.push_str("null"),
+            }
+            if let Some(file) = file {
+                s.push_str(",\"file\":");
+                q(&file.path, s);
+                if let Some((start, end)) = file.range {
+                    s.push_str(&format!(",\"bytes\":[{start},{end}]"));
+                }
             }
         }
         Step::ExpectNoRequests { .. } => s.push_str("{\"op\":\"expect-no-requests\""),

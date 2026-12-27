@@ -4209,6 +4209,7 @@ dependencies = [
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
+ "exact-pkg-clipboard",
  "exact-plan",
  "exact-plan-observe",
  "exact-route",

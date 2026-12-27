@@ -20,6 +20,9 @@ fn toggle_event(props: &Properties, checked: bool) -> Value {
     control_event(&own_value(props), checked)
 }
 
+#[cfg(not(exact_core_product))]
+pub(super) const RANGE_TAKES: &str = "a range takes a finite number";
+
 /// Whether the control already shows this value, so choosing it again reports nothing.
 /// A control without an authored value keeps none here and always reports.
 #[cfg(not(exact_core_product))]
@@ -38,6 +41,13 @@ fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
             let shown = text.with_str(|s| crate::carried::shown_range_value(min, max, step, s));
             Value::Number(shown) == *payload
         }),
+        Kind::Date | Kind::Time | Kind::DateTimeLocal => {
+            let units = |text: &str| time_units(kind, text);
+            // A picker shows a value it cannot read as empty.
+            props
+                .string(StringProperty::Value)
+                .is_some_and(|text| text.with_str(units) == payload.as_str().and_then(units))
+        }
         _ => false,
     }
 }
@@ -104,6 +114,15 @@ pub(crate) fn control_args(
         }
     })
 }
+
+/// The only import failure a handler receives. Keep provider URLs and system errors private.
+#[cfg(any(
+    not(exact_core_product),
+    exact_file_error,
+    all(exact_host_appkit, exact_mac_file_drops),
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
+pub(crate) const COPY_FAILED: &str = "copy-failed";
 
 // Import URLs stay on the device. Each selected file contributes four UTF-8
 // fields. A filename can include newlines but never a NUL. Picked fields
@@ -715,6 +734,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(wire) = wire else {
             return self.cancel_file_pick(id, writes);
         };
+        if wire.is_empty() {
+            if session.handler(id, EventKind::Error).is_none() {
+                return Accepted;
+            }
+            let reason = [Value::str(COPY_FAILED)];
+            return self.deliver_action_args(id, EventKind::Error, &reason, writes);
+        }
         let multiple = props.flag(PropId::Multiple as u16) == Some(true);
         let Some(files) = picked_files(wire, multiple) else {
             return AppRefused;
@@ -795,10 +821,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::CommitRefused;
         }
         let value = Value::str(text);
+        let events = self.control_events(id, true);
+        #[cfg(not(exact_core_product))]
+        if self.hostless_input()
+            && events != (false, false)
+            && props.is_some_and(|p| shows(kind, &p, &value))
+        {
+            #[cfg(exact_engine_development)]
+            if let Some(detail) = detail {
+                detail.skip_action();
+            }
+            return Verdict::Accepted;
+        }
         let record = control_event(&value, false);
         self.deliver_input_then_change(
             id,
-            self.control_events(id, true),
+            events,
             |_, props| {
                 !read_only(props)
                     && (!cfg!(feature = "form-controls")
@@ -843,7 +881,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let report = match wire.as_deref() {
                     None => Some((EventKind::Cancel, None)),
                     Some("") => {
-                        let reason = Value::str(crate::forms::COPY_FAILED);
+                        let reason = Value::str(COPY_FAILED);
                         Some((EventKind::Error, Some(reason)))
                     }
                     Some(_) => None,
@@ -1073,7 +1111,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     "a `select` takes the value of an enabled `option`",
                 )
             }
-            Kind::Range | Kind::Stepper => match parse(text?) { Err(Verdict::Dropped) => return Some(Verdict::Dropped), args => (args.ok(), "a range takes a finite number"), },
+            Kind::Range | Kind::Stepper => match parse(text?) { Err(Verdict::Dropped) => return Some(Verdict::Dropped), args => (args.ok(), RANGE_TAKES), },
             _ => return None,
         };
         let Some((payload, record)) = args else {
