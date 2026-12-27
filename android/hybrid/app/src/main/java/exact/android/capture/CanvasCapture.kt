@@ -34,7 +34,7 @@ internal class CanvasCaptures(
     private val viewOf: (SceneNode) -> ExactCanvasView,
     private val answer: (revision: Long, node: Int, generation: Int, value: String) -> Unit,
 ) {
-    private class Request(val node: Int, val path: String, val clip: FloatArray?)
+    private class Request(val node: Int, val path: String, val clip: FloatArray?, val surface: Boolean)
 
     private val files by lazy(files)
     private val waiting = ArrayDeque<Request>()
@@ -52,12 +52,10 @@ internal class CanvasCaptures(
             val length = buf.int
             check(length in 0 until buf.remaining()) { "Invalid capture path length" }
             val path = ByteArray(length).also(buf::get).toString(StandardCharsets.UTF_8)
-            val clip = when (buf.get().toInt()) {
-                0 -> null
-                1 -> FloatArray(4) { buf.float }
-                else -> error("Invalid capture clip flag")
-            }
-            waiting.add(Request(node, path, clip))
+            val flags = buf.get().toInt()
+            check(flags in 0..3) { "Invalid capture flags" }
+            val clip = if (flags and 1 != 0) FloatArray(4) { buf.float } else null
+            waiting.add(Request(node, path, clip, surface = flags and 2 != 0))
         }
         return true
     }
@@ -93,6 +91,7 @@ internal class CanvasCaptures(
         if (folders.none { request.path == it || request.path.startsWith("$it/") }) {
             throw CaptureRefused("NotAllowedError", "No fs.write grant covers ${request.path}")
         }
+        if (request.surface) throw CaptureRefused("NotSupportedError", "Android cannot draw the surface of this canvas")
         val width = node.shownWidth
         val height = node.shownHeight
         if (width <= 0f || height <= 0f) throw CaptureRefused("InvalidStateError", "The canvas has no size")

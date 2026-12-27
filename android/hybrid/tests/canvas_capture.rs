@@ -10,10 +10,13 @@ const APP: &str = r#"component App
   state drawn = false
   state said = ""
   state covered = false
+  state target = "board"
   action save
     drawn = true
     captureScreenshot("ink", "app:/tmp/whole.png")
     captureScreenshot("ink", "app:/tmp/part.png", clip=DOMRect(x=10, y=20, width=30, height=4.5))
+  action saveBoard
+    captureScreenshot(target, "app:/tmp/whole.png")
   action cover
     covered = true
     captureScreenshot("ink", "app:/tmp/covered.png")
@@ -25,8 +28,10 @@ const APP: &str = r#"component App
       canvas id="ink" capture=saved testId="ink" inert=covered width=100 height=50
         if drawn
           view testId="line" width=80 height=2 background-color="red"
+      canvas surface=board("x") id="board" testId="board" width=100 height=50
       text said testId="said"
       button "Save" press=save testId="save"
+      button "Save the board" press=saveBoard testId="save-board"
       button "Cover" press=cover testId="cover"
       dialog id="over" aria-label="Saving"
         text "Saving"
@@ -65,11 +70,18 @@ fn a_canvas_is_saved_with_what_the_action_drew_and_answers_in_order() {
     assert_eq!(
         scene.captures,
         [
-            (ink, "app:/tmp/whole.png".to_owned(), None),
-            (ink, "app:/tmp/part.png".to_owned(), clip)
+            (ink, "app:/tmp/whole.png".to_owned(), None, false),
+            (ink, "app:/tmp/part.png".to_owned(), clip, false)
         ]
     );
     assert!(session.take_and_acknowledge_delta().is_none());
+
+    // The check cannot know this target, so the host hears that a surface draws the canvas.
+    press(&mut session, &mirror, "save-board");
+    let scene = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let board = mirror.by_test_id("board").unwrap();
+    let path = "app:/tmp/whole.png".to_owned();
+    assert_eq!(scene.captures, [(board, path, None, true)]);
 
     // The command waits for the dialog, and goes before another scene can change the canvas.
     press(&mut session, &mirror, "cover");
@@ -78,7 +90,7 @@ fn a_canvas_is_saved_with_what_the_action_drew_and_answers_in_order() {
     let shown = mirror.revision;
     let command = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let path = "app:/tmp/covered.png".to_owned();
-    assert_eq!(command.captures, [(ink, path, None)]);
+    assert_eq!(command.captures, [(ink, path, None, false)]);
     assert_eq!(mirror.revision, shown);
 
     let capture = exact_scene::NativeEvent::Capture as u32;

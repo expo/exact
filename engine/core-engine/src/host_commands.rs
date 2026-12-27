@@ -945,9 +945,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
                 #[cfg(exact_canvas_capture)]
-                CaptureCanvas(id, capture) => target(&id)
-                    .filter(|t| self.is_canvas(t.slot))
-                    .map(|t| CaptureCanvas(t.node, capture)),
+                CaptureCanvas(id, mut capture) => target(&id).and_then(|t| {
+                    capture.surface = self.canvas_surface(t.slot)?;
+                    Some(CaptureCanvas(t.node, capture))
+                }),
                 #[cfg(any(not(exact_core_product), exact_video_picture))]
                 FloatVideo(None) => Some(FloatVideo(None)),
                 #[cfg(any(not(exact_core_product), exact_video_picture))]

@@ -342,6 +342,12 @@ fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
             r#""app:/data/a.png""#,
             r#"Add "fs.write app:/data""#,
         ),
+        (
+            folders,
+            ink,
+            r#""app:/other/a.png""#,
+            "in app:/data, app:/cache or app:/tmp.",
+        ),
         (folders, drawn, tmp_file, "Remove `surface`"),
         (folders, page, tmp_file, "not of an `iframe`"),
         (folders, mixed, computed, "not of an `iframe`"),
@@ -356,4 +362,17 @@ fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
             assert!(!out.exists());
         }
     }
+
+    grant(folders);
+    let spaced = compile(ink, r#""app:/data/My Pictures/a.png""#);
+    let error = stage_android_native_views(&spaced, &app, &out).unwrap_err();
+    let repair = r#""fs.write \"app:/data/My Pictures\"""#;
+    assert!(error.contains(&format!("Add {repair} to")), "{error}");
+    grant(repair);
+    stage_android_native_views(&spaced, &app, &out).unwrap();
+    let staged = fs::read_to_string(out.join("capture/CaptureGrants.kt")).unwrap();
+    assert!(
+        staged.contains(r#"listOf("app:/data/My Pictures")"#),
+        "{staged}"
+    );
 }

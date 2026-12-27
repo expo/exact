@@ -114,7 +114,7 @@ final class CanvasCaptureTest {
             captures.finish(false);
         }
         for (var invalid : List.of(tail(request).putInt(4, -1), tail(request).putInt(12, 2048),
-                tail(request).put(16 + request.path.length(), (byte) 2))) {
+                tail(request).put(16 + request.path.length(), (byte) 4))) {
             try {
                 captures.read(invalid);
                 throw new AssertionError("bad capture accepted");
@@ -180,6 +180,13 @@ final class CanvasCaptureTest {
         refuses("NotAllowedError", new Request("app:/tmp/../../files/out.png"));
         refuses("IndexSizeError", new Request("app:/tmp/out.png", 90, 0, 20, 10));
         refuses("IndexSizeError", new Request("app:/tmp/out.png", 0, 0, Float.NaN, 10));
+        var before = picture("part.png");
+        var drawn = new Request("app:/tmp/part.png");
+        captures.read(tail(drawn).put(16 + drawn.path.length(), (byte) 2));
+        captures.finish(true);
+        var answer = answers.poll(30, TimeUnit.SECONDS);
+        same(true, answer.startsWith("1 7 0\n0\nNotSupportedError\n"), "a canvas with a surface: " + answer);
+        same(true, java.util.Arrays.equals(before, picture("part.png")), "the earlier file stays");
         line.setKind(KIND_VIDEO);
         refuses("NotSupportedError", new Request("app:/tmp/out.png"));
         line.setKind(KIND_BOX);

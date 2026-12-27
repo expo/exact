@@ -155,9 +155,6 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "fastSeek requires --cfg exact_media_seek"
     } else if !cfg!(exact_video_picture) && native_tables::drives_picture(plan) {
         "picture in picture requires --cfg exact_video_picture"
-    } else if !(native && cfg!(exact_canvas_capture)) && exact_core_plan::uses_canvas_capture(plan)
-    {
-        "captureScreenshot requires --cfg exact_native --cfg exact_canvas_capture"
     } else if !cfg!(exact_motion_transaction) && exact_core_plan::uses_motion_transaction(plan) {
         "motion requires --cfg exact_motion_transaction"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
@@ -218,9 +215,12 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "aria-keyshortcuts requires --cfg exact_native --cfg exact_android_shortcuts"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date and time inputs require --cfg exact_native --cfg exact_date_input"
-    } else if let Err(error) =
-        link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
-    {
+    } else if let Err(error) = link::check_android_commands(
+        plan,
+        cfg!(exact_field_commands),
+        cfg!(exact_list_reveals),
+        native && cfg!(exact_canvas_capture),
+    ) {
         error
     } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
         "a canvas or box with tabindex and keydown requires --cfg exact_native --cfg exact_key_routes"

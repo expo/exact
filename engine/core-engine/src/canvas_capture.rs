@@ -1,5 +1,6 @@
 //! `captureScreenshot` on its way to the host's canvas, and the answer (LLP 1020.002 D7).
 use super::*;
+use exact_core_plan::vocab::NodeType;
 use exact_plan::Value;
 
 /// What to write of a canvas.
@@ -9,6 +10,8 @@ pub struct CanvasCapture {
     pub path: String,
     /// The float bits of the `x`, `y`, `width` and `height` of the part to draw, in layout units.
     pub clip: Option<[u32; 4]>,
+    /// The canvas has a `surface`, which its children do not show.
+    pub surface: bool,
 }
 
 impl CanvasCapture {
@@ -28,18 +31,21 @@ impl CanvasCapture {
             _ => return None,
         };
         let path = path.as_str()?.into();
-        Some(Self { path, clip })
+        Some(Self {
+            path,
+            clip,
+            surface: false,
+        })
     }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    pub(super) fn is_canvas(&self, slot: exact_core::SlotId) -> bool {
-        self.session.as_ref().is_some_and(|session| {
-            let site = self.view.sites.site(session.core(), slot);
-            matches!(site, Some((Kind::Canvas, _)))
-        })
+    /// Whether the canvas at `slot` has a `surface`. `None` for another element.
+    pub(super) fn canvas_surface(&self, slot: exact_core::SlotId) -> Option<bool> {
+        let node = self.plan.node(self.session.as_ref()?.node_site(slot)?);
+        (node.node_type == NodeType::Canvas as u8).then_some(node.surface.is_some())
     }
 
     #[cfg(exact_native)]

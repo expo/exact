@@ -161,8 +161,8 @@ pub struct Applied {
     pub seeks: Vec<(u32, u32)>,
     /// The node of the video that floats, or 0 to close its window.
     pub picture: Option<u32>,
-    /// The canvases to save, each with its file and its clip.
-    pub captures: Vec<(u32, String, Option<[f32; 4]>)>,
+    /// The canvases to save, each with its file, its clip and whether it has a surface.
+    pub captures: Vec<(u32, String, Option<[f32; 4]>, bool)>,
     pub still: bool,
 }
 
@@ -796,8 +796,9 @@ impl Mirror {
             assert!(count > 0, "the EXCP tail has a request");
             for _ in 0..count {
                 let (node, path) = (r.u32(), r.string());
-                let clip = (r.u8() == 1).then(|| [(); 4].map(|()| r.f32()));
-                captures.push((node, path, clip));
+                let flags = r.u8();
+                let clip = (flags & 1 != 0).then(|| [(); 4].map(|()| r.f32()));
+                captures.push((node, path, clip, flags & 2 != 0));
             }
         }
         if r.at + 4 <= bytes.len()

@@ -10,8 +10,9 @@ use exact_core_engine::HostCommand::CaptureCanvas;
 pub const CAPTURE_TAIL_MAGIC: u32 = 0x4558_4350;
 
 impl Session {
-    /// Append the node, the path, whether there is a clip and its `x`, `y`, `width` and `height`
-    /// for each request, in the order of the action.
+    /// Append the node, the path, the flags and the `x`, `y`, `width` and `height` of a clip for
+    /// each request, in the order of the action. Flag 1 says that there is a clip and flag 2 that
+    /// the canvas has a `surface`.
     pub(crate) fn encode_captures(&mut self, buf: &mut Vec<u8>) {
         let mut rows = Vec::new();
         let mut count = 0;
@@ -22,7 +23,7 @@ impl Session {
             count += 1;
             push_u32(&mut rows, *node);
             push_str(&mut rows, &capture.path);
-            rows.push(capture.clip.is_some().into());
+            rows.push(u8::from(capture.clip.is_some()) | u8::from(capture.surface) << 1);
             for side in capture.clip.into_iter().flatten() {
                 push_u32(&mut rows, side);
             }

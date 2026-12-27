@@ -2071,12 +2071,13 @@ On Android, `captureScreenshot` saves the elements inside a `canvas` as a PNG in
 
 ```contract
 component App
-  state signed = false
+  state strokes = 0
   state picture = ""
   state problem = ""
   action sign
-    signed = true
-    captureScreenshot("ink", "app:/tmp/picture.png")
+    let next = strokes + 1
+    strokes = next
+    captureScreenshot("ink", `app:/tmp/picture-${next}.png`)
   action saved(e: FrameCapture)
     picture = e.error == "" ? e.path : ""
     problem = e.message
@@ -2084,15 +2085,17 @@ component App
     column
       canvas id="ink" capture=saved width=200 height=100
         svg viewBox="0 0 200 100" width=200 height=100
-          if signed
-            path d="M10 50 L190 50" stroke="#ff0000" stroke-width=4 fill="none"
+          if strokes > 0
+            path d="M10 30 L190 30" stroke="#ff0000" stroke-width=4 fill="none"
+          if strokes > 1
+            path d="M10 70 L190 70" stroke="#0000ff" stroke-width=4 fill="none"
       button "Sign and save" press=sign
       if picture != ""
         image picture alt="The signature" width=200 height=100
       text problem
 ```
 
-Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check android` checks literal paths, including calls with a clip. Android checks computed paths before writing. Exact creates missing folders and replaces an earlier file.
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check android` checks literal paths, including calls with a clip. Android checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
 
 - The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
 - On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.
@@ -2108,10 +2111,10 @@ When there is no file, `e.error` is one of these and `e.message` gives the reaso
 | `NotAllowedError` | No grant covers the path, or it does not name a file the app can write. |
 | `InvalidStateError` | The canvas has no size. |
 | `IndexSizeError` | The `clip` is not inside the canvas. |
-| `NotSupportedError` | The canvas holds a text field, a video, an `iframe`, a native view or a native control. |
+| `NotSupportedError` | The canvas has a `surface`, or holds a text field, a video, an `iframe`, a native view or a native control. |
 | `UnknownError` | Android could not draw or write the picture. |
 
-Android draws no `surface` that the app declares in `surfaces`, so `exact check android` refuses `captureScreenshot` for a canvas with `surface`. The web saves a canvas with [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) in the app's own browser module. iOS, macOS, Linux and Windows refuse the command.
+Android draws no `surface` that the app declares in `surfaces`, so `exact check android` refuses `captureScreenshot` for a canvas with `surface`. When the app computes the `id`, the command answers `NotSupportedError` and leaves an earlier file as it is. The web saves a canvas with [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) in the app's own browser module. iOS, macOS, Linux and Windows refuse the command.
 
 #### Open a document where the person left it
 
