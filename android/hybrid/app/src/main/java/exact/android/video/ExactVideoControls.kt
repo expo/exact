@@ -560,7 +560,7 @@ internal class ExactVideoControls(
             overlay.outlineProvider = video.outlineProvider
             overlay.clipToOutline = video.clipToOutline
         }
-        overlay.alpha = video.alpha
+        overlay.alpha = video.alpha * canvasView.uncovered(nodeId)
         overlay.scaleX = video.scaleX
         overlay.scaleY = video.scaleY
         overlay.rotation = video.rotation

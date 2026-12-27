@@ -359,6 +359,7 @@ A screen that opens or closes on Android slides a short way in the reading direc
 
 - The action replaces the screen, selects another tab or goes back more than one screen, or it sets `motion(transition="none")`.
 - One of the two screens is a sheet, a `modal` or a column of its own.
+- The screen under the one that closes gets its first text field, video, frame or other native view in the same change.
 - The screen that closes has a `translate`, a `rotate` or a `scale` of its own, or another place than the screen under it.
 - Animations are off in the settings of the device, or the person explores the screen by touch, as with TalkBack.
 

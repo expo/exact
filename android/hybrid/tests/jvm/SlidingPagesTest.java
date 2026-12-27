@@ -487,8 +487,8 @@ final class SlidingPagesTest {
         }
     }
 
-    /** The field stays out of the picture also in a scroller, where the canvas draws it. */
-    private static void takesNoPictureOfAField() {
+    /** A page in place with a field in a scroller. */
+    private static SlidingPagesTest scrolledField() {
         var trial = new SlidingPagesTest();
         var root = new FieldScrollLayout(trial.context);
         root.addView(trial.canvas);
@@ -503,12 +503,35 @@ final class SlidingPagesTest {
         trial.scene.getEditableIds().add(32);
         trial.after(300);
         same(true, draws(trial.after(0), 123), "the canvas draws the field");
+        return trial;
+    }
+
+    /** The field stays out of the picture also in a scroller, where the canvas draws it. */
+    private static void takesNoPictureOfAField() {
+        var trial = scrolledField();
         trial.change(new int[]{3, 30, 32}, 2);
         var picture = trial.goesOver(RED, "closes");
         same(false, draws(picture.recorded, 123), "the picture holds the field");
     }
 
-    /** Whether a field shows that is this far from the left. */
+    /** The canvas itself draws a video that has a mask, but not into a picture. */
+    private static void takesNoPictureOfAVideo() {
+        var trial = new SlidingPagesTest();
+        trial.canvas.setVideoPaint$main(new VideoPaint((node, canvas, w, h) -> Unit.INSTANCE, () -> Unit.INSTANCE, (node, canvas, w, h) -> {
+            if (canvas != null) canvas.translate(123, 0);
+            return true;
+        }));
+        trial.page(3, GREEN);
+        trial.view(3, KIND_VIDEO);
+        trial.change(new int[0], 2, 3);
+        trial.after(300);
+        same(true, draws(trial.after(0), 123), "the canvas draws the video");
+        trial.change(new int[]{3, 30, 32}, 2);
+        var picture = trial.goesOver(RED, "closes");
+        same(false, draws(picture.recorded, 123), "the picture holds the video");
+    }
+
+    /** Whether something shows that is this far from the left. */
     private static boolean draws(Canvas canvas, float x) {
         return canvas.ops.stream().anyMatch(op -> op.op.equals("translate") && op.l == x)
             || canvas.drawn.keySet().stream().anyMatch(node -> draws(node.recorded, x));
@@ -544,12 +567,7 @@ final class SlidingPagesTest {
 
     /** The page goes on from where the finger let it go, without its field. */
     private static void goesOnAfterASwipeWithAField() {
-        var trial = new SlidingPagesTest();
-        trial.page(3, GREEN);
-        trial.view(3, KIND_FIELD);
-        trial.change(new int[0], 2, 3);
-        trial.scene.getEditableIds().add(32);
-        trial.rests(GREEN, "open");
+        var trial = scrolledField();
         onPredictiveBackStarted(trial.canvas, 0, 0, false);
         onPredictiveBackProgressed(trial.canvas, 0.6f, 0, 0);
         same(true, shows(trial.after(0), GREEN), "under the finger");
@@ -558,6 +576,7 @@ final class SlidingPagesTest {
         onPredictiveBackCommitSettled(trial.canvas, token, false);
         var picture = pictures(trial.after(40), "pb-exit");
         same(true, picture.size() == 1 && shows(picture.get(0).recorded, GREEN) && picture.get(0).alpha < 1, "goes on");
+        same(false, draws(picture.get(0).recorded, 123), "the picture holds the field");
         trial.rests(RED, "closed");
     }
 
@@ -649,6 +668,20 @@ final class SlidingPagesTest {
             trial.tap(root, 100, 50);
             same(true, wave(layer) > 0 && layer.getTranslationX() == 0, "the next wave after it " + why);
         }
+        // A wave that ends before its page does asks for no more frames.
+        var early = new SlidingPagesTest();
+        var parent = new FieldScrollLayout(early.context);
+        parent.addView(early.canvas);
+        early.page(3, GREEN);
+        early.button(2);
+        early.tap(parent, 100, 50);
+        early.after(320);
+        early.change(new int[0], 2, 3);
+        early.after(0);
+        same(true, early.canvas.getRipple$main().getLeaves(), "a wave that is about to end");
+        early.after(60);
+        wave(early.canvas.getChildAt(0));
+        same(List.of(true, false), List.of(early.slides(), early.canvas.getRipple$main().getLeaves()), "a wave that ended before its page");
         // A change that keeps the page still, or takes its button away, ends the wave.
         var trial = new SlidingPagesTest();
         var root = new FieldScrollLayout(trial.context);
@@ -690,6 +723,7 @@ final class SlidingPagesTest {
     static void run() {
         goesOverAPageWithAView();
         takesNoPictureOfAField();
+        takesNoPictureOfAVideo();
         leavesAfterASwipeThatShowedNothing();
         goesOnAfterASwipeWithAField();
         keepsTouchesFromTheOldPage();

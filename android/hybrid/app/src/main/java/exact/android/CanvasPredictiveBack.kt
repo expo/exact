@@ -258,6 +258,13 @@ internal fun ExactCanvasView.oldPage(): Pair<Float, Float>? {
     return old.takeIf { it.second > 0f }
 }
 
+/** How much an old page that goes away over the new one shows of this node of the new one. */
+internal fun ExactCanvasView.uncovered(id: Int): Float {
+    if (!ExactPredictiveBack.ENABLED) return 1f
+    val pb = predictiveBack?.takeIf { it.slidesOver && ExactPredictiveBack.isDescendantOrSelf(scene, id, it.incomingNodeId) }
+    return pb?.let { currentPredictiveBackFrame() }?.incomingAlpha ?: 1f
+}
+
 /** The box of a page in the canvas, in px. */
 internal fun ExactCanvasView.pageBox(id: Int): RectF {
     val page = scene.nodes[id] ?: return RectF()

@@ -114,6 +114,14 @@ object PageSlideTest {
             }
         }
 
+        // The picture of the old page has no surface, so it cannot go over a page that gets its first view in the same change.
+        var views = false
+        val gains = Host { scene -> if (views) scene.nodes[scene.nodes[page(scene, upper = true)!!.nodeId]!!.children.first()]!!.kind = KIND_FIELD }
+        steps.take(3).forEach { gains.change(it.third, 1000L) }
+        views = true
+        gains.change(steps[3].third, 1000L)
+        same("cut", gains.moves, "closes onto a page that gets a field")
+
         // With a view of its own on either page only the old one moves. A view that comes on the way ends the slide.
         for (kind in listOf(KIND_FIELD, KIND_VIDEO, KIND_FRAME, KIND_NATIVE_VIEW)) for (upper in listOf(true, false)) {
             val put = { scene: SceneState ->

@@ -123,7 +123,7 @@ internal class PressRipple(
     private var shiftX = 0f
     private var shiftY = 0f
     /** What the boxes around the node left of it in the last frame, in px. */
-    private val cut = RectF()
+    private val cut = if (ExactPredictiveBack.ENABLED) RectF() else null
     /** The place of the page that goes away with the node, in px, or null while the node is in the scene. */
     private var page: RectF? = null
     private var pageX = 0f
@@ -258,6 +258,10 @@ internal class PressRipple(
         if (startMs != UNSET_MS) frames.draw()
         startMs = UNSET_MS
         releaseMs = UNSET_MS
+        forget()
+    }
+
+    private fun forget() {
         painted = false
         pressHits = null
         clips = emptyList()
@@ -326,7 +330,7 @@ internal class PressRipple(
             id = if (id == root) 0 else node.parentId
         }
         if (scene.coveredByLaterSibling(targetId, left, top, right, bottom, transformFor, viewHeight, root)) return cancel()
-        cut.set(left * density, top * density, right * density, bottom * density)
+        if (ExactPredictiveBack.ENABLED) cut?.set(left * density, top * density, right * density, bottom * density)
         // The layer's own drawing holds the cuts, which stand still while the layer moves.
         val recut = cuts != clips || moved && cuts.isNotEmpty()
         clips = cuts
@@ -424,7 +428,7 @@ internal class PressRipple(
     private fun clipLeaving(canvas: Canvas, place: RectF) = clipInPlace(canvas) {
         canvas.clipRect(place)
         canvas.translate(pageX, 0f)
-        canvas.clipRect(cut)
+        cut?.let(canvas::clipRect)
         canvas.translate(-pageX, 0f)
     }
 
@@ -454,10 +458,7 @@ internal class PressRipple(
         if (!state.active) {
             startMs = UNSET_MS
             releaseMs = UNSET_MS
-            painted = false
-            pressHits = null
-            clips = emptyList()
-            targetId = 0
+            forget()
             return false
         }
         val spread = state.spread

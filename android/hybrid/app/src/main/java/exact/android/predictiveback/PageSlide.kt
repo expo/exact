@@ -55,7 +55,9 @@ internal class PageSlide {
         if (scene.entries.any { it.visit == gone }) return null
         val page = scene.entries.singleOrNull { it.visit == visit && it.selected } ?: return null
         val node = scene.nodes[page.nodeId]?.takeIf { !it.isCovered && it.canSlide(density) } ?: return null
-        begin(node, closing = true, over = leavesOver || !scene.isDrawn(node))
+        // The picture has a surface only if it was taken to go over this page.
+        if (!leavesOver && !scene.isDrawn(node)) return null
+        begin(node, closing = true, over = leavesOver)
         return alone(node)
     }
 
