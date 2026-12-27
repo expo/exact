@@ -1,16 +1,19 @@
 //! What a page reads from a failure, and the words that its replies are refused in.
 use crate::control_emission::pick;
 use crate::plan::Plan;
+use exact_plan::bytecode::stack::{Detail, Input, Operand, StackTypes};
+use exact_plan::{ArmsId, Code, ComponentUsesId, RegionsId, TypesId};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Default)]
 pub(crate) struct Failures {
     pub(super) payload: bool,
-    /// Whether an expression may read the message of a failure.
+    /// Whether an expression reads the message of a failure.
     pub(crate) message: bool,
-    pub(super) head: std::collections::BTreeSet<usize>,
+    pub(super) head: BTreeSet<usize>,
     /// Resources that `current` reads.
-    pub(crate) current: std::collections::BTreeSet<usize>,
-    pub(super) tail: std::collections::BTreeSet<usize>,
+    pub(crate) current: BTreeSet<usize>,
+    pub(super) tail: BTreeSet<usize>,
 }
 
 // A status check observes a failure without requesting its payload.
@@ -35,30 +38,21 @@ pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
                 set.insert(op.args[0] as usize);
             }
         });
-        readers.message = reads_message(plan);
+        readers.message = readers.payload && reads_message(plan);
         readers
     })
 }
 
-/// Whether an expression reads the message, the second field, of a value that can be a failure.
+/// Whether an expression reads `message`, the second field, of a value whose type is `Failure`.
 fn reads_message(plan: &Plan) -> bool {
-    use exact_plan::Opcode as Op;
-    let steps = |code| exact_plan::bytecode::instructions(plan.code(code)).flatten();
-    let typed = |derive: u64| {
-        let ty = plan.derives[derive as usize].ty;
-        plan.is_failure_record(plan.type_(ty).elem.unwrap_or(ty))
+    let mut reads = MessageReads {
+        plan,
+        types: Default::default(),
+        rows: Default::default(),
+        found: false,
     };
-    let fails = |code| {
-        steps(code).any(|op| match op.op {
-            Op::FailureResource | Op::FailureMoreResource | Op::FailureMutation => true,
-            Op::LoadDerive => typed(op.args[0]),
-            _ => false,
-        })
-    };
-    // Code of the view reads what the matches around it bind.
-    let mut codes = Vec::new();
-    plan.each_code(&mut |code| codes.push((code, None)));
     let arg = |id| plan.arg(id).expr;
+    let mut codes = Vec::new();
     for node in plan.nodes.iter() {
         let handlers = node.handlers.iter().map(|id| plan.handler(id).args);
         let surface = node.surface.map(|id| plan.surface(id).args);
@@ -69,30 +63,159 @@ fn reads_message(plan: &Plan) -> bool {
             );
         codes.extend(shown.map(|code| (code, node.arm)));
     }
-    for call in plan.component_uses.iter() {
-        let arm = plan.caller_arm(call);
-        codes.extend(call.args.iter().map(|id| (arg(id), arm)));
+    for (id, call) in plan.component_uses.iter().enumerate() {
+        let frame = plan.use_frame(ComponentUsesId(id as u32));
+        let actions = frame.into_iter().flat_map(|frame| frame.action_args.iter());
+        let curried = actions.flat_map(|id| plan.component_use_action(id).curried.iter());
+        let args = call.args.iter().chain(curried);
+        codes.extend(args.map(|id| (arg(id), plan.caller_arm(call))));
     }
-    codes.extend(plan.regions.iter().map(|row| (row.subject, row.arm)));
+    for row in plan.regions.iter() {
+        // A key reads the item of its own row.
+        codes.extend([(row.subject, row.arm), (row.key, row.arms.iter().next())]);
+    }
     codes.extend(plan.derives.iter().map(|row| (row.body, row.owner)));
     codes.extend(plan.slots.iter().map(|row| (row.init, row.owner)));
-    codes.into_iter().any(|(code, arm)| {
-        steps(code).zip(steps(code).skip(1)).any(|(from, op)| {
-            op.op == Op::Field
-                && op.args[0] == 1
-                && match from.op {
-                    Op::LoadBound => {
-                        let bound = plan.lexical_arm(arm, from.args[0] as usize);
-                        bound.is_some_and(|(_, id)| fails(plan.region(id).subject))
+    let mut placed: HashSet<_> = codes.iter().map(|(code, _)| *code).collect();
+    for (code, arm) in codes {
+        reads.follow(code, arm, &|_| None);
+    }
+    for action in plan.actions.iter() {
+        placed.insert(action.body);
+        reads.follow(action.body, None, &|id| {
+            let param = action.params.iter().nth(id)?;
+            Some(Input::Declared(plan.param(param).ty))
+        });
+    }
+    for row in plan.resources.iter() {
+        // The key and the arguments of a request for each item read that item.
+        let mut each = row.each.iter().map(arg);
+        let Some(list) = each.next() else { continue };
+        let list = reads.follow(list, None, &|_| None);
+        let item = list.and_then(|(_, items)| reads.types.element(plan, items));
+        for code in each.chain(row.args.iter().map(arg)) {
+            placed.insert(code);
+            reads.follow(code, None, &|_| item.map(Input::Known));
+        }
+    }
+    plan.each_code(&mut |code| {
+        if !placed.contains(&code) {
+            reads.follow(code, None, &|_| None);
+        }
+    });
+    reads.found
+}
+
+struct MessageReads<'a> {
+    plan: &'a Plan<'a>,
+    /// All bodies share one set of types, so an item keeps the type of the list that holds it.
+    types: StackTypes<0>,
+    /// What each region gives its rows.
+    rows: BTreeMap<RegionsId, Option<Operand>>,
+    found: bool,
+}
+
+impl MessageReads<'_> {
+    /// Follow the type of each value in a body and give the type of its result.
+    fn follow(
+        &mut self,
+        code: Code,
+        arm: Option<ArmsId>,
+        param: &dyn Fn(usize) -> Option<Input>,
+    ) -> Option<Operand> {
+        use exact_plan::{Opcode as Op, TypeKind as Kind};
+        let plan = self.plan;
+        let body = plan.code_at(code);
+        let known = |kind| Some(Input::Known((kind, Detail::Plain)));
+        let mut loads = BTreeMap::new();
+        let mut unread = BTreeSet::new();
+        let mut may_fail = false;
+        for step in exact_plan::bytecode::instructions(&body).flatten() {
+            let id = step.args[0] as usize;
+            let input = match step.op {
+                Op::Field => {
+                    if id == 1 {
+                        unread.insert(step.pc);
                     }
-                    Op::LoadDerive => typed(from.args[0]),
-                    Op::LoadItem | Op::LoadSlot | Op::LoadResource | Op::LoadParam => false,
-                    Op::Field => false,
-                    // An inline match or a condition gives the record.
-                    _ => fails(code),
+                    continue;
                 }
-        })
-    })
+                Op::FailureResource | Op::FailureMoreResource | Op::FailureMutation => {
+                    may_fail = true;
+                    continue;
+                }
+                Op::LoadSlot => Some(Input::Declared(plan.slots[id].ty)),
+                Op::LoadDerive => Some(Input::Declared(plan.derives[id].ty)),
+                Op::LoadResource => Some(Input::Declared(plan.resources[id].ty)),
+                Op::LoadParam => param(id),
+                Op::LoadItem | Op::LoadBound => {
+                    let row = plan.lexical_arm(arm, id).and_then(|(_, id)| self.row(id));
+                    row.map(Input::Known)
+                }
+                Op::LoadIndex => known(Kind::Number),
+                op if exact_core_eval::reads_resource(op) => known(Kind::Bool),
+                _ => continue,
+            };
+            may_fail |= match &input {
+                Some(Input::Declared(ty)) => self.holds_failure(*ty),
+                Some(Input::Known((_, Detail::Typed(ty) | Detail::Bounded(ty)))) => {
+                    self.holds_failure(*ty)
+                }
+                Some(Input::Known((_, detail))) => {
+                    matches!(detail, Detail::Failure | Detail::Nested(_))
+                }
+                _ => true,
+            };
+            loads.insert(step.pc, input);
+        }
+        let found = &mut self.found;
+        let value = self.types.trace(
+            plan,
+            &body,
+            |step| loads.remove(&step.pc)?,
+            |step, stack| {
+                if unread.remove(&step.pc) {
+                    *found |= match stack.last() {
+                        Some((Kind::Record, Detail::Failure)) => true,
+                        Some((Kind::Record, Detail::Typed(ty))) => plan.is_failure_record(*ty),
+                        _ => false,
+                    };
+                }
+            },
+        );
+        // The types of a body that measures a node are not known after that call. Count a field
+        // there if the body can hold a failure: a larger script is better than an empty message.
+        self.found |= value.is_none() && may_fail && !unread.is_empty();
+        value
+    }
+
+    /// Whether a value of this type is a failure or has one inside.
+    fn holds_failure(&self, ty: TypesId) -> bool {
+        let (mut types, mut at) = (vec![ty], 0);
+        while let Some(&ty) = types.get(at) {
+            if self.plan.is_failure_record(ty) {
+                return true;
+            }
+            let row = self.plan.type_(ty);
+            for ty in (row.fields.iter().map(|id| self.plan.field(id).ty)).chain(row.elem) {
+                if !types.contains(&ty) {
+                    types.push(ty);
+                }
+            }
+            at += 1;
+        }
+        false
+    }
+
+    fn row(&mut self, id: RegionsId) -> Option<Operand> {
+        if let Some(row) = self.rows.get(&id) {
+            return *row;
+        }
+        let region = self.plan.region(id);
+        let subject = self.follow(region.subject, region.arm, &|_| None);
+        let row = subject.and_then(|(_, detail)| self.types.element(self.plan, detail));
+        self.rows.insert(id, row);
+        row
+    }
 }
 
 /// Whether the page's script gives failures a message. The resource script gives none, so a page

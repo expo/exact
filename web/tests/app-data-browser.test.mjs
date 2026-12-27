@@ -618,6 +618,7 @@ for (const dev of [false, true]) test('a cancelled call reaches its package and 
     writeFileSync(join(pkg, 'exact.json'), JSON.stringify({
       name, version: '1.0.0', kind: 'interface', names: [
         {send: 'upload', options: {title: 'string'}, answers: 'string', permission: 'none', substitute: {default: ''}},
+        {source: 'given', answers: 'number', substitute: {default: 0}},
       ],
     }));
     writeFileSync(join(pkg, 'web/exact.json'), JSON.stringify({
@@ -626,7 +627,7 @@ for (const dev of [false, true]) test('a cancelled call reaches its package and 
     }));
     writeFileSync(join(pkg, 'web/index.js'), `const uploads = window.uploads = [];
 export function implementation() {
-  return {upload: ({title}, signal) => new Promise(answer => {
+  return {given: (...args) => args.length, upload: ({title}, signal) => new Promise(answer => {
     const one = {title, aborts: 0, answer};
     signal?.addEventListener('abort', () => { one.aborts++; });
     uploads.push(one);
@@ -634,8 +635,9 @@ export function implementation() {
 }`);
     writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.example.uploads', name: 'Uploads'}, packages: [name]}));
     writeFileSync(join(app, 'app.ts'), 'export function label() { return "ready"; }');
-    writeFileSync(join(app, 'app.contract'), `use upload from "${name}"
+    writeFileSync(join(app, 'app.contract'), `use given, upload from "${name}"
 component App:
+  resource arguments = given() as shape number
   resource local = label() as shape string
   mutation sent as shape string then landed
   state log = ""
@@ -652,6 +654,7 @@ component App:
       button "Third" press=start("third")
       button "Cancel" press=cancel
       text \`\${local} \${pending(sent)} \${match sent { case some(s) => s, case none => "none" }} \${log}\` testId="status"
+      text \`\${arguments} arguments\`
 `);
     browser = await suiteBrowser();
     page = await publishedPage(app, site, browser, {flags: dev ? ['--dev'] : []});
@@ -666,6 +669,8 @@ component App:
     }, index);
 
     await shows('ready false none ');
+    // A call without options passes none.
+    await page.getByText('0 arguments', {exact: true}).waitFor();
     await press('First');
     await uploads([['first', 0]]);
     await press('Cancel');

@@ -532,6 +532,71 @@ component App:
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// The message of a failure stays readable after an action takes it or a slot keeps it.
+#[test]
+fn a_kept_failure_says_why_the_read_failed() {
+    use refusals::{press, reply, Case};
+    let case = |name: &str, action: &str, why: &str, keep: &str| Case {
+        name: format!("kept-failure-{name}"),
+        family: "resource",
+        refusal: "an answer that the page cannot use",
+        source: format!(
+            r#"source read() -> string:
+  url "https://feed.example/note"
+component App:
+  resource found = read() as shape string else empty()
+  state why = ""
+  state kept: Failure? = none
+{action}  view:
+    column:
+      {why}
+      {keep}
+"#
+        ),
+        ids: vec!["why"],
+        steps: vec![
+            reply(0, serde_json::json!({"status": 503, "body": "busy"})),
+            press("keep"),
+        ],
+    };
+    let store = "  action keep:\n    kept = failure(found)\n";
+    let button = r#"button "Keep" press=keep testId="keep""#;
+    let shown = [
+        case(
+            "parameter",
+            "  action keep(f: Failure):\n    why = f.message\n",
+            r#"text why testId="why""#,
+            r#"match failure(found):
+        some(f):
+          button "Keep" press=keep(f) testId="keep""#,
+        ),
+        case(
+            "chain",
+            store,
+            r#"text (kept?.message ?? "") testId="why""#,
+            button,
+        ),
+        case(
+            "match",
+            store,
+            r#"match kept:
+        some(f):
+          text f.message testId="why""#,
+            button,
+        ),
+    ];
+    let pages = refusals::payloads(&shown);
+    for page in &pages {
+        assert_eq!(
+            page["expected"][2]["texts"]["why"],
+            "read: HTTP 503 from https://feed.example"
+        );
+    }
+    let record = refusals::hostless(&pages);
+    let found: Vec<_> = differences(&record).into_iter().map(show).collect();
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 #[test]
 fn leaving_a_visit_drops_its_reread() {
     use refusals::{body, press, reply, Case};

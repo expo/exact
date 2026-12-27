@@ -271,13 +271,14 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     // Calls take turns. A cancelled call may never settle, so it gives up its turn at once.
     /*login{*/const login = extension === "app" && options.login?.();
     /*}else{*//*}login*/const turn = callQueue, run = turn.then(async () => {
+      // app.ts can give up on this call while it is queued, or while its package loads.
+      signal?.throwIfAborted();
       /*login{*/if (login) login.signal.throwIfAborted();
       /*}else{*//*}login*/const entry = await ensure(extension);
       /*login{*/if (login) login.signal.throwIfAborted();
       /*}else{*//*}login*/if (!entry || destroyed) throw new Error("module-destroyed");
       const fn = entry.impl?.[op];
       if (typeof fn !== "function") throw new Error(`module-operation-missing: ${extension}.${op}`);
-      // app.ts gave up on this call while it was queued.
       signal?.throwIfAborted();
       return signal ? fn(args[0], signal) : fn(...args);
     });

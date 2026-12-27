@@ -1090,7 +1090,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             let extension = quote(crate::modules::row_name(plan, row));
             let operation = quote(plan.str(row.declared));
             providers.push(format!(
-                "[{}]:(a,signal)=>$modHost.call({extension},{operation},[a],signal).then(answer)",
+                "[{}]:(a,signal)=>$modHost.call({extension},{operation},a?[a]:[],signal).then(answer)",
                 quote(name)
             ));
         }

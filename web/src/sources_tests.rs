@@ -183,10 +183,29 @@ fn a_page_shows_a_message_only_where_it_reads_one_from_a_failure() {
         (true, format!("{chosen}text f.message\n")),
         (true, "      match reason:\n        some(f):\n          text f.message\n".into()),
         (true, "      text (match reason { case some(f) => f.message, case none => \"\" })\n".into()),
+        (true, "      text (reason?.message ?? \"\")\n".into()),
+        (true, "      text (stored?.message ?? \"\")\n".into()),
+        (true, "      match stored:\n        some(f):\n          text f.message\n".into()),
+        (true, format!("{failed}button \"Keep\" press=keep_failure(f)\n")),
+        (true, format!("{failed}Shown(f=f)\n")),
         (false, format!("{failed}text f.code\n{item}")),
+        (false, "      text `${failure(items)?.code ?? \"\"} ${first?.title ?? \"\"}`\n".into()),
+        (false, "      text `${stored?.code ?? \"\"} ${(open ? first : last)?.title ?? \"\"}`\n".into()),
+        (false, "      text `${stored?.code ?? \"\"} ${match first { case some(i) => i.title, case none => \"\" }}`\n".into()),
+        (false, "      text `${failure(items)?.code ?? \"\"} ${items.map((i) => i.title).join(\",\")}`\n".into()),
         (false, format!("{failed}for i in items key=i.id:\n            text `${{f.code}} ${{i.title}}`\n")),
         (false, format!("{failed}match first:\n            some(i):\n              text `${{f.code}} ${{i.title}}`\n")),
     ] {
+        let keep_failure = if view.contains("keep_failure") {
+            "  action keep_failure(f: Failure):\n    kept = f.message\n"
+        } else {
+            ""
+        };
+        let shown = if view.contains("Shown") {
+            "component Shown(f: Failure):\n  view:\n    text f.message\n"
+        } else {
+            ""
+        };
         let compiled = contract::compile(&format!(
             r#"type Item = {{ id: string, title: string }}
 source read(id: string) -> Item[]:
@@ -194,23 +213,58 @@ source read(id: string) -> Item[]:
 component App:
   state open = false
   state kept = ""
+  state stored: Failure? = none
+  state list: Item[] = []
   resource items = read("a") as shape Item[] else empty()
   resource other = read("b") as shape Item[] else empty()
+  resource rows = read(i.title) for i in list key=i.id as shape Item[]
   derive first = items.find((i) => i.id == "a")
+  derive last = items.find((i) => i.id == "z")
   derive reason = open ? failure(items) : failure(other)
   action keep(why: string):
     kept = why
-  view:
+  action measure:
+    let box = frame("measure")
+    kept = `${{box.y}}`
+  action store:
+    stored = failure(items)
+{keep_failure}  view:
     column:
+      button "Measure" press=measure testId="measure"
 {view}component Why(why: string):
   view:
     text why
-"#
+{shown}"#
         ))
         .unwrap();
         let plan = crate::plan::Plan::new(&compiled);
         assert_eq!(super::failures(&plan).message, reads, "{view}");
     }
+}
+
+/// The second field of another record costs a page what its first field does.
+#[test]
+fn a_title_beside_a_failures_code_keeps_the_smaller_script() {
+    let size = |field: &str| {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"type Item = {{ id: string, title: string }}
+source read() -> Item[]:
+  url "https://feed.example/items"
+component App:
+  resource items = read() as shape Item[] else empty()
+  derive first = items.find((i) => i.id == "a")
+  view:
+    text `${{failure(items)?.code ?? ""}} ${{first?.{field} ?? ""}}`
+"#
+        ));
+        request.development = false;
+        let result = crate::build(&request);
+        assert!(result.findings.is_empty(), "{:?}", result.findings);
+        (std::fs::read_dir(&request.out).unwrap())
+            .map(|file| file.unwrap().metadata().unwrap().len())
+            .sum::<u64>()
+    };
+    assert_eq!(size("title"), size("id"));
 }
 
 #[test]
