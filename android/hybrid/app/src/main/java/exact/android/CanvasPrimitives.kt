@@ -68,6 +68,7 @@ internal fun ExactCanvasView.imageBitmap(node: SceneNode): Bitmap? {
 /**
  * Set [to] to where `object-fit` puts a picture of [bw] by [bh] pixels in a box of [w] by [h] device pixels.
  * A pixel of the picture is one layout unit, as on the web, so its own size has [density] device pixels for each.
+ * In a box of whole pixels the edges of a picture that is not cut to cover it are whole ones too, so they stay sharp.
  */
 internal fun fitImage(to: RectF, fit: Int, bw: Float, bh: Float, w: Float, h: Float, density: Float) {
     val scale = when (fit) {
@@ -77,9 +78,17 @@ internal fun fitImage(to: RectF, fit: Int, bw: Float, bh: Float, w: Float, h: Fl
         FIT_SCALE_DOWN -> minOf(density, w / bw, h / bh)
         else -> return to.set(0f, 0f, w, h)
     }
-    val left = (w - bw * scale) * 0.5f
-    val top = (h - bh * scale) * 0.5f
-    to.set(left, top, left + bw * scale, top + bh * scale)
+    var width = bw * scale
+    var height = bh * scale
+    var left = (w - width) * 0.5f
+    var top = (h - height) * 0.5f
+    if (fit != FIT_COVER && w == floor(w) && h == floor(h)) {
+        width = pixelsAcross(pastPixel(left), width)
+        height = pixelsAcross(pastPixel(top), height)
+        left -= pastPixel(left)
+        top -= pastPixel(top)
+    }
+    to.set(left, top, left + width, top + height)
 }
 
 /** Whether a line that is wider than the box is cut at its edges, without an ellipsis. */
@@ -279,7 +288,14 @@ internal class CanvasPrimitives(
         symbols: ExactSymbolRenderer, fallbackInk: Int,
     ) {
         val tint = if (node.hasTextColor) node.textColor else fallbackInk
-        if ((tint ushr 24) != 0) symbols.draw(canvas, node.imageUrl, tint, wPx, hPx)
+        if ((tint ushr 24) == 0) return
+        // The box can be a pixel larger or smaller than the layout. The symbol keeps its size, in the middle of it.
+        val w = (node.shownWidth * density).takeIf { abs(it - wPx) <= 1f } ?: wPx
+        val h = (node.shownHeight * density).takeIf { abs(it - hPx) <= 1f } ?: hPx
+        val save = canvas.save()
+        canvas.translate((wPx - w) * 0.5f, (hPx - h) * 0.5f)
+        symbols.draw(canvas, node.imageUrl, tint, w, h)
+        canvas.restoreToCount(save)
     }
 
     fun drawButtonCaption(

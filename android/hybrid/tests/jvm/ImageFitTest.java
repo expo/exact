@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.RectF;
 import exact.android.images.ImageStore;
 import kotlin.Unit;
 import static exact.android.SceneMetadataKt.*;
@@ -62,7 +63,21 @@ public final class ImageFitTest {
         return row;
     }
 
+    /** The middle of the box lies between two pixels, and the edges of the picture must not. */
+    private static void keepsEdgesSharp() {
+        for (int fit : new int[]{FIT_CONTAIN, FIT_SCALE_DOWN, FIT_NONE}) {
+            var at = new RectF();
+            CanvasPrimitivesKt.fitImage(at, fit, 25, 25, 48, 25, 1);
+            near(12, at.left, "the left edge of a sharp picture");
+            near(37, at.right, "the right edge of a sharp picture");
+        }
+        var cover = new RectF();
+        CanvasPrimitivesKt.fitImage(cover, FIT_COVER, 30, 25, 25, 25, 1);
+        near(-2.5f, cover.left, "a picture that covers its box");
+    }
+
     public static void main(String[] args) {
+        keepsEdgesSharp();
         for (float density : new float[]{1, 2.625f}) {
             for (float radius : new float[]{0, 8}) {
                 String at = " at " + density + " with corners of " + radius;

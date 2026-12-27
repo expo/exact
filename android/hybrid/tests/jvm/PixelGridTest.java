@@ -15,10 +15,7 @@ public final class PixelGridTest {
     private static final int PAGE = 1, OUTER = 2, GROUP = 3, IMAGE = 4, LABEL = 5, SYMBOL = 6, CLIP = 7, CHILD = 8;
     private static final float SIDE = 24.25f;
 
-    private record Mark(String op, float l, float t, float r, float b) {
-        /** The pixels a square edge covers, and the row a baseline stands on. */
-        Mark rounded() { return new Mark(op, round(l), round(t), round(r), round(b)); }
-    }
+    private record Mark(String op, float l, float t, float r, float b) {}
 
     private static float round(float v) { return (float) Math.floor(v + 0.5f); }
 
@@ -167,6 +164,10 @@ public final class PixelGridTest {
 
                 // The platform rounds the baseline once, so the label keeps its place in the layout.
                 near(group + 32.75f * density, only(direct, "drawText").l, "the label, " + at);
+                // It keeps its size, in the middle of a box that can be a pixel larger or smaller.
+                var symbol = only(direct, "drawPath");
+                float left = round(group + 140.25f * density), right = round(group + (140.25f + SIDE) * density);
+                near((left + right - SIDE * density) / 2, symbol.l, "the symbol, " + at);
 
                 // A recording holds for every place that has the same rest of a pixel, and for no other.
                 var scroller = page.scene.getNodes().get(PAGE);
