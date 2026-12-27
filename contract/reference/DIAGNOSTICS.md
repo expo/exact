@@ -10207,7 +10207,7 @@ No `…` has id `…`
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
 Use map-marker, map-polyline or map-polygon under map. An if or a for can hold them, and nothing can be inside them.
-`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.
+`mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
 ```

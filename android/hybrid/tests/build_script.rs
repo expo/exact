@@ -723,118 +723,8 @@ test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 }
 
 #[cfg(unix)]
-#[test]
-fn packaged_host_classes_reject_stale_or_damaged_products() {
-    let script = include_str!("../host-products.sh");
-    let start = script
-        .find("host_product() {")
-        .expect("host archive boundary");
-    let end = script[start..].find("\n}\n").unwrap();
-    let cache = &script[start..start + end + 2];
-    let tmp = std::env::temp_dir().join(format!("exact-host-classes-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
-    // Use the real shell function with stand-in files. No SDK or compiler runs in this test.
-    let probe = format!(
-        r#"set -eu
-root=$PWD
-stage="$root/with space"
-nv_stage="$root/modules"
-mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
-export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh
-chmod +x jdk/bin/java jdk/bin/javac
-world_game=""
-kotlin_compiler_cp="$root/compiler.jar"
-kotlinc=""
-android_jar="$root/android.jar"
-kotlin_stdlib="$root/kotlin.jar"
-r8_jar="$root/r8.jar"
-api_level=29
-touch Host.kt compiler.jar android.jar kotlin.jar
-printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
-printf host > "$stage/app-classes.jar"
-printf api > "$nv_stage/exact-native-api.jar"
-{cache}
-miss() {{
-    if host_product classes load; then echo "unexpected reuse for $1" >&2; exit 1; fi
-}}
-miss cold
-host_product classes save
-mkdir -p "$stage/dex" android/hybrid/app
-touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro
-printf dex > "$stage/dex/classes.dex"
-if host_product dex load; then exit 1; fi
-host_product dex save
-host_product dex load
-if api_level=30 host_product dex load; then echo "reused API 29 DEX" >&2; exit 1; fi
-api_level=30 host_product classes load
-printf modified > "$nv_stage/provider.kt"
-printf shifted > "$nv_stage/R.jar"
-printf old > "$stage/app-classes.jar"
-printf old > "$nv_stage/exact-native-api.jar"
-host_product classes load
-test "$(cat "$stage/app-classes.jar")" = host
-test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh; do
-    printf changed > "$file"
-    miss "$file"
-    : > "$file"
-    host_product classes load
-done
-(JAVA_TOOL_OPTIONS=-Xmx256m miss untracked)
-KOTLINC="$root/kotlinc" host_product classes load
-printf session > "$stage/SoundSession.kt"
-printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
-miss generated-added
-host_product classes save
-mv "$stage" "$root/next stage"
-stage="$root/next stage"
-printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
-host_product classes load
-printf changed > "$stage/SoundSession.kt"
-miss generated-source
-printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
-touch World.java
-printf '%s\0' "$root/World.java" > "$stage/java-sources.list"
-miss java-added
-host_product classes save
-host_product classes load
-printf changed > World.java
-miss java-source
-: > World.java
-for home in kotlin brew/libexec; do
-    mkdir -p "$home/bin" "$home/lib" brew/bin
-    touch "$home/bin/kotlinc" "$home/lib/kotlin-compiler.jar" brew/bin/kotlinc
-    kotlin_compiler_cp="" kotlinc="$root/${{home%/libexec}}/bin/kotlinc"
-    miss "$home"
-    host_product classes save
-    host_product classes load
-    printf changed > "$home/lib/kotlin-compiler.jar"
-    miss "compiler in $home"
-done
-host_product classes save
-printf damaged >> target/android/host.classes
-miss damaged
-printf changed > Host.kt
-if host_product classes save; then exit 1; fi
-miss concurrent
-"#
-    );
-    let result = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
-        .current_dir(&tmp)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(tmp);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
+#[path = "build_script/host_products.rs"]
+mod host_products;
 
 #[cfg(unix)]
 #[test]
@@ -879,9 +769,9 @@ case "$3" in
     image-events) has_images=1; has_image_events=1 ;;
 esac
 case "$3" in
-    chart) bound="bound_shapes=1 bound_outlines=1" ;;
-    gauge) bound="bound_shapes=1 bound_outlines=0" ;;
-    *) bound="bound_shapes=0 bound_outlines=0" ;;
+    chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1" ;;
+    gauge) bound="bound_shapes=1 bound_dashes=1 bound_outlines=0" ;;
+    *) bound="bound_shapes=0 bound_dashes=0 bound_outlines=0" ;;
 esac
 has_fonts=0
 has_font_typography=0
@@ -1043,18 +933,23 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
-    for (assets, shapes, outlines) in [
-        ("chart", true, true),
-        ("gauge", true, false),
-        ("", false, false),
+    for (assets, shapes, dashes, outlines) in [
+        ("chart", true, false, true),
+        ("gauge", true, true, false),
+        ("", false, false, false),
     ] {
         let out = select("release", "text_root=0", "gestures=0", assets, plain);
         assert!(out.status.success(), "{out:?}");
         let flags = String::from_utf8(out.stdout).unwrap();
         let linked = |flag: &str| flags.contains(&format!("--cfg {flag} "));
         assert_eq!(
-            (linked("exact_bound_shapes"), linked("exact_bound_path")),
-            (shapes, outlines),
+            [
+                "exact_bound_shapes",
+                "exact_bound_dashes",
+                "exact_bound_path"
+            ]
+            .map(linked),
+            [shapes, dashes, outlines],
             "{assets}"
         );
     }
@@ -1443,6 +1338,38 @@ test ! -e app_assets
         .status()
         .unwrap();
     std::fs::remove_dir_all(&root).unwrap();
+    assert!(status.success());
+}
+
+/// The markers of a map take their pictures from the APK, also in an app without an `image`.
+#[cfg(unix)]
+#[test]
+fn a_map_with_markers_packages_the_pictures() {
+    let script = include_str!("../package-apk.sh");
+    let (_, pictures) = script.split_once("has_pictures=$has_images\n").unwrap();
+    let (pictures, _) = pictures
+        .split_once("# The files that `assets` in app.json lists")
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let probe = format!(
+        r#"set -eu
+app_dir=$1/app stage=$1/stage nv_stage=$1/nv
+has_images=0 has_video=0 has_audio=0 has_fonts=0 has_sounds=0 has_background_playback=0 has_media_artwork=0
+mkdir -p "$app_dir/assets" "$nv_stage/src"
+touch "$app_dir/assets/shop.png" "$app_dir/assets/notes.txt"
+has_pictures=$has_images
+{pictures}
+test ! -e "$stage"
+touch "$nv_stage/src/MapLayers.kt"
+{pictures}
+test "$(ls "$stage/assets/app_assets")" = shop.png
+"#
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe, "sh"])
+        .arg(root.path())
+        .status()
+        .unwrap();
     assert!(status.success());
 }
 

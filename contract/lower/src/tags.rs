@@ -611,6 +611,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "volume" => Prop(Volume),
         "playbackRate" => Prop(PlaybackRate),
         "currentTime" => Prop(CurrentTime),
+        "startTime" => Prop(StartTime),
+        "endTime" => Prop(EndTime),
         "paused" => Prop(Paused),
         "alpha" => Prop(Alpha),
         "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
