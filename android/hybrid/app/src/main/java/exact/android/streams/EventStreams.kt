@@ -1,5 +1,7 @@
 package exact.android
 
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -25,13 +27,15 @@ internal object StreamNative {
 
 internal fun eventStreams(host: ExactActivity, address: (String) -> String): EventStreams {
     val timers = Handler(Looper.getMainLooper())
-    return EventStreams(host.owner, timers::postDelayed, timers::removeCallbacks, address) { id, kind, status, data ->
+    val streams = EventStreams(host.owner, timers::postDelayed, timers::removeCallbacks, address) { id, kind, status, data ->
         val session = host.sessionHandle
         if (session != 0L) {
             StreamNative.input(session, id, kind, status, data, host.nowMs())
             host.drainOwner()
         }
     }
+    host.getSystemService(ConnectivityManager::class.java)?.let(streams::watch)
+    return streams
 }
 
 internal fun EventStreams.drain(handle: Long, nowMs: Long) {
@@ -51,6 +55,25 @@ internal class EventStreams(
     val input: (id: Long, kind: Int, status: Int, data: ByteArray) -> Unit,
 ) {
     private val open = HashMap<Long, EventStream>()
+    private var stopWatching: (() -> Unit)? = null
+
+    fun watch(manager: ConnectivityManager) {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            // Registration itself reports the current network.
+            private var current = manager.activeNetwork
+
+            override fun onAvailable(network: Network) {
+                if (current != network) owner.execute(::wake)
+                current = network
+            }
+
+            override fun onLost(network: Network) {
+                if (current == network) current = null
+            }
+        }
+        manager.registerDefaultNetworkCallback(callback)
+        stopWatching = { manager.unregisterNetworkCallback(callback) }
+    }
 
     fun run(commands: ByteArray) {
         val data = ByteBuffer.wrap(commands).order(ByteOrder.LITTLE_ENDIAN)
@@ -74,10 +97,15 @@ internal class EventStreams(
 
     fun holds(stream: EventStream) = open[stream.id] === stream
 
-    /** Call when the app returns: the clock of the timers stands still while the device sleeps. */
-    fun wake() = open.values.toList().forEach(EventStream::check)
+    fun wake() {
+        // Checking an expired connection can replace it with a retry in the same turn.
+        open.values.toList().forEach(EventStream::check)
+        open.values.forEach(EventStream::retryNow)
+    }
 
     fun close() {
+        stopWatching?.invoke()
+        stopWatching = null
         open.values.forEach(EventStream::cancel)
         open.clear()
     }
@@ -103,6 +131,12 @@ internal class EventStream(
     @Volatile private var cancelled = false
 
     @Volatile private var connection: HttpURLConnection? = null
+
+    fun retryNow() {
+        if (started) return
+        due = SystemClock.elapsedRealtime()
+        check()
+    }
 
     fun check() {
         if (!host.holds(this)) return
