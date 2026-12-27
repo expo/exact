@@ -5,8 +5,9 @@ use exact_plan::TypesId;
 const SENDS: [&str; 3] = ["startActivity", "updateActivity", "endActivity"];
 
 /// One send. The compiler gives the type of each argument, because the plan declares none.
-pub struct ActivitySend {
-    pub capability: Capability,
+pub struct ActivitySend<C = Capability> {
+    pub ticket: Ticket,
+    pub capability: C,
     pub name: &'static str,
     pub args: Vec<(Value, TypesId)>,
 }
@@ -21,17 +22,28 @@ impl ActivitySend {
         let args = args.iter().zip(types);
         let args = args.map(|(arg, ty)| Some((arg.clone(), ty.ok()?)));
         Some(Self {
+            ticket: capability.ticket(),
             capability,
             name,
             args: args.collect::<Option<_>>()?,
         })
+    }
+
+    #[cfg(all(exact_canvas_draw, feature = "canvas-draw"))]
+    pub(super) fn wrap<C>(self, wrap: impl FnOnce(Capability) -> C) -> ActivitySend<C> {
+        ActivitySend {
+            ticket: self.ticket,
+            capability: wrap(self.capability),
+            name: self.name,
+            args: self.args,
+        }
     }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// A test of the app answers the sends itself.
+    /// In the order of the app. A test of the app answers the sends itself.
     pub(super) fn issued_activity_sends(&mut self) -> Vec<ActivitySend> {
         let mut sends = Vec::new();
         if self.authored_test() {
@@ -44,6 +56,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 sends.extend(ActivitySend::new(capability, name, &issued.call.args));
             }
         }
+        sends.sort_by_key(|send| send.ticket);
         sends
     }
 

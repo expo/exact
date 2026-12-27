@@ -94,7 +94,7 @@ component App:
         let engine = &session.engine().unwrap().engine;
         let value = engine.slot_by_name("snapshot_configuration").unwrap();
         let shown = Value::Record(shown.map(Value::str).into_iter().collect());
-        assert_eq!(value, shown, "{choices}");
+        assert_eq!(value, &shown, "{choices}");
     }
 }
 

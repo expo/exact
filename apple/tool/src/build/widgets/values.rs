@@ -25,10 +25,10 @@ impl Selected {
 
     /// Whether the app sends values to its watch app, its widgets or its Live Activities. The
     /// session that does so runs on the main thread.
-    pub(in crate::build) fn has_companions(&self, manifest: &contract::Manifest) -> bool {
+    pub(in crate::build) fn has_companions(&self) -> bool {
         self.watch_state.is_some()
             || self.config.uikit.widget_values
-            || manifest.json.pointer("/live_activities/0").is_some()
+            || self.config.uikit.activities
     }
 
     /// Link what the app sends its watch app and its widgets.
