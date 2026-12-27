@@ -86,14 +86,19 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   const footed=({_w:w,_i:i,children},rows)=>w?rows.footed(w.src[i],w.site):children.some(child=>child.tag==='footer');
   let rerendered=false;
   /*}else{*//*}section-gaps*//*row-content{*/
+  /*section-gaps{*/
+  // The footer goes together with the bottom margin that it chose.
+  const unfooted=({attrs,children,...row})=>({...row,attrs:{...attrs,style:attrs.style?.replace(/margin-bottom:[^;]*/,'')},
+    children:children?.filter(child=>child.tag!=='footer')});
+  /*}else{*//*}section-gaps*/
   // A height holds only for the content it was measured with, so `heights.seen` keeps both.
   let recheck=new Set();
   function signature(row){
     /*work{*/node.windowRowWork.signatures=(node.windowRowWork.signatures??0)+1;/*}else{*//*}work*/
-    /*list.preview*/
-    // Skip what cannot change a height: names, labels and paint.
+    // Skip what cannot change a height: names, labels and paint. A row without paint can have no style.
     const text=JSON.stringify(row,(name,value)=>/^(key|href|aria-.*|data-testid)$/.test(name)?undefined:
-      name==='style'&&typeof value==='string'?value.replace(/(^|;)[^:;]*(color|opacity|shadow|transform)[^:;]*:[^;]*/g,''):
+      name==='style'&&typeof value==='string'?
+        value.split(';').filter(rule=>rule&&!/^(?!--|text-transform)[^:]*(color|opacity|shadow|transform)/.test(rule)).join(';')||undefined:
       value?.windowPitch===undefined?value:{...value,children:value.children.length});
     let hash=text.length;
     for(let i=0;i<text.length;i++)hash=Math.imul(hash,31)+text.charCodeAt(i)|0;
@@ -103,7 +108,8 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   function contentOf(row,known){
     const w=row._w,inputs=w?w.inputs?.(w.src[row._i],w.site):row;
     if(inputs&&known?.inputs&&(w?cacheEqual(inputs,known.inputs):inputs===known.inputs))return known;
-    return {inputs,signature:signature(row)};
+    /*list.preview*/
+    return {inputs,signature:signature(row)/*section-gaps{*/,bare:signature(unfooted(row))/*}else{*//*}section-gaps*/};
   }
   function verify(key,next,rendered){
     const i=state.keys.get(key),known=heights.seen.get(key);
@@ -217,6 +223,9 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     if(rerendered)for(const [key,[,shed]] of heights.lacks??[]){
       const i=state.keys.get(key),height=pending.get(key)??heights.get(key);
       if(!shed||i===undefined||height===undefined||footed(next[i],next))continue;
+      // The rest is known only while the footer alone has changed.
+      const known=heights.seen?.get(key);
+      if(contentOf(next[i],known).bare!==known?.bare)continue;
       pending.set(key,height-shed);
       heights.lacks.set(key,[space(state.sectionBare)-state.sectionBare]);
     }

@@ -57,7 +57,7 @@ pub(crate) struct Window {
 impl Window {
     /// Whether a row can change its height while it is out of view.
     pub fn row_content(self) -> bool {
-        self.measured && self.patch_items
+        self.measured && (self.patch_items || self.section_gap.is_some())
     }
 
     // Both the viewport and the snapshot limit the number of rows in the HTML.
@@ -534,7 +534,7 @@ pub(crate) fn visit_list(plan: &Plan, id: NodesId) -> bool {
     crate::resource::outlet_key(plan).is_some() && crate::resource::navigation_shell(plan, id)
 }
 
-fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
+pub(crate) fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
     plan.facts.list_windows.get_or_init(|| {
         plan.nodes
             .iter()

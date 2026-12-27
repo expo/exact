@@ -1,7 +1,11 @@
 //! Scalar leaves update through the same prepared rows and DOM patcher.
 use crate::control_emission::select;
 use crate::events::Template;
-use crate::{active, plan::Plan, projection::props};
+use crate::{
+    active,
+    plan::Plan,
+    projection::{nodes, props},
+};
 use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, NodesId, Opcode, TypeKind};
 use std::collections::BTreeSet;
@@ -9,7 +13,6 @@ use std::collections::BTreeSet;
 // Only link the incremental text writer if a text binding reads a slot
 // behind an editable textarea, including through a derive.
 pub(crate) fn text_preview(plan: &Plan) -> bool {
-    use crate::projection::nodes;
     let visible = |n: &exact_plan::NodesRow| crate::regions::included(plan, n.parent, n.arm);
     let drafts = plan
         .view_nodes()
@@ -67,10 +70,10 @@ pub(crate) fn flat_controls(plan: &Plan) -> bool {
             .regions
             .iter()
             .any(|r| r.kind == exact_plan::RegionKind::Each)
-        && crate::projection::nodes::controlled(plan)
+        && nodes::controlled(plan)
         && plan.nodes.iter().enumerate().any(|(site, node)| {
             node.node_type == exact_kernel_style::NodeType::Control as u8
-                && !crate::projection::nodes::needs_control(plan, site, &node)
+                && !nodes::needs_control(plan, site, &node)
         })
 }
 pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
@@ -111,7 +114,20 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                 || crate::regions::one_page(plan, arm)
                     .is_none_or(|name| lists.contains(&None) || lists.contains(&Some(name)))
         };
+        // A measured list checks a row that is out of view only when the view draws the row again.
+        let measured = crate::list_window::windows(plan)
+            .values()
+            .filter(|window| window.row_content())
+            .filter_map(|window| plan.node(NodesId(window.row_root as u32)).arm)
+            .collect::<BTreeSet<_>>();
         for (id, node) in plan.nodes.iter().enumerate() {
+            let sized = |binding: &exact_plan::BindingsRow| {
+                (binding.id == PropId::Text as u16 || nodes::textarea(plan, &node))
+                    && plan
+                        .lexical_arms(node.arm)
+                        .iter()
+                        .any(|(arm, _)| measured.contains(arm))
+            };
             // List styling copies each immediate row before the DOM attaches it.
             let copied = crate::grouped::copied(plan, id)
                 || crate::mode::parent(plan, &node).is_some_and(|parent| {
@@ -149,7 +165,7 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                         Some(PropId::Checked | PropId::AccessibilityChecked) => flat,
                         _ => false,
                     };
-                if !leaf || !direct || !plain || copied && may_link(node.arm) {
+                if !leaf || !direct || !plain || sized(&binding) || copied && may_link(node.arm) {
                     exclude(reads);
                 }
             }

@@ -1,29 +1,38 @@
 import { expect, test } from 'bun:test';
 import { once, rejectionMessage } from './differential.mjs';
 
-/** Row 2 has a note that a button shows and hides. Its mark changes only the color. A key that
- * reads state makes the page draw every row itself, not only the mounted ones. */
-export function rowNoteSource(source, lazy) {
-  if (lazy) source = once(source, ' key=position - prepended:', ' key=position:');
+/** Row 2 has a note that a button shows and hides. Its mark changes only the color, and capitals
+ * can wrap the note. A key that reads state makes the page draw every row itself, not only the
+ * mounted ones. With `words`, row 2 shows a text of the state in an element that is not reused. */
+export function rowNoteSource(source, selection) {
+  const drawn = selection.endsWith('-drawn'), words = selection.includes('-words');
+  if (!drawn) source = once(source, ' key=position - prepended:', ' key=position:');
   source = once(source, 'component App:\n', [
     'component App:', '  state noted = 2', '  state marked = false',
     '  action note(row: number):', '    noted = row',
-    '  action mark:', '    marked = !marked', '',
+    '  action mark:', '    marked = !marked',
+    '  state capitals = false', '  action capitalize:', '    capitals = !capitals',
+    ...(words ? ['  state words = "few"', '  state picked2 = false', '  action say:', '    words = "other"',
+      '  action choose(checked: bool):', '    picked2 = checked'] : []), '',
   ].join('\n'));
   source = once(source, '            text `${edges}`', [
     '            button press=note(2) testId="show-note":', '              text "Show note"',
     '            button press=note(-1) testId="hide-note":', '              text "Hide note"',
     '            button press=note(40) testId="move-note":', '              text "Move note"',
     '            button press=mark testId="mark":', '              text "Mark"',
+    '            button press=capitalize testId="capitals":', '              text "Capitals"',
+    ...(words ? ['            button press=say testId="say":', '              text "Say"'] : []),
     '            text `${edges}`',
   ].join('\n'));
   const rows = source.slice(source.indexOf('              row height=96 gap=8'));
   return once(source, rows, [
     '              column id=`row-${position}` testId=`row-${position}`:',
-    '                view height=96 color=(marked && position == 2 ? "#ff0000" : "#000000"):',
+    '                view height=96 color=(marked && position == 2 ? "#ff0000" : none):',
     '                  text `Row ${position}`',
     '                if noted == position:',
-    '                  text "A note" height=18', '',
+    '                  text "A note" height=18 text-transform=(capitals ? "uppercase" : "none")',
+    ...(words ? ['                if position == 2:', '                  text words height=18',
+      '                  input type="checkbox" checked=picked2 input=choose height=18 aria-label="Pick"'] : []), '',
   ].join('\n'));
 }
 
@@ -213,6 +222,12 @@ export function registerChangingHeights({
       expect(await extent(page), state + ' leaves the extent of a new list').toBe(fresh[state] ?? fresh['show-note']);
       expect(Math.abs((await snapshot(page, port, 20)).top - top), state + ' keeps the visible row').toBeLessThanOrEqual(1);
     }
+    await click(page, 'capitals');
+    await frames(page);
+    expect(await extent(page), 'capitals can wrap the note').toBe(pitch * 84);
+    await click(page, 'capitals');
+    await frames(page);
+    expect(await extent(page)).toBe(fresh['show-note']);
     if (mode === 'development') {
       const signatures = () => page.getByTestId('list').evaluate(list => list.windowRowWork.signatures);
       const before = await signatures();
@@ -240,9 +255,25 @@ export function registerChangingHeights({
       withPage(port, mode, page => changeRowOutOfView(page, port, mode, selection), selection));
   }
 
+  for (const selection of ['-row-note-words', '-row-note-words-drawn']) {
+    test('a text of the state that changes out of view drops the measurement, ' + selection, () =>
+      withPage('element', 'release', async page => {
+        await fill(page, 84);
+        await frames(page);
+        expect(await extent(page), 'the words take space').toBeGreaterThan(pitch * 84);
+        await scroll(page, 'element', pitch * 20);
+        await page.getByTestId('row-20').waitFor();
+        await click(page, 'say');
+        await frames(page);
+        expect(await page.getByTestId('row-2').count(), 'the row is out of view').toBe(0);
+        expect(await extent(page), 'the row counts as the estimate').toBe(pitch * 84);
+      }, selection));
+  }
+
   for (const [name, rule, without, message, mode = 'release'] of [
     ['stale-row', 'for(const key of recheck)changed=verify(key,next,rendered)||changed;', '', 'hide-note leaves the extent'],
     ['paint-row', "name==='style'", "name==='none'", 'mark leaves the extent'],
+    ['capitals-row', '|text-transform', '', 'capitals can wrap'],
     ['unmeasured-row', 'if(rendered)measure(slot);', 'recheck.delete(key);', 'a row that left unmeasured'],
     ['redrawn-rows', 'if(inputs&&known?.inputs', 'if(false', 'rows with the same inputs', 'development'],
   ]) test('without its rule, ' + name + ' fails the same acceptance', async () => {
