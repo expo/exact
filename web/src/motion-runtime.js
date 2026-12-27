@@ -51,10 +51,7 @@ function touchActionCss(mask) {
 }
 
 function defaultInertAncestor(el) {
-  for (let cur = el; cur; cur = cur.parentElement) {
-    if (cur.inert || cur.getAttribute?.('inert') != null) return true;
-  }
-  return false;
+  return !!(el.closest && el.closest('[inert]'));
 }
 
 function transformValues({style}) {

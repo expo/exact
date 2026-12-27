@@ -1240,7 +1240,8 @@ pub(crate) fn wire(
             .view_bindings()
             .any(|b| crate::events::dataset_mentions(plan, &b, "ui-focus-cycle"))
     {
-        script.push_str(include_str!("popover-tab.js"));
+        let inert = crate::control::Inert::for_plan(plan);
+        script.push_str(&inert.guard(include_str!("popover-tab.js")));
     }
     if selection.outbound && !selection.share_send {
         script.push_str(&crate::outbound::script(plan));

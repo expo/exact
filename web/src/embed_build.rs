@@ -364,6 +364,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         adapter.push_str(&crate::press_haptic::install(
             "r,routeEmbedAc.signal",
             !plan.disabled_fieldsets().is_empty(),
+            page.cold.inert,
         ));
     }
 
