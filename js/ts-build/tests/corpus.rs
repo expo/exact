@@ -620,6 +620,7 @@ fn data_actor_requires_a_fetch_grant() {
             &Default::default(),
             actor,
         )
+        .map_err(String::from)
     };
     let actor = ["session".into()];
     let bytes = compile(source, &actor).unwrap();

@@ -177,6 +177,7 @@ fn launch_facts_need_both_sides_for_time_or_installed_version() {
     for (reads, source) in [
         (false, "component App:\n  view:\n    text \"Hello\"\n"),
         (true, "component App:\n  resource wall = exactTime()\n  view:\n    text wall.timeZone\n"),
+        (true, "component App:\n  view:\n    time datetime=0 format=\"time-short\"\n"),
         (true, "type Build = { buildNumber: string }\ncomponent App:\n  resource release = exactDelivery() as shape Build\n  view:\n    text release.buildNumber\n"),
     ] {
         let plan = contract::compile(source).unwrap();

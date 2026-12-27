@@ -508,6 +508,39 @@ macro_rules! host_entries {
             rows.count
         }
 
+        /// A one-based document id authorizes the shown frame's initial local load. Zero cancels.
+        /// # Safety
+        /// Session is exclusive and target points to a readable scene target.
+        #[cfg(exact_reader)]
+        #[export_name = concat!($prefix, "webview_policy")]
+        pub unsafe extern "C" fn webview_policy(
+            raw: *mut c_void,
+            session: u64,
+            target: *const Target,
+        ) -> u32 {
+            let s = &mut *raw.cast::<Session<$e>>();
+            let document = s.engine().ok().and_then(|e| e.engine.webview_policy(session, *target));
+            document.unwrap_or(0)
+        }
+
+        /// The height of a document at the width of its frame (LLP 1253.002 D3).
+        /// # Safety
+        /// Session is exclusive and target points to a readable scene target.
+        #[cfg(exact_reader)]
+        #[export_name = concat!($prefix, "webview_sizes")]
+        pub unsafe extern "C" fn webview_sizes(
+            raw: *mut c_void,
+            session: u64,
+            target: *const Target,
+            document: u32,
+            width: f32,
+            height: f32,
+        ) -> bool {
+            let s = &mut *raw.cast::<Session<$e>>();
+            s.engine()
+                .is_ok_and(|e| e.engine.webview_size(session, *target, document, width, height))
+        }
+
         /// Report host-decoded natural image sizes to a captured CoreEngine session (`LLP 1252`).
         ///
         /// # Safety

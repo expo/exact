@@ -904,15 +904,7 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
             let Expr::NamedArg(option, value, at) = arg else {
                 continue;
             };
-            // Target admission needs the presence of a destination, a time or a clipboard
-            // option even when the application computes it at run time.
-            let clipboard = m.package == local::clipboard::PACKAGE_ID
-                && local::CLIPBOARD_OPTIONS.contains(&option.as_str());
-            if clipboard
-                || m.package == local::NOTIFICATIONS
-                    && (option == local::REMINDER_PATH
-                        || local::REMINDER_TIMES.contains(&option.as_str()))
-            {
+            if local::records_presence(&m.package, option) {
                 found
                     .entry(m.name.clone())
                     .or_default()
