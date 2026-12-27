@@ -254,6 +254,10 @@ fn a_caption_reads_its_escapes_and_references_once() {
             format!("see {text}")
         );
     }
+    // A space keeps the last backslash of a caption from the bracket.
+    for source in forms(r"a\ ") {
+        assert_eq!(captions(&source), (r"a\".into(), r"a\".into()), "{source}");
+    }
     // An embed's caption is a link's label.
     let styled = captions("[**Q&amp;A** `&lt;`](https://youtu.be/abc)");
     assert_eq!(styled.1, "Q&A &lt;");

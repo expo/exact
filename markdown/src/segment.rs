@@ -130,7 +130,10 @@ impl Segment<'_> {
             Segment::Embed { caption, .. } => ("[", caption),
             _ => return String::new(),
         };
-        plain(&[open, caption, "](_)"].concat())
+        // The space keeps a last backslash from escaping the bracket.
+        let mut text = plain(&[open, caption, " ](_)"].concat());
+        text.truncate(text.trim_end_matches(' ').len());
+        text
     }
 }
 
