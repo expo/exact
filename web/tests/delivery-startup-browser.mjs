@@ -62,8 +62,8 @@ const seeds = {
     '(n.scrollLeft,n.scrollLeft)!==left||n.scrollTop!==top'),
   strictAddress: html => once(html, 'const d=routeURL(routeAddress(),true)', 'const d=routeURL(routeAddress())'),
   dropFragment: html => once(html, 'published?url:url+location.hash', 'url'),
-  lostControls: html => once(html, 'controlActivate();if(controlRestored)controlSnapshot();',
-    'if(!controlRestored)controlActivate();'),
+  lostControls: html => once(html, /controlActivate\(\);(.{0,60}?)if\(controlRestored\)controlSnapshot\(\);/,
+    'if(!controlRestored)controlActivate();$1'),
   helperChild: html => once(html,
     'const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;',
     'const children=parent.children;'),
@@ -343,7 +343,7 @@ describe('cold shell', () => {
 
     test(engine + ' release cold patch keeps the choices that the browser restored', async () => {
       const unread = html => once(once(html, 'if(adoption)controlSnapshot();', ''),
-        /controlRestored=new Map\(Array\.from\(.*?controlRead\(n\)\]\)\);/, 'controlRestored=new Map();');
+        /controlRestored=new Map\(Array\.from\(.*?controlRead\(n\)\]\).*?\);return;/, 'controlRestored=new Map();return;');
       for (const seed of [undefined, unread]) {
         await platformJourney(engine, 'release', {variant:'cold-input', seed}, async ({page, address, wait}) => {
           const box = page.getByTestId('box'), size = page.getByTestId('size');
@@ -392,6 +392,7 @@ describe('cold shell', () => {
         await page.getByTestId('mark').click();
         await page.evaluate('startup.resume()');
         await wait('live button', `!!${read('mark')}?.onclick`);
+        expect(await page.getByTestId('marked').textContent(), 'the page shows the early press').toBe('1');
         await page.getByTestId('mark').click();
         expect(await page.getByTestId('marked').textContent()).toBe('2');
         await page.getByTestId('away').click();
@@ -852,12 +853,14 @@ describe('cold shell', () => {
           expect(await scroller.evaluate(node => [node.clientWidth, node.scrollTop]), 'adoption retains native scroll and size')
             .toEqual([width, position]);
           expect(await page.getByTestId('authored-marker').textContent()).toBe('startupBoundary(activate)');
-          expect(await page.getByTestId('marked').textContent()).toBe('0');
+          // A release page keeps the press on the tab for its start.
+          const kept = mode === 'release' ? 1 : 0;
+          expect(await page.getByTestId('marked').textContent()).toBe(`${kept}`);
           await page.getByTestId('key').focus();
           await page.keyboard.press('B');
           expect(await page.getByTestId('last-key').textContent()).toBe('B');
           await page.getByTestId('mark').click();
-          expect(await page.getByTestId('marked').textContent()).toBe('1');
+          expect(await page.getByTestId('marked').textContent()).toBe(`${kept + 1}`);
           await wait('real app timer', `Number(${read('elapsed')}.textContent) >= 300`);
           expect(await page.evaluate('startup.scheduled')).toBe(2);
         });
@@ -949,7 +952,9 @@ describe('cold shell', () => {
       }
     }, 25000);
 
-    test(`${mode} keeps a trusted press on the baked control in the browser`, async () => {
+    // A release page keeps the press, and the browser alone has it in development.
+    const kept = mode === 'release' ? 1 : 0;
+    test(`${mode} answers a trusted press on the baked control after the start`, async () => {
       await journey(mode, {preAdopt:true, variant:'pending'}, async ({page, click, received, receipt, wait}) => {
         expect(await page.evaluate(`!!${read('mark')}.onclick`), 'baked control has no live action').toBe(false);
         await click('mark');
@@ -958,9 +963,9 @@ describe('cold shell', () => {
         await page.evaluate('startup.resume()');
         (await receipt(0)).reply();
         await wait('first reply', `!!${read('row-2')}`);
-        expect(await page.evaluate(`${read('marked')}.textContent`)).toBe('0');
+        expect(await page.evaluate(`${read('marked')}.textContent`)).toBe(`${kept}`);
         await click('mark');
-        expect(await page.evaluate(`${read('marked')}.textContent`)).toBe('1');
+        expect(await page.evaluate(`${read('marked')}.textContent`)).toBe(`${kept + 1}`);
       });
     }, 25000);
 

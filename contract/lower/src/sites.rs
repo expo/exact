@@ -85,6 +85,43 @@ pub struct DragPath {
     pub span: Span,
 }
 
+/// The `::backdrop` rows of a dialog.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Backdrop {
+    /// The first of them.
+    pub span: Span,
+    /// The colour as written.
+    pub color: Option<(Span, String)>,
+    /// Where the block asks for a blur.
+    pub blur: Option<Span>,
+    /// The dialog is always an alert.
+    pub alert: bool,
+    /// The dialog can also open as a popover.
+    pub popover: bool,
+}
+
+impl Backdrop {
+    pub(crate) fn of(attrs: &[contract_syntax::Attr]) -> Option<Self> {
+        use contract_syntax::Expr;
+        // A later row replaces an earlier one, as in the plan.
+        let last = |name: &str| attrs.iter().rfind(|a| a.name == name);
+        let color = last("::backdrop background-color").and_then(|a| match &a.value {
+            Expr::Str(text, _) => Some((a.span, text.clone())),
+            _ => None,
+        });
+        let blur = last("::backdrop backdrop-filter").map(|a| a.span);
+        let spans = color.iter().map(|(span, _)| *span).chain(blur);
+        Some(Self {
+            span: spans.min()?,
+            color,
+            blur,
+            alert: last("role")
+                .is_some_and(|a| matches!(&a.value, Expr::Str(role, _) if role == "alertdialog")),
+            popover: last("popover").is_some(),
+        })
+    }
+}
+
 /// Where every row the map describes came from, in plan order.
 #[derive(Default, Debug, Clone)]
 pub struct Sites {
@@ -163,6 +200,8 @@ pub struct Sites {
     pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
+    /// First call that copies a mounted picture.
+    pub copy_image: Option<Span>,
     /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
     /// hosts that share less.
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
@@ -180,8 +219,8 @@ pub struct Sites {
     pub apple_atoms: Option<Span>,
     /// First `input` with decorations, which iOS paints on a `textarea` alone.
     pub input_decorations: Option<Span>,
-    /// First applied dialog backdrop declaration.
-    pub backdrop: Option<Span>,
+    /// The `::backdrop` of each dialog that has one, for host admission.
+    pub backdrops: std::collections::BTreeSet<Backdrop>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.

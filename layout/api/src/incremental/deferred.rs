@@ -345,8 +345,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             if resize.of_turn {
                 self.state.note_boxes(&resize);
             }
-            self.apply_records(&resize.below, Shared(0, &[], &Default::default()));
-            self.apply_records(&resize.records, Shared(0, &[], &Default::default()));
+            self.apply_records(&resize.below, Shared(0, &[], &Default::default()), None);
+            self.apply_records(&resize.records, Shared(0, &[], &Default::default()), None);
             if framed && !resize.of_turn {
                 let undo = TxnUndo::Recorded(Box::new(resize));
                 self.state.txn.undo.push(undo);

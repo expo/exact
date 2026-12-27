@@ -502,6 +502,17 @@ a Content Security Policy, allow `worker-src 'self'`. If the server sends one
 with `exact-pkg/barcode-scanner/*/decoder.mjs`, it must allow
 `'wasm-unsafe-eval'` in `script-src`. The page itself does not need that.
 
+A site that [opens without a connection](../web/REFERENCE.md#open-without-a-connection)
+stores the decoder on the first visit. To store it once a page has used it,
+name the package in `app.json`:
+
+```json
+{"host": {"web": {"offline": {"except": ["@exact/barcode-scanner"]}}}}
+```
+
+`"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
+files.
+
 ### `@exact/clipboard`
 
 The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
@@ -573,6 +584,10 @@ not answer, and the app can open a dialog, copy or read again meanwhile.
 On some Macs the iOS simulator cannot show the question, and the call fails
 at once. After the first try, open Settings in the simulator, choose Apps,
 your app and Paste from Other Apps, and select Allow.
+
+To copy a mounted element on iOS or macOS, use the built-in
+[`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
+The host takes the picture and writes the PNG.
 
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.

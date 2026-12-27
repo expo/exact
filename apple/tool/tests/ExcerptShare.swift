@@ -1,6 +1,21 @@
 import UIKit
 
 extension DialogPopoverAnchorMain {
+  static func checkClipboardPicture(in host: SessionView, chart: UIView, parent: UIView) {
+    let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 32))
+    parent.addSubview(scroll)
+    chart.frame.origin = .zero
+    scroll.addSubview(chart)
+    scroll.contentSize = chart.bounds.size
+    let png = host.clipboardPNG(78).flatMap { UIImage(data: $0) }
+    let scale = chart.traitCollection.displayScale
+    check(png?.size == CGSize(width: 150 * scale, height: 64 * scale), "copy the entire chart")
+    scroll.isHidden = true
+    check(host.clipboardPNG(78) == nil, "refuse a hidden chart")
+    chart.removeFromSuperview()
+    check(host.clipboardPNG(78) == nil, "refuse a detached chart")
+  }
+
   /// Reads both versions of a shared excerpt back from the items of its sheet.
   static func checkExcerpt(in host: SessionView) {
     var decoder = AppleShareDecoder()

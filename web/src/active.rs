@@ -495,6 +495,7 @@ impl Active {
                 hooks.general_events = false;
             }
             hooks.presses = cold.ordered();
+            hooks.picks = cold.picks.is_some();
             hooks.cold_ime = cold.reader;
             if hooks.input_text() && self.controls.len() == 1 {
                 hooks.text_node = self.controls.keys().next().copied();
@@ -568,7 +569,8 @@ impl Active {
                     events::stop(handler.event)
                 ));
             } else {
-                js.push_str(&format!("n{node}.onclick=e=>{{e.stopPropagation();"));
+                let label = crate::press_keys::label(plan, &plan.node(exact_plan::NodesId(*node)));
+                js.push_str(&format!("n{node}.onclick=e=>{{e.stopPropagation();{label}"));
             }
             let derives = || handler.derives.iter().map(|id| &guards[*id]);
             let proposed = writes.iter().map(|(id, _)| *id).collect();
@@ -851,6 +853,8 @@ impl Active {
             ));
         } else if cold.actions() {
             js.push_str("drain();");
+        } else if cold.picks.is_some() {
+            js.push_str("deliverPicks();");
         }
         js.push_str("})();</script>");
         Ok(crate::expr::SCRIPT_START.to_string()

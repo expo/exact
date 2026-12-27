@@ -334,14 +334,8 @@ fn offline_leaves_out_only_what_the_site_opens_without() {
             "assets/site.css",
             "assets/site.css, a font, style sheet or script of its pages",
         ),
-        (
-            "modules/web/word",
-            "publishes no such file or folder of the app",
-        ),
-        (
-            "assets/none.bin",
-            "publishes no such file or folder of the app",
-        ),
+        ("modules/web/word", "publishes no such file or folder"),
+        ("assets/none.bin", "publishes no such file or folder"),
     ] {
         let refused = site(json!({"except": [name]})).unwrap_err();
         assert!(refused.contains(why), "{name}: {refused}");

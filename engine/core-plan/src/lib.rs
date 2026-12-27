@@ -28,12 +28,13 @@ pub mod swipes;
 pub use catalog::AdmissionHost;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
+pub mod backdrops;
 pub mod baked;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
-    clipboard_writer_required, deferred_evaluation_order, derive_evaluation_order,
-    native_action_entries, resource_evaluation_order, text_export_required, wheel_consumption,
-    ClipboardSite,
+    clipboard_writer_required, copy_image_required, deferred_evaluation_order,
+    derive_evaluation_order, native_action_entries, resource_evaluation_order,
+    text_export_required, wheel_consumption, ClipboardSite, COPY_IMAGE,
 };
 mod code;
 #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
