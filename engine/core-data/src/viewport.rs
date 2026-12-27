@@ -155,7 +155,7 @@ fn project_segments(plan: &Plan, list_ty: TypesId, fold: &ViewportFold) -> Optio
     Some(Value::List(Items::from(&stack[..active.len()])))
 }
 
-/// `anyPointer` and `anyHover` of a phone or tablet (`touch`), or of a computer.
+/// The pointer and hover of a touch screen (`touch`), or of a mouse.
 pub const fn any_input(touch: bool) -> (&'static str, &'static str) {
     if touch {
         ("coarse", "none")
@@ -177,7 +177,11 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     } else {
         "continuous"
     };
-    let (any_pointer, any_hover) = any_input(cfg!(any(target_os = "ios", target_os = "android")));
+    // Only a test sets the pointer bits of plan analysis's Preferences.
+    let finger = cfg!(not(exact_core_product)) && prefs & 32 != 0;
+    let (pointer, hover) = any_input(finger);
+    let phone = cfg!(any(target_os = "ios", target_os = "android"));
+    let (any_pointer, any_hover) = any_input(finger || phone);
     // The display-mode bits of plan analysis's Preferences.
     let fullscreen = (prefs >> 11) & 7 == 2;
     let display = if fullscreen {
@@ -224,8 +228,8 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "devicePosture" => Value::str(posture),
             "horizontalViewportSegments" => Value::Number(f64::from(sample.fold.cols.max(1))),
             "verticalViewportSegments" => Value::Number(f64::from(sample.fold.rows.max(1))),
-            "pointer" => Value::str("fine"),
-            "hover" => Value::str("hover"),
+            "pointer" => Value::str(pointer),
+            "hover" => Value::str(hover),
             "anyPointer" => Value::List(Items::from(&[Value::str(any_pointer)][..])),
             "anyHover" => Value::str(any_hover),
             "update" => Value::str("fast"),

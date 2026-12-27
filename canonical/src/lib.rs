@@ -14,7 +14,9 @@ mod tiles;
 mod vector;
 
 pub use exact_canonical_text::{Face, GlyphKey};
-pub use lower::{Corners, Glyph, Group, Image, Item, Outlined, Page, Quad, Scheme, Shape, lower};
+pub use lower::{
+    Corners, Fade, Glyph, Group, Image, Item, Outlined, Page, Quad, Scheme, Shape, lower,
+};
 pub use outline::Outline;
 pub use picture::{Picture, Pictures, RasterKey};
 pub use render::{CANONICAL_WGSL, Renderer, vertex_layout};

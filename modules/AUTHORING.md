@@ -3296,6 +3296,16 @@ private fun picked(name: String, step: Int) {
 `picked(mark: Mark)` sends a record, here `type Mark = { name: string, step: number }`,
 as a `JSONObject`. Send a list as a `JSONArray`. Both are in `org.json`.
 
+A view on Android draws its own colors, so the host tells it those of the page
+around it. Override `setColors` to follow them. `accent` is `null` where the app
+sets no `accent-color`; use the accent of the system there.
+
+```kotlin
+override fun setColors(dark: Boolean, accent: Int?) {
+    dial.setTheme(dark, accent ?: systemAccent(dark))
+}
+```
+
 For a command, implement `command(name, args)` on web,
 `override fun command(name: String, arguments: Map<String, Any?>)` on
 Android, `override func perform(_ command: Command) throws` on Apple and

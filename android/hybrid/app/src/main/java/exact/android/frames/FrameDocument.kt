@@ -10,6 +10,8 @@ internal data class FrameDocument(
     val partition: String = "",
     /** The origins whose pages can send a message, separated by spaces. */
     val origins: String = "",
+    /** The app opens the windows that the tab asks for. */
+    val opens: Boolean = false,
 ) {
     val scripts = flags and 1 != 0
     val fits = flags and 128 != 0
@@ -44,7 +46,7 @@ internal data class FrameDocument(
         return StringBuilder(html).insert(end, "<script>$LINK_POLICY</script>").toString().toByteArray()
     }
 
-    fun listens(event: Int) = flags and (2 shl event) != 0
+    fun listens(event: Int) = if (event == WINDOW) opens else flags and (2 shl event) != 0
 
     private fun settle() {
         asked = false
@@ -122,6 +124,8 @@ internal data class FrameDocument(
         const val CHANGED = 2
         const val SUCCEEDED = 3
         const val FAILED = 4
+        // Not a row, but the number after them.
+        const val WINDOW = 5
 
         fun link(scheme: String?) = scheme.equals("http", true) || scheme.equals("https", true)
     }

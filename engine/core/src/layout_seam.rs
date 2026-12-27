@@ -20,7 +20,10 @@ pub use button::{ButtonMetrics, ButtonRequest};
 mod kind;
 #[cfg(exact_theme_modes)]
 pub use crate::style_ir::modes::Modes;
-pub use kind::{form_control_size, measured_button_ordinal, native_button_size, LayoutKind};
+pub use kind::{
+    form_control_size, measured_button_ordinal, measured_button_size, native_button_size,
+    LayoutKind,
+};
 mod output;
 pub use output::{Extended, LayoutOutput, ScrollPort};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};

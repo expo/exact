@@ -130,3 +130,98 @@ fn a_flex_basis_of_a_percentage_in_a_row_reads_no_height() {
     };
     assert_eq!(work(LengthValue::Percent(0.25)), work(px(75.)));
 }
+
+/// Two items in one row of a grid: one of `share` of the row's height, around a box of a part of
+/// that, and one of `tall`.
+fn grid_of_shares(share: LengthValue, tall: f32, edit: fn(&mut BoxStyle)) -> Node {
+    let mut grid = style(Display::Grid);
+    let length = |width| GridTrackSize::Length(px(width));
+    grid.grid.columns = vec![length(100.), length(100.)];
+    edit(&mut grid);
+    let inner = node(sized(px(20.), LengthValue::Percent(0.5)), vec![]);
+    let item = node(sized(LengthValue::Auto, share), vec![inner]);
+    node(grid, vec![item, fixed(30., tall)])
+}
+
+/// A percentage in a grid refers to a row. The grid has fitted its rows to the height they add up
+/// to, so the columns around it keep their layouts once that height is given.
+#[test]
+fn a_percentage_of_a_row_reads_no_height_around_the_grid() {
+    let work = |depth, share| {
+        let grid = grid_of_shares(share, 60., |_| {});
+        assert_fresh(page(grid, depth, px(30.)), &[])[0][0]
+    };
+    let added = |share| [1, 2, 3].map(|depth| work(depth + 1, share) - work(depth, share));
+    assert_eq!(added(LengthValue::Percent(1.)), added(px(60.)));
+}
+
+/// The item follows its row where a taller box, a height of the grid's own, a share of that height
+/// or a gap in percent changes the row. The heights of the item and of the box in it are those of
+/// Chromium and Firefox, for every height of the page.
+#[test]
+fn a_percentage_of_a_row_follows_the_row() {
+    type Edited = fn(&mut BoxStyle);
+    let near: [(Edited, [i32; 2]); 8] = [
+        (|_| {}, [60, 30]),
+        (|s| s.size[1] = px(100.), [100, 50]),
+        (|s| s.size[1] = LengthValue::Percent(1.), [60, 30]),
+        (|s| s.min_size[1] = px(100.), [100, 50]),
+        (|s| s.max_size[1] = px(40.), [60, 30]),
+        (|s| s.max_size[1] = LengthValue::Percent(0.5), [60, 30]),
+        (
+            |s| s.grid.rows = vec![GridTrackSize::Length(LengthValue::Percent(0.5))],
+            [30, 15],
+        ),
+        (
+            |s| {
+                s.gap[1] = LengthValue::Percent(0.1);
+                s.grid.columns = vec![GridTrackSize::Length(px(100.))];
+            },
+            [0, 0],
+        ),
+    ];
+    for (edit, heights) in near {
+        for height in [LengthValue::Auto, px(30.), px(200.)] {
+            // The page, two columns and the grid come before the items.
+            let edits = [
+                Edit::Style(6, sized(px(30.), px(90.))),
+                Edit::Style(4, sized(LengthValue::Auto, LengthValue::Percent(0.5))),
+                Edit::Style(6, sized(px(30.), px(10.))),
+                Edit::Style(0, wide_column(200.)),
+            ];
+            let grid = grid_of_shares(LengthValue::Percent(1.), 60., edit);
+            let page = page(grid, 2, height);
+            for how in [Lay::Fresh, Lay::FreshInSteps] {
+                let first = turns(&ConstraintSpace::default(), &page, &[], how).0;
+                assert_eq!([4, 5].map(|at| first[0][at].2.height), heights.map(units));
+            }
+            assert_fresh(page, &edits);
+        }
+    }
+}
+
+/// In a block or a column, the percentages refer to the height that the columns around it have
+/// from the page. A resize kept the layouts of those columns, which nothing in the grid read. The
+/// heights are those of Chromium and Firefox.
+#[test]
+fn a_percentage_reaches_the_columns_once_its_grid_is_none() {
+    let mut taller = wide_column(300.);
+    taller.size[1] = px(130.);
+    let grids: [(fn(&mut BoxStyle), _, _); 2] = [
+        (|_| {}, style(Display::Block), 30),
+        (|s| s.grid.columns.truncate(1), column(), 15),
+    ];
+    for (columns, after, height) in grids {
+        for depth in [1, 2] {
+            let grid = grid_of_shares(LengthValue::Percent(1.), 60., columns);
+            let page = page(grid, depth, px(200.));
+            let edits = [
+                Edit::Style(0, taller.clone()),
+                Edit::Style(depth + 1, after.clone()),
+            ];
+            let edited = turns(&ConstraintSpace::default(), &page, &edits, Lay::Edited).0;
+            assert_eq!(edited[2][depth + 3].2.height, units(height));
+            assert_fresh(page, &edits);
+        }
+    }
+}
