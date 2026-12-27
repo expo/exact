@@ -747,6 +747,10 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        for (name, message) in crate::module_targets::clipboard_option_refusals(full, target) {
+            let span = crate::module_targets::import(map.parts().1, name).unwrap_or_default();
+            errors.push(refusal("contract-module-target-unsupported", span, message));
+        }
         if let Some(span) = sites
             .return_default
             .filter(|_| !matches!(target, "ios" | "macos"))
