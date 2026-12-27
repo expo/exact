@@ -26,6 +26,7 @@ import Foundation
 final class State: @unchecked Sendable {
   var now: Int64 = 1_000_000
   var ran: [String] = []
+  var retry: (@Sendable () -> Void)?
 }
 final class System: ExactBackgroundTaskScheduling, @unchecked Sendable {
   let state: State
@@ -68,7 +69,8 @@ struct Handler: ExactBackgroundTaskHandler {
       store: ExactBackgroundFileRegistrationStore(file: file), scheduler: system,
       bundleId: "org.example.feeds",
       declarations: ["feeds", "news"].map { .init(id: $0, kind: .refresh, handler: $0) },
-      strictDeclarations: true, clockMs: { state.now })
+      strictDeclarations: true, clockMs: { state.now },
+      reconcileRetry: { _, retry in state.retry = retry })
     let app = NSObject()
     coordinator.serve(app)
     UIApplication.shared.delegate = app
@@ -84,8 +86,12 @@ struct Handler: ExactBackgroundTaskHandler {
   }
 
   static func main() async throws {
+    let unbound = ExactBackgroundModule()
+    let capability = try await unbound.queryAvailability(context: context, args: .init())
+    expect(capability == .init(supported: true, lifetime: .systemRelaunch),
+      "availability must report the host capability without a coordinator")
     do {
-      _ = try await register(ExactBackgroundModule(), "feeds")
+      _ = try await register(unbound, "feeds")
       fatalError("an app without a coordinator scheduled a task")
     } catch ModuleCallError.declaredRefusal {}
 
@@ -112,6 +118,8 @@ struct Handler: ExactBackgroundTaskHandler {
     expect(system.due[slot] == due + 6 * hour, "the wake asked for no successor")
 
     system.refreshOff = true
+    let availability = try await second.queryAvailability(context: context, args: .init())
+    expect(availability == capability, "availability changed when refresh was off")
     do {
       _ = try await register(second, "news")
       fatalError("a refused request looked scheduled")
@@ -120,10 +128,16 @@ struct Handler: ExactBackgroundTaskHandler {
 
     _ = try await register(second, "news")
     system.refreshOff = true
-    let gone = try await stop(second, "news")
+    system.due.removeAll()
+    let gone = try await stop(second, "feeds")
     expect(gone, "the task is gone although iOS refused its neighbour")
     system.refreshOff = false
-    _ = try await stop(second, "feeds")
+    state.now += hour
+    _ = try await register(second, "news")
+    expect(system.due[slot] == due + 6 * hour, "the shared slot was not repaired")
+    expect(state.retry != nil, "no retry for the shared slot")
+    _ = try await stop(second, "news")
+    state.retry?()
     expect(system.due.isEmpty, "a request outlived its task")
     _ = launch()
     expect(system.due.isEmpty, "a later launch scheduled a stopped task")
@@ -177,6 +191,7 @@ fn a_page_schedules_and_stops_a_refresh_across_launches() {
     let root = root.as_path();
     build_ios_support(root).expect("compile Swift support modules");
     let seeds = [
+        ("availability must report", "supported: true", "supported: false"),
         ("first launch", "minIntervalMs: args.minIntervalMs", "minIntervalMs: 60_000"),
         ("a request sooner than the schedule", "args.minDelayMs ?? 0", "0"),
         (
@@ -189,7 +204,7 @@ fn a_page_schedules_and_stops_a_refresh_across_launches() {
             "        // The task is gone. iOS refused the request for the other tasks that share its slot.\n        return true",
             "        return false",
         ),
-        ("a request outlived its task", "unregisterSync(taskId: args.taskId)", "unregisterSync(taskId: \"news\")"),
+        ("a request outlived its task", "unregisterSync(taskId: args.taskId)", "unregisterSync(taskId: \"feeds\")"),
     ];
     std::thread::scope(|scope| {
         scope.spawn(|| {

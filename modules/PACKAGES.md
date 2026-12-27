@@ -343,6 +343,10 @@ The other targets refuse these calls by name. The recipe
 [work that runs while the app is unseen](../contract/reference/docs/recipes/background-work.md)
 has a switch that turns a refresh on and off.
 
+- `queryAvailability()` describes what the host supports. On iOS it returns
+  `{ supported: true, lifetime: "system-relaunch" }` even in the Simulator or
+  with Background App Refresh off. Check the result of the scheduling call
+  to learn whether iOS accepted the request.
 - `registerSync` runs the task again and again, at least `minIntervalMs` apart. iOS
   chooses the time, and the first run is no sooner than one interval from the call.
   A repeated call with the same interval keeps the date, also after a new launch.

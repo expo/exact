@@ -9,6 +9,7 @@ final class Observe: XCTestCase {
     let follow = app.switches["Refresh followed feeds"]
     XCTAssertTrue(app.staticTexts["idle"].waitForExistence(timeout: 15))
     follow.tap()
+    XCTAssertTrue(app.staticTexts["System relaunch"].waitForExistence(timeout: 15))
     XCTAssertTrue(app.staticTexts["PermissionDenied"].waitForExistence(timeout: 15))
     follow.tap()
     XCTAssertTrue(app.staticTexts["stopped"].waitForExistence(timeout: 15))

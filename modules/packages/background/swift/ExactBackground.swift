@@ -473,7 +473,11 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
   @discardableResult
   public func unregisterSync(taskId: String) throws -> Bool {
     var revokeHandlers: [@Sendable (ExactBackgroundCancelReason) -> Void] = []
+    var needsRetry = false
     defer {
+      if needsRetry {
+        scheduleBoundedReconcileRetryIfNeeded()
+      }
       for handler in revokeHandlers {
         handler(.revoked)
       }
@@ -491,10 +495,16 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
       let now = clockMs()
       let effectiveSlot =
         catalog.effectiveRegistration(existing)?.slotIdentifier ?? existing.slotIdentifier
-      try submitSlotLocked(slotIdentifier: effectiveSlot, nowMs: now)
-      if existing.slotIdentifier != effectiveSlot {
-        try? submitSlotLocked(slotIdentifier: existing.slotIdentifier, nowMs: now)
+      do {
+        try submitSlotLocked(slotIdentifier: effectiveSlot, nowMs: now)
+      } catch {
+        // The removal is durable. The remaining tasks still need their shared request.
+        markSlotPendingLocked(effectiveSlot)
+        needsRetry = true
+        throw error
       }
+      resubmitOldSlotIfChangedLocked(
+        oldSlot: existing.slotIdentifier, newSlot: effectiveSlot, nowMs: now)
       reconcilePendingIfNeededLocked(nowMs: now)
       return true
     }

@@ -33,7 +33,7 @@ fn only_ios_answers_the_calls_that_schedule_a_task() {
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     for host in ["android", "macos", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), FEEDS);
-        for call in ["registerSync", "unregisterSync"] {
+        for call in ["queryAvailability", "registerSync", "unregisterSync"] {
             let named = format!("`{call}` from `@exact/background` is not available on `{host}`");
             let refused = out.findings.iter().any(|f| f.message.contains(&named));
             assert!(refused, "{host}: {:?}", out.findings);
@@ -68,28 +68,64 @@ fn a_scheduled_task_is_declared_in_the_manifest() {
         let lines: Vec<_> = undeclared.map(|f| f.range.as_ref().unwrap().line).collect();
         assert_eq!(lines, calls, "{:?}", out.findings);
     }
+}
 
-    // An app without a scheduled task links no scheduler, whichever call it makes.
-    let mut other: serde_json::Value = serde_json::from_str(manifest).unwrap();
-    other.as_object_mut().unwrap().remove("background_tasks");
-    let page = r#"use queryAvailability, BackgroundAvailability from "@exact/background"
+#[test]
+fn only_background_calls_in_the_ios_program_need_a_schedule() {
+    let manifest = br#"{
+        "app": {"id": "org.example.feeds", "name": "Feeds"},
+        "host": {"ios": {}, "android": {}},
+        "packages": ["@exact/background"],
+        "grants": ["background.sync"]
+    }"#;
+    let check = |command, page: &str| {
+        run(
+            command,
+            &[("app.json", manifest), ("app.contract", page.as_bytes())],
+        )
+        .0
+    };
+    let page = r#"use queryAvailability, BackgroundAvailability, registerSync from "@exact/background"
 
+type Page = { platform: string }
 component App:
+  resource page = exactPage() as shape Page
+  state id = "feeds"
   mutation can as shape BackgroundAvailability
+  mutation scheduled as shape bool
   action ask:
-    send can = queryAvailability()
+    if page.platform == "ios":
+      send can = queryAvailability()
+      send scheduled = registerSync(taskId=id, minIntervalMs=21600000)
   view:
     button press=ask:
       text "Ask"
 "#;
-    let files = [
-        ("app.json", other.to_string()),
-        ("app.contract", page.into()),
-    ];
-    let files = files
-        .each_ref()
-        .map(|(name, text)| (*name, text.as_bytes()));
-    let (out, _) = run("exact check ios", &files);
-    let declare = |f: &exact_diag::Diagnostic| f.message.contains("Declare `refresh` in");
-    assert!(out.findings.iter().any(declare), "{:?}", out.findings);
+    for command in ["exact check ios", "exact check"] {
+        let out = check(command, page);
+        let sites: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|f| f.message.contains("Declare `refresh` in"))
+            .map(|f| f.range.as_ref().unwrap())
+            .map(|r| (r.file.as_str(), r.line))
+            .collect();
+        assert_eq!(
+            sites,
+            [("app.contract", 11), ("app.contract", 12)],
+            "{:?}",
+            out.findings
+        );
+    }
+    let other = page.replace("== \"ios\"", "== \"android\"");
+    let imported = r#"use BackgroundAvailability from "@exact/background"
+
+component App:
+  view:
+    text "Feeds"
+"#;
+    for source in [other.as_str(), imported] {
+        let out = check("exact check ios", source);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    }
 }
