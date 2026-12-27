@@ -539,6 +539,21 @@ If several requests match, `has header` checks the last one the app sent, regard
 
 The [Notes tests](../../@main/apps/notes/app.test.contract) also check the body of each save request with `expect request` and retry after a failed read.
 
+### Answer a picture
+
+A source that [answers an `Image`](contract.md#show-a-picture-that-needs-a-header) takes the path of a picture in the app's `assets` folder as its reply:
+
+```contract-test
+answer fetch "https://photos.example.com/api" with 200 "assets/thumb.png"
+
+test "A reply that is no picture":
+  answer fetch "https://photos.example.com/api" with 200 "<html>Sign in</html>"
+  tap "again"
+  expect text "failure" == "error"
+```
+
+The file is a PNG, JPEG, GIF or WebP. In a hostless test `src` is that path, and `width` and `height` are the picture's size. In `exact test web` the page receives the file's bytes. Any other body fails the resource, as it does in the app.
+
 ### Tell requests to one URL apart
 
 An `answer fetch` rule matches the URL and the method. It does not read the body, so two requests that differ only in their body get the same answer. Check each body with `expect request`, and put the next answer before the step that sends the next request:

@@ -621,6 +621,25 @@ fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
     })
 }
 
+const PICTURE: &str = "Image";
+
+fn declares_picture(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::Named(name, _) => name == PICTURE,
+        TypeExpr::Option(t, _) | TypeExpr::List(t, _) | TypeExpr::BoundedList(t, ..) => {
+            declares_picture(t)
+        }
+        _ => false,
+    }
+}
+
+impl Shapes {
+    /// Whether `ty` is the built-in `Image`, and not an app's own type of that name.
+    pub fn is_picture(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Record(name) if name == PICTURE) && !self.declared.contains(PICTURE)
+    }
+}
+
 const CHARACTER_RANGE: &str = "CharacterRange";
 const CHARACTER_FIELD: &str = "characterRange";
 const PRIMARY_FIELD: &str = "isPrimary";
@@ -754,6 +773,18 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             });
             shapes.map.insert(record.into(), fields.collect());
         }
+    }
+    // A declared source that answers `Image` replies with a picture's bytes.
+    if (file.sources.iter()).any(|s| declares_picture(&s.shape))
+        && !shapes.tagged_enums.contains_key(PICTURE)
+    {
+        shapes.map.entry(PICTURE.into()).or_insert_with(|| {
+            vec![
+                ("src".into(), Ty::String),
+                ("width".into(), Ty::Number),
+                ("height".into(), Ty::Number),
+            ]
+        });
     }
     shapes.map.entry("ExactTime".into()).or_insert_with(|| {
         shapes.reads_clock = Some(Default::default());

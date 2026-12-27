@@ -8514,6 +8514,7 @@ component A:
 ### `lower-resource-keep`
 
 ```text
+Remove `keep` from `…`. Exact does not write the pictures of `…` to disk.
 `keep` is only for an exactSurface reader or a resource of a source declared in Contract, and cannot combine with `transient`
 ```
 
@@ -12036,6 +12037,12 @@ unterminated escape in JSON string
 
 ```text
 `…` is … source; a declared source takes a name of its own
+```
+
+### `source-image-target`
+
+```text
+`…` cannot show the picture that `…` answers yet. Only the web takes `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server.
 ```
 
 ### `source-line`

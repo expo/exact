@@ -518,7 +518,7 @@ fn prepare_inner(
         });
     }
     routes::slide::admit(&plan, standalone)?;
-    let collected = assets::collect(
+    let mut collected = assets::collect(
         &plan,
         app,
         standalone.then_some(manifest),
@@ -542,6 +542,9 @@ fn prepare_inner(
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
     plan.facts.templates = std::sync::Arc::new(collected.templates);
+    if plan.has_pictures() {
+        collected.head_sources.pictures();
+    }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
     let fonts = projection::styles::font_faces(&plan)
         .map_err(input_error("Use a local font file in the assets directory"))?;

@@ -4097,6 +4097,7 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "getrandom 0.4.4",
+ "imagesize",
  "libc",
  "png",
  "rustix",

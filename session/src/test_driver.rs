@@ -229,7 +229,10 @@ impl<'a> TestApp<'a> {
         if let Some(first) = undeclared.into_iter().next() {
             return Err(first);
         }
-        faults.lock().secrets = secrets::Secrets::new(root.into());
+        let mut table = faults.lock();
+        table.secrets = secrets::Secrets::new(root.into());
+        table.root = root.into();
+        drop(table);
         run_case(self, test, mode, &faults, read).map_err(|why| (faults.lock().active_step, why))
     }
 
