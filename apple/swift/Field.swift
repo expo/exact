@@ -120,7 +120,6 @@ extension SessionView {
   }
   @inline(__always) func restoresText<T>(_ input: T) -> Bool { false }
   @inline(__always) func settleFieldLength<T>(_ input: T) {}
-  @inline(__always) func lengthLimit<T>(_ input: T) -> Int? { nil }
   @inline(__always) func syncFieldPaste<T>(_ input: T, _ flags: UInt32) {}
   @inline(__always) func forgetFieldLength<T>(_ input: T) {}
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }

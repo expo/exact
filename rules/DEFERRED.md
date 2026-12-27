@@ -250,9 +250,16 @@ than the beta still needs that reason answered.
   admit the paired grants for the port of a shipped track recorder under
   When In Use authorization. The owner waiver of 2026-12-23 releases
   relaunch: a provider granted `app.launch` may rejoin a recording that
-  the user started. Always access and background starts remain deferred.
-  Recording on a locked physical iPhone is unverified. Withhold the
-  support announcement until D7 passes and revert the waiver at beta
+  the user started. It also admits the paired grants on Android, where the
+  app approves the location service itself. Always access and background
+  starts remain deferred.
+  A report of 2026-12-22 covers a physical iPhone with iOS 27.2.1: it
+  recorded a simulated route for 14 minutes while locked. After a kill, iOS
+  started the app again within 3 to 4 seconds, but that build had no
+  `launch()` and recorded nothing until the app was opened. Resuming from
+  `launch()` has run on a simulator only. The two-hour run with real
+  movement and a resume on a locked iPhone remain to be qualified. Withhold
+  the support announcement until D7 passes and revert the waiver at beta
   exit if that evidence is missing.
 
 - **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
@@ -343,6 +350,14 @@ than the beta still needs that reason answered.
   of 2026-12-23 covers `MouseEvent.detail`, `offsetX` and `offsetY` on
   the web, AppKit, UIKit, Android, Linux and Windows. A press without a
   pointer sequence has a click count of zero.
+
+- **What an event was meant for and what sent it** (LLP 1190 C10,
+  LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
+  `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, Android and Linux.
+  On the web it also covers `target`, `isPrimary`, the contact size, the
+  movement and the lock keys of a `PointerEvent`. The other hosts refuse a
+  read at check.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,

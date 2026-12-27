@@ -89,3 +89,41 @@ impl PressClaim {
         takes
     }
 }
+
+/// The press under a swipe with `cancel-press=knee`, for a host that otherwise ends a press as
+/// soon as a drag begins. A new contact starts with the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KneePress {
+    /// No drag has begun.
+    #[default]
+    Unmoved,
+    /// Only swipes that leave the press to their knee have begun, and none has reached it.
+    Waits,
+    /// The press is over for this contact, also when the drag turns back.
+    Taken,
+}
+
+impl KneePress {
+    /// Applies what one sample or deadline of the contact produced.
+    pub fn step(&mut self, events: &[GestureProgramEvent], runtime: &GestureRuntime) {
+        for event in events {
+            let taken = match *event {
+                GestureProgramEvent::Lifecycle {
+                    program_id,
+                    kind: GestureEventKind::Began,
+                    ..
+                } => !runtime.press_ends_at_knee(program_id),
+                GestureProgramEvent::Present {
+                    program_id, value, ..
+                } => runtime.knee_takes_press(program_id, value.x),
+                GestureProgramEvent::Commit(_) => true,
+                _ => continue,
+            };
+            if taken {
+                *self = Self::Taken;
+            } else if *self == Self::Unmoved {
+                *self = Self::Waits;
+            }
+        }
+    }
+}

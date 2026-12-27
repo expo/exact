@@ -409,7 +409,7 @@ pub const PAGE_LINKED: bool = match LINKS.data {
 mod local;
 
 #[cfg(any(exact_wall_clock, all(test, unix)))]
-fn wall_clock(
+pub fn wall_clock(
     facts: &mut exact_core_plan::host_facts::HostFacts,
 ) -> Result<(f64, f64), &'static str> {
     let mut now = core::mem::MaybeUninit::<libc::timespec>::uninit();

@@ -114,6 +114,9 @@ pub(super) fn admit(
             )
             .map_err(|why| Failure::finding(why, &fix))?;
         }
+        if let Some(account) = origin.as_mut().filter(|o| o.account_sources) {
+            account.account_secrets = super::app_secrets(app_bytecode.as_deref());
+        }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(app_dir, manifest, &compiled.0, standalone)?;
@@ -122,7 +125,7 @@ pub(super) fn admit(
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
-            "resident iOS sessions cannot mount declared worlds or surfaces; build a standalone iOS app instead".into());
+            Failure::check(super::resident::DRAWS_IN_RUST));
         own.set_worlds(has_world);
         if let Some(why) = canvas_refusals(&compiled.0, app_worlds).into_iter().next() {
             return Err(Failure::check(why));

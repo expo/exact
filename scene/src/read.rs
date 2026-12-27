@@ -756,7 +756,7 @@ impl Snapshot {
     }
 
     #[inline]
-    fn paint_rank(&self, node: u32) -> i64 {
+    pub(crate) fn paint_rank(&self, node: u32) -> i64 {
         self.row::<PaintOrder>(node).map_or(0, |(r, _)| r.rank)
     }
 

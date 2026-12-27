@@ -174,3 +174,71 @@ component App
         }
     }
 }
+
+#[test]
+fn fixed_and_chosen_lengths_use_the_session_scale() {
+    use crate::{native::product_styles, AdmissionHost, ANDROID_STYLES};
+    use exact_core_plan::BindingKey;
+    use exact_kernel_style::style::{
+        cells,
+        scale::{self, ScaleValue},
+    };
+
+    let hosts = [
+        (
+            "iOS release",
+            product_styles(false, true, AdmissionHost::UIKit),
+        ),
+        ("iOS development", apple_development(false, false)),
+        ("iOS shared host", apple_window(false, false)),
+        (
+            "macOS release",
+            product_styles(false, true, AdmissionHost::AppKit),
+        ),
+        ("macOS development", apple_development(true, false)),
+        ("macOS shared host", apple_window(true, false)),
+        ("Android", ANDROID_STYLES),
+        ("Linux", dynamic_window(StyleColumn::Neutral, true)),
+        ("Windows", dynamic(StyleColumn::Neutral)),
+        ("terminal", crate::terminal()),
+    ];
+    for name in scale::names() {
+        for (word, extra) in [(name.to_string(), 0.), (format!("calc({name} + 1px)"), 1.)] {
+            let attrs = |v: &str| format!("gap={v} padding={v} width={v} border-radius={v}");
+            let fixed = attrs(&format!(r#""{word}""#));
+            let chosen = attrs(&format!(r#"(wide ? "{word}" : "4px")"#));
+            let source = format!(
+                "component App\n  state wide = true\n  view\n    column {fixed}\n      column {chosen}\n"
+            );
+            let plan = contract::compile(&source).unwrap();
+            for (host, links) in hosts {
+                let styles = links.styles.unwrap();
+                let column = links.style_column.unwrap_or(StyleColumn::Web);
+                let base = match scale::of(name, column).unwrap() {
+                    ScaleValue::Px(px) => px,
+                    ScaleValue::Cells(n) => n * f64::from(cells::COLUMN),
+                    ScaleValue::Full => scale::RADIUS_FULL,
+                };
+                let mut counts = [0; 2];
+                for b in plan.bindings.iter().filter(|b| b.written) {
+                    let Some(id) = b.style_id() else { continue };
+                    let expected = (styles.parse)(&plan, &b, &Value::Number(base + extra)).unwrap();
+                    let actual = if let Some(value) = crate::literal_value(&plan, &b) {
+                        counts[0] += 1;
+                        styles.metric.unwrap()(&plan, &b, &value, column)
+                    } else {
+                        counts[1] += 1;
+                        crate::native::product_forms(&plan, &b, links).and_then(|forms| {
+                            forms
+                                .into_iter()
+                                .find(|(v, _)| v.as_str() == Some(&word))
+                                .map(|(_, d)| d)
+                        })
+                    };
+                    assert_eq!(actual, Some(expected), "{host} {id:?} {word}");
+                }
+                assert_eq!(counts, [11, 11]);
+            }
+        }
+    }
+}

@@ -455,6 +455,23 @@ impl Parser<'_> {
                     }
                     unreachable!();
                 }
+                // An event's `getModifierState` is one field for each key.
+                if field == "getModifierState" {
+                    let below = self.last;
+                    self.next();
+                    let args = self.call_args()?;
+                    let Some(field) = crate::idioms::modifier_field(&args) else {
+                        return Err(SyntaxError {
+                            id: "syntax-method-call",
+                            message: crate::idioms::MODIFIER_NAMES.into(),
+                            span,
+                        });
+                    };
+                    self.built(below.max(self.last), span)?;
+                    e = Expr::Member(Box::new(e), field, span);
+                    self.record_expression(start, &mut e);
+                    continue;
+                }
                 // @ref LLP 1116.015 D2 — a roster function whose first argument is
                 // its subject is called on it: `s.trim()` is `trim(s)`.
                 if crate::idioms::is_method(&field) {
