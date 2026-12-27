@@ -3120,9 +3120,12 @@ Listing a module in `packages` alone does not link it.
 
 Run `exact build ios --plan --json` for a device or add `--sdk simulator`
 for the Simulator. If both `stampable` and `module_link` are false, check
-`native_reasons` for blockers. For a feature that `exact build ios`
-cannot link, [build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
-with `exact-apple-tool`.
+`native_reasons` for blockers. If `exact check ios` accepts the app, you can
+still build it on a Mac with Xcode and a CLI installed from a clone of Exact.
+In the app's folder, run `exact build ios --sdk simulator`, or
+`exact build ios --sdk device --unsigned` for a device. Leave out
+`--host-pack` and `--profile app-drop`. Exact then
+[links the whole app from source](https://exact.expo.dev/docs/platforms/ios#build-the-app).
 
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
@@ -4268,10 +4271,11 @@ keeps some rows ready outside the screen. They answer only if the rectangle
 reaches them. If the system asks for the selection and a rectangle at once, a
 selected row in the rectangle is in the answer twice, once from each view.
 
-On iOS, `bind` on a list needs a standalone app, so
-[build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
-to try this in Simulator. Siri also needs your entity type in the app's App
-Intents metadata, which Exact does not extract from a module yet.
+On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
+`exact dev ios` with a CLI installed from a clone of Exact. It
+[links the whole app](https://exact.expo.dev/docs/platforms/ios#link-the-whole-app-from-a-checkout).
+Siri also needs your entity type in the app's App Intents metadata, which Exact
+does not extract from a module yet.
 
 ### Show a hosted page on iOS
 

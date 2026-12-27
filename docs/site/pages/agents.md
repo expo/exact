@@ -84,7 +84,7 @@ This server runs on your machine. To search these guides, use the docs site's ow
 
 ## Declare tools in your app
 
-A `tool` describes one of the root component's actions to an agent. A site built with `exact --static-web build` can offer its `reads` and `writes` tools to the assistant of a browser that supports WebMCP. You can also [export the descriptions](#export-the-tool-list).
+A `tool` describes one of the root component's actions to an agent. A site built with `exact --static-web build` can offer its tools to the assistant of a browser that supports WebMCP. To offer a `destroys` tool, add `"doors": ["apple", "web"]` and `"confirm": { "message": "Remove every item?" }` to its entry under `intents.tools` in `app.json`. The page shows that message and runs the tool only if the person approves. You can also [export the descriptions](#export-the-tool-list).
 
 `exact check web` checks the declarations. `exact check` refuses them for iOS, macOS, Android, Linux and Windows (`table.tools`). In an app for those hosts, leave out the `tool` lines with their clauses and the `intents` entry in `app.json`.
 
@@ -138,13 +138,24 @@ Give each tool a title under `intents.tools` in `app.json`. Here is the complete
           "quantity": { "title": "Quantity", "type": "integer" }
         }
       },
-      "clearList": { "title": "Clear List" }
+      "clearList": {
+        "title": "Clear List",
+        "doors": ["apple", "web"],
+        "confirm": { "message": "Remove every item from the list?" }
+      }
     }
   }
 }
 ```
 
-The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`. A `destroys` tool can use only `["apple"]`. A tool with no entry has no doors.
+The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`, and to `["apple"]` for `destroys`. A tool with no entry has no doors.
+
+A `destroys` tool cannot use the `android` door. It can add `web` to its `doors` when its entry also has `confirm`, as `clearList` does above:
+
+- `message` is what the page asks the person. Write what the tool deletes.
+- `cancel` is the label of the button that refuses. Leave it out for "Cancel".
+
+If the tool is available and the arguments are valid, the page shows an alert with the message, the call's arguments and two buttons. The action runs only after the person presses the button labeled with the tool's `title`. If the person refuses, or the page cannot ask, the action does not run.
 
 A site built with `exact --static-web build` offers its `web` tools to the browser's assistant through [WebMCP](https://webmachinelearning.github.io/webmcp/). Chrome has it behind `chrome://flags/#enable-webmcp-testing`. A call runs the action as a press does and answers an object with its `outcome`, the `value` of `returns` and a `message`. An argument of the wrong type is refused and changes nothing. A page over plain `http` has no tools, except on `localhost`.
 
@@ -159,7 +170,7 @@ exact-agent-mcp manifest /path/to/my-app --projection webmcp
 | Projection | What it prints |
 | --- | --- |
 | `manifest` | Everything the app declares. This is the default. |
-| `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. It leaves out `destroys` tools. |
+| `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. A `destroys` tool with that door is included with its `confirm` object. |
 | `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description, schemas and hints, as the site registers it. |
 | `apple` | The tools with the `apple` door. |
 | `android` | The tools with the `android` door. It leaves out `destroys` tools. |
