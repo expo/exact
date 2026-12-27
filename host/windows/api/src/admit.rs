@@ -441,6 +441,7 @@ const STANDARD: &[&str] = &[
     "textarea",
     "shapes that follow state",
     "pointer targets",
+    "groups and second lines in a select",
     "key targets",
     "event streams",
 ];
@@ -623,6 +624,12 @@ impl Report<'_> {
                 }
                 continue;
             }
+            // The compiler marks an option with two texts by its rows.
+            if binding.is_prop(PropId::Rows)
+                && exact_core_plan::option_lines(self.plan).any(|option| option == id)
+            {
+                continue;
+            }
             match STATUS.iter().find(|p| binding.is_prop(**p)) {
                 Some(prop) => self.status(node, *prop, site),
                 None => self.binding(kind, &binding, site),
@@ -714,6 +721,9 @@ impl Report<'_> {
                             exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
+                        }
+                        None if prop == PropId::TransferType => {
+                            "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
                         }
                         None => format!("Windows does not support the property {prop:?} yet."),
                     },
@@ -896,18 +906,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
     }
-    for id in exact_core_plan::option_groups(plan) {
-        report.refuse(
-            "Windows does not support headings in a select (select.optgroup). Put the options directly in the select.".into(),
-            Some(AdmissionSite::Node(id)),
-        );
-    }
-    for id in exact_core_plan::option_lines(plan) {
-        report.refuse(
-            "Windows does not support a second line of an option (select.option.subtitle). Give the option one text.".into(),
-            Some(AdmissionSite::Node(id)),
-        );
-    }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
@@ -1017,12 +1015,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     if let Some(refusal) = exact_core_plan::modes::refusal(plan) {
         report.refuse(refusal, None);
     }
+    for dial in &plan.dials {
+        let name = plan.str(dial.name);
+        let message = format!("`{name}` changes while the app runs, which Windows does not show yet. Target the web, or remove `runtime` and `setDial`");
+        report.refuse(message, None);
+    }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
-            report.refuse(format!("Windows does not supply `{name}()` yet."), None);
+            let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::visible_rows(plan, &resource).is_some() {
+                message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
+            }
+            report.refuse(message, None);
         }
     }
     let framed = app.window.kind == crate::WindowKind::Framed;

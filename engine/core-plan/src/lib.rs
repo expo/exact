@@ -42,9 +42,9 @@ pub use code::bubbling_keys;
 pub use code::declares_text_export;
 pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
-    closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
-    has_press_action, literal_numbers, literal_values, optional_displays, plain_list_border,
-    result_has, result_literals,
+    closed_string_words, closed_values, closed_words, display_toggles, external_slot,
+    fixed_template, has_press_action, literal_numbers, literal_values, optional_displays,
+    plain_list_border, result_has, result_literals,
 };
 mod computed;
 pub mod paint;
@@ -65,6 +65,8 @@ pub use exact_core_data::{
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
 pub use paint::{named_animations, parse_keyframe_animation};
+#[cfg(exact_dials)]
+pub mod dials;
 mod field;
 pub mod icons;
 #[cfg(exact_theme_modes)]
@@ -156,9 +158,9 @@ pub use queries::{
     haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
     paste_html_required, root_font_command_required, route_sheets, routes_keys,
-    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_media_seek, uses_motion_transaction, uses_range_frame,
-    uses_scroll_metrics, FRAME_EVENTS,
+    secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
+    sounds_required, surface_resource_reads, uses_media_seek, uses_motion_transaction,
+    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -187,8 +189,8 @@ pub use sites::{
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
-    button_symbol, implicit_control_size, measured_button_style, needs_button_face,
-    needs_button_metrics, needs_system_spacing, writes_system_spacing,
+    button_symbol, computes_translate, implicit_control_size, measured_button_style,
+    needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
 pub use sites::{needs_color_well, needs_slider, needs_stepper};
 pub mod visibility;
@@ -262,6 +264,8 @@ pub fn unmounted_geometry(
     }
     geometry::checked(plan, row, Some(geometry::project))
 }
+
+pub use state::geometry::visible_rows;
 
 /// Maximum number of due items a single clock advance may fire.
 pub const TIMER_FIRE_LIMIT: usize = 4096;
@@ -954,6 +958,11 @@ impl Links {
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_dials)]
+            if key == "table.dials" {
+                let portable = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
+                return metadata(portable && !uikit && !preview || authored);
+            }
             #[cfg(exact_timeouts)]
             if self.decoder.tables.timeouts && key == "table.timeouts" {
                 return Some(Lower::Metadata);
@@ -984,6 +993,8 @@ impl Links {
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
+                // A test has no layout and reads `none`.
+                .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))

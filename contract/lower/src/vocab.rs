@@ -302,9 +302,9 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
     ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`, and an app the first that its system plays: iOS and macOS no WebM or Ogg file, Android an MPEG-4 file. `alpha=\"stacked\"` marks a file whose lower half is the mask of its upper half. Android takes that file first, and no other host takes it. Linux and Windows take no `source`."),
-    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web, iOS and macOS."),
+    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all."),
     ("datalist", "The suggestions of an `input`, which names it: `datalist id=\"goals\":` and its `option`s, then `input type=\"range\" list=\"goals\"`. It shows nothing itself. See `contract vocab list`."),
-    ("option", "One choice of a `select`, or one suggestion of a `datalist`: `option \"Team\" value=\"team\"`. On the web, iOS and macOS it can hold two `text`s, its title and the line under it in the menu, and then needs a `value`."),
+    ("option", "One choice of a `select`, or one suggestion of a `datalist`: `option \"Team\" value=\"team\"`. It can hold two `text`s, its title and the line under it in the menu, and then needs a `value`."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
@@ -343,7 +343,7 @@ pub fn tag_note(name: &str) -> Option<&'static str> {
 }
 
 /// A link offer binds these public field names to private kernel columns.
-pub const TRANSFER_FIELDS: [(&str, PropId); 7] = [
+pub const TRANSFER_FIELDS: [(&str, PropId); 8] = [
     ("text", PropId::TransferText),
     ("html", PropId::TransferHtml),
     ("type", PropId::TransferType),
@@ -351,6 +351,7 @@ pub const TRANSFER_FIELDS: [(&str, PropId); 7] = [
     ("pictures", PropId::TransferPictures),
     ("files", PropId::TransferFiles),
     ("names", PropId::TransferNames),
+    ("effectAllowed", PropId::TransferEffect),
 ];
 
 /// The open set of tags: app modules and declared package views.
@@ -424,6 +425,8 @@ pub fn attributes<'a>(
         }
         let eligible = if tag == "head" {
             tags::HEAD_FIELDS.contains(name)
+        } else if tag == "datalist" {
+            crate::options::datalist_attr(name)
         } else if !ordinary {
             false
         } else {

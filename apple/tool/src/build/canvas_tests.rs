@@ -37,18 +37,20 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             panic!("expected an ordinary plan");
         };
         let config = Configuration::for_plan(&plan, false);
-        for [ibex_carrier, app_http, app_upload, app_download] in [
-            [false; 4],
-            [true, false, false, false],
-            [true, true, false, false],
-            [true, true, true, false],
-            [true; 4],
+        for [ibex_carrier, app_http, app_upload, app_download, app_secrets] in [
+            [false; 5],
+            [true, false, false, false, false],
+            [true, true, false, false, false],
+            [true, true, true, false, false],
+            [true, true, true, true, false],
+            [true, false, false, false, true],
         ] {
             let fixed = Host::Standalone {
                 ibex_carrier,
                 app_http,
                 app_upload,
                 app_download,
+                app_secrets,
             };
             let flags = config.rust_flags(fixed, false);
             assert_eq!(flags.contains("exact_advisory"), hints);
@@ -57,6 +59,7 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             assert_eq!(flags.contains("exact_app_http"), app_http);
             assert_eq!(flags.contains("exact_app_upload"), app_upload);
             assert_eq!(flags.contains("exact_app_download"), app_download);
+            assert_eq!(flags.contains("exact_app_secrets"), app_secrets);
         }
         let flags = Configuration::for_plan(&plan, true)
             .rust_flags(Host::Resident(ResidentKind::Canvas), true);
@@ -79,6 +82,7 @@ fn a_canvas_app_reads_languages_when_it_declares_one_and_the_shared_host_always(
             app_http: false,
             app_upload: false,
             app_download: false,
+            app_secrets: false,
         };
         for (host, reads) in [
             (fixed, declared),
@@ -104,6 +108,7 @@ fn canvas_links_the_systems_distances_for_its_gap_or_an_edit() {
             app_http: false,
             app_upload: false,
             app_download: false,
+            app_secrets: false,
         };
         let config = Configuration::for_plan(&plan, false);
         for (host, development, links) in [
@@ -132,6 +137,7 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
                 app_http: false,
                 app_upload: false,
                 app_download: false,
+                app_secrets: false,
             },
             bundled,
             canvas,
@@ -142,6 +148,7 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
                 app_http: false,
                 app_upload: false,
                 app_download: false,
+                app_secrets: false,
             },
             canvas,
             canvas,
@@ -249,6 +256,7 @@ fn canvas_catalogs_select_the_reader_and_device_languages() {
                 app_http: false,
                 app_upload: false,
                 app_download: false,
+                app_secrets: false,
             },
             Host::Resident(ResidentKind::Canvas),
         ] {
@@ -524,6 +532,7 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
         app_http: false,
         app_upload: false,
         app_download: false,
+        app_secrets: false,
     };
     for host in [
         standalone,
@@ -601,7 +610,8 @@ fn canvas_composition_uses_the_shown_native_entry() {
                     ibex_carrier: false,
                     app_http: false,
                     app_upload: false,
-                    app_download: false
+                    app_download: false,
+                    app_secrets: false,
                 },
                 false
             )
@@ -617,6 +627,7 @@ fn popover_side_matches_the_resident_and_canvas_archive() {
         app_http: false,
         app_upload: false,
         app_download: false,
+        app_secrets: false,
     };
     let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
     assert!(flags.contains("exact_popover_side"), "{flags}");
@@ -643,6 +654,7 @@ fn canvas_focus_listener_selects_shown_input() {
             app_http: false,
             app_upload: false,
             app_download: false,
+            app_secrets: false,
         },
         false,
     );
