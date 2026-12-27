@@ -5,6 +5,9 @@ mod compatibility;
 #[path = "prebuilt.rs"]
 mod prebuilt;
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
+#[path = "build_plan.rs"]
+mod plan;
+pub use plan::record_signing_plan;
 #[path = "publish.rs"]
 mod publish;
 use publish::{copy_dir_recursive, directory_bytes};
@@ -195,156 +198,9 @@ fn stage_mcp_relay(
     Ok(Some(helper))
 }
 
-fn swift_imports(work: &Path) -> Vec<String> {
-    strings(&[
-        "-parse-as-library",
-        "-swift-version",
-        "5",
-        "-import-objc-header",
-        work.join("Bridge.h").to_str().unwrap(),
-        "-I",
-        work.to_str().unwrap(),
-        "-I",
-        root().join("apple/include").to_str().unwrap(),
-    ])
-}
-
-fn frameworks(s: &SelectedPlan) -> Vec<String> {
-    let mut names = vec!["AppKit", "CoreText", "QuartzCore", "Security"];
-    names.extend(s.archive_plan.images.then_some("ImageIO"));
-    names.extend(s.webview.then_some("WebKit"));
-    names.extend((s.video || s.worlds).then_some("AVFoundation"));
-    names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
-    names.extend(s.video_controls.then_some("AVKit"));
-    if s.worlds {
-        names.extend(["Metal", "MetalPerformanceShaders", "GameController"]);
-    }
-    names
-        .into_iter()
-        .flat_map(|name| strings(&["-framework", name]))
-        .collect()
-}
-
-fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
-    let ws = root();
-    let dir = ws.join("host/macos/swift");
-    let mut sources: Vec<_> = HOST_SOURCES.iter().map(|f| dir.join(f)).collect();
-    // Swift can ignore the AppKit version in DragLinks and TabStrip after an unversioned
-    // canImport(AppKit) in Scene.swift or a package.
-    sources.extend([work.join("Links.swift"), work.join("Scene.swift")]);
-    sources.extend(calls.then(|| ws.join("apple/native-views/AppWorker.swift")));
-    let chrome = s.has_window_registry();
-    let shadow = s.box_shadow && s.native_hints;
-    let menus = s.has_menu_host();
-    let rules = chrome || menus || s.field || s.field_keys;
-    sources.extend(rules.then(|| dir.join("WorkspaceRules.swift")));
-    sources.extend(s.workspace.then(|| work.join("Workspace.swift")));
-    for (enabled, name) in [
-        (s.workspace, "Documents"),
-        (s.document, "PackageDocument"),
-        (calls, "Calls"),
-        (s.scroll, "Scroll"),
-        (s.scroll, "ScrollReports"),
-        (s.scroll, "ListPlacement"),
-        (s.scroll, "ListReader"),
-        (s.scroll, "RowRecycle"),
-        (s.router, "Router"),
-        (s.dialogs, "Dialogs"),
-        (menus, "Menus"),
-        (menus && !s.menu_shortcuts, "NoMenuShortcuts"),
-        (s.form_controls && s.native_hints, "FormControls"),
-        (shadow, "BoxShadow"),
-        (chrome, "Chrome"),
-        (s.toolbar_menus(), "ToolbarMenu"),
-        (s.field, "DragDrop"),
-        (s.origin && s.account.is_none(), "OriginStartup"),
-        (s.video, "VideoView"),
-        (s.video_controls, "VideoControls"),
-        (s.video_picture, "MacVideoPicture"),
-        (s.video_reports, "MacVideoReports"),
-        (s.worlds, "WorldView"),
-        (s.field, "Field"),
-        (s.field && s.recipient_fields, "Recipients"),
-        (s.tier2, "GlyphText"),
-        (s.character_ranges, "CharacterRange"),
-        (s.definitions, "Definitions"),
-        (s.definitions && s.tier2, "GlyphDefinitions"),
-        (s.archive_plan.images, "Images"),
-        (s.vectors, "Vectors"),
-        (s.transport, "TransportHost"),
-        (s.clock, "Wake"),
-        (s.custom_fonts, "Fonts"),
-        (s.archive_plan.development, "ControlServer"),
-        (s.archive_plan.development, "ControlTrace"),
-    ] {
-        if enabled {
-            sources.push(dir.join(format!("{name}.swift")));
-        }
-    }
-    if let Some(account) = &s.account {
-        account.appkit_sources(&mut sources);
-    }
-    for (enabled, path) in [
-        (s.native_views, "apple/native-views/NativeViewHost.swift"),
-        (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
-        (s.tier2, "apple/selection/GlyphLayout.swift"),
-        (s.tier2, "apple/selection/GlyphInks.swift"),
-        (
-            s.tier2 && s.character_ranges,
-            "apple/selection/GlyphCharacter.swift",
-        ),
-        (
-            s.webview,
-            "modules/packages/webview/swift/ExactWebView.swift",
-        ),
-        (
-            s.archive_plan.images
-                || s.video
-                || s.archive_plan.app_upload
-                || s.archive_plan.app_download,
-            "apple/image-pipeline/ExactAppFiles.swift",
-        ),
-        (s.video_picture, "apple/video/VideoPicture.swift"),
-        (s.video_reports, "apple/video/VideoReports.swift"),
-        (s.worlds, "apple/world/swift/WorldAudio.swift"),
-        (s.worlds, "apple/world/swift/WorldGamepads.swift"),
-        (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
-        (s.surfaces, "apple/surface/swift/MouseInput.swift"),
-        (s.surfaces, "apple/surface/swift/MouseReader.swift"),
-        (
-            s.vectors || s.template_icons,
-            "apple/vectors/swift/VectorRecord.swift",
-        ),
-        (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
-        (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
-        (s.transport, "apple/transport/Carrier.swift"),
-        (
-            !s.archive_plan.event_streams.is_empty(),
-            exact_apple_tool::build::streams::SOURCE,
-        ),
-        (
-            exact_apple_tool::build::streams::sockets(&s.archive_plan.event_streams),
-            exact_apple_tool::build::streams::SOCKET_SOURCE,
-        ),
-    ] {
-        if enabled {
-            sources.push(ws.join(path));
-        }
-    }
-    for (enabled, name) in [
-        (s.archive_plan.app_http, "HttpSender"),
-        (s.archive_plan.app_upload, "HttpUpload"),
-        (s.archive_plan.app_download, "HttpDownload"),
-    ] {
-        sources.extend(enabled.then(|| ws.join(format!("apple/native-views/{name}.swift"))));
-    }
-    if s.archive_plan.sounds {
-        sources.extend(exact_apple_tool::build::sounds::SOURCES.map(|file| ws.join(file)));
-    }
-    sources.extend(shadow.then(|| work.join("ShadowWire.swift")));
-    sources.extend(s.tier2.then(|| work.join("ExglWire.swift")));
-    sources
-}
+#[path = "swift_inputs.rs"]
+mod swift_inputs;
+use swift_inputs::{frameworks, host_sources, swift_imports};
 
 // Product and cached development hosts must agree on the selected scene and bridge.
 fn write_host_headers(
@@ -658,37 +514,6 @@ pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn record_signing_plan(
-    result: &mut serde_json::Value,
-    app_dir: &Path,
-    options: &MacosBuildOptions,
-    blockers: &mut Vec<String>,
-) -> Result<Option<&'static str>, String> {
-    result["info_plist"] = serde_json::json!(MacosAppConfig::load(app_dir)?.info_keys);
-    // Plans inspect destinations without opening any resource files.
-    if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
-        blockers.push(HELPER_SIGNING.into());
-    }
-    if local::protocol_routes(app_dir)?.is_empty()
-        && !crate::admit::granted(app_dir, local::PASSKEYS)?
-        && (!app_dir.join("modules").is_dir()
-            || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)?)
-    {
-        return Ok(None);
-    }
-    let (plan, ..) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
-    let packages = local::macos(&plan, app_dir)?;
-    if packages.needs_profile() {
-        result["entitlements"] = crate::plist::module_entitlements(&packages).into();
-        if options.unsigned {
-            result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
-            return Ok(Some(EXTERNAL_PROFILE));
-        }
-        blockers.push(BuildError::ExternalSigning.to_string());
-    }
-    Ok(None)
-}
-
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
@@ -715,10 +540,55 @@ fn compile_presented_app(
     })
 }
 
+impl From<crate::MacosAdmissionRefusal> for BuildError {
+    fn from(refusal: crate::MacosAdmissionRefusal) -> Self {
+        let mut finding = Diagnostic::new(ids::CHECK_FINDING, refusal.message);
+        finding.range = refusal.range;
+        Self::Source(vec![finding])
+    }
+}
+
 impl From<String> for BuildError {
     fn from(message: String) -> Self {
         Self::Tool(message)
     }
+}
+
+/// The app's settings with the options that replace them.
+fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppConfig, BuildError> {
+    let mut config = MacosAppConfig::load(app_dir).map_err(|reason| {
+        let mut finding = Diagnostic::new(ids::CHECK_FINDING, reason);
+        finding.range = fs::read_to_string(app_dir.join("app.json"))
+            .ok()
+            .and_then(|text| {
+                crate::workspace::workspace_range("app.json", &text, "host.macos.manifest")
+            });
+        BuildError::Source(vec![finding])
+    })?;
+    if let Some(id) = &options.bundle_id_override {
+        config.bundle_id = id.clone();
+    }
+    if let Some(v) = &options.version_override {
+        config.version = v.clone();
+    }
+    if let Some(b) = &options.build_number_override {
+        config.build_number = b.clone();
+    }
+    config.validate().map_err(BuildError::Admission)?;
+    Ok(config)
+}
+
+/// The manifest and its event streams, as this kind of product can use them.
+fn admit_manifest(
+    app_dir: &Path,
+    plan: &Plan,
+    standalone: bool,
+    release: bool,
+) -> Result<(contract::Manifest, String), String> {
+    let manifest = contract::Manifest::read(app_dir)?;
+    manifest.admit_data_actor(standalone, !release)?;
+    let streams = manifest.native_streams(plan, standalone, !release)?;
+    Ok((manifest, streams))
 }
 
 /// Compile and check all requested products in one private generation.
@@ -737,33 +607,12 @@ pub fn build_artifacts(
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
-    let mut config = MacosAppConfig::load(&app_dir).map_err(|reason| {
-        let mut finding = Diagnostic::new(ids::CHECK_FINDING, reason);
-        finding.range = fs::read_to_string(app_dir.join("app.json"))
-            .ok()
-            .and_then(|text| {
-                crate::workspace::workspace_range("app.json", &text, "host.macos.manifest")
-            });
-        BuildError::Source(vec![finding])
-    })?;
-    if let Some(id) = &options.bundle_id_override {
-        config.bundle_id = id.clone();
-    }
-    if let Some(v) = &options.version_override {
-        config.version = v.clone();
-    }
-    if let Some(b) = &options.build_number_override {
-        config.build_number = b.clone();
-    }
-    config.validate()?;
-
+    let config = configured(&app_dir, options)?;
     let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
     let has_identity = options.signing_identity.is_some();
     reject_if!(compiled.packages.needs_profile() && (!options.unsigned || has_identity) =>
         BuildError::ExternalSigning);
-    reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(format!(
-        "{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle."
-    )));
+    reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(plan::account_signing()));
     build_compiled(&app_dir, config, options, compiled, release, None, None)
 }
 
@@ -788,8 +637,8 @@ fn build_compiled(
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
-    let manifest = contract::Manifest::read(app_dir)?;
-    manifest.admit_data_actor(!use_pack && origin.is_none(), !options.release)?;
+    let standalone = !use_pack && origin.is_none();
+    let (manifest, streams) = admit_manifest(app_dir, plan, standalone, options.release)?;
     let ibc = crate::calls::compile_mapped(
         plan,
         app_dir,
@@ -807,8 +656,7 @@ fn build_compiled(
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor();
-    selected.archive_plan.event_streams =
-        manifest.native_streams(plan, !use_pack && origin.is_none(), !options.release)?;
+    selected.archive_plan.event_streams = streams;
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
         selected.archive_plan.mac_store_package =
@@ -853,12 +701,14 @@ fn build_compiled(
     };
     let mut delivery_header = String::new();
     let mut delivery_sources = Vec::new();
-    let delivery_json = apple_tool!("configure Mac updates" =>
-        delivery::prepare(app_dir, &mut delivery_header, &mut delivery_sources, packages));
-    reject_if!(delivery_json.is_some() && selected.origin =>
-        "macOS signed updates require an ordinary plan. Remove delivery.json from this Origin build.");
-    reject_if!(use_pack && (selected.origin || delivery_json.is_some() || app_has_worlds(app_dir)?) =>
-        "macOS host packs need a single Core archive. Omit host-pack flags for Origin, delivery or Metal world builds.");
+    let delivery_json = plan::admit_updates(
+        app_dir,
+        (&mut delivery_header, &mut delivery_sources),
+        packages,
+        selected.origin,
+        use_pack,
+    )
+    .map_err(BuildError::Admission)?;
     let pack_dir = stage_root.join(prebuilt::DIRECTORY);
     let world_archive = if selected.origin {
         None

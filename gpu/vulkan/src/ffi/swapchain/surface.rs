@@ -41,6 +41,7 @@ impl NativeSurface {
         size: Size,
         format: Format,
         convert: bool,
+        previous: Option<Size>,
     ) -> std::result::Result<Configuration, Error> {
         #[cfg(all(test, feature = "surface-tests"))]
         if self.lost.get() {
@@ -157,7 +158,11 @@ impl NativeSurface {
         #[cfg(feature = "surface-tests")]
         let current = self.extent.get().unwrap_or(current);
         let size_ok = |x, lo, hi| (lo..=hi).contains(&x);
-        if (current.width != u32::MAX && current != extent)
+        let reported = Size {
+            width: current.width,
+            height: current.height,
+        };
+        if (current.width != u32::MAX && current != extent && previous != Some(reported))
             || !size_ok(
                 chain_extent.width,
                 caps.min_image_extent.width,

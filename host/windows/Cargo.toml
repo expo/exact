@@ -85,7 +85,7 @@ hints = ["appearance", "display/hints", "semantics", "windows-sys/Win32_UI_Contr
 semantics = [
     "shell",
     "directwrite",
-    "display/places",
+    "display/text-links",
     "dep:windows-core",
     "windows/Win32_System_Com",
     "windows/Win32_System_Ole",
