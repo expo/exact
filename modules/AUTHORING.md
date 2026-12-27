@@ -680,9 +680,9 @@ component App:
         text (entry.stream == "exit" ? `Ended with ${entry.text}` : entry.text)
 ```
 
-`run` waits for the program and answers once. Use it for a command that is
-soon done, because the module's next call waits for it. `start` returns at once
-and streams the lines, and several can run together. Both take these arguments:
+`run` answers once, when the program has ended. `start` streams the lines while
+the program goes on. Several calls of both can run together. They take these
+arguments:
 
 | Argument | Value |
 | --- | --- |
@@ -690,12 +690,14 @@ and streams the lines, and several can run together. Both take these arguments:
 | `args` | A list of texts. The program gets each one as it is. |
 | `cwd` | The absolute path of the folder to run in. Without it, the program runs in the home folder. |
 | `env` | `"minimal"` or `"login"`. Without it, `"minimal"`. |
+| `input` | For `start` alone: a name of your choice for the program's standard input, so that the page can write to it. Without it, the input is empty. |
 
 `"minimal"` passes on `HOME`, `USER`, `LANG` and `TMPDIR`, with the system's own
 folders in `PATH`. A tool that the person installed under the home folder is
 often not on that `PATH`. `"login"` asks the person's `$SHELL` for its
-environment, once in each session. If the shell does not answer within five
-seconds, the program gets the minimal environment.
+environment, once in each session. The module's other calls wait for that answer.
+If the shell does not give one within five seconds, the program gets the minimal
+environment.
 
 | Result | Value |
 | --- | --- |
@@ -718,8 +720,51 @@ group of its own goes on.
 computed one fails when the call runs. Granting a program that runs others, such
 as `sh`, `env` or `node`, grants those too.
 
-The program has no terminal and an empty input. Other hosts refuse the module by
-name. On macOS, start the program from Swift in a module of your own, with
+To write to a program that runs, give `start` an `input` and send texts to that
+name. This page keeps the calculator `bc` open, with `"process.run bc"` in
+`grants`:
+
+```contract
+use start, writeInput, closeInput, ProcessLine from "local/process"
+
+component App:
+  state sum = "6 * 7"
+  mutation written as shape bool parallel
+  resource line = start(command="bc", args=[], input="sums") as shape ProcessLine
+  action type(text: string):
+    sum = text
+  action ask:
+    send written = writeInput(command="bc", input="sums", text=sum + "\n")
+  action finish:
+    closeInput(command="bc", input="sums")
+  view:
+    column:
+      input value=sum input=type aria-label="Sum"
+      button "Work out" press=ask
+      button "Finish" press=finish
+      if current(line):
+        text (line.stream == "exit" ? `Ended with ${line.text}` : line.text)
+      if failed(written):
+        text "bc did not take the sum"
+```
+
+`writeInput` passes the text on as it is, so end a line with `\n`. It answers
+`true` once the program's pipe has taken the whole text, and waits while the
+program does not read. `closeInput` ends the input, as Ctrl+D does in a terminal.
+Both take the `command` of the `start` that they belong to, because the grant is
+compared with every call. They take effect in the order in which the page sends
+them.
+
+`writeInput` fails if no `start` gave the program an input of that name, if the
+input has ended, or if the program has. When a write finds that the program
+closed its input, waiting writes fail and new writes and closes fail at once.
+Closing the resource or cancelling a write frees a blocked writer. The program
+may already have read part of the text. Two programs that run at the same time
+need two names. A mutation with `parallel`, as above, lets each write finish
+when the page sends the next one.
+
+The program has no terminal, and some programs then hold their output back until
+they end. Other hosts refuse the module by name. On macOS, start the program from Swift in a module of your own, with
 [`Process`](https://developer.apple.com/documentation/foundation/process).
 
 ## Highlight the spoken text
@@ -1926,15 +1971,18 @@ The provider compiles only inside the app, where `super::api` exists. Put
 logic that you want to test with `cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
-its own thread and answers one call at a time. Stop long work when
-`context.cancelled()` answers `true`. An `Err` or a panic fails the call
-with the message `native provider declined the request` on iOS and macOS and
+its own thread and answers one call at a time. On Linux and Windows,
+[`context.later`](#answer-while-other-calls-run) lets others run meanwhile.
+Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
+fails the call with the message `native provider declined the request` on iOS and macOS and
 `Android module operation failed` on Android. On Linux and Windows the
 message is the text of the `Err`, or `provider panicked`. The text of a
-panic goes to the standard error on iOS, macOS, Linux and Windows and to the
-log on Android, under the tag `Exact`. That log does not have the panic’s
-line. To log it, set a panic hook in the provider. After a panic, the
-module’s later calls in that session fail too. Save files under
+panic goes to standard error on iOS, macOS, Linux and Windows. On Android,
+the host logs a panic that retires the provider under the tag `Exact`. To
+include the line, set a panic hook in the provider. A panic that escapes
+the operation retires the provider, so the module’s remaining calls in that
+session fail too. A panic inside `context.later` fails only that call.
+Save files under
 `context.data_dir()`, which belongs to this module of this app. Create the
 directory first. On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
@@ -2036,6 +2084,36 @@ minimum against the API bounds alone.
 On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
+
+### Answer while other calls run
+
+A call that takes long holds up the module's next call. Give its work to
+`context.later` and return what that gives:
+
+```rust
+fn import(&mut self, context: &Context, args: ImportArgs) -> Result<f64, String> {
+    let rows = self.rows.clone();
+    context.later(move |cancelled| {
+        let mut count = 0.0;
+        for line in std::fs::read_to_string(args.path).map_err(|e| e.to_string())?.lines() {
+            if cancelled() {
+                return Err("cancelled".into());
+            }
+            rows.lock().unwrap().push(line.to_owned());
+            count += 1.0;
+        }
+        Ok(count)
+    })
+}
+```
+
+On Linux and Windows the work gets a thread of its own, and its result is the
+answer of the call. Share what it needs of the provider with an `Arc`, as `rows`
+here. When the call is cancelled or the session ends, `cancelled()` answers
+`true` and the page no longer gets the answer. A panic in the work fails that
+call alone. On iOS, macOS and Android the work runs before `later` returns, so
+the module's next call still waits for it. A function that opens a stream
+cannot use `context.later`. Send values through its `Sender` instead.
 
 ### Send a stream from Rust
 

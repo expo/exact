@@ -203,58 +203,33 @@ internal fun computeCanvasAccessibilityScrollStep(
 }
 
 /**
- * Return whether `(x, y)` inside `[0, width] x [0, height]` falls outside any rounded corner arc
- * `(rTL, rTR, rBR, rBL)` in the same unit (px or dp). Shared by hit-testing, accessibility
- * rounded-box occlusion, and backdrop full-coverage checks.
+ * Whether `(x, y)` inside `[0, width] x [0, height]` lies outside the arc of a corner. [radii] holds x and y of
+ * each corner, clockwise from the top left. Shared by hit testing, accessibility and the checks of what covers a view.
  */
-internal fun pointOutsideClosedRoundedCorners(
-    x: Float,
-    y: Float,
-    width: Float,
-    height: Float,
-    rTL: Float,
-    rTR: Float,
-    rBR: Float,
-    rBL: Float,
-): Boolean {
-    if (rTL > 0.5f && x < rTL && y < rTL) {
-        val dx = rTL - x
-        val dy = rTL - y
-        if (dx * dx + dy * dy > rTL * rTL + 1e-3f) return true
-    }
-    if (rTR > 0.5f && x > width - rTR && y < rTR) {
-        val dx = x - (width - rTR)
-        val dy = rTR - y
-        if (dx * dx + dy * dy > rTR * rTR + 1e-3f) return true
-    }
-    if (rBR > 0.5f && x > width - rBR && y > height - rBR) {
-        val dx = x - (width - rBR)
-        val dy = y - (height - rBR)
-        if (dx * dx + dy * dy > rBR * rBR + 1e-3f) return true
-    }
-    if (rBL > 0.5f && x < rBL && y > height - rBL) {
-        val dx = rBL - x
-        val dy = y - (height - rBL)
-        if (dx * dx + dy * dy > rBL * rBL + 1e-3f) return true
+internal fun pointOutsideClosedRoundedCorners(x: Float, y: Float, width: Float, height: Float, radii: FloatArray): Boolean {
+    for (i in 0..6 step 2) {
+        val rx = radii[i]
+        val ry = radii[i + 1]
+        if (rx <= 0.5f || ry <= 0.5f) continue
+        val dx = rx - if (i == 0 || i == 6) x else width - x
+        val dy = ry - if (i < 4) y else height - y
+        if (dx <= 0f || dy <= 0f) continue
+        val a = dx / rx
+        val b = dy / ry
+        if (a * a + b * b > 1f + 1e-3f / (rx * ry)) return true
     }
     return false
 }
 
-/**
- * Return whether `(x, y)` lies outside a box `[0, width) x [0, height)` clipped by per-corner
- * circular radii `(rTL, rTR, rBR, rBL)` in the same unit (px or dp).
- */
-internal fun pointOutsideRoundedRect(
-    x: Float,
-    y: Float,
-    width: Float,
-    height: Float,
-    rTL: Float,
-    rTR: Float,
-    rBR: Float,
-    rBL: Float,
-): Boolean = x < 0f || x >= width || y < 0f || y >= height ||
-    pointOutsideClosedRoundedCorners(x, y, width, height, rTL, rTR, rBR, rBL)
+/** Whether `(x, y)` lies outside a box `[0, width) x [0, height)` with these corners. */
+internal fun pointOutsideRoundedRect(x: Float, y: Float, width: Float, height: Float, radii: FloatArray): Boolean =
+    x < 0f || x >= width || y < 0f || y >= height || pointOutsideClosedRoundedCorners(x, y, width, height, radii)
+
+/** The corners of a box with the size [w] by [h], or null where all are square. */
+internal fun SceneNode.fittedRadii(w: Float, h: Float): FloatArray? =
+    if (isRound) radii(FloatArray(8)).also { insetRadii(it, w, h, 0f, 0f, 0f, 0f) } else null
+
+internal fun FloatArray.scaled(x: Float, y: Float) = FloatArray(size) { this[it] * if (it % 2 == 0) x else y }
 
 /** Shared rounded-corner boundary check for `KIND_NATIVE_VIEW` touch and Explore-by-Touch. */
 internal fun pointInsideRoundedNativeNode(
@@ -263,14 +238,9 @@ internal fun pointInsideRoundedNativeNode(
     localY: Float,
     effH: Float,
 ): Boolean {
-    val maxR = minOf(node.shownWidth, effH) * 0.5f
-    val rTL = node.radiusTL.coerceIn(0f, maxR)
-    val rTR = node.radiusTR.coerceIn(0f, maxR)
-    val rBR = node.radiusBR.coerceIn(0f, maxR)
-    val rBL = node.radiusBL.coerceIn(0f, maxR)
-    if (maxOf(rTL, rTR, rBR, rBL) <= 0.5f) return true
+    val radii = node.fittedRadii(node.shownWidth, effH) ?: return true
     return localX >= 0f && localX <= node.shownWidth && localY >= 0f && localY <= effH &&
-        !pointOutsideClosedRoundedCorners(localX, localY, node.shownWidth, effH, rTL, rTR, rBR, rBL)
+        !pointOutsideClosedRoundedCorners(localX, localY, node.shownWidth, effH, radii)
 }
 
 /** Whether an app can show a view behind the canvas. */
@@ -460,8 +430,7 @@ internal fun insetRadii(radii: FloatArray, wPx: Float, hPx: Float, bt: Float, br
     }
 }
 
-// Android shrinks corners that exceed the padding box. The resulting curve can cross the outer edge.
-internal fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
+private fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
     for (i in radii.indices step 2) {
         val fits = radii[i] <= width && radii[i + 1] <= height
         if (!fits) return false
@@ -470,13 +439,60 @@ internal fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
 }
 
 internal class BoxPath : Path() {
-    private var inner: Path? = null
+    private class Cuts {
+        val box = Path()
+        val corner = Path()
+        val radii = FloatArray(8)
+    }
 
-    fun subtractRoundRect(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
-        val edge = inner ?: Path().also { inner = it }
-        edge.reset()
-        edge.addRoundRect(left, top, right, bottom, radii, Direction.CW)
-        op(edge, Op.DIFFERENCE)
+    private var cuts: Cuts? = null
+
+    /**
+     * The box inside a border, or one that a spread moved from there. [r] comes from [insetRadii]. Beside a wide
+     * border a curve can reach past the opposite side. [addRoundRect] would shrink every corner then, so each
+     * curve cuts the box on its own.
+     */
+    private fun innerBox(left: Float, top: Float, right: Float, bottom: Float, r: FloatArray): Path {
+        val cuts = cuts ?: Cuts().also { cuts = it }
+        cuts.box.rewind()
+        cuts.box.addRect(left, top, right, bottom, Direction.CW)
+        for (i in 0..6 step 2) {
+            val x = r[i]
+            val y = r[i + 1]
+            if (x <= 0f || y <= 0f) continue
+            cuts.radii.fill(0f)
+            cuts.radii[i] = x
+            cuts.radii[i + 1] = y
+            val atLeft = i == 0 || i == 6
+            val atTop = i < 4
+            cuts.corner.rewind()
+            cuts.corner.addRoundRect(
+                if (atLeft) left else minOf(left, right - x), if (atTop) top else minOf(top, bottom - y),
+                if (atLeft) maxOf(right, left + x) else right, if (atTop) maxOf(bottom, top + y) else bottom,
+                cuts.radii, Direction.CW,
+            )
+            cuts.box.op(cuts.corner, Op.INTERSECT)
+        }
+        return cuts.box
+    }
+
+    /** Becomes the box inside a border, whose corners [insetRadii] gives. */
+    fun setInnerBox(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
+        rewind()
+        if (radiiFit(radii, right - left, bottom - top)) {
+            addRoundRect(left, top, right, bottom, radii, Direction.CW)
+        } else {
+            set(innerBox(left, top, right, bottom, radii))
+        }
+    }
+
+    /** Cuts out what [setInnerBox] sets. The box lies within this path. */
+    fun subtractInnerBox(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
+        if (radiiFit(radii, right - left, bottom - top)) {
+            addRoundRect(left, top, right, bottom, radii, Direction.CCW)
+        } else {
+            op(innerBox(left, top, right, bottom, radii), Op.DIFFERENCE)
+        }
     }
 
     /** Becomes the area of a border with the outer corners [radii], which end as the inner ones. */
@@ -484,14 +500,7 @@ internal class BoxPath : Path() {
         reset()
         addRoundRect(0f, 0f, wPx, hPx, radii, Direction.CW)
         insetRadii(radii, wPx, hPx, bt, br, bb, bl)
-        val innerW = wPx - bl - br
-        val innerH = hPx - bt - bb
-        if (innerW <= 0f || innerH <= 0f) return
-        if (radiiFit(radii, innerW, innerH)) {
-            addRoundRect(bl, bt, wPx - br, hPx - bb, radii, Direction.CCW)
-        } else {
-            subtractRoundRect(bl, bt, wPx - br, hPx - bb, radii)
-        }
+        if (wPx - bl - br > 0f && hPx - bt - bb > 0f) subtractInnerBox(bl, bt, wPx - br, hPx - bb, radii)
     }
 }
 

@@ -47,10 +47,15 @@ class ExactCanvasView(
 
     private var showsLooks = false
 
-    /** Put the paint of the pointer, and that of a press over it, on the scene. False where it is there already. */
+    /**
+     * Put the fills of keyframes, the paint of the pointer and that of a press on the scene, each over the last.
+     * False where they are there already.
+     */
     private fun beginLooks(): Boolean {
-        if (showsLooks || gestures.hiddenReorderRowId != 0) return false
+        if (showsLooks) return false
         showsLooks = true
+        if (KEYFRAMES) gestures.swapFills()
+        if (gestures.hiddenReorderRowId != 0) return true
         if (HOVER_LOOK) hover?.beginDraw()
         if (PRESS_FEEDBACK) press?.beginDraw()
         return true
@@ -59,6 +64,7 @@ class ExactCanvasView(
     private fun endLooks() {
         if (PRESS_FEEDBACK) press?.endDraw()
         if (HOVER_LOOK) hover?.endDraw()
+        if (KEYFRAMES) gestures.swapFills()
         showsLooks = false
     }
 
@@ -204,9 +210,11 @@ class ExactCanvasView(
     init {
         if (FIELD_MOTION || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED || WEB_FRAMES) {
             gestures.onTransformUpdated = {
-                nativeTransformListener?.invoke()
-                videoTransformListener?.invoke()
-                if (FIELD_MOTION && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+                withLooks {
+                    nativeTransformListener?.invoke()
+                    videoTransformListener?.invoke()
+                    if (FIELD_MOTION && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+                }
             }
         }
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
@@ -590,7 +598,7 @@ class ExactCanvasView(
         }
         if (HOVER_LOOK) hover?.follow()
         followRipple()
-        val looks = (HOVER_LOOK || PRESS_FEEDBACK) && beginLooks()
+        val looks = (HOVER_LOOK || PRESS_FEEDBACK || KEYFRAMES) && beginLooks()
         try {
             if (onlyRoot != 0) {
                 val root = scene.nodeById(onlyRoot)

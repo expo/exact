@@ -468,18 +468,7 @@ fn build_at(
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
-        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
-        sources.swift(
-            enabled(exact_core_plan::shrinking_titles),
-            "glass/ButtonFit",
-        );
-        sources.swift(
-            enabled(exact_core_link::plan_uses_prominent_glass),
-            "glass/ButtonInk",
-        );
-        let spinner = enabled(exact_core_plan::button_spinner);
-        sources.swift(spinner, "glass/ButtonSpinner");
-        sources.swift(spinner, "scene/SpinnerWords");
+        button_metrics::link_faces(&plan, reloadable, &mut sources);
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");

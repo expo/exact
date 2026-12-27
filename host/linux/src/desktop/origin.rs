@@ -1,6 +1,11 @@
 //! The writer owns the directory. Only the worker drives the collection engine.
 use super::*;
-use crate::{host::viewport, navigation::Navigation, paint::View, Painted};
+use crate::{
+    host::{viewport, WindowFacts},
+    navigation::Navigation,
+    paint::View,
+    Painted,
+};
 use backend::{Backend, Surface};
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
 #[cfg(feature = "context-menus")]
@@ -220,20 +225,33 @@ pub(super) fn clock(engine: &mut Collecting, start: Instant) -> Result<bool, Str
     Ok(exact_origin_state::time::reads_wall_clock(plan) || api::origin::has_datetime(plan))
 }
 
+/// No controls are mounted yet. The desktop can report preferences before the first size.
+pub(super) fn first_size(
+    events: &Receiver<Action>,
+    seen: &mut appearance::Seen,
+) -> Result<Option<(u32, u32)>, String> {
+    loop {
+        match events.recv() {
+            Ok(Action::Size(w, h)) => return worker::dimensions(w, h).map(Some),
+            Ok(Action::End) | Err(_) => return Ok(None),
+            Ok(action) => seen.hear(&action),
+        }
+    }
+}
+
 pub(super) fn run(
     directory: std::path::PathBuf,
     app: api::App,
     envelope: exact_plan::collection::CollectionPlan,
     catalogue: vector::Catalogue,
     font: text::Font,
-    channels: worker::Channels,
+    mut channels: worker::Channels,
     dev: bool,
     #[cfg(any(feature = "script", feature = "notifications"))] calls: Option<script::Connect>,
 ) -> Result<(), String> {
-    let Ok(Action::Size(w, h)) = channels.events.recv() else {
+    let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
     };
-    let size = worker::dimensions(w, h)?;
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);
@@ -244,17 +262,11 @@ pub(super) fn run(
     let calls = calls
         .map(|open| open(session.engine.0.engine().plan(), channels.input.clone()))
         .transpose()?;
-    let size = startup.size;
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
-    let engine = &mut session.engine.0;
-    let launch = wall.posix_launch(engine.engine().plan().locale.is_some(), |key| {
-        std::env::var(key).ok()
-    });
-    launching_with(launch, || engine.open(channels.entry.url()))
-        .map_err(|e| format!("could not open the collection: {e:?}"))?;
-    let timed = clock(engine, zero)?;
-    engine.resize(viewport(size));
+    let timed = startup.open(&mut session.engine.0, &wall)?;
+    let size = startup.size;
+    channels.seen = startup.seen;
     let mut host = Device {
         wall: timed.then_some(wall),
         #[cfg(any(feature = "script", feature = "notifications"))]
@@ -359,6 +371,12 @@ impl Backend for Device {
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
+    }
+    fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        if facts.tell(&mut self.session.engine.0) {
+            self.settle()?;
+        }
+        Ok(())
     }
 
     fn stale(&self) -> bool {

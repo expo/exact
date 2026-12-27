@@ -4,7 +4,8 @@ use super::*;
 pub use exact_surface_build::{canvas_refusals, has_drawer, hears_surfaces};
 use exact_surface_build::{cargo, path_dependency};
 pub(super) use exact_surface_build::{
-    crate_name, dependency, drawer, engine, package, package_name, patches, shader_file, Rows,
+    crate_name, dependency, drawer, engine, package, package_name, patches, refresh_lock,
+    shader_file, Rows, APP_LOCK,
 };
 use exact_surface_build::{Calls, Target};
 use std::collections::{BTreeMap, BTreeSet};
