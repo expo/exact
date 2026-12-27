@@ -604,20 +604,19 @@ fn windows_prepares_dex_from_host_jars_in_private_storage() {
 
 #[test]
 fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
-    let build = include_str!("../../../../hybrid/build.sh")
-        .replace('\r', "")
-        .replace("\\\n", " ");
-    let expected: HashSet<_> = build
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("rm -f "))
-        .flat_map(str::split_whitespace)
-        .filter_map(|arg| {
-            let path = arg.trim_matches('"');
-            path.strip_prefix("$stage/classes/exact/android/")
-                .unwrap_or(path)
-                .strip_suffix(".class")
-        })
-        .collect();
+    let common = include_str!("../../../../hybrid/compile/compile-only.txt");
+    let mut previous = "";
+    for path in common.lines() {
+        assert!(path > previous, "duplicate or out of order: {path}");
+        previous = path;
+        let stem = path.strip_suffix(".class").unwrap();
+        for part in stem.split('/') {
+            assert!(
+                !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+                "{path}"
+            );
+        }
+    }
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path();
     let field = src.join("FieldCommandsStub.kt");
@@ -630,7 +629,59 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let staged = Features::default().kotlin_sources(src, src).unwrap();
     assert!(staged.iter().all(|path| path.is_file()));
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
+    let expected: HashSet<_> = common
+        .lines()
+        .map(|path| path.strip_suffix(".class").unwrap())
+        .chain([
+            "images/ImageSizesStubKt",
+            "images/ImageSizesStub",
+            "ExactFrameHostStubKt",
+            "ExactFrameHost",
+            "PlacementStubKt",
+            "PlacementStub",
+            "PlacementNative",
+            "SceneCommandsKt",
+            "ExactNativeViewHostStubKt",
+        ])
+        .collect();
     assert_eq!(omitted(), expected);
+    #[cfg(unix)]
+    {
+        let classes = src.join("classes/exact/android");
+        let keep = ["ExactActivity", "TextLanguageKt", "images/ImageSizes"];
+        for name in expected.iter().copied().chain(keep) {
+            let path = classes.join(format!("{name}.class"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        let result = Command::new("/bin/sh")
+            .args([
+                "-eu",
+                "-c",
+                r#"
+                root=$1 stage=$2
+                has_image_sizes=0 has_frames=0 has_placement=0
+                has_field_commands=0 has_list_reveals=0 has_native_views=0
+                . "$root/android/hybrid/host-products.sh"
+                omit_compile_only
+            "#,
+                "sh",
+            ])
+            .arg(crate::workspace().unwrap())
+            .arg(src)
+            .status()
+            .unwrap();
+        assert!(result.success());
+        for name in expected {
+            assert!(
+                !classes.join(format!("{name}.class")).try_exists().unwrap(),
+                "{name}"
+            );
+        }
+        for name in keep {
+            assert!(classes.join(format!("{name}.class")).is_file(), "{name}");
+        }
+    }
 
     fs::remove_file(frame).unwrap();
     assert!(!omitted().contains("ExactFrameHost"));
