@@ -149,6 +149,7 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node, all: &mut
 }
 
 /// A change to the box at an index in tree order.
+#[derive(Clone)]
 enum Edit {
     Style(usize, BoxStyle),
     Text(usize, i32),

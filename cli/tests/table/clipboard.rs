@@ -1,4 +1,4 @@
-use super::run;
+use super::{finding, run};
 use std::path::Path;
 
 #[test]
@@ -364,4 +364,25 @@ component App:
     ] {
         assert_eq!(package(&plan(local, target)), linked, "{target}");
     }
+}
+
+#[test]
+fn refusing_the_keyboard_package_names_blur() {
+    let entry = b"use dismiss from \"@exact/keyboard\"
+component App:
+  action hide:
+    dismiss()
+  view:
+    button \"Hide\" press=hide";
+    let manifest = br#"{
+      "app": {"id": "com.example.sample", "name": "Sample"},
+      "packages": ["@exact/keyboard"]
+    }"#;
+    let files: [(&str, &[u8]); 2] = [("app.json", manifest), ("app.contract", entry)];
+    let (out, _) = run("exact check ios", &files);
+    let d = finding(&out, "modules.send").unwrap();
+    assert!(
+        d.message.contains("Call `blur()`") && d.fixes.is_empty(),
+        "{d:?}"
+    );
 }

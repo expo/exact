@@ -500,7 +500,8 @@ fn call(
         match given.iter().position(|(n, _)| *n == f.name) {
             Some(i) => {
                 let value = given.remove(i).1;
-                if wrap {
+                // A written `none` leaves the option out.
+                if wrap && !matches!(value, Expr::None(_)) {
                     let at = value.span();
                     Expr::Some(Box::new(value), at)
                 } else {
@@ -778,6 +779,48 @@ pub(crate) fn service_types(
     }
 }
 
+/// Check each surviving call before lowering fills absent options with `none`.
+pub(crate) fn passkey_names(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
+    use local::passkeys::{PACKAGE_ID, SIGNAL};
+    let updates = |m: &&ModuleDecl| m.package == PACKAGE_ID && m.declared == SIGNAL;
+    let names: Vec<_> = file
+        .modules
+        .iter()
+        .filter(updates)
+        .map(|m| &m.name)
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    calls(file, &mut |name, args, span| {
+        if !names.iter().any(|n| n.as_str() == name) {
+            return;
+        }
+        let display = args.iter().find_map(|arg| match arg {
+            Expr::NamedArg(key, value, at) if key == "displayName" => Some((&**value, *at)),
+            _ => None,
+        });
+        let present = match display {
+            None | Some((Expr::None(_), _)) => false,
+            // The types refuse an option here, so any other value is text.
+            Some(_) => true,
+        };
+        if let Some(message) = local::passkeys::name_refusal(host, present) {
+            errors.push(error(
+                "contract-module-target-unsupported",
+                message,
+                display.map_or(span, |(_, at)| at),
+            ));
+        }
+    });
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// A module call carries its options in one record.
 fn string_option<'a>(args: &'a [Expr], field: &str) -> Option<(&'a str, Span)> {
     let Expr::Call(_, options, _) = args.first()? else {
@@ -959,6 +1002,12 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 continue;
             };
             if local::records_presence(&m.package, option) {
+                if m.package == local::passkeys::PACKAGE_ID
+                    && option == local::passkeys::IMMEDIATE
+                    && matches!(value.as_ref(), Expr::Bool(false, _) | Expr::None(_))
+                {
+                    continue;
+                }
                 found
                     .entry(m.name.clone())
                     .or_default()
