@@ -1286,6 +1286,25 @@ pub(super) const ACCOUNT: Files = &[
     ),
 ];
 
+const SIGNING: Files = &[
+    (
+        "app.json",
+        include_bytes!("../../../modules/packages/passkeys/tests/signing/app.json"),
+    ),
+    (
+        "app.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/signing/app.contract"),
+    ),
+    (
+        "app.test.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/signing/app.test.contract"),
+    ),
+    (
+        "app.ts",
+        include_bytes!("../../../modules/packages/passkeys/tests/signing/app.ts"),
+    ),
+];
+
 #[test]
 fn passkeys_answer_on_apple_hosts_android_and_the_web() {
     fn says(op: &str, files: Files, correction: &str) {
@@ -1300,17 +1319,21 @@ fn passkeys_answer_on_apple_hosts_android_and_the_web() {
     let without = whole.replace(r#"{"passkeys.rpId": "example.org"}"#, "{}");
     assert_ne!(whole, without);
     let page = [("app.json", without.as_bytes()), ACCOUNT[1]];
-    for (op, files) in [
-        ("exact check ios", ACCOUNT),
-        ("exact check macos", ACCOUNT),
-        ("exact check web", ACCOUNT),
-        ("exact check android", ACCOUNT),
-        // Only an Apple app names its domain.
-        ("exact check web", &page),
-        ("exact check android", &page),
-        ("exact test", ACCOUNT),
-    ] {
-        let (out, _) = run(op, files);
+    for (example, files) in [("account", ACCOUNT), ("signing", SIGNING)] {
+        for op in [
+            "exact check ios",
+            "exact check macos",
+            "exact check web",
+            "exact check android",
+            "exact test",
+        ] {
+            let (out, _) = run(op, files);
+            assert_eq!(out.exit_code, 0, "{example} {op}: {:?}", out.findings);
+        }
+    }
+    // Only an Apple app names its domain.
+    for op in ["exact check web", "exact check android"] {
+        let (out, _) = run(op, &page);
         assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
     }
     for host in ["linux", "windows"] {
