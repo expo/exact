@@ -506,6 +506,20 @@ impl HybridGestureSession {
             && !self.engine.is_held(node, prop)
     }
 
+    /// What keyframes show of a property that rests at `value`.
+    #[cfg(any(test, exact_android_keyframes))]
+    pub(crate) fn sample_over(
+        &mut self,
+        node: u64,
+        property: Property,
+        value: Value,
+    ) -> Option<Value> {
+        if self.engine.target(node, property) != Some(value) {
+            self.observe_value(node, property, value);
+        }
+        self.engine.sampled_value(node, property)
+    }
+
     fn observe_value(&mut self, node: u64, property: Property, value: Value) -> bool {
         let ok = self
             .engine

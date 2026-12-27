@@ -314,6 +314,15 @@ impl CoreLayoutDriver {
         } else {
             state.containers.remove(&id);
         }
+        // An unchanged height expression can acquire a new percentage basis.
+        if owner.is_some_and(|o| o.minimum_margins.is_some())
+            && self
+                .nodes
+                .find(&slot_key(id))
+                .is_some_and(|m| m.style.height.math_input().is_some())
+        {
+            state.queries.entry(id).or_default();
+        }
         let changed_space = match owner {
             Some(r) => state.owners.insert(id, r).is_none(),
             None => state.owners.remove(&id).is_some(),

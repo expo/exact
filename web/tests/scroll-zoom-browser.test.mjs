@@ -250,7 +250,6 @@ test('a page from right to left scrolls to both edges', () => open('rtl', async 
 }));
 
 test('a zoomed photo scrolls to its edge before the row pages', () => open('row', async page => {
-  if (engine === 'webkit') return;
   const offsets = () => page.evaluate(() => ['pager', 'box0'].map(id => Math.round(document.querySelector(`[data-testid=${id}]`).scrollLeft)));
   for (let i = 0; i < 3; i++) await wheel(page, 'box0', 0, 0, -100);
   const { width } = await frame(page, 'box0');

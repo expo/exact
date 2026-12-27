@@ -97,11 +97,11 @@ pub(super) type Interim = exact_core_engine::CoreEngine<
 pub(super) type Interim = exact_core_engine::CoreEngine;
 
 /// Keep per-app and stamped products on the same style metrics.
-pub(super) const COLUMN: Column = if cfg!(all(
-    not(exact_core_product),
-    any(
-        exact_button_metrics,
-        all(exact_key_routes, not(target_os = "ios"))
+pub(super) const COLUMN: Column = if cfg!(any(
+    target_os = "ios",
+    all(
+        not(exact_core_product),
+        any(exact_button_metrics, exact_key_routes)
     )
 )) {
     // The portable worker harness requests the same UIKit admission as a device.
@@ -188,11 +188,7 @@ fn product(
     let host = HostInputs {
         viewport,
         platform: measure.for_plan(plan.plan()),
-        column: if cfg!(target_os = "ios") {
-            Column::Ios
-        } else {
-            COLUMN
-        },
+        column: COLUMN,
     };
     #[cfg(all(exact_grouped_rows, target_os = "ios"))]
     let (links, card_floor) = {

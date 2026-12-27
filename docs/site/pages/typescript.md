@@ -151,7 +151,7 @@ An answer that does not have the declared type fails the call too. The code is `
 
 ## Wait for a promise
 
-An `async` function works on every host. On the web, iOS, macOS and Android, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract. On Linux, an app cannot combine Linux modules with an `app.ts` worker.
+An `async` function works on every host. On the web, iOS, macOS, Android and Linux, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract. On Linux, an app whose `app.ts` stands beside its own modules cannot also have a collection, a Contract HTTP source, remote images, kept secrets, clipboard calls or a module that uses the camera, and the module's operations cannot take or return `bytes`.
 
 A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`. In ibex, other promises must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
@@ -346,7 +346,7 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
 - On the web, each file can be at most 256 KiB.
 - Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`. An app that exports `pickFiles`, `saveFile` or `shareFiles` builds only for the web, so [run its tests in a browser](testing.md#run-a-file-in-a-browser).
-- `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS and Android).
+- `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS, Android and Linux).
 - `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
 
 ## Keep a secret
@@ -395,7 +395,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch`. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
-For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. On Linux the app cannot also have a collection, an account, a document store, `@exact/` packages or a Contract HTTP source, and it needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools). In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
+For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. On Linux the app can also have a [device collection](data.md#check-which-hosts-run-it), but not an account, a document store, native modules or a Contract HTTP source. It needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools). In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
 `exact:http` and [`exact:secrets`](#keep-a-secret) are the only `exact:` imports that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
 
@@ -453,7 +453,7 @@ Check what the server applied and reconcile your app’s state before retrying. 
 
 ### Talk to a device on the local network
 
-Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port.
+Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS, Android and Linux, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port. An app on Linux cannot use `exact:http` beside `nearbyServices`, so it asks for the address in a text field or sends the request from an [app-owned module](../../@main/modules/AUTHORING.md).
 
 ```ts
 import { fetch } from "exact:http";
@@ -578,7 +578,7 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there. Set it to the folder that holds `esbuild-0.28.2-tsc-7.0.2`, with `bin/exact-ts-build` beside it for Android.
 
-Without the tools, `exact check ios` and `exact check android` still check the Contract and grants. They warn that they skipped `app.ts` and exit 0 if there are no errors. With `--strict`, that warning fails the check. An app with `dataActor` requires the tools even without `--strict`.
+Without the tools, `exact check ios` and `exact check android` still check the Contract and grants. They warn that they skipped `app.ts` and exit 0 if there are no errors. `exact check android` also warns when `bin/exact-ts-build` is missing, because the build needs it. With `--strict`, these warnings fail the check. An app with `dataActor` requires the tools even without `--strict`.
 
 Without the tools, the web still builds the Words example and reports `web.ts-check-skipped`. Both `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`. `exact check windows` needs the tools when the Contract calls a function of `app.ts`. The `exact test` command needs the tools for imports, for public settings and for `dataActor`. It runs a single-file `app.ts` inline when the app uses none of them.
 

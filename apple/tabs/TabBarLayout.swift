@@ -72,7 +72,7 @@ final class PageTabController: UITabBarController {
   /// UIKit draws the vertical capsule beside UITabBar. Follow a tab up to its full-size
   /// host. Leave the layout alone if that would resize the bar itself or the page.
   @available(iOS 27.0, *)
-  private func columnHost() -> UIView? {
+  func columnHost() -> UIView? {
     guard let page = selectedViewController?.viewIfLoaded else { return nil }
     // Tabs under More have no frame in the capsule.
     for tab in tabs.reversed() {
