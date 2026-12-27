@@ -14,10 +14,10 @@ use std::{
 pub const CANONICAL_WGSL: &str = include_str!("canonical.wgsl");
 
 const STRIDE: u32 = 108;
-/// The most groups that a page may draw in. Every device's uniform buffers hold this many.
-const GROUPS: usize = 255;
-/// The viewport, then 32 bytes for each group.
-const UNIFORM: u64 = 16 + 32 * GROUPS as u64;
+/// How many vectors hold the places of a page. Every device's uniform buffers hold this many
+/// after the viewport.
+const PLACES: usize = 1023;
+const UNIFORM: u64 = 16 * (1 + PLACES as u64);
 /// How many instances share one test of whether they are on the screen.
 const CHUNK: u32 = 64;
 /// The atlas's sides in texels. The first holds over a thousand glyphs of a 34-pixel font.
@@ -126,7 +126,7 @@ pub(crate) struct Pass {
 impl Chunk {
     /// How far it is from where it would show, in screens. Zero when it touches there.
     fn away(&self, screen: [f32; 2], placed: &[Placed]) -> f32 {
-        let Placed { offset, clip } = placed[self.group];
+        let Placed { offset, clip, .. } = placed[self.group];
         let axis = |axis: usize| {
             let start = self.bounds[axis] + offset[axis];
             let end = self.bounds[axis + 2] + offset[axis];
@@ -156,8 +156,10 @@ pub struct Renderer {
     pictures: HashMap<RasterKey, (u32, Option<Vec<u8>>)>,
     next_texture: u32,
     pub(crate) groups: Vec<Group>,
-    /// The groups that the page draws in, in the order of the uniform buffer.
+    /// The groups that the page draws in, and those with rounded clips that cut them, in the
+    /// order of the uniform buffer.
     slots: Vec<usize>,
+    rounds: Vec<usize>,
     pub(crate) chunks: Vec<Chunk>,
     pub(crate) covers: Vec<Cover>,
     pub(crate) marks: Vec<Mark>,
@@ -214,14 +216,25 @@ fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
     }
 }
 
+/// Whether a group cuts something with these edges.
+fn cuts(Group { clip, corners, .. }: &Group, edges: [f32; 4]) -> bool {
+    let out = |i: usize, by: f32| match i {
+        0 | 1 => edges[i] < clip[i] + by,
+        _ => edges[i] > clip[i] - by,
+    };
+    // Each corner's side in x and in y, in the order of the edges.
+    let sides = [[0, 1], [2, 1], [2, 3], [0, 3]];
+    (0..4).any(|i| out(i, 0.))
+        || (0..4).any(|i| {
+            let ([x, y], [rx, ry]) = (sides[i], [corners.x[i], corners.y[i]]);
+            rx > 0. && ry > 0. && out(x, rx) && out(y, ry)
+        })
+}
+
 /// The nearest group around something with these edges that moves it or cuts it, from the one it
 /// is in. Most boxes that clip cut nothing, and what is in them can share the group around.
 fn clipping(groups: &[Group], mut group: usize, edges: [f32; 4]) -> usize {
-    while group != 0 && !groups[group].scrolls {
-        let clip = groups[group].clip;
-        if (0..2).any(|i| edges[i] < clip[i] || edges[i + 2] > clip[i + 2]) {
-            break;
-        }
+    while group != 0 && !groups[group].scrolls && !cuts(&groups[group], edges) {
         group = groups[group].within;
     }
     group
@@ -251,6 +264,7 @@ impl Renderer {
             next_texture: first_handle,
             groups: vec![],
             slots: vec![],
+            rounds: vec![],
             chunks: vec![],
             covers: vec![],
             marks: vec![],
@@ -354,10 +368,20 @@ impl Renderer {
                 }),
             }
         }
-        if self.slots.len() > GROUPS {
+        self.rounds.clear();
+        let mut seen = vec![false; page.groups.len()];
+        for slot in &self.slots {
+            let around = |group: &usize| Some(page.groups[*group].within);
+            self.rounds.extend(
+                std::iter::successors(Some(*slot), around)
+                    .take_while(|group| *group != 0 && !std::mem::replace(&mut seen[*group], true))
+                    .filter(|group| page.groups[*group].corners != Corners::default()),
+            );
+        }
+        let (cut, round) = (self.slots.len(), self.rounds.len());
+        if 2 * cut + 4 * round > PLACES {
             return Err(format!(
-                "the page has {} boxes that scroll or cut their content, and the canonical renderer draws {GROUPS}; fix: draw this page with the platform's renderer",
-                self.slots.len()
+                "the page has {cut} boxes that scroll or cut their content and {round} that are rounded, more than the canonical renderer has room for; fix: draw this page with the platform's renderer",
             ));
         }
         self.chunks = chunks;
@@ -554,10 +578,26 @@ impl Renderer {
         let mut now = Vec::with_capacity(self.uniform.len());
         let mut write = |values: [f32; 4]| now.extend(values.iter().flat_map(|v| v.to_le_bytes()));
         write([screen[0], screen[1], 0., 0.]);
+        let mut starts = vec![0.; placed.len()];
+        for (nth, round) in self.rounds.iter().enumerate() {
+            starts[*round] = (2 * self.slots.len() + 4 * nth) as f32;
+        }
         for slot in &self.slots {
-            let Placed { offset, clip } = placed[*slot];
-            write([offset[0], offset[1], 0., 0.]);
+            let Placed {
+                offset,
+                clip,
+                round,
+                ..
+            } = placed[*slot];
+            write([offset[0], offset[1], starts[round], 0.]);
             write(clip);
+        }
+        for round in &self.rounds {
+            let Corners { x, y } = self.groups[*round].corners;
+            let Placed { edges, next, .. } = placed[*round];
+            for part in [edges, x, y, [starts[next], 0., 0., 0.]] {
+                write(part);
+            }
         }
         self.uniform.resize(now.len(), 0xff);
         let differs =
@@ -582,11 +622,17 @@ impl Renderer {
             if cover.end <= instances.start || cover.end > instances.end {
                 return false;
             }
-            let Placed { offset, clip } = placed[cover.group];
-            (0..2).all(|axis| {
-                let [start, end] = [axis, axis + 2].map(|i| cover.edges[i] + offset[axis]);
-                start.max(clip[axis]) <= 0. && end.min(clip[axis + 2]) >= screen[axis]
-            })
+            let Placed {
+                offset,
+                clip,
+                round,
+                ..
+            } = placed[cover.group];
+            round == 0
+                && (0..2).all(|axis| {
+                    let [start, end] = [axis, axis + 2].map(|i| cover.edges[i] + offset[axis]);
+                    start.max(clip[axis]) <= 0. && end.min(clip[axis + 2]) >= screen[axis]
+                })
         })
     }
 
@@ -612,7 +658,7 @@ impl Renderer {
                     None => continue,
                 },
             };
-            let Placed { offset, clip } = placed[chunk.group];
+            let Placed { offset, clip, .. } = placed[chunk.group];
             let shown = (0..2).all(|axis| {
                 let start = chunk.bounds[axis] + offset[axis];
                 let end = chunk.bounds[axis + 2] + offset[axis];
@@ -788,7 +834,7 @@ impl Renderer {
                 vec![
                     BindingLayout {
                         binding: 0,
-                        visibility: Stages::Vertex,
+                        visibility: Stages::VertexFragment,
                         kind: BindingKind::Uniform,
                     },
                     BindingLayout {
