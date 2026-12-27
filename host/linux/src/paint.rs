@@ -39,6 +39,7 @@ mod pages;
 mod posed;
 #[cfg(feature = "slider")]
 mod slider;
+mod solid;
 #[cfg(feature = "toggles")]
 mod toggles;
 #[cfg(feature = "desktop-video")]
@@ -63,6 +64,7 @@ pub use posed::Pose;
 pub(crate) use slider::slider_track;
 #[cfg(feature = "slider")]
 pub use slider::Suggestions;
+use solid::{corners, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
@@ -1376,42 +1378,6 @@ fn shows(paint: &Paint) -> bool {
     paint.background_light & 255 != 0
         || paint.background_dark & 255 != 0
         || [paint.top, paint.right, paint.bottom, paint.left] != [0.; 4]
-}
-
-fn corners(paint: &Paint) -> Radii {
-    [
-        (paint.top_left_x, paint.top_left_y),
-        (paint.top_right_x, paint.top_right_y),
-        (paint.bottom_right_x, paint.bottom_right_y),
-        (paint.bottom_left_x, paint.bottom_left_y),
-    ]
-    .map(|(rx, ry)| (pixel(rx), pixel(ry)))
-}
-
-fn solid(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rgba: u32) -> bool {
-    let seen = rect.intersect(clip.rect);
-    if seen.is_empty() {
-        return true;
-    }
-    let square = radii == SQUARE;
-    // Keep doubled distances and their squared sum within signed 32 bits.
-    if rgba & 255 != 255
-        || clip.round.is_some()
-        || radii != [(radii[0].0, radii[0].0); 4]
-        || (!square && rect.w.max(rect.h) > MAX_EDGE)
-        || quads.len() >= MAX_QUADS
-    {
-        return false;
-    }
-    quads.push(Quad {
-        rect: if square { seen } else { rect },
-        clip: seen,
-        rgba,
-        glyph: None,
-        // All eight radii are equal. The shorter side bounds their diameter.
-        radius: radii[0].0.clamp(0, rect.w.min(rect.h) / 2) as u16,
-    });
-    true
 }
 
 fn caption<const HARDWARE: bool>(

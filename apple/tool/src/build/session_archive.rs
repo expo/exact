@@ -21,6 +21,7 @@ pub(super) struct SessionArchive {
     pub send_keys: bool,
     pub file_drops: bool,
     pub gestures: bool,
+    pub layout_pan: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -82,6 +83,8 @@ impl SessionArchive {
                         && plan.field_index(row.ty, PRODUCTION).is_some()
                 }) || app.join("delivery.json").is_file()
             }),
+            layout_pan: development_app.is_some()
+                || exact_core_plan::presentation::conditional_pan(plan),
             field_defaults: !plan.declared_defaults().is_empty(),
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
@@ -209,6 +212,11 @@ impl SessionArchive {
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
             (self.file_drops, "-file-drops", "exact_mac_file_drops"),
+            (
+                self.layout_pan || self.development,
+                "-layout-pan",
+                "exact_layout_pan",
+            ),
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),
