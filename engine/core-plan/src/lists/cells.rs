@@ -69,15 +69,34 @@ fn host_inset(host: &crate::Links) -> Option<f64> {
     crate::vocab::list_row_inset(col).map(f64::from)
 }
 
+// The generated scroll takes the cell's place. Its first child takes the
+// inset so the content fills the closed viewport and Delete lies outside it.
+fn cell(
+    p: &Plan,
+    node: &exact_plan::NodesRow,
+    parent: impl Fn(&exact_plan::NodesRow) -> Option<NodesId>,
+) -> Option<(NodesId, u8)> {
+    let owner = parent(node)?;
+    let row = p.node(owner);
+    let swipe = |n: &exact_plan::NodesRow| {
+        n.node_type == NodeType::ScrollView as u8 && crate::swipes::is_delete_row(p, n)
+    };
+    if row.node_type == NodeType::List as u8 {
+        Some((owner, if swipe(node) { !PHYSICAL } else { u8::MAX }))
+    } else if node.order == 0 && swipe(&row) {
+        let list = parent(&row)?;
+        (p.node(list).node_type == NodeType::List as u8).then_some((list, PHYSICAL))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn rules(p: &Plan, id: NodesId, host: &crate::Links, out: &mut Vec<StyleRule>) {
-    let Some(parent) = p
-        .layout_parent(&p.node(id))
-        .filter(|&pid| p.node(pid).node_type == NodeType::List as u8)
-    else {
+    let Some((list, keep)) = cell(p, &p.node(id), |node| p.layout_parent(node)) else {
         return;
     };
     let inset = host_inset(host);
-    let mask = node_mask(p, id, parent_flags(p, parent, host, inset.is_some()));
+    let mask = node_mask(p, id, parent_flags(p, list, host, inset.is_some()) & keep);
     for property in properties(mask) {
         let value = match property {
             P::SHRINK => StyleValue::Factor(0.0f32.to_bits()),
@@ -263,14 +282,16 @@ pub(crate) fn select(
     let parent = p.layout_parents();
     let mut fields = Vec::new();
     for (i, node) in p.nodes.iter().enumerate().filter(|(_, n)| n.arm.is_some()) {
-        let Some(list) = parent(&node) else { continue };
+        let Some((list, keep)) = cell(p, &node, &parent) else {
+            continue;
+        };
         if let Some(mask) = mask_for(&lists, list.0) {
-            if mask & SECTION != 0 {
+            if mask & keep & SECTION != 0 {
                 if let Some(space) = section_space(p, NodesId(i as u32), host) {
                     sections.push((list, space));
                 }
             }
-            let mask = node_mask(p, NodesId(i as u32), mask & !SECTION);
+            let mask = node_mask(p, NodesId(i as u32), mask & keep & !SECTION);
             if mask != 0 {
                 fields.push((i as u32, mask));
             }

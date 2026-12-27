@@ -116,6 +116,7 @@ internal class ExactDialogHost(
         var request = 0
         /** One batch closed the dialog and opened it again, so it needs a new window. */
         var reopened = false
+        var panelDark: Boolean? = null
         val open get() = presentation != 0
         val popover get() = POPOVERS && presentation >= 2
         val routed get() = ROUTE_SHEETS && root != 0
@@ -323,10 +324,7 @@ internal class ExactDialogHost(
         // Earlier, a sheet that is about to close could take the next one's autofocus.
         for ((id, held) in presented) {
             if (held.isAlert) continue
-            held.sheetCanvas?.let { cv ->
-                cv.isDarkMode = darkMode
-                cv.invalidate()
-            }
+            held.sheetCanvas?.invalidate()
             val spec = specs[id]
             if (spec != null && spec.open) updateCard(held, spec, darkMode)
         }
@@ -981,7 +979,7 @@ internal class ExactDialogHost(
                 onSheetLocalScroll()
             },
         ).apply {
-            isDarkMode = darkMode
+            isDarkMode = spec.panelDark ?: darkMode
             renderRootOverride = spec.node
             if (PRESS_DETAIL || CONTEXT_MENUS || POINTER_EVENTS) pressViewport = hostCanvas()
             if (recreatedSameSheet) {
@@ -1158,7 +1156,6 @@ internal class ExactDialogHost(
     ) {
         updateCard(record, spec, darkMode, density)
         record.sheetCanvas?.let { cv ->
-            cv.isDarkMode = darkMode
             cv.renderRootOverride = spec.node
             cv.syncGesturesFromScene()
         }
@@ -1185,6 +1182,8 @@ internal class ExactDialogHost(
         val node = scene.nodes[spec.node]
         val card = record.sheetCard
         if (card != null && node != null) {
+            val panelDark = spec.panelDark ?: darkMode
+            record.sheetCanvas?.isDarkMode = panelDark
             val (availW, availH) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
             record.lastAvailW = availW
             record.lastAvailH = availH
@@ -1233,7 +1232,7 @@ internal class ExactDialogHost(
             if (spec.kind == 1 && detentState != null) {
                 card.syncGrabber(
                     visible = detentState.grabberVisible,
-                    pillArgb = grabberPillArgb(themeState.onSurfaceArgb(darkMode)),
+                    pillArgb = grabberPillArgb(themeState.onSurfaceArgb(panelDark)),
                     canCycle = detentState.canCycle(contentDp, availH, density),
                     insetPx = detentState.handleInsetPx(contentDp, availH, density),
                 )
@@ -1241,7 +1240,7 @@ internal class ExactDialogHost(
                 card.syncGrabber(visible = false, pillArgb = 0, canCycle = false)
             }
 
-            val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(darkMode))
+            val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(panelDark))
             val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
                 maxOf(node.radiusTL, node.radiusTR) * density
             } else {

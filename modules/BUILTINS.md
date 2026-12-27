@@ -770,7 +770,7 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
 accept `disablepictureinpicture`, and Android also accepts `poster`.
 
-`startTime` and `endTime` play one part of a file on the web and in a
+`startTime` and `endTime` play one part of a video on the web and in a
 standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
 A character can keep all its moves in one file and go from one to the next.
 
@@ -824,6 +824,36 @@ Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
 `volume`, `playbackRate` and `currentTime`, and handle `play`, `pause`,
 `ended`, `error`, `timeupdate` and `durationchange`. On iOS and Android,
 either omit `controls` or set it to the literal `false`.
+
+In a standalone iOS app, give `audio` a `startTime` and an exclusive
+`endTime` in seconds. The player stops there and sends `ended`, even at
+half speed or during background playback. Changing the times replaces
+the current sentence immediately. Use `fastSeek` to replay the same
+sentence while it plays.
+
+```contract
+component App:
+  state paused = true
+  state from = 12.4
+  state until = 13.05
+  action replay:
+    paused = false
+    fastSeek("lesson", from)
+  action nextLine:
+    from = 14
+    until = 14.6
+    paused = false
+  action halted:
+    paused = true
+  view:
+    column:
+      audio "assets/chapter.wav" id="lesson" startTime=from endTime=until playbackRate=0.5 paused=paused pause=halted ended=halted
+      button "Replay" press=replay
+      button "Next line" press=nextLine
+```
+
+Seeks stay inside the range. Omit both times for normal playback and
+set `currentTime` to the position where the lesson should resume.
 
 On iOS and the web, use `waiting=waitForData playing=resume` to show
 a spinner while the sound buffers. A slow start sends `play`, then
