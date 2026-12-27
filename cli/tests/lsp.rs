@@ -965,7 +965,11 @@ fn a_token_in_a_composite_style_shows_its_unsaved_declaration() {
 fn a_design_edit_rechecks_the_contract_files_that_read_it() {
     let dir = tempfile::tempdir().unwrap();
     let design = dir.path().join("app.forma");
-    std::fs::write(&design, "forma palette\ntheme\n  tone.old = #123456 scheme=fixed\n").unwrap();
+    std::fs::write(
+        &design,
+        "forma palette\ntheme\n  tone.old = #123456 scheme=fixed\n",
+    )
+    .unwrap();
     let app = uri(&dir.path().join("app.contract"));
     let mut editor = Editor::start(json!({}), json!([]));
     editor.edit(

@@ -478,11 +478,16 @@ fn every_page_the_vocabulary_names_is_in_the_repository() {
     let sources = [
         include_str!("../../../src/vocab.rs"),
         include_str!("../../../src/vocab/concepts.md"),
-        include_str!("../../../../lower/src/vocab.rs"),
-        include_str!("../../../../syntax/src/idioms.rs"),
     ]
     .map(str::to_owned);
-    let printed = [all(&[]), all(&["--all"]), all(&["--json", "--all"])];
+    // A refused name has its advice on standard error.
+    let refused = String::from_utf8(vocab(&["random"]).stderr).unwrap();
+    let printed = [
+        all(&[]),
+        all(&["--all"]),
+        all(&["--json", "--all"]),
+        refused,
+    ];
     let mut count = 0;
     let mut broken = Vec::new();
     for text in sources.iter().chain(&printed) {
