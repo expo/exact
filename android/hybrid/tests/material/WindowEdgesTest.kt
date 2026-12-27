@@ -45,7 +45,7 @@ class WindowEdgesTest {
     }
 
     /** Report insets as the window manager does, through the view root. */
-    private fun deliver(bottom: Int) {
+    private fun deliver(bottom: Int, width: Int = 400, height: Int = 800) {
         val info = View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(decor)!!
         for ((name, edge) in listOf("mContentInsets" to bottom, "mStableInsets" to 48)) {
             (info.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(info) as Rect).set(0, 24, 0, edge)
@@ -53,8 +53,8 @@ class WindowEdgesTest {
         val root = decor.parent
         root.javaClass.getDeclaredMethod("dispatchApplyInsets", View::class.java).apply { isAccessible = true }.invoke(root, decor)
         fun fixed(n: Int) = View.MeasureSpec.makeMeasureSpec(n, View.MeasureSpec.EXACTLY)
-        decor.measure(fixed(400), fixed(800))
-        decor.layout(0, 0, 400, 800)
+        decor.measure(fixed(width), fixed(height))
+        decor.layout(0, 0, width, height)
     }
 
     @Test fun thePageFillsTheWindowAndKnowsTheBarsFromTheKeyboard() {
@@ -85,6 +85,41 @@ class WindowEdgesTest {
             assertEquals(0f, insets.current.bottom, 0f)
             assertEquals(keyboard, insets.current.keyboard, 0f)
         }
+    }
+
+    @Test fun thePageHearsOfNoSizeUntilASmallWindowHasGrownBack() {
+        show(page)
+        val heard = mutableListOf<WindowSample>()
+        val insets = measureWindow(activity, 1f) { heard += it }
+        insets.attach(page)
+        deliver(48)
+        heard.clear()
+        fun shrinkAndLeave() {
+            insets.hold(page, true)
+            page.visibility = View.GONE
+            deliver(0, 160, 90)
+            // Android can say that the small window is gone before the window has its next size.
+            page.visibility = View.VISIBLE
+            insets.hold(page, false)
+            deliver(0, 160, 90)
+            assertEquals(emptyList<WindowSample>(), heard)
+        }
+        shrinkAndLeave()
+        repeat(2) { deliver(48) }
+        assertEquals(emptyList<WindowSample>(), heard)
+        // The keyboard shows that the page listens again.
+        deliver(300)
+        assertEquals(300f, heard.single().keyboard, 0f)
+        deliver(48)
+        heard.clear()
+        shrinkAndLeave()
+        // The person turned the device in the meantime.
+        activity.resources.configuration.apply {
+            screenWidthDp = 800
+            screenHeightDp = 400
+        }
+        repeat(2) { deliver(48, 800, 400) }
+        assertEquals(listOf(WindowSample(800f, 400f, insets.current.font, 24f, 0f, 48f, 0f, 0f)), heard)
     }
 
     @Test fun thePageChoosesTheStatusIconsAndTheThemeTheButtons() {
