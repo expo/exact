@@ -2,6 +2,8 @@ private final class RustStream: @unchecked Sendable {
   let worker: RustWorker
   let ticket: UInt64
   let pointer: OpaquePointer
+  private let lock = NSLock()
+  private var stopping = false
 
   init(
     _ worker: RustWorker, _ ticket: UInt64, _ name: String, _ fields: Data,
@@ -30,6 +32,10 @@ private final class RustStream: @unchecked Sendable {
   }
 
   func stop() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !stopping else { return }
+    stopping = true
     // A hook may run arbitrary provider code. Keep the worker alive until it has run.
     DispatchQueue.global().async { [self] in
       exact_module_moduleName_cancel(worker.pointer, ticket)

@@ -252,6 +252,14 @@ use super::api::{Sender, SamplesArgs, NewestArgs, RecentArgs};
 impl Operations for Provider {
     fn samples(&mut self, _: &Context, args: SamplesArgs, sender: Sender<f64>) -> Result<(), String> {
         match args.mode.as_str() {
+            "invalid" => {
+                let (closed, hook) = std::sync::mpsc::channel();
+                sender.on_close(move || closed.send(()).unwrap());
+                sender.send(f64::NAN)?;
+                let _ = sender.send(2.);
+                hook.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+                assert!(sender.closed() && sender.send(3.).is_err());
+            }
             "empty" => return Ok(()),
             "fail" => return Err("offline".into()),
             "panic" => {
@@ -263,7 +271,17 @@ impl Operations for Provider {
             "burst" => for i in 1..=10 { sender.send(i as f64)?; },
             _ => {
                 let (closed, hook) = std::sync::mpsc::channel();
-                sender.on_close(move || closed.send(()).unwrap());
+                let waiting = format!("{}.waiting", args.mode);
+                sender.on_close(move || {
+                    unsafe extern "C" { fn pthread_main_np() -> i32; }
+                    // SAFETY: Darwin accepts this query on any thread.
+                    assert_eq!(unsafe { pthread_main_np() }, 0);
+                    std::fs::write(&waiting, "").unwrap();
+                    while std::path::Path::new(&waiting).exists() {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    closed.send(()).unwrap();
+                });
                 std::thread::spawn(move || {
                     while sender.send(1.).is_ok() {}
                     hook.recv().unwrap();
@@ -320,6 +338,15 @@ int main(void) {
     exact_module_LocalFirst_next(i < 2 ? recent : newest, done, reply);
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
   }
+  // A bad number ends the reader even without Swift stopping it.
+  const char *fields = "{\"mode\":\"invalid\"}";
+  struct exact_reader *invalid = exact_module_LocalFirst_start(
+      first, 4, (void *)"samples", 7, (void *)fields, strlen(fields), 2, true);
+  for (int i = 0; i < 2; ++i) {
+    exact_module_LocalFirst_next(invalid, done, reply);
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  }
+  exact_module_LocalFirst_free(invalid);
   exact_module_LocalFirst_free(recent);
   exact_module_LocalFirst_free(newest);
   call(exact_module_LocalSecond_call, second, "read", "{\"label\":\"b\"}");
@@ -479,6 +506,8 @@ int objc(void) {
 0 9
 0 10
 0 10
+1 invalid number in the result
+1 provider retired
 0 "second: b from a file"
 1 provider panicked
 0 {"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"c"}
@@ -619,10 +648,26 @@ extension ExactSDKHost: ModuleServiceLifetime {}
       return true
     }
     precondition(values == (1...10).map(String.init) && last == Data("10".utf8))
-    let newest = try await invoke(111, "newest", [:])
-    precondition(newest == last)
-    let recent = try await invoke(112, "recent", [:])
-    precondition(recent == last)
+    // Suppress frames and timers until the final flush. A direct publisher
+    // would skip the scheduling request even if Rust coalesced the whole burst.
+    let scheduled = AsyncStream<Void>.makeStream()
+    host.forEachModule { $0.context.isLive = { scheduled.continuation.yield(()); return false } }
+    var published = [Data]()
+    let newest = try await invoke(111, "newest", [:]) {
+      published.append($0)
+      return true
+    }
+    host.forEachModule { $0.context.isLive = nil }
+    scheduled.continuation.finish()
+    var requests = scheduled.stream.makeAsyncIterator()
+    let requested = await requests.next() != nil
+    precondition(requested && published == [last] && newest == last)
+    published.removeAll()
+    let recent = try await invoke(112, "recent", [:]) {
+      published.append($0)
+      return true
+    }
+    precondition(published.suffix(2) == [Data("9".utf8), last] && recent == last)
     let final = try await invoke(113, "samples", ["mode": "panic"])
     precondition(final == Data("7".utf8))
     for (mode, error) in [("empty", "empty stream"), ("fail", "offline")] {
@@ -659,9 +704,14 @@ extension ExactSDKHost: ModuleServiceLifetime {}
       precondition(reply == "NAME: open")
       if id == 120 { subscription.cancel() }
       else { AppModuleHost.detach(from: owner) }
+      // Only this task can release the hook, after cancel or detach returns.
+      for marker in [path.appendingPathExtension("waiting"), path] {
+        while !FileManager.default.fileExists(atPath: marker.path) {
+          try await Task.sleep(for: .milliseconds(50))
+        }
+        try FileManager.default.removeItem(at: marker)
+      }
       _ = await subscription.result
-      while !FileManager.default.fileExists(atPath: path.path) { try await Task.sleep(for: .milliseconds(50)) }
-      try FileManager.default.removeItem(at: path)
     }
     print("retired")
   }

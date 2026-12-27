@@ -52,7 +52,10 @@ impl Reply {
         #[cfg(exact_streams)]
         if let Some(output) = self.stream.take() {
             if status == REFUSED {
-                *output.failure.lock().unwrap() = Some(text.to_owned());
+                *output
+                    .failure
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(text.to_owned());
                 output.line.close();
             }
             return;

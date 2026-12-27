@@ -62,7 +62,11 @@ impl Reader {
             .spawn(move || {
                 for mut reply in queue {
                     let Some(value) = line.next() else {
-                        match failure.lock().unwrap().take() {
+                        match failure
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .take()
+                        {
                             Some(reason) => reply.send(REFUSED, &reason),
                             None => reply.send(ANSWERED, ""),
                         }
@@ -70,7 +74,11 @@ impl Reader {
                     };
                     match json::write(&value) {
                         Ok(text) => reply.send(ANSWERED, &text),
-                        Err(reason) => reply.send(REFUSED, &reason),
+                        Err(reason) => {
+                            line.close();
+                            reply.send(REFUSED, &reason);
+                            break;
+                        }
                     }
                 }
             });
