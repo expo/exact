@@ -33,7 +33,7 @@ object PageSlideTest {
             return back.onPagesChanged(scene, still, DENSITY, WIDTH, HEIGHT, now)
         }
 
-        val moves get() = if (!back.sliding) "cut" else if (back.outgoingNodeId == 0) "close" else "open"
+        val moves get() = if (!back.sliding) "cut" else if (back.slidesOver) "over" else if (back.outgoingNodeId == 0) "close" else "open"
         fun frame() = back.currentFrame(WIDTH, HEIGHT, DENSITY)!!
         fun top() = scene.entries.single { it.selected && scene.nodes[it.nodeId]?.isCovered == false }.nodeId
     }
@@ -60,9 +60,9 @@ object PageSlideTest {
             same(moves, quick.moves, "$i $name")
             same(false, calm.change(delta, now, still = true), "$i $name moves with less motion")
             if (moves == "cut") continue
-            same(moves == "close", quick.left != null, "$i $name keeps the page that leaves")
-            check(quick, now, closing = moves == "close")
-            quick.back.stepAnimation(now + 40)
+            same(moves == "close" || name == "back", quick.left != null, "$i $name keeps the page that leaves")
+            if (moves == "over") checkOver(quick, now, closing = name == "back") else check(quick, now, closing = moves == "close")
+            if (moves != "over") quick.back.stepAnimation(now + 40)
         }
 
         // A page that left while nothing could move does not slide later.
@@ -114,7 +114,15 @@ object PageSlideTest {
             }
         }
 
-        // A view of its own would stay in place, on either page, at the start and on the way.
+        // The picture of the old page has no surface, so it cannot go over a page that gets its first view in the same change.
+        var views = false
+        val gains = Host { scene -> if (views) scene.nodes[scene.nodes[page(scene, upper = true)!!.nodeId]!!.children.first()]!!.kind = KIND_FIELD }
+        steps.take(3).forEach { gains.change(it.third, 1000L) }
+        views = true
+        gains.change(steps[3].third, 1000L)
+        same("cut", gains.moves, "closes onto a page that gets a field")
+
+        // With a view of its own on either page only the old one moves. A view that comes on the way ends the slide.
         for (kind in listOf(KIND_FIELD, KIND_VIDEO, KIND_FRAME, KIND_NATIVE_VIEW)) for (upper in listOf(true, false)) {
             val put = { scene: SceneState ->
                 // The page is alone at the start.
@@ -123,7 +131,9 @@ object PageSlideTest {
             val where = "kind $kind on the ${if (upper) "upper" else "lower"} page"
             val first = Host(put)
             steps.take(2).forEach { first.change(it.third, 1000L) }
-            same("cut", first.moves, where)
+            same("over", first.moves, where)
+            steps.slice(2..3).forEach { first.change(it.third, 1000L) }
+            same("over", first.moves, "back from $where")
 
             val late = Host()
             steps.take(2).forEach { late.change(it.third, 1000L) }
@@ -140,6 +150,26 @@ object PageSlideTest {
             same(false, closing.back.isActive, "closes on after $where")
         }
         println("PageSlideTest passed")
+    }
+
+    /** The new page is in its place, and the old one goes over it as it goes before any other page. */
+    private fun checkOver(host: Host, start: Long, closing: Boolean) {
+        same(host.top(), host.back.incomingNodeId, "the page in place")
+        same(if (closing) 0 else beneath(host), host.back.coveredNodeId, "the page to take a picture of")
+        val way = if (closing) WAY else -WAY
+        var last = host.frame()
+        same(listOf(0f, 1f, 0f), listOf(last.outgoingTxPx + 0f, last.outgoingAlpha, last.incomingAlpha), "start")
+        for (ms in 20..100 step 20) {
+            same(true, host.back.stepAnimation(start + ms), "$ms ms")
+            // The views of the page in place change as they like.
+            host.back.onSceneUpdated(host.scene, false, start + ms) { true }
+            val now = host.frame()
+            same(true, now.outgoingTxPx / way > last.outgoingTxPx / way && now.outgoingAlpha < last.outgoingAlpha, "$ms ms: the old page goes")
+            same(listOf(0f, 1f - now.outgoingAlpha), listOf(now.incomingTxPx + 0f, now.incomingAlpha), "$ms ms: the new page rests")
+            last = now
+        }
+        same(false, host.back.stepAnimation(start + 105), "the slide ends with the old page")
+        same(false, host.back.isActive, "at rest")
     }
 
     /** From one page to the other: the old one fades before the new one shows, and both go the same way. */

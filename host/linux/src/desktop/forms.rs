@@ -1,5 +1,6 @@
 //! One native menu item per displayed option (LLP 1231.000 D22).
 use super::*;
+pub(super) mod color;
 pub(super) mod files;
 pub(super) mod picker;
 use exact_core_engine::forms::{Choice, Choices};
@@ -327,9 +328,7 @@ enum Holder {
     Touch(gdk::EventSequence),
 }
 
-/// The least distance between two marks of a slider, and how much shorter than the slider the
-/// line of its marks is, in pixels.
-const MARK_GAP: f64 = 8.;
+/// How much shorter than the slider the line of its marks is, in pixels.
 const MARK_INSET: f64 = 30.;
 
 /// What a checkbox, a switch or a slider shows.
@@ -360,10 +359,20 @@ pub(super) struct Slide {
     tx: Sender<Action>,
 }
 
+fn scale() -> gtk4::Scale {
+    let scale = gtk4::Scale::new(gtk4::Orientation::Horizontal, None::<&gtk4::Adjustment>);
+    scale.set_draw_value(false);
+    scale
+}
+
+/// The height that the theme gives a slider.
+pub(super) fn slider_height() -> f32 {
+    scale().measure(gtk4::Orientation::Vertical, -1).0 as f32
+}
+
 impl Slide {
     pub fn new(target: Target, tx: Sender<Action>, applying: Rc<Cell<bool>>) -> Rc<Self> {
-        let widget = gtk4::Scale::new(gtk4::Orientation::Horizontal, None::<&gtk4::Adjustment>);
-        widget.set_draw_value(false);
+        let widget = scale();
         widget.set_round_digits(-1);
         // Leave scrolling to the list containing the range.
         for c in widget
@@ -437,20 +446,18 @@ impl Slide {
     }
 
     /// Mark the suggestions while each has room beside the next one.
-    fn mark(&self, marks: &[f64], [min, max]: [f64; 2], width: f64) {
-        let gap = MARK_GAP * (max - min) / (width - MARK_INSET).max(1.);
-        let crowded = marks.windows(2).any(|pair| pair[1] - pair[0] < gap);
-        let marks = if crowded { &[] } else { marks };
+    fn mark(&self, form: &Form, width: f64) {
+        let marks = form.state.spaced(&form.marks, width - MARK_INSET);
         if *self.marks.borrow() != marks {
             self.widget.clear_marks();
             for &at in marks {
                 self.widget.add_mark(at, gtk4::PositionType::Bottom, None);
             }
-            // Marks make the slider taller, and layout gives it the height of a plain one.
+            // Put the spare padding above the thumb. The marks already leave room below it.
             let padding = if marks.is_empty() {
                 ""
             } else {
-                "padding-top: 2px; padding-bottom: 2px;"
+                "padding-top: 4px; padding-bottom: 0;"
             };
             self.padding
                 .borrow_mut()
@@ -597,7 +604,7 @@ pub(super) fn apply(w: &Widget, form: &Form, width: i32, kept: Option<&Kept>) {
                 .widget
                 .adjustment()
                 .configure(value, min, max, step, step * 10., 0.);
-            slide.mark(&form.marks, [min, max], width.into());
+            slide.mark(form, width.into());
         }
     }
 }

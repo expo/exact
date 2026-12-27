@@ -6,6 +6,10 @@ import android.util.AttributeSet;
 import android.view.View;
 
 public class TextView extends View {
+    public void setTextColor(int color) {}
+    public void setTextSize(int unit, float size) {}
+    public void setFontFeatureSettings(String features) {}
+    public void setSingleLine(boolean value) {}
     private CharSequence text = "";
     private boolean scrollsHorizontally;
     public boolean isHorizontallyScrollable() { return scrollsHorizontally; }

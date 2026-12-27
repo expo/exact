@@ -8,12 +8,16 @@ struct Display {
     field: Option<Arc<Picker>>,
     dialog: glib::WeakRef<Window>,
     chooser: Option<Rc<files::Chooser>>,
+    color: Option<color::Swatch>,
 }
 
 impl Display {
     fn close(&self) {
         if let Some(chooser) = &self.chooser {
             chooser.cancel();
+        }
+        if let Some(color) = &self.color {
+            color.cancel();
         }
         if let Some(window) = self.dialog.upgrade() {
             window.destroy();
@@ -56,6 +60,10 @@ impl Field {
                 chooser.open(&parent, field, target, tx.clone());
                 return;
             }
+            if let Some(color) = &owner.borrow().color {
+                color.open(&parent, field, target, tx.clone());
+                return;
+            }
             let dialog = draft(&parent, field, target, tx.clone());
             owner.borrow().dialog.set(Some(&dialog));
             dialog.present();
@@ -78,6 +86,12 @@ impl Field {
         }
         if let (Some(chooser), Some(options)) = (&current.chooser, &control.files) {
             chooser.update(&control.name, options);
+            return;
+        }
+        if field.kind == Kind::Color {
+            let swatch = || color::Swatch::new(&self.button);
+            let color = current.color.get_or_insert_with(swatch);
+            color.update(&self.button, &control.name, &field.value);
             return;
         }
         drop(current);
@@ -146,7 +160,12 @@ fn draft(parent: &Window, field: Arc<Picker>, target: Target, tx: Sender<Action>
         .placeholder_text(format)
         .activates_default(true)
         .build();
-    let help = limits(&field);
+    let mut help = limits(&field);
+    if let Some(step) = field.step {
+        let unit = if date { "days" } else { "minutes" };
+        let comma = if help.is_empty() { "" } else { ", " };
+        help += &format!("{comma}every {step} {unit}");
+    }
     let label = if help.is_empty() {
         format.to_owned()
     } else {

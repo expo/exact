@@ -164,6 +164,9 @@ pub enum Provider {
     Origin,
     #[cfg(feature = "script")]
     OriginScript,
+    /// As `OriginScript`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    OriginScriptHttp,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
@@ -209,7 +212,11 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
-            Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
+            Some(Type) => {
+                collection_commands |= b
+                    .direct_text(plan)
+                    .is_some_and(|name| name == "color" || command_control(name))
+            }
             _ => {}
         }
     }
@@ -1161,7 +1168,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     }
                     continue;
                 }
-                if matches!(prop, SmartQuotes | SmartDashes | TextReplacement) {
+                if matches!(
+                    prop,
+                    SmartQuotes | SmartDashes | SmartInsertDelete | TextReplacement
+                ) {
                     if exact_core_plan::binding_literal_value(p, &b)
                         != Some(exact_plan::Value::Bool(false))
                     {

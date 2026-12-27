@@ -182,7 +182,7 @@ class AppleSigning:
         with self.assertRaisesRegex(ValueError, "host.ios.mailClient.*mailto"):
             approve(True)
         config["protocol_handlers"] = [handler]
-        request = approve(True)
+        request = approve(True, extendedVirtualAddressing=True, increasedMemoryLimit=True)
         with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U",
                                                  EXACT_STORE_CERT_SHA256=release.digest(b"leaf"))), \
              patch.object(release, "run", side_effect=run), \
@@ -192,15 +192,46 @@ class AppleSigning:
                 profile["Entitlements"] = dict(identity)
                 with self.assertRaisesRegex(ValueError, "Apple grants on request"):
                     release.profile_grants(profile, {**request, "product": product})
-            expected = {**identity, release.MAIL_CLIENT: True}
+            expected = {**identity, release.MAIL_CLIENT: True,
+                        "com.apple.developer.kernel.extended-virtual-addressing": True,
+                        "com.apple.developer.kernel.increased-memory-limit": True}
             profile["Entitlements"] = expected
             self.assertEqual(release.profile_grants(profile, request), expected)
             for product in ("ios", "ios-archive"):
                 signed = expected
                 release.distribution(self.root, {**request, "product": product})
+                for key in expected.keys() - identity.keys() - {release.MAIL_CLIENT}:
+                    signed = expected.copy()
+                    del signed[key]
+                    with self.assertRaisesRegex(ValueError, key):
+                        release.distribution(self.root, {**request, "product": product})
                 signed = identity
                 with self.assertRaisesRegex(ValueError, "host.ios.mailClient"):
                     release.distribution(self.root, {**request, "product": product})
+
+    def test_device_memory_entitlements(self):
+        root, meta, _, _ = self.unsigned_archive()
+        config = json.loads((self.app / "app.json").read_bytes())
+        identity = {"application-identifier": "T.dev.exact.shop", "get-task-allow": False,
+                    "com.apple.developer.team-identifier": "T"}
+        profile = dict(TeamIdentifier=["T"], UUID="U", DeveloperCertificates=[b"leaf"],
+                       ExpirationDate=release.datetime.datetime(2099, 1, 1))
+        with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U",
+                                                 EXACT_STORE_CERT_SHA256=release.digest(b"leaf"))), \
+             patch.object(release, "check_distribution_leaf"):
+            for field, suffix in (("extendedVirtualAddressing", "extended-virtual-addressing"),
+                                  ("increasedMemoryLimit", "increased-memory-limit")):
+                key = "com.apple.developer.kernel." + suffix
+                config["host"] = {"ios": {field: True}}
+                (self.app / "app.json").write_bytes(release.encode(config))
+                meta["source"] = release.source_id(self.app)
+                request = self.preview(root, meta)
+                for allowed in (False, 1, None):
+                    profile["Entitlements"] = {**identity, key: allowed}
+                    with self.assertRaisesRegex(ValueError, key):
+                        release.profile_grants(profile, request)
+                profile["Entitlements"] = {**identity, key: True}
+                self.assertEqual(release.profile_grants(profile, request), profile["Entitlements"])
 
     def test_a_passkey_app_is_signed_for_its_domain(self):
         root, meta, app, _ = self.unsigned_archive()
