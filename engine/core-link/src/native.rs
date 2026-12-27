@@ -974,7 +974,9 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
             message: format!(
                 "The product cannot read `{text}` for {name}, which this action gives to the screen that opened it."
             ),
-            repair: "Return a length without `em`, such as `24px` or `calc(10vw + 4px)`.".into(),
+            repair: format!(
+                "Return a length that {name} can take as a literal, such as `24px` or `calc(10vw + 4px)`."
+            ),
             sites: [AdmissionSite::Action(action)].into(),
         });
     }

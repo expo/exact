@@ -208,13 +208,17 @@ pub(crate) fn open_lengths<'a>(
     out
 }
 
-/// Whether CSS reads the text as a calculation. The parser takes `rem` in the place of `em`.
+/// Whether CSS reads the text as a calculation. The parser takes `rem` in the place of the font
+/// units that it does not have.
 #[cfg(exact_route_results)]
 fn css_length(text: &str) -> bool {
-    let rem = ('0'..='9').fold(text.to_owned(), |text, digit| {
-        text.replace(&format!("{digit}em"), &format!("{digit}rem"))
-    });
-    calc::parse(&rem).is_ok_and(|length| length.is_some())
+    let mut known = text.to_ascii_lowercase();
+    for unit in ["em", "ex", "cap", "ic"] {
+        for digit in '0'..='9' {
+            known = known.replace(&format!("{digit}{unit}"), &format!("{digit}rem"));
+        }
+    }
+    calc::parse(&known).is_ok_and(|length| length.is_some())
 }
 
 /// Whether the math table of a product can hold the value.

@@ -750,6 +750,10 @@ fn a_picker_result_must_have_a_length_reader_before_the_box_mounts() {
         assert_eq!(line, "  action give(value: string):");
         assert!(refusal.message.contains("1em") || refusal.message.contains("4em"));
     }
+    for text in ["CALC(1EM + 3vw)", "calc(1ex + 3vw)", "min(2cap, 3vw)"] {
+        let plan = pickers(DIRECT, &format!("{text:?}"), "\"USD\"");
+        assert_eq!(refusals(&plan).len(), 1, "{text}");
+    }
     let plan = pickers(JOINED, "\"calc(1vw + 8px)\"", "\"USD\"");
     assert!(refusals(&plan).is_empty());
     let links = exact_core_link::emit(&plan).unwrap();
