@@ -397,6 +397,17 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         "return '/';"
     };
 
+    // A mount whose signal has ended never starts, and reports the address that it would open.
+    let given = "String(initialUrl||'/').split('#',1)[0]";
+    let unopened = match embed.history {
+        _ if plan.router.is_none() => "'/'".into(),
+        HistoryMode::Document => address.to_owned(),
+        HistoryMode::Memory => given.to_owned(),
+        HistoryMode::Hash => {
+            format!("location.hash.startsWith('#/')?location.hash.slice(1).split('#',1)[0]:{given}")
+        }
+    };
+
     // The first layer wins for important declarations, including those in the host page.
     let install = if page.covered || !page.split_style.is_empty() || crate::routes::joined(plan) {
         "prepend"
@@ -435,7 +446,7 @@ const __APP_HASH={app_hash_json};\n\
 const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
-  if(signal?.aborted)return {{url:String(initialUrl||'/'),navigate(){{}},destroy(){{}}}};\n\
+  if(signal?.aborted)return {{url:{unopened},navigate(){{}},destroy(){{}}}};\n\
   const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\

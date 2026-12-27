@@ -108,6 +108,7 @@ test('an embedded page scrolls the window from the place where the app is mounte
   home "/"
   other "/other"
   start "/start"
+  list "/list"
 component App:
   state place = 300
   state heard = ""
@@ -122,9 +123,12 @@ component App:
     scrollBy(0, 100)
   action measure:
     read = (match scrollMetrics("page") { case some(m) => \`\${m.scrollTop} \${m.scrollTop + m.clientHeight == m.scrollHeight}\`, case none => "none" })
+  action compare:
+    read = (match scrollMetrics("rows") { case some(m) => \`\${m.scrollTop} \${m.scrollTop + m.clientHeight == m.scrollHeight}\`, case none => "none" })
   view:
     column height="100%":
       header height=120:
+        button "Compare" press=compare
         button "Further" press=further
         button "Last" press=last
         button "By" press=by
@@ -139,6 +143,11 @@ component App:
       if top(nav).name == "start":
         scroll document scrollTop=0 flex=1 min-height=0 testId="start":
           text "Start"
+      if top(nav).name == "list":
+        scroll document flex=1 min-height=0 testId="list":
+          list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=50:
+            for i in range(400) key=i:
+              text \`Row \${i}\` height=50
 `, '--embed', '--history', 'document');
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
     new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
@@ -192,6 +201,17 @@ component App:
       await page.goBack();
       await page.evaluate(() => { scrollTo(0, 9000); view.navigate('/other'); });
       await at(500);
+      // A list that follows the window has the page's offsets.
+      await page.evaluate(() => view.navigate('/list'));
+      await page.getByTestId('list').waitFor();
+      await page.evaluate(() => scrollTo(0, 1500));
+      await frames(page);
+      await press(page, 'Compare');
+      expect(await text(page, 'said')).toMatch(/1000 false$/);
+      await page.evaluate(() => scrollTo(0, 1e9));
+      await frames(page);
+      await press(page, 'Compare');
+      expect(await text(page, 'said')).toMatch(/ true$/);
       await page.close();
     }
   } finally {

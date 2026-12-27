@@ -179,6 +179,11 @@ ${button}`;
       ['document', '/wide?q=2#own', '/', wide, '/item/9'],
     ]) {
       await open(`embed-address${suffix}`, source, history, around);
+      // A mount that never starts reports the address it would have opened.
+      expect(await page.evaluate(async initialUrl => {
+        const {mount} = await import('/index.js');
+        return mount(document.querySelector('#host'), {initialUrl, signal: AbortSignal.abort()}).url;
+      }, initialUrl)).toBe(first.split('|')[1]);
       expect(await mount(initialUrl)).toBe(first.split('|')[1]);
       await shows(first);
       expect(await address()).toBe(around);
