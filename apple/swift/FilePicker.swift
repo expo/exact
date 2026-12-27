@@ -45,6 +45,10 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     types = PickedFiles.types(snapshot.text(id), owner: host)
   }
 
+  override var isUserInteractionEnabled: Bool {
+    didSet { if !isUserInteractionEnabled { retire() } }
+  }
+
   override func didMoveToSuperview() {
     super.didMoveToSuperview()
     // Moving a live input between containers can detach it briefly.

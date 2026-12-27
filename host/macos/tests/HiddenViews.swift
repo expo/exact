@@ -214,6 +214,8 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
     precondition([3, 4].allSatisfy { host.views[$0]!.isHidden != custom })
   }
   let strip = MacTabStrip.inGroup(group)!
+  precondition(host.window!.makeFirstResponder(strip))
+  precondition(host.window!.firstResponder === strip)
   for inert in [true, false] {
     try! host.apply(
       makeRevision(&number, whole: false, roots: [1]) { _, add in
@@ -222,6 +224,7 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
     precondition(MacTabStrip.inGroup(group) === strip, "inertness replaced the tab strip")
     precondition(strip.isEnabled && strip.isEnabled(forSegment: 1) && strip.selectedSegment == 0)
     precondition(strip.acceptsFirstResponder != inert)
+    if inert { precondition(!strip.canBecomeKeyView && host.window!.firstResponder !== strip) }
     let hit = group.hitTest(NSPoint(x: 50, y: 16))
     precondition(inert ? hit == nil : hit === strip, "tab strip hit did not follow inertness")
   }

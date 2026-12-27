@@ -199,7 +199,7 @@ func sceneChecks(_ host: SessionView, _ expected: Snapshot) -> [String] {
       var actual: UInt32?
       while let view = hit {
         if let control = view as? UIControl, host.views[UInt32(clamping: control.tag)] === control,
-          control.isEnabled
+          control.isEnabled, control.isUserInteractionEnabled
         {
           actual = UInt32(control.tag)
           break

@@ -146,7 +146,7 @@ final class MacTabStrip: MacSegments {
       setWidth(button.frame.width * scale, forSegment: i)
     }
     isEnabled = enabled(group) && tabs.contains(where: enabled)
-    refusesFirstResponder = group.isInert
+    setMacInert(group.isInert)
     if selectedSegment != selection { selectedSegment = selection }
     let height = min(row.height, intrinsicContentSize.height)
     var box = NSRect(x: row.minX, y: floor(row.midY - height / 2), width: width, height: height)

@@ -195,7 +195,7 @@ class SceneSelectView: MacFormView {
     }
     return Choice(
       title: title.isEmpty ? name ?? "" : title, value: value, name: name,
-      enabled: !off && node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id), line: line)
+      enabled: !off && node.flags & (SceneFlag.disabled | SceneFlag.authoredInert) == 0, line: line)
   }
 
   func menuChoices(_ snapshot: Snapshot) -> [Choice] {
@@ -213,7 +213,7 @@ class SceneSelectView: MacFormView {
         if let choice = option(id, snapshot) { list.append(choice) }
         continue
       }
-      let off = node.flags & SceneFlag.disabled != 0
+      let off = node.flags & (SceneFlag.disabled | SceneFlag.authoredInert) != 0
       let held = snapshot.children(id).compactMap { option($0, snapshot, off) }
       guard !held.isEmpty else { continue }
       heading(snapshot.name(id))
@@ -497,7 +497,7 @@ final class SceneRangeView: MacFormView, MacRangeControl {
     if control.isEnabled == disabled || control.refusesFirstResponder != inert {
       host.keyViewLoopDirty = true
     }
-    if control.refusesFirstResponder != inert { control.refusesFirstResponder = inert }
+    control.setMacInert(inert)
   }
   form.configure(host, id, snapshot, disabled, snapshot.name(id), testId)
   return true
