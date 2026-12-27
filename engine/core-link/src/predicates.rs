@@ -290,7 +290,7 @@ fn field_command(name: &str, n: u64) -> bool {
     matches!(
         name,
         "focus" | "blur" | "selectText" | "setRangeText" | "format"
-    ) || (name == "setSelectionRange" && n == 3)
+    ) || (name == "setSelectionRange" && matches!(n, 3 | 4))
 }
 
 /// UIKit can install field commands independently of app appearance.

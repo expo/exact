@@ -48,7 +48,7 @@ fn a_host_without_suggestions_refuses_the_list_by_name() {
             &["web", "linux", "windows"][..],
             "the slider moves by `step`",
         ),
-        (FRUIT, &["web", "ios"][..], button),
+        (FRUIT, &["web", "ios", "macos"][..], button),
         (&day, &["web"][..], button),
         (&time, &["web"][..], button),
         (&moment, &["web"][..], button),
@@ -149,6 +149,30 @@ fn a_list_names_one_datalist_of_its_component() {
         area,
         "`list` names the `datalist` of an `input`",
     );
+}
+
+#[test]
+fn two_datalists_with_one_id_never_stand_together() {
+    let list = |indent: &str, name: &str| {
+        format!("{indent}datalist id=\"fruits\":\n{indent}  option \"{name}\"\n")
+    };
+    let source = |lists: &str| {
+        let (field, _) = FRUIT.split_once("      datalist").unwrap();
+        format!("{field}{lists}")
+    };
+    let [inner, plum] = [list("        ", "Pear"), list("        ", "Plum")];
+    let fruit = "      if fruit == \"\":\n";
+    for lists in [
+        list("      ", "Pear") + &list("      ", "Plum"),
+        format!("{fruit}{inner}") + &list("      ", "Plum"),
+        format!("{fruit}{inner}      if fruit != \"\":\n{plum}"),
+    ] {
+        let error = contract::compile(&source(&lists)).unwrap_err();
+        assert_eq!(error.span.line, 5, "{lists}");
+        let says = "two datalists can have that id at once. Give each its own id.";
+        assert!(error.to_string().contains(says), "{lists}: {error}");
+    }
+    contract::compile(&source(&format!("{fruit}{inner}      else:\n{plum}"))).unwrap();
 }
 
 #[test]

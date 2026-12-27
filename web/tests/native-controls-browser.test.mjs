@@ -666,3 +666,65 @@ async function suggestions(e, send) {
 test('a slider and a text field offer the suggestions of their datalists', () => page('suggestions', suggestions));
 test('a field that lost its list is refused', () =>
   expect(page('suggestions', suggestions, s => once(once(s, ' list="fruits"', ''), 'list:"fruits",', ''))).rejects.toThrow(/null/));
+/** What each field offers, as the browser reads it: the text, the value and whether it can be chosen.
+ * Firefox leaves a disabled option out of `list.options`. */
+const offers = page => page.locator('input').evaluateAll(fields =>
+  fields.map(n => [...n.list.querySelectorAll('option')].map(o => [o.label, o.value, !o.disabled])));
+async function offeredValues(page) {
+  const berlin = ['Berlin', '10', false], bergen = ['Bergen', '20', true], bern = ['Bern', '30', true];
+  // Each instance of a component has its own list, although both write one id.
+  const drinks = [[['Best Tea', 'Tea-1', true]], [['Best Milk', 'Milk-1', true]]];
+  expect(await offers(page)).toEqual([[berlin, bergen, bern], ...drinks]);
+  const city = page.getByTestId('city');
+  await city.click();
+  for (const [key, text, cities] of [
+    ['B', 'B', [berlin, bergen, bern]], ['e', 'Be', [berlin, bern]], ['r', 'Ber', [berlin, bergen, bern]],
+  ]) {
+    await page.keyboard.press(key);
+    expect(await offers(page)).toEqual([cities, ...drinks]);
+    expect(await city.evaluate(n => [n === document.activeElement, n.value, n.selectionStart])).toEqual([true, text, text.length]);
+  }
+}
+/** Types into the city field and takes the first suggestion. Only Firefox opens its suggestions without a window. */
+async function firstChoice(page, typed) {
+  const city = page.getByTestId('city');
+  // Nothing tells a page that the suggestions are open, and keys that come before have no effect.
+  for (let wait = 100; wait < 10000; wait *= 2) {
+    await city.fill('');
+    await city.pressSequentially(typed);
+    await page.waitForTimeout(wait);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    if (await city.inputValue() !== typed) break;
+  }
+  return [await city.inputValue(), await page.getByTestId('code').textContent()];
+}
+async function chosenValues(page) {
+  expect(await firstChoice(page, 'B')).toEqual(['20', '20']);
+  expect(await firstChoice(page, 'Be')).toEqual(['30', '30']);
+}
+async function suggestionValues(engine, mode, check, mutate = s => s) {
+  const host = await suiteBrowser(engine);
+  const page = await host.newPage();
+  try {
+    await page.setContent(mutate(readFileSync(resolve(temp, `suggestion-values-${mode}.html`), 'utf8')));
+    await check(page);
+  } finally { await page.close(); }
+}
+const suggestionSeeds = [
+  ['holds its text in place of its value', s => once(once(s, ' value="20"', ''), '{value:"20"}', '{}')],
+  ['can be chosen although it is disabled', s => once(once(s, ' disabled ', ' '), ',disabled:""', '')],
+  ['stays after the state took it away', s => once(s, '...(s1?', '...(true?')],
+];
+const sharedList = ['comes from the list of another instance', s => s.replaceAll('kinds@2.0', 'kinds@1.0')];
+for (const [engine, check, seeds] of [
+  ['chromium', offeredValues, [...suggestionSeeds, sharedList]], ['webkit', offeredValues, []],
+  ['firefox', offeredValues, []], ['firefox', chosenValues, suggestionSeeds],
+]) {
+  const does = check === chosenValues ? 'puts the value of a chosen suggestion into its field' : 'reads the suggestions of the state';
+  for (const mode of ['release', 'development'])
+    browserTest(`${engine} ${mode} ${does}`, () => suggestionValues(engine, mode, check), 60000);
+  for (const [fault, seed] of seeds) browserTest(`${engine} ${does}: a suggestion that ${fault} is refused`, () =>
+    expect(suggestionValues(engine, 'release', check, seed)).rejects.toThrow(/toEqual/), 60000);
+}

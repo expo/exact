@@ -2,6 +2,11 @@
 
 use crate::font;
 
+#[cfg(feature = "drawn-tiles")]
+mod drawn;
+#[cfg(feature = "drawn-tiles")]
+pub use drawn::Drawn;
+
 /// A rectangle of whole pixels. An empty one has no width or no height.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -452,6 +457,9 @@ pub struct Frame {
     /// buffer represents the uniform ground below the commands. A single
     /// word in a desktop viewport fills the surface until a partial draw.
     pub pixels: Vec<u32>,
+    /// What [`Frame::mark`] recorded.
+    #[cfg(feature = "drawn-tiles")]
+    pub drawn: Drawn,
 }
 
 impl Frame {
@@ -460,6 +468,8 @@ impl Frame {
             width,
             height,
             pixels: vec![opaque(ground); (width * height) as usize],
+            #[cfg(feature = "drawn-tiles")]
+            drawn: Drawn::default(),
         }
     }
 
@@ -489,6 +499,12 @@ impl Frame {
         }
     }
 
+    /// Whatever writes to `pixels` first says where.
+    pub fn mark(&mut self, _area: Rect) {
+        #[cfg(feature = "drawn-tiles")]
+        self.drawn.mark(_area.intersect(self.bounds()));
+    }
+
     /// Fill `rect`'s rounded shape with `rgba`.
     pub fn fill(&mut self, rect: Rect, radii: Radii, clip: Clip, rgba: u32) {
         let seen = rect.intersect(clip.rect).intersect(self.bounds());
@@ -504,6 +520,7 @@ impl Frame {
                 return;
             }
             self.materialize();
+            self.mark(seen);
             for y in seen.y..seen.y + seen.h {
                 let edge = (y - rect.y).min(rect.y + rect.h - 1 - y);
                 let inset = cut(corner, edge);
@@ -587,6 +604,7 @@ impl Frame {
             return;
         }
         self.materialize();
+        self.mark(clip.rect);
         for y in clip.rect.y..clip.rect.y + clip.rect.h {
             let (from, to) = clip.masked(y, 0, self.width as i32, mask);
             if from < to {
@@ -620,6 +638,7 @@ impl Frame {
             // An opaque cell entirely inside a rectangular clip can write
             // its set bits directly. Each font row starts at the high bit.
             if direct && pen >= visible.x && visible.x + visible.w - pen >= 16 {
+                self.mark(Rect::new(pen, y, 16, font::LINE as i32));
                 let mut base = y as usize * self.width as usize + pen as usize;
                 for &row in rows {
                     let mut bits = row;
@@ -881,6 +900,8 @@ impl Frame {
             width,
             height,
             pixels,
+            #[cfg(feature = "drawn-tiles")]
+            drawn: Drawn::default(),
         }
     }
 

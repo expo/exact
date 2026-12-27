@@ -956,6 +956,20 @@ pub fn unkept_date_step(p: &Plan, node: &NodesRow) -> Option<BindingsId> {
     (closed.is_none() || !daily).then_some(id)
 }
 
+/// Lowering has checked each token. Finder takes file filters alone, without
+/// the web's text transfers or a local link type (LLP 1263.003).
+pub fn file_drop_filter(list: &str) -> bool {
+    list.split(',').map(str::trim).all(|token| {
+        !token.is_empty()
+            && !token.eq_ignore_ascii_case("text/plain")
+            && !token.eq_ignore_ascii_case("text/uri-list")
+            && (!token
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("x-exact/"))
+                || token.eq_ignore_ascii_case("x-exact/file"))
+    })
+}
+
 /// File inputs need a document picker on the target host.
 pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)

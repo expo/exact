@@ -433,6 +433,7 @@ impl<'a, 'h> Run<'a, 'h> {
         path: &str,
         rows: usize,
         guard_unchanged: bool,
+        may_stand: bool,
     ) -> bool {
         let (parts, reads) = scope.siblings().unwrap();
         let bytes = parts.begin(
@@ -443,9 +444,11 @@ impl<'a, 'h> Run<'a, 'h> {
             exact_plan::strings::MAX_STRING - self.budget.0,
             guard_unchanged,
             |outer| {
-                self.hook
-                    .as_deref_mut()
-                    .is_none_or(|h| h.retain(path, outer))
+                may_stand
+                    && self
+                        .hook
+                        .as_deref_mut()
+                        .is_none_or(|h| h.retain(path, outer))
             },
         );
         if let Some(bytes) = bytes {
