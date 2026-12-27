@@ -281,6 +281,27 @@ fn poll_interval(mac: bool, scan: Duration) -> Duration {
     }
 }
 
+/// A change of host changes the bundle's name. Leave no earlier build for a script to open.
+fn remove_older_hosts(cache: &Path, built: &Path) {
+    for entry in fs::read_dir(cache).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let resources = path.join("Contents/Resources");
+        // Only a bundle that Exact built holds a plan.
+        let ours = path.extension().is_some_and(|e| e == "app")
+            && ["plan.bin", "origin.plan"]
+                .iter()
+                .any(|plan| resources.join(plan).is_file());
+        if ours && path.file_name() != built.file_name() {
+            if let Err(error) = fs::remove_dir_all(&path) {
+                eprintln!(
+                    "exact dev (macOS): could not remove {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
 // The gate fingerprints even ignored files below declared app inputs.
 pub(crate) fn dev_cache(app: &Path, host: &str) -> PathBuf {
     for apps in app.ancestors().filter(|path| path.ends_with("apps")) {
@@ -333,6 +354,7 @@ fn run_once(request: &Request) -> Outcome {
             Ok(product) => product.bundle,
             Err(err) => return Outcome::refused(macos_refusals(request, err)),
         };
+        remove_older_hosts(&cache, &product);
         let text = format!("exact dev --once: macOS dev host build passed. To open the app, leave out --once.\nApp: {}\n", product.display());
         return dev_result(host, None, 1, None, false, text);
     }
