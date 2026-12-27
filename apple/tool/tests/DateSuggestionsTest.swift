@@ -26,10 +26,19 @@ final class Observe: XCTestCase {
     fifteenth.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     XCTAssertTrue(fifteenth.exists, app.debugDescription)
     march(8).tap()
-    until(app.staticTexts["Picked 2026-03-08 (1)"].exists && !fifteenth.exists)
+    let first = app.staticTexts["Picked 2026-03-08 (1/1)"]
+    until(first.exists && !fifteenth.exists)
     field.tap()
-    until(fifteenth.exists && fifteenth.isEnabled)
+    until(fifteenth.exists && !fifteenth.isEnabled)
+    until(fifteenth.isEnabled)
+    XCTAssertTrue(march(8).isSelected && first.exists)
     fifteenth.tap()
-    until(app.staticTexts["Picked 2026-03-15 (2)"].exists)
+    let second = app.staticTexts["Picked 2026-03-15 (2/2)"]
+    until(second.exists && !fifteenth.exists)
+    field.tap()
+    let sixteenth = march(16)
+    until(sixteenth.exists && !sixteenth.isEnabled)
+    until(sixteenth.isEnabled)
+    XCTAssertTrue(fifteenth.isSelected && second.exists)
   }
 }

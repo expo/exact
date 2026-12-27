@@ -577,6 +577,11 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.history = ["2026-03-08", "2026-03-12", "2026-03-12", "2026-02-31"]
     scene.limits = .init(flags: 32, min: 0, max: 0)
     update("2026-03-12")
+    owner.refuse = true
+    autoreleasepool { picker.sendActions(for: .primaryActionTriggered) }
+    owner.refuse = false
+    func unexpectedChange() -> Set<UInt32> { report("Refused calendar still observes changes") }
+    refreshDateSuggestions(host, scene, unexpectedChange())
     let first = await open()
     let days = owner.presentedViewController!.view as! UICalendarView
     func marked(_ calendar: UICalendarView, _ day: Int) -> Bool {
@@ -612,6 +617,8 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.limits = nil
     refreshDateSuggestions(host, scene, [7])
     precondition(accepts(next, 12) && !marked(calendar, 12))
+    if calendar.visibleDateComponents.month != 4 { report("Lost visible month") }
+    precondition(next.selectedDate?.day == 8 && host.events.isEmpty)
     await cancel()
 
     scene.history = []
@@ -623,10 +630,14 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.history = ["2026-03-08"]
     let recorder = RecordingCalendar()
     let value = PickerValue(.day, text: scene.day, bounds: scene.limits)
+    recorder.availableDateRange = value.calendar.dateInterval(of: .month, for: value.chosen)!
     let delegate = dateSuggestions(picker, recorder, 7, value)!
     let choice = RecordingSelection(delegate: delegate)
     recorder.selectionBehavior = choice
     let updates = choice.updates
+    scene.history?.append(contentsOf: ["2026-02-31", "2026-03-09 ", "2026-04-02"])
+    refreshDateSuggestions(host, scene, [11])
+    if !recorder.reloads.isEmpty || choice.updates != updates { report("Refreshed unusable dates") }
     scene.history?.append("2026-03-15")
     refreshDateSuggestions(host, scene, [11])
     if recorder.reloads != [march(15)] { report("Missing decoration reload") }

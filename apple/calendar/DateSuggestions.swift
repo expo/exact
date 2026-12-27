@@ -42,13 +42,20 @@ private final class DateSuggestions: NSObject, UICalendarViewDelegate,
         return scene.option(id).value
       })
     guard changed != nil else { return }
-    if limited != restricted || restricted && before != marked {
-      days.selectionBehavior?.updateSelectableDates()
-    }
     let updates = before.symmetricDifference(marked).compactMap { key -> DateComponents? in
       let date = PickerValue(.day, text: key, bounds: nil)
       guard date.valid, days.availableDateRange.contains(date.chosen) else { return nil }
       return value.calendar.dateComponents([.year, .month, .day], from: date.chosen)
+    }
+    if limited != restricted {
+      // UIKit caches the availability of unmarked days until the selection is reattached.
+      let month = days.visibleDateComponents
+      let selection = days.selectionBehavior
+      days.selectionBehavior = nil
+      days.selectionBehavior = selection
+      days.setVisibleDateComponents(month, animated: false)
+    } else if restricted && !updates.isEmpty {
+      days.selectionBehavior?.updateSelectableDates()
     }
     if !updates.isEmpty { days.reloadDecorations(forDateComponents: updates, animated: false) }
   }
@@ -93,8 +100,13 @@ private final class DateSuggestions: NSObject, UICalendarViewDelegate,
 @MainActor func refreshDateSuggestions(
   _ host: SessionView, _ scene: Snapshot, _ changed: @autoclosure () -> Set<UInt32>
 ) {
-  let delegate = objc_getAssociatedObject(host, DateSuggestions.key) as? DateSuggestions
-  delegate?.refresh(scene, changed: changed())
+  guard let delegate = objc_getAssociatedObject(host, DateSuggestions.key) as? DateSuggestions
+  else { return }
+  guard delegate.days != nil else {
+    objc_setAssociatedObject(host, DateSuggestions.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return
+  }
+  delegate.refresh(scene, changed: changed())
 }
 
 @MainActor func endDateSuggestions(_ picker: SceneDatePicker) {

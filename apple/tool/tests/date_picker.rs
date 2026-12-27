@@ -239,6 +239,15 @@ fn empty_day_is_unselected_until_chosen() {
         "!restricted || contains(day)",
         "restricted || contains(day)",
     );
+    let orphan = history.replace("delegate.days != nil", "delegate.picker != nil");
+    let invalid = history.replace(
+        "restricted && !updates.isEmpty",
+        "restricted && before != marked",
+    );
+    let jump = history.replace(
+        "days.setVisibleDateComponents(month, animated: false)",
+        "_ = month",
+    );
     let active = history.replace("scene.inert($0) ? [] : ", "");
 
     let calendar = ("DatePicker.swift", date, None);
@@ -302,6 +311,13 @@ fn empty_day_is_unselected_until_chosen() {
             recounted,
             "Lost files picked before the input turned single",
         ),
+        (
+            &suggestions,
+            orphan,
+            "Refused calendar still observes changes",
+        ),
+        (&suggestions, invalid, "Refreshed unusable dates"),
+        (&suggestions, jump, "Lost visible month"),
         (&suggestions, unrestricted, "Wrong allowed dates"),
         (&suggestions, no_dots, "Missing decoration reload"),
         (&suggestions, stale_days, "Missing availability update"),

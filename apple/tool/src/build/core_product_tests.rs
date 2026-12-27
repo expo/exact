@@ -998,7 +998,7 @@ fn only_a_field_with_a_list_links_suggestions() {
         (fixture.replace(" list=\"cities\"", ""), false, false),
         (date.to_owned(), false, true),
         (
-            date.replace(r#" list="days" -exact-list-only=true"#, ""),
+            date.replace(r#" list="days" -exact-list-only=limited"#, ""),
             false,
             false,
         ),
