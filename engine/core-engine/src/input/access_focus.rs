@@ -15,17 +15,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Verdict {
         let kind = EventKind::Accessibilityfocuschange;
         let mut now = Vec::new();
-        let Some((session, id)) = self.shown_node(target.node, target.generation) else {
-            return Verdict::Dropped;
-        };
-        if value != "none" {
+        // A stop report has no target. Its carrier may already have left the scene.
+        let focused = if value == "none" {
+            None
+        } else {
+            let Some((session, id)) = self.shown_node(target.node, target.generation) else {
+                return Verdict::Dropped;
+            };
             session.reader().ancestor(id, |slot| {
                 if session.handler(slot, kind).is_some() {
                     now.push(slot);
                 }
                 false
             });
-        }
+            Some(id)
+        };
         let mut held = core::mem::take(&mut self.receiver.access_focus).into_vec();
         let common = held
             .iter()
@@ -44,7 +48,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             held.pop();
         }
-        if held.len() == common {
+        if let Some(id) = focused.filter(|_| held.len() == common) {
             for slot in now.into_iter().rev().skip(common) {
                 // An earlier action may have unmounted the target or its listener.
                 if !self.focus_listener_live(id) || !self.focus_listener_live(slot) {

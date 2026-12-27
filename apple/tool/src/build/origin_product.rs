@@ -220,7 +220,7 @@ pub(super) fn command(
     catalogue_flags(&mut flags, catalogue, images);
     let supported = if selected.list_selection {
         flags.contains(&"exact_native")
-    } else if hooks.press_detail || hooks.context_events {
+    } else if hooks.press_detail || hooks.context_events || hooks.access_focus {
         catalogue == "rust-native"
     } else if selected.system_spacing || selected.text_language {
         // A system gap counts on the line height of a text style, which only typography measures.

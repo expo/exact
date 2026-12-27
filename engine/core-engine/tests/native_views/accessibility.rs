@@ -232,9 +232,9 @@ fn a_group_hears_when_voiceover_comes_and_goes() {
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut scene);
     assert!(node(&scene, "previous").is_none());
-    let note = node(&scene, "note").unwrap();
-    let target = Target::new(scene.header.revision, note.node, note.generation);
-    assert_eq!(engine.post(visit(target, "")), Verdict::Queued);
+    // A stop report may still name the removed button as its carrier.
+    let target = Target::new(scene.header.revision, previous.node, previous.generation);
+    assert_eq!(engine.post(visit(target, "none")), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut scene);
     heard.push_str("reader+ bar+ reader- ");
@@ -422,6 +422,39 @@ fn a_refused_focus_change_retries_only_the_listeners_still_waiting() {
         if at == 0 || verdict == Verdict::CommitRefused {
             assert_eq!(engine.post(Event::Press { node: ids[0] }), Verdict::Queued);
             assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+    }
+}
+
+#[cfg(exact_access_focus)]
+#[test]
+fn a_sibling_fence_forgets_the_accessibility_cursor() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/access-focus.contract"
+    ))
+    .unwrap();
+    let app = exact_core_engine::ExactApp::new(plan.clone());
+    let (mut engine, mut scene, ids) = mount(plan, &["article", "log"]);
+    engine.attach_app(app.clone(), false, || {});
+    for count in 1..=2 {
+        let on = scene.item(ids[0]).unwrap().node;
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, on.node, on.generation),
+            kind: NativeEvent::AccessibilityFocus,
+            request: 0,
+            value: "".into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(
+            scene.row::<exact_scene::Text>(ids[1]).unwrap().1,
+            "reader+ ".repeat(count)
+        );
+        if count == 1 {
+            app.broadcast_fence(0, "/".into());
+            assert!(engine.sync_auth_fence());
             apply_next(&mut engine, &mut scene);
         }
     }

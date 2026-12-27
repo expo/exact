@@ -298,7 +298,7 @@ component App:
 
 ### Know when VoiceOver is in a group
 
-On iOS, use `accessibilityfocuschange` to keep a row of page controls visible while VoiceOver is on one of its buttons. The event covers controls in the page. Buttons in the system navigation bar and toolbar are outside its scope.
+On iOS, use `accessibilityfocuschange` to keep a row of page controls visible while VoiceOver is on one of its buttons. The event covers controls in the page. In a rasterized list, focus on an item reports its row. Put the listener on the row. Buttons in the system navigation bar and toolbar are outside its scope.
 
 ```contract
 component App:
