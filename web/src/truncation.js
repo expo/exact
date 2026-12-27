@@ -9,8 +9,10 @@ function readCuts(){
     const style=getComputedStyle(node),clamp=style.webkitLineClamp!=='none';
     // Letters can reach out of a low line, but a hidden line adds its whole height.
     const line=parseFloat(style.lineHeight)||parseFloat(style.fontSize);
+    const unwrapped=style.whiteSpace==='nowrap'||style.whiteSpace==='pre';
+    const ellipsis=style.overflowX!=='visible'&&style.textOverflow!=='clip';
     const cut=clamp&&node.scrollHeight-node.clientHeight>line/2||
-      (clamp||style.textOverflow!=='clip')&&node.scrollWidth>node.clientWidth;
+      unwrapped&&(clamp||ellipsis)&&node.scrollWidth>node.clientWidth;
     if(cut===text.cut)continue;
     text.cut=cut;
     text.run({target:node,truncated:cut,stopPropagation(){}});
@@ -18,12 +20,29 @@ function readCuts(){
 }
 const cutLater=()=>{if(cutTexts.size)cutFrame||=requestAnimationFrame(readCuts);};
 const cutBoxes=new ResizeObserver(cutLater);
-new MutationObserver(cutLater).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true});
-document.fonts?.addEventListener('loadingdone',cutLater);
+const cutChanges=new MutationObserver(cutLater);
 function observeCut(node,run){
+  if(!cutTexts.size){
+    cutChanges.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true});
+    document.fonts?.addEventListener('loadingdone',cutLater);
+  }
   cutTexts.set(node,{run});
   cutBoxes.observe(node);
+  cutLater();
+}
+function stopCuts(){
+  cutChanges.disconnect();
+  document.fonts?.removeEventListener('loadingdone',cutLater);
+  cancelAnimationFrame(cutFrame);
+  cutFrame=0;
 }
 function retireCut(node){
-  if(cutTexts.delete(node))cutBoxes.unobserve(node);
+  if(!cutTexts.delete(node))return;
+  cutBoxes.unobserve(node);
+  if(!cutTexts.size)stopCuts();
 }
+r.addEventListener('exact-retire',()=>{
+  cutTexts.clear();
+  cutBoxes.disconnect();
+  stopCuts();
+});
