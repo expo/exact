@@ -1310,14 +1310,6 @@ session_jni!(Java_exact_android_Native_wakeDeadline(
     }
 });
 
-#[cfg(any(not(exact_core_product), exact_clock))]
-session_jni!(Java_exact_android_Native_setClockPaused(
-    _env, session: &mut Session,
-    paused: JBoolean,
-) -> (), fallback(()) {
-    session.set_clock_paused(paused != 0);
-});
-
 #[cfg(all(exact_native, exact_dialogs))]
 session_jni!(Java_exact_android_DialogNative_resizeSheet(
     _env, session: &mut Session,
