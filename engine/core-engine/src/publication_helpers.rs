@@ -543,9 +543,8 @@ impl<const SELECT: u32> Sites<SELECT> {
 
     /// Whether the snap rows of the nodes that did not change stand beside the changed
     /// `items`, `rows` and `removals`. A changed port decides the rows of the areas inside
-    /// it. A moved wrapper places its areas, and scroll spacing can change outside the node
-    /// delta: either compares each held row with the current one. No other area can gain a
-    /// row, because a node's declaration decides whether it scrolls.
+    /// it. A moved wrapper places its areas, so it compares each held row with the current one.
+    /// No other area can gain a row, because a node's declaration decides whether it scrolls.
     pub(super) fn keeps_snap(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
@@ -571,7 +570,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && !next.children.is_empty()
                 && (old.node.x, old.node.y) != (new.x, new.y)
         };
-        if held.snapports.is_empty() || !self.snap_spacing && !items.iter().any(moved) {
+        if held.snapports.is_empty() || !items.iter().any(moved) {
             return true;
         }
         let reader = core.reader();
