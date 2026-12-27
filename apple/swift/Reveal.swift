@@ -1,5 +1,12 @@
 import UIKit
 
+@MainActor @inline(__always) private func resizeAnimation(
+  _: some UIView, _ layer: CALayer, matching matches: (CABasicAnimation) -> Bool
+) -> CABasicAnimation? {
+  layer.animationKeys()?.lazy.compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
+    .last(where: matches)
+}
+
 extension SessionView {
   // Resolve relative movement against UIKit's live offset, including any
   // earlier commands in this batch. Insets extend the reachable range.
@@ -63,9 +70,9 @@ extension SessionView {
   // beyond the edge lands at once.
   private func joinResize(_ scroll: UIScrollView, from: CGPoint, end: Bool) {
     let layer = scroll.layer
-    let resize = layer.animationKeys()?.lazy
-      .compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
-      .last { $0.keyPath == "bounds.size" && $0.isAdditive && $0.fromValue as? CGSize != .zero }
+    let resize = resizeAnimation(self, layer) {
+      $0.keyPath == "bounds.size" && $0.isAdditive && $0.fromValue as? CGSize != .zero
+    }
     guard let edge = resize?.fromValue as? CGSize, let shown = layer.presentation()?.bounds.size,
       let travel = resize?.copy() as? CABasicAnimation
     else {

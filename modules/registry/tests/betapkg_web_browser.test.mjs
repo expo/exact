@@ -524,8 +524,11 @@ test("a published app makes a passkey, signs in with it and keeps the derived va
     authenticatorSelection: { residentKey: "required", userVerification: "required" }, extensions: { prf },
   });
   const request = JSON.stringify({ challenge, userVerification: "required", extensions: { prf } });
-  const source = `use create, get, isSupported, PasskeyResult from "@exact/passkeys"
+  const source = `use getClientCapabilities, PasskeyCapabilities, create, get, isSupported, PasskeyResult from "@exact/passkeys"
 component App:
+  mutation capabilities as shape PasskeyCapabilities
+  action inspectDevice:
+    send capabilities = getClientCapabilities()
   state creation = ""
   state request = ""
   mutation made as shape PasskeyResult
@@ -543,6 +546,9 @@ component App:
     send signed = get(options=request)
   view:
     column:
+      button "Inspect" press=inspectDevice
+      if match capabilities { case some(c) => c.userVerifyingPlatformAuthenticator ?? false, case none => false }:
+        text "Authenticator available"
       input value=creation input=setCreation aria-label="Creation options"
       input value=request input=setRequest aria-label="Request options"
       button "Register" press=register
@@ -575,6 +581,8 @@ ${["made", "signed"].map((id) => `      text (match ${id} { case some(r) => \`\$
           hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
         } });
         await page.goto(origin);
+        await page.getByRole("button", { name: "Inspect" }).click();
+        await page.getByText("Authenticator available").waitFor({ timeout: 5000 });
         await page.getByLabel("Creation options").fill(creation);
         await page.getByLabel("Request options").fill(request);
         const ceremony = async (button, id) => {

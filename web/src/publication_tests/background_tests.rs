@@ -1,5 +1,3 @@
-use super::*;
-
 /// Without the page's own link or accent colour, a link and a fill are pairs that meet WCAG AA with
 /// the page and with `AccentColorText`.
 #[test]

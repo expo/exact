@@ -201,9 +201,11 @@ pub(super) fn link_and_finalize(
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "the sources in apple/share" => ["ShareInbox", "receiveSharedText", "AccountShare"];
         hooks.shortcuts && hooks.pad_buttons, "a controller button in `aria-keyshortcuts`", "PadKeys.swift" => ["PadKeys"];
+        ctx.own.packages.reminder_paths, "`tapUrl`", "ReminderTap.swift" => ["ReminderTap"];
         hooks.icon_rows, "a row in the menu of the app's icon", "IconMenu.swift" => ["IconMenu"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
+        hooks.select_wheel, "a wheel select", "WheelSelect.swift" => ["WheelSelect"];
         hooks.select_push, "a `select` with a pushed list", "NavigationPicker.swift" => ["NavigationPicker"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
@@ -213,6 +215,7 @@ pub(super) fn link_and_finalize(
         super::super::streams::sockets(&ctx.own.config.event_streams), "a WebSocket source", "SocketStream.swift" => ["SocketStream"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
+        hooks.file_drops, "file drop targets", "FileDrop.swift" => ["FileDrop"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.paste, "`paste` handlers", "PasteReport.swift" => ["FieldPastes", "PasteOrder"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];

@@ -44,6 +44,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "reveal",
     "scroll",
     "search",
+    "select-wheel",
     "title",
 ];
 
@@ -858,6 +859,7 @@ typealias UIScene = UIWindowScene
 func makeWindowScreen(_ scene: UIWindowScene) -> ScreenController { ScreenController() }
 struct Context { let url: URL }
 struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context]; let row: String? }
+func reminderLocation(_: UIWindowScene, _: Options) -> String? { nil }
 func quickActionLocation(_: ScreenController, _ options: Options) -> String? { options.row }
 struct Session { let stateRestorationActivity: NSUserActivity? }
 func freshWindowLocation(_ controller: ScreenController) -> String { "/gallery?x=1#top" }

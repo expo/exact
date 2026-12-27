@@ -140,6 +140,16 @@ pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
 fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
     use crate::resource::sources::{decode_app, sends_app};
     let row = &plan.mutations[mutation];
+    if plan.type_(row.ty).kind == exact_plan::TypeKind::Unit {
+        // `null` is an empty option. Unit is `undefined`, so a named mutation that settled reads
+        // as `some`. Nothing reads the slot of standalone calls, which take any reply.
+        return Ok(choose(
+            plan.str(row.name) == "@local/effects",
+            "v=>null",
+            "v=>{if(v!=null)throw Error('expected null, got '+typeof v)}",
+        )
+        .into());
+    }
     let app = sends_app(plan, mutation).then_some("app");
     let decode = decode_app(plan, row.ty, plan.str(row.name), app)?;
     let takes = choose(decode.contains("$fields("), "(v,app)", "v");
@@ -231,7 +241,7 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
         && !has_virtualized_list(plan)
         && !crate::mode::retained(plan)
         && !plan.facts.drawings.enabled()
-        && !plan.facts.worlds.enabled()
+        && !plan.facts.worlds.reads_records()
         && !plan.facts.modules.enabled()
         && !plan.facts.motion.enabled()
         && !plan.facts.media.enabled()

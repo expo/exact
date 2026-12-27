@@ -62,7 +62,7 @@ const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
-pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` and `playing` on an `audio` in a standalone iOS app or on the web. Remove them from other native elements.";
+pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
@@ -594,7 +594,9 @@ pub(crate) fn playback(
             }),
         audio_ticks: players().any(|n| ticks(&n)),
         audio_buffering: players()
-            .any(|n| n.handlers.iter().map(|id| plan.handler(id)).any(buffering)),
+            .flat_map(|n| n.handlers.iter())
+            .map(|id| plan.handler(id))
+            .any(|h| buffering(h) || h.event == exact_plan::EventKind::Playing),
         remote_seek: background
             && session == Some("playback")
             && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
@@ -721,6 +723,7 @@ pub fn check_ios_plan(
     };
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if canvas || is_origin {
+        check(selection::unlinked_file_drops(plan));
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
     if canvas || has_world {

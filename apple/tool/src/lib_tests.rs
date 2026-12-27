@@ -12,7 +12,7 @@ fn plain_label_styles_agree_in_per_app_and_stamped_hosts() {
         for (element, accepted) in [
             (r#"text "hello""#, true),
             ("view", true),
-            ("view tabindex=0", false),
+            ("view tabindex=0", style == exclusion),
             (r#"button "Save" appearance="none""#, style == exclusion),
             (r#"link "Read" href="/""#, style == exclusion),
         ] {

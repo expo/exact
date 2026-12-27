@@ -55,6 +55,26 @@
       "slice": "core"
     },
     {
+      "answers": "PasskeyCapabilities",
+      "grants": [],
+      "name": "getClientCapabilities",
+      "options": {
+        "options": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 65536
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PasskeyCapabilities"
+      },
+      "slice": "capabilities"
+    },
+    {
       "answers": "bool",
       "grants": [],
       "name": "isSupported",
@@ -68,6 +88,37 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "PasskeyCapabilities": {
+      "deviceSecure": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "preparationError": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 128
+        }
+      },
+      "providerConfigured": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "userVerifyingPlatformAuthenticator": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "kind": "bool"
+        }
+      }
+    },
     "PasskeyPrf": {
       "enabled": {
         "optional": false,
@@ -129,16 +180,45 @@
     }
   },
   "slices": {
+    "capabilities": {
+      "adapterSources": {
+        "android": [
+          "android/Request.kt",
+          "android/Capabilities.kt"
+        ],
+        "ios": [
+          "swift/Module.swift",
+          "swift/Capabilities.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Capabilities.swift"
+        ],
+        "web": [
+          "web/passkeys.mjs"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "passkeys"
+        }
+      ],
+      "linkUnit": "exact_pkg_passkeys_capabilities"
+    },
     "core": {
       "adapterSources": {
         "android": [
+          "android/Request.kt",
           "android/Passkeys.kt"
         ],
         "ios": [
+          "swift/Module.swift",
           "swift/Passkeys.swift",
           "swift/PasskeyOptions.swift"
         ],
         "macos": [
+          "swift/Module.swift",
           "swift/Passkeys.swift",
           "swift/PasskeyOptions.swift"
         ],

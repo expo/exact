@@ -190,6 +190,15 @@ fn interactive_ios_admits_a_sound_and_a_session_does_not() {
     assert!(ios_error(dir).contains("Omit the sounds"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_reminder_that_opens_a_page_runs_in_a_whole_build() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/route");
+    let preview = Resident::preflight_interactive(DEV_SESSION, &app).unwrap();
+    assert!(matches!(preview.host, InteractiveHost::Standalone(_)));
+}
+
 #[test]
 fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
     let app = tempfile::tempdir().unwrap();

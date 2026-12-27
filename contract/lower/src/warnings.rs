@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 
 mod borders;
 mod byte_bound;
+mod calls;
 mod clock;
 mod container;
 mod contrast;
@@ -122,7 +123,10 @@ pub(crate) fn with_text_styles(
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
+    let calls = calls::Calls::new(checked.file, &checked.expanded);
+    let mut nested = roles::NestedButtons::new(&calls);
     while let Some((node, in_root, back)) = stack.pop() {
+        out.extend(nested.check(node));
         match node {
             Node::Element {
                 tag,
@@ -143,7 +147,6 @@ pub(crate) fn with_text_styles(
                 }
                 let variant = image.and_then(|source| crate::symbols::variant(source, attrs));
                 out.extend(variant.filter(|_| fresh));
-                out.extend(roles::button(tag, children).filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
                 out.extend(roles::level_without_heading(tag, attrs).filter(|_| fresh));
                 out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
@@ -245,10 +248,10 @@ pub(crate) fn with_text_styles(
     shared_then::check(checked, &mut out);
     lowest_param::check(checked, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
-    width::width_padding(&root.view, &styles, &mut out);
+    width::width_padding(&root.view, &styles, &calls, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
     container::flex_on_block(&root.view, &checked.file.styles, &mut out);
-    width::text_px_width(&root.view, &styles, lowered, &mut out);
+    width::text_px_width(&root.view, &styles, &calls, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
     borders::check(&root.view, &checked.file.styles, &mut out);
     if cx.ios_target {

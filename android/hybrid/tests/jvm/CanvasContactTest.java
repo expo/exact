@@ -102,7 +102,7 @@ final class CanvasContactTest {
 
     private void reveal(boolean smooth, int target) {
         var request = ByteBuffer.allocate(24).putInt(target).putInt(1).putInt(0).putInt(0).putInt(smooth ? 1 : 0).putInt(0);
-        canvas.revealRows$main(request.flip(), true);
+        canvas.revealRows$main(request.flip(), true, null);
     }
 
     private void frame(boolean halfway) {

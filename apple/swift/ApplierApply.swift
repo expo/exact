@@ -459,14 +459,12 @@ extension SessionView {
       while at >= 0 && ancestors.insert(UInt32(at)).inserted {
         let aid = UInt32(at)
         if !touched.contains(aid), let v = views[aid] {
-          if paragraphOwner(self, aid) { touched.insert(aid) }
-          let role = snapshot.role(aid)
           #if BUTTON || SELECT_CONTROL
-            if v is UIButton || isSearchSegments(v) { touched.insert(aid) }
+            if v is UIButton || isSearchSegments(v) || isWheelSelect(v) { touched.insert(aid) }
           #endif
-          if role != .none && role != .list && role != .listitem,
-            v.accessibilityLabel != snapshot.name(aid)
-          {
+          let role = snapshot.role(aid)
+          let named = role != .none && role != .list && role != .listitem
+          if paragraphOwner(self, aid) || (named && v.accessibilityLabel != snapshot.name(aid)) {
             touched.insert(aid)
           }
         }
@@ -489,7 +487,8 @@ extension SessionView {
     var readoutRoutes = Set<UInt32>()
     captureFoldPaint(self, enabled: prevAnim && !whole)
     // A new, moved, or re-parented node has no starting frame to join.
-    let joins = prevAnim && publishesLayout(self) && !whole && !navChanged
+    let joins =
+      prevAnim && (publishesLayout(self) || joinsFieldResize(self)) && !whole && !navChanged
     var arriving = Set<UInt32>()
     if joins {
       var pending = movedChildren + replaced.flatMap { snapshot.children($0) }
@@ -976,6 +975,7 @@ private func retainDepartingDialogLayers(_: some UIView, replaced _: [UInt32], a
 private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabled _: Bool) {}
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func refreshTextSelection(_: some UIView) {}
+private func isWheelSelect(_: some UIView) -> Bool { false }
 private func isSearchSegments(_: some UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func finishFieldSwap(
@@ -994,6 +994,7 @@ private func applyFoldLayout<T: UIView>(
   _: T, enabled: Bool, frames: [UInt32], replaced: Set<UInt32>, layout: () -> Void
 ) { layout() }
 
+@inline(__always) private func joinsFieldResize(_: some UIView) -> Bool { false }
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

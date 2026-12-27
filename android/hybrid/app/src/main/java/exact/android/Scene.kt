@@ -128,6 +128,7 @@ const val MASK_META_STR = 1 shl 7
 
 class SceneState : MotionOwner() {
     internal val layoutMotion = LayoutMotion(this)
+    internal var revealResults: RevealResults? = null
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
     internal val backdrops = ExactBackdropBlur()

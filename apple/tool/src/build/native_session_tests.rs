@@ -899,3 +899,51 @@ component App:
         [true, true, true, true, true, true, true, false, false, false]
     );
 }
+
+#[test]
+fn embedded_layout_joins_link_their_presenter() {
+    let field = || Host::default().field().native_hints().command_drain();
+    for (host, view, joins, paint) in [
+        (Host::default(), r#"text "Ready""#, false, false),
+        (field(), r#"input aria-label="Name""#, true, false),
+        (
+            Host::default().viewport().native_hints(),
+            r#"text "Ready""#,
+            true,
+            true,
+        ),
+        (
+            field()
+                .textarea()
+                .growing_textarea()
+                .text_styles()
+                .typography(),
+            r#"textarea aria-label="Note" field-sizing="content""#,
+            true,
+            true,
+        ),
+    ] {
+        let bindings = host.emit(&plan(view)).unwrap();
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|file| file.ends_with("keyboard/FieldResize.swift")),
+            view.starts_with("textarea"),
+            "{view}"
+        );
+        assert_eq!(
+            bindings.swift.contains("joinLayout(self, l,"),
+            paint,
+            "{view}"
+        );
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|file| file.ends_with("keyboard/LayoutAnimation.swift")),
+            joins,
+            "{view}"
+        );
+    }
+}
