@@ -43,6 +43,7 @@ impl Inner {
             Box::new(Self {
                 clip,
                 text: text.unwrap_or_default(),
+                ..Default::default()
             })
         })
     }
@@ -231,7 +232,20 @@ pub(super) fn project<const MOTION: bool>(
         if meta.semantic_tag.as_deref() == Some("dialog") {
             in_dialog = true;
             if top == Some(node) {
+                let motion = meta.motion.take().filter(|_| MOTION);
+                let motion = motion.map(|m| motion::Motion::read(*m, host.engine.plan()));
                 dialog = Some(Modal {
+                    target: Target {
+                        visit: active,
+                        node,
+                        generation: item.node.generation,
+                    },
+                    dark: palette.dark,
+                    opacity: meta.opacity,
+                    motion: motion.transpose().unwrap_or_else(|why| {
+                        unread.get_or_insert(why);
+                        None
+                    }),
                     veil: paint::veil(&host.view, node, palette),
                     material: material(palette, &meta),
                     radius: scene
@@ -242,7 +256,9 @@ pub(super) fn project<const MOTION: bool>(
                     alert: role == Role::Alertdialog,
                 });
             }
-            return false;
+            // The card covers the frame, and shows it while it fades. Its widgets draw all of it.
+            blends.set(true);
+            return true;
         }
         if in_dialog && dialog.is_none() {
             return true;
@@ -271,16 +287,19 @@ pub(super) fn project<const MOTION: bool>(
         let mut port = None;
         let mut ancestor = scene.parent(node);
         let root = companion.menu_root(node);
+        // The window lifts an open dialog out of the boxes around it.
+        let card = top.filter(|_| in_dialog);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
             meta.motion.take()
         } else {
             None
         };
-        let mut moving = meta.has_gesture || meta.height_owner || root || motion.is_some();
+        let mut moving =
+            meta.has_gesture || meta.height_owner || root || motion.is_some() || in_dialog;
         let mut in_port = false;
         let mut top = item.node.y;
         let mut sticky = None;
-        while let Some(id) = ancestor {
+        while let Some(id) = ancestor.filter(|&id| Some(id) != card) {
             if companion.menu_root(id) {
                 moving = true;
                 break;
@@ -354,13 +373,15 @@ pub(super) fn project<const MOTION: bool>(
         });
         let multiline =
             flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
-        let inner = if whole {
+        let mut inner = if whole {
             Inner::read(host, item.node, background)
         } else if kind == Kind::Field && multiline {
-            companion
-                .insets
-                .get(&node)
-                .map(|&text| Box::new(Inner { clip: None, text }))
+            companion.insets.get(&node).map(|&text| {
+                Box::new(Inner {
+                    text,
+                    ..Default::default()
+                })
+            })
         } else {
             None
         };
@@ -400,7 +421,15 @@ pub(super) fn project<const MOTION: bool>(
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
             if let Some(&child) = shown.next() {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, child, &mut text);
+                runs = text::runs(
+                    scene,
+                    companion,
+                    palette,
+                    child,
+                    &mut text,
+                    target.visit,
+                    &mut inline::Parts::default(),
+                );
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
@@ -426,12 +455,33 @@ pub(super) fn project<const MOTION: bool>(
             Kind::NativeView => String::new(),
             Kind::Text => {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, node, &mut text);
+                let mut parts = inline::Parts::default();
+                runs = text::runs(
+                    scene,
+                    companion,
+                    palette,
+                    node,
+                    &mut text,
+                    target.visit,
+                    &mut parts,
+                );
                 if scene.row::<exact_scene::Label>(node).is_none() {
-                    name = scene
-                        .row::<Text>(node)
-                        .map(|(_, raw)| raw.clone())
-                        .unwrap_or_else(|| text.clone());
+                    name = if parts.spaces.is_empty() {
+                        scene
+                            .row::<Text>(node)
+                            .map(|(_, raw)| raw.clone())
+                            .unwrap_or_else(|| text.clone())
+                    } else {
+                        inline::spoken(scene, &text, &parts.spaces)
+                    };
+                }
+                if !parts.is_empty() {
+                    for part in &mut parts.spaces {
+                        if part.space.height > 0. {
+                            part.graphic = drawings.remove(&part.node);
+                        }
+                    }
+                    inner.get_or_insert_with(Default::default).parts = parts;
                 }
                 text
             }
@@ -592,12 +642,16 @@ pub(super) fn project<const MOTION: bool>(
             hidden |= name.is_empty();
         }
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
+        let mut lifted = false;
         while let Some(id) = ancestor {
+            lifted |= Some(id) == card;
             if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
                 hidden |= concealed;
-                in_button = within;
-                parent = Some(owner);
-                offset = Some(origin);
+                if !lifted {
+                    in_button = within;
+                    parent = Some(owner);
+                    offset = Some(origin);
+                }
                 break;
             }
             hidden |= scene

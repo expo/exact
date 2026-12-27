@@ -27,6 +27,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
+    println!("cargo:rustc-check-cfg=cfg(exact_pinch)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_later_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_layout_pan)");
@@ -44,6 +45,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_focus)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
@@ -70,6 +72,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");
     println!("cargo:rustc-check-cfg=cfg(exact_select_push)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
+    println!("cargo:rustc-check-cfg=cfg(exact_select_wheel)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
@@ -81,6 +84,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
     println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");
@@ -183,6 +187,7 @@ fn main() {
             println!("cargo:rustc-cfg=exact_selection_events");
             println!("cargo:rustc-cfg=exact_scroll_drags");
             println!("cargo:rustc-cfg=exact_snap_changes");
+            println!("cargo:rustc-cfg=exact_pinch");
         }
     }
     let dynamic_canvas = general && enabled("ANDROID_CANVAS");

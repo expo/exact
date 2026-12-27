@@ -625,14 +625,19 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
 
 #[test]
 fn seeded_a_scrolling_host_links_the_reading_position_of_its_lists() {
-    let path = crate::root().join("apple/list-placement/ReadingPosition.swift");
+    let apple = crate::root().join("apple");
     let scroll = plan("scroll height=80:\n      text \"A\"");
     for (host, plan, linked) in [
         (Host::default().scroll(), scroll, true),
         (Host::default(), plan("text \"A\""), false),
     ] {
         let files = host.emit(&plan).unwrap().required_sources;
-        assert_eq!(files.contains(&path), linked, "{files:?}");
+        for file in [
+            "list-placement/ReadingPosition.swift",
+            "scroll/ScrollExtents.swift",
+        ] {
+            assert_eq!(files.contains(&apple.join(file)), linked, "{files:?}");
+        }
     }
 }
 

@@ -173,59 +173,9 @@ final class SessionView: UIView {
     let groupedLines = GroupedLines()
     var paintCache: [ObjectIdentifier: LayerPaint] = [:]
     private var needsAppearanceRefresh = false
-
-    func refreshAppearance() {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      defer { CATransaction.commit() }
-      refreshStyles()
-      updateViewportGround()
-      #if ROUTED_PAINT
-        // A stack stays clear only over an opaque ancestor, so ask after the colours changed.
-        navigationAncestors.removeAll()
-        layoutEntries()
-      #endif
-    }
-
-    func updateViewportGround() {
-      guard let host = superview, let screen = host.next as? ScreenController,
-        screen.soleSession === self, host.layer.backgroundColor?.alpha == 1
-      else { return }
-      var root = mountedRoots.first
-      #if VIEWPORT
-        if viewportCover { root = nil }
-      #endif
-      let page = stackGround(self)
-      var ground = page ?? UIColor.systemBackground
-      if page == nil, let root, let paint = layers[root] ?? views[root]?.layer,
-        paint.superlayer === layer, !paint.isHidden, paint.opacity == 1,
-        paint.mask == nil, paint.cornerRadius == 0,
-        paint.frame.insetBy(dx: -0.5, dy: -0.5).contains(bounds),
-        let fill = opaqueGroundColor(of: paint, in: host.traitCollection),
-        snapshot?.row(root, .paint) as ExactScenePaint? != nil
-      {
-        ground = fill
-      }
-      syncClock(screen, self, over: page)
-      guard host.backgroundColor != ground else { return }
-      host.backgroundColor = ground
-      updateStatusBar(self)
-    }
     var objectIDs: Set<UInt32> { Set(views.keys).union(layers.keys) }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       sceneHit(self, point, event)
-    }
-    func scrollContainsFocusable(_ scrollId: UInt32, _ snapshot: Snapshot) -> Bool {
-      var stack = snapshot.children(scrollId)
-      while let id = stack.popLast() {
-        if let v = views[id],
-          v is UITextField || v is UITextView || v is UIButton || v.canBecomeFocused
-        {
-          return true
-        }
-        stack.append(contentsOf: snapshot.children(id))
-      }
-      return false
     }
   #else
     var objectIDs: Set<UInt32> { Set(views.keys) }
@@ -724,6 +674,9 @@ final class SessionView: UIView {
     flushHatchAppearanceRefresh(self)
     moveIntersections(self, nil)
     _ = resize(frame)
+    #if CANONICAL
+      CanonicalPages.of(self)?.show()
+    #endif
   }
   func resize(_ frame: CGRect) -> Bool {
     let changed = frame != self.frame
@@ -863,6 +816,9 @@ final class SessionView: UIView {
   func dispose() {
     guard beginHatchDispose(self) else { return }
     disposeSuggestions(self)
+    #if CANONICAL
+      CanonicalPages.close(self)
+    #endif
     closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()
@@ -988,39 +944,6 @@ final class SessionView: UIView {
     let base = bodyTextFont(self, limited, snapshot?.font(id) ?? Float(limited.pointSize))
     return resolveFontFamilyHook(self, id, styledFont(id, base))
   }
-  #if APPEARANCE
-    func stackLayer(
-      _ layer: CALayer, for view: UIView?, in target: UIView, ordering: Bool, tail: Bool,
-      previous: inout CALayer?, moved: inout Bool
-    ) {
-      if let view {
-        if moved || layer.superlayer !== target.layer {
-          placeLayer(layer, below: view.layer, in: target.layer)
-          reordered(target)
-        }
-      } else if ordering && !tail {
-        let prevL = previous
-        let keeps = layer.superlayer === target.layer && orderIndex != nil ? keeping(target) : []
-        if !keeps.contains(ObjectIdentifier(layer))
-          && (!keeps.isEmpty || layer.superlayer !== target.layer
-            || behind(layer, prevL, in: target.layer, target.layer.sublayers ?? []))
-        {
-          if let prevL, prevL.superlayer === target.layer {
-            target.layer.insertSublayer(layer, above: prevL)
-          } else {
-            target.layer.insertSublayer(layer, at: 0)
-            refreshGradient(target)
-          }
-          reordered(target)
-        }
-        previous = layer
-      } else if tail || layer.superlayer !== target.layer {
-        target.layer.addSublayer(layer)
-        reordered(target)
-        moved = true
-      }
-    }
-  #endif
   func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
     guard
       layer.superlayer !== parent
@@ -1030,95 +953,6 @@ final class SessionView: UIView {
     else { return }
     parent.insertSublayer(layer, below: upper)
   }
-  #if SCROLL || NOTES
-    func scrollPort(_ view: UIView?) -> UIScrollView? {
-      guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
-      return scroll
-    }
-    func scrollAncestor(_ id: UInt32) -> UInt32? {
-      guard let snapshot else { return nil }
-      var at = snapshot.parent(id)
-      while at >= 0 {
-        if scrollPort(views[UInt32(at)]) != nil { return UInt32(at) }
-        at = snapshot.parent(at)
-      }
-      return nil
-    }
-
-    func readingPosition(_ extent: ExactSceneScrollExtent) -> ReadingPosition? {
-      guard let scroll = scrollPort(views[extent.node]), extent.height > 0,
-        CGFloat(extent.height) - 2 * scrollBorder(scroll) != scroll.contentSize.height
-      else { return nil }
-      return readingPosition(extent.node, resizing: false)
-    }
-
-    func preGrowScrollExtents<S: Sequence>(
-      _ extents: S, frameSet: Set<UInt32>, scrolls: inout Set<UInt32>,
-      resize: (UIScrollView, UInt32, CGSize) -> Void
-    ) where S.Element == ExactSceneScrollExtent {
-      for extent in extents {
-        let id = extent.node
-        scrolls.insert(id)
-        // Grow before UIKit clamps to the new frame and shrink after the frame fits.
-        guard frameSet.contains(id), let scroll = views[id] as? UIScrollView,
-          !(scroll is UITextView), scroll.contentSize != .zero
-        else { continue }
-        var size = scroll.contentSize
-        let edges = 2 * scrollBorder(scroll)
-        size.width = max(size.width, CGFloat(extent.width) - edges)
-        size.height = max(size.height, CGFloat(extent.height) - edges)
-        resize(scroll, id, size)
-      }
-    }
-    // Fit a short document to the pixel-aligned port. Authored margins
-    // extend travel even when the document fits before applying them.
-    func fitScrollWidth(
-      _ scroll: UIScrollView, _ id: UInt32, _ width: CGFloat, _ rowWidth: Float,
-      _ snapshot: Snapshot
-    ) -> CGFloat? {
-      guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id),
-        width <= owner.frame.width - 2 * scrollBorder(scroll)
-      else { return nil }
-      var port = scroll.bounds.width
-      // A clipped axis publishes the owner's width and takes no side inset.
-      if rowWidth == 0 {
-        let inset = scroll.adjustedContentInset
-        port -= inset.left + inset.right - appliedScrollMarginWidth(self, id)
-      }
-      return min(width, max(0, port))
-    }
-    func syncScrollExtents<S: Sequence>(
-      _ scrolls: inout Set<UInt32>, removals: S, snapshot: Snapshot,
-      resize: (UIScrollView, UInt32, CGSize) -> Void
-    ) where S.Element == ExactSceneRemoval {
-      for removal in removals where removal.table == SceneTable.scrollextent.rawValue {
-        scrolls.insert(UInt32(truncatingIfNeeded: removal.key))
-      }
-      for id in scrolls {
-        guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView) else { continue }
-        let scrollRow: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
-        #if REPORTS
-          (scroll as? ReportingScroll)?.reportAxis = scrollRow?.report_axis ?? 0
-        #endif
-        applyKeyboardDismissal(scroll, scrollRow, refresh: hasRefreshControl(self, scroll))
-        var size = snapshot.scrollExtent(id, inset: scrollBorder(scroll))
-        size.width =
-          fitScrollWidth(scroll, id, size.width, scrollRow?.width ?? 0, snapshot) ?? size.width
-        // With no declared vertical travel, full-height cards and their
-        // strip share one edge. Use its mounted height after pixel alignment.
-        if scroll.maximumZoomScale == 1, let scrollRow, scrollRow.height == 0,
-          scrollRow.width > 0, size.height != scroll.bounds.height,
-          snapshot.node(id)?.frame.height == size.height + 2 * scrollBorder(scroll)
-        {
-          size.height = scroll.bounds.height
-        }
-        resize(scroll, id, size)
-        #if APPEARANCE
-          (scroll as? SceneScroll)?.hasFocusableChildren = scrollContainsFocusable(id, snapshot)
-        #endif
-      }
-    }
-  #endif
   private func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
     var index = [ObjectIdentifier: Int]()
     for (i, child) in children.enumerated() { index[ObjectIdentifier(child)] = i }
@@ -1206,29 +1040,6 @@ final class SessionView: UIView {
 }
 private func followKeyboardDrag<T: UIScrollView>(_: T) {}
 
-#if SCROLL && VIEWPORT
-  @MainActor func rememberWidthReaders(_ host: SessionView) {
-    for id in host.scrollInsets.routes.keys {
-      _ = host.readingPosition(id, resizing: true)
-    }
-  }
-
-  @MainActor func cancelWidthReader(_ scroll: UIScrollView) {
-    SessionView.ReadingPosition.saved(on: scroll)?.cancel()
-  }
-
-  @MainActor func refitScrollWidth(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32) {
-    guard let snap = view.snapshot,
-      (snap.row(id, .scrollextent) as ExactSceneScrollExtent?)?.width ?? 0 == 0,
-      let width = view.fitScrollWidth(
-        scroll, id, snap.scrollExtent(id, inset: scrollBorder(scroll)).width, 0, snap),
-      scroll.contentSize.width != width
-    else { return }
-    scroll.contentSize.width = width
-  }
-#endif
-private func appliedScrollMarginWidth(_: some UIView, _: UInt32) -> CGFloat { 0 }
-private func hasRefreshControl(_: some UIView, _: UIScrollView) -> Bool { false }
 struct NoSelectPicks {}
 private func initialSelectPicks<T: UIView>(_: T.Type) -> NoSelectPicks { .init() }
 private func initialPublication<T: UIView>(_: T.Type)
@@ -1237,7 +1048,6 @@ private func initialPublication<T: UIView>(_: T.Type)
   (0, false, nil)
 }
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
-private func updateStatusBar(_: some UIView) {}
 
 // Concrete hooks in Links.swift outrank these fallbacks. Only selected hosts need storage.
 private func prepareDeliveryHost(_: some UIView) {}
@@ -1287,11 +1097,7 @@ private func flushHatchAppearanceRefresh(_: some UIView) {}
     let inert = scene.inert(id)
     let enabled = !inert && node.flags & SceneFlag.disabled == 0
     field.isEnabled = enabled
-    #if HOVER
-      field.isUserInteractionEnabled = enabled && host.acceptsPointerInput(field, node)
-    #else
-      field.isUserInteractionEnabled = enabled && node.flags & SceneFlag.editable != 0
-    #endif
+    field.isUserInteractionEnabled = enabled && node.flags & SceneFlag.editable != 0
     #if ACCESSIBILITY
       field.accessibilityElementsHidden =
         inert || host.accessPathHidden(id, in: scene, covered: nil)
@@ -1316,8 +1122,6 @@ private func attachTabBarControllerHook(_: some UIView, _: UIViewController) {}
 private func prepareCustomFontsHook(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
-private func stackGround(_: some UIView) -> UIColor? { nil }
-private func syncClock(_: some UIViewController, _: some UIView, over _: UIColor?) {}
 
 @MainActor private func updateScreenWindow(_: some UIView) {}
 private func refreshMountedOwners(_: some UIView) {}
@@ -1339,6 +1143,5 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
 @MainActor private func followActivities(_: some UIView) {}
 @MainActor private func closeActivities(_: some UIView) {}
 private func moveIntersections(_: some UIView, _: UInt32?) {}
-private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 
 @inline(__always) private func disposeSuggestions<T>(_: T) {}

@@ -1147,3 +1147,43 @@ fn native_failure_witness_requires_matching_model_state() {
         "{different}"
     );
 }
+
+/// A command that only a host runs leaves one claim open and the rest of the walk whole.
+#[test]
+fn a_host_command_is_listed_and_does_not_stop_the_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = r#"type Page = {
+  platform: string,
+}
+component App:
+  resource page = exactPage() as shape Page
+  state count = 0
+  action save():
+    if page.platform == "macos":
+      saveFile("doc", text="A", suggestedName="a.txt")
+    else:
+      share(text="A")
+    count = count + 1
+  view:
+    column:
+      text `${count}`
+      button "Save" press=save
+"#;
+    let manifest = r#"{"app":{"id":"test.save","name":"Save"}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let opts = Options { depth: 2, ..Options::default() };
+    let r = receipt(app, &opts);
+    assert!(r.exit_ok(), "{r}");
+    assert!(walk(&r, Fact::NoRuntimeError).unwrap().states > 1, "{r}");
+    let text = r.to_string();
+    let listed = text.lines().find(|line| line.starts_with("host-commands: not proven"));
+    let listed = listed.unwrap_or_else(|| panic!("{r}"));
+    assert!(listed.contains("`saveFile`") && listed.contains("`share`"), "{listed}");
+    // Another construct that the walk cannot run still refuses the app.
+    let drawn = source.replace("      text `${count}`", "      box -exact-material=\"thin\"");
+    std::fs::write(app.join("app.contract"), drawn).unwrap();
+    let refused = verify(app, &opts, exact_session::built_carrier(), None);
+    assert!(refused.is_err(), "{:?}", refused.map(|r| r.to_string()));
+}

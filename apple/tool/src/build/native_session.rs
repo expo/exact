@@ -179,6 +179,11 @@ impl Host {
             .any(|node| super::bridge_events(plan, &node).next().is_some());
         let commands = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?;
+        if commands.show_picker {
+            return Err(Failure::check(
+                "command.showPicker requires the iOS product builder to link the native picker controls",
+            ));
+        }
         if exact_core_plan::any_command(plan, |name, _| name == "format") {
             return Err(Failure::check(
                 "command.format requires the product builder, which links the Markdown editor",
@@ -396,7 +401,7 @@ impl Host {
         let prominent_glass = hooks.button && exact_core_link::plan_uses_prominent_glass(plan);
         files.swift(prominent_glass, "glass/ButtonInk");
         files.swift(hooks.button, "swift/BoxlessControl");
-        files.swift(hooks.scroll, "list-placement/ReadingPosition");
+        files.applier_sources(hooks, false);
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");

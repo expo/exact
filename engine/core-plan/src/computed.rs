@@ -1306,16 +1306,19 @@ pub fn solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     (flex || crate::lists::uses_window(p), grid)
 }
 
+pub(super) fn has_table(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| crate::sites::table_part(p, &n).is_some())
+}
+
 pub(super) fn declared_solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     let (mut flex, mut grid) = (false, false);
     let known = each_display::<SELECT>(p, |word| match word {
         "grid" => grid = true,
         _ => flex |= flexes(word),
     });
-    grid |= p
-        .nodes
-        .iter()
-        .any(|n| crate::sites::table_part(p, &n).is_some());
+    grid |= has_table(p);
     if known.is_some() {
         (flex, grid)
     } else {

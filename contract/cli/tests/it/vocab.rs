@@ -233,6 +233,7 @@ fn appearance_vocab_explains_authored_bars_and_sliders() {
     assert!(out.contains("header button"), "{out}");
     assert!(out.contains("only that button authored"), "{out}");
     assert!(out.contains("-exact-thumbless"), "{out}");
+    assert!(out.contains("-exact-wheel"), "{out}");
     let doc: Value = serde_json::from_str(&stdout(&vocab(&["appearance", "--json"]))).unwrap();
     assert!(doc["attribute"]["note"]
         .as_str()
@@ -492,6 +493,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("historyswipe", "view", "historyswipe=done"),
         ("reachstart", "view", "reachstart=done"),
         ("reachend", "view", "reachend=done"),
+        ("truncationchange", "view", "truncationchange=cut"),
         ("scrollsnapchange", "view", "scrollsnapchange=done"),
         ("text-transform", "input", "text-transform=\"uppercase\""),
         ("selectionchange", "view", "selectionchange=done"),
@@ -582,7 +584,7 @@ fn contextual_attributes_are_refused_elsewhere() {
     assert_eq!(listed, tested, "every CONTEXTUAL entry needs a case");
     for (name, tag, attr) in cases.iter().chain([&("robots", "view", "robots=\"x\"")]) {
         let source =
-            format!("component App\n  action done\n    let x = 1\n  action got(data: string)\n    let y = data\n  view\n    {tag} {attr}\n");
+            format!("component App\n  action done\n    let x = 1\n  action got(data: string)\n    let y = data\n  action cut(truncated: bool)\n    let z = truncated\n  view\n    {tag} {attr}\n");
         let error = contract::compile(&source).unwrap_err();
         let id = if matches!(*name, "reachstart" | "reachend") {
             "lower-collection-edge"
@@ -595,6 +597,18 @@ fn contextual_attributes_are_refused_elsewhere() {
         };
         assert_eq!(error.id, id, "{tag} {attr}: {error}");
     }
+}
+
+#[test]
+fn an_inline_run_cannot_say_that_its_paragraph_is_cut() {
+    let source = |run: &str, paragraph: &str| {
+        format!("component App\n  action cut(truncated: bool)\n    let z = truncated\n  view\n    text line-clamp=2{paragraph}\n      text \"Row\"{run}\n")
+    };
+    let cut = " truncationchange=cut";
+    contract::compile(&source("", cut)).unwrap();
+    let error = contract::compile(&source(cut, "")).unwrap_err();
+    assert_eq!(error.id, "lower-attr-tag", "{error}");
+    assert!(error.to_string().contains("Put it on the paragraph"));
 }
 
 #[test]

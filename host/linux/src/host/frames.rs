@@ -22,14 +22,16 @@
 //! # Ok::<(), String>(())
 //! ```
 
-use super::{Calls, Host, Http, Pictures};
+use super::{Calls, Host, Http, Pictures, WindowFacts};
 use crate::frame::{Frame as Picture, Grid};
 pub use crate::{Held, Rect};
-use exact_engine_api::Engine as _;
+use exact_engine_api::{Engine as _, Verdict};
 pub use exact_plan::{Plan, Value};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+
+type Engine = exact_core_engine::CoreEngine;
 
 mod admit;
 mod labels;
@@ -41,6 +43,81 @@ pub struct Size {
     pub width: u32,
     pub height: u32,
     pub scale: f32,
+}
+
+/// What the app can read about the place and the person. The program answers for both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Surroundings {
+    /// The date and time now. They go on with [`Frames::advance`].
+    pub time: SystemTime,
+    /// Minutes east of UTC.
+    pub utc_offset: i16,
+    /// An IANA name, such as `Europe/Paris`.
+    pub time_zone: String,
+    pub dark: bool,
+    /// Show the end of each transition and finite animation at once, and play no endless one.
+    pub reduced_motion: bool,
+}
+
+impl Default for Surroundings {
+    /// The start of 1970 in UTC, light and with motion.
+    fn default() -> Self {
+        Self {
+            time: SystemTime::UNIX_EPOCH,
+            utc_offset: 0,
+            time_zone: "UTC".into(),
+            dark: false,
+            reduced_motion: false,
+        }
+    }
+}
+
+impl Surroundings {
+    /// Tell an engine whose clock is at `at`.
+    fn tell(&self, engine: &mut Engine, at: Duration) -> Result<(), String> {
+        let window = WindowFacts {
+            full: false,
+            dark: self.dark,
+            reduced: self.reduced_motion,
+        };
+        let previous = engine.viewport_sample().preferences;
+        let change = window.news(previous);
+        if let Some(next) = change {
+            let told = engine.resize_preferences(next);
+            if !matches!(told, Verdict::Accepted | Verdict::Idle) {
+                let why = engine.resize_refusal();
+                let why = why.map_or(String::new(), |why| {
+                    format!(": {}. {}", why.detail, why.fix)
+                });
+                return Err(format!("the app refused the scheme or the motion{why}"));
+            }
+        }
+        let since = |early: SystemTime, late: SystemTime| {
+            let time = late.duration_since(early).ok()?;
+            Some(time.as_nanos() as f64 / 1e6)
+        };
+        let zero = SystemTime::UNIX_EPOCH;
+        let now = since(zero, self.time)
+            .or_else(|| Some(-since(self.time, zero)?))
+            .unwrap_or_default();
+        let told = engine.update_host_facts(|facts| {
+            facts.epoch_at_zero = now - at.as_nanos() as f64 / 1e6;
+            facts.utc_offset = self.utc_offset.into();
+            facts.time_zone.clone_from(&self.time_zone);
+        });
+        if told != Verdict::Accepted {
+            if change.is_some()
+                && !matches!(
+                    engine.resize_preferences(previous),
+                    Verdict::Accepted | Verdict::Idle
+                )
+            {
+                return Err("the app refused the time and could not restore its preferences. Reopen the frame session".into());
+            }
+            return Err("the app refused the time".into());
+        }
+        Ok(())
+    }
 }
 
 /// The picture as the last step left it.
@@ -67,6 +144,7 @@ pub struct Frames<C: Calls = (), H: Http = ()> {
     opened: Instant,
     spare: Vec<u32>,
     damage: Option<Rect>,
+    links: Rc<RefCell<Vec<String>>>,
 }
 
 impl Frames {
@@ -79,7 +157,19 @@ impl Frames {
 impl<C: Calls, H: Http> Frames<C, H> {
     /// Open an app whose calls and requests the program answers.
     pub fn open_with(app: Plan, calls: C, http: H, size: Size) -> Result<Self, String> {
+        Self::open_in(app, calls, http, size, &Surroundings::default())
+    }
+
+    /// Open an app that finds these surroundings from its first task on.
+    pub fn open_in(
+        mut app: Plan,
+        calls: C,
+        http: H,
+        size: Size,
+        around: &Surroundings,
+    ) -> Result<Self, String> {
         let layout = size.layout()?;
+        admit::scrollers(&mut app)?;
         admit::admit(&app)?;
         let motion = motion::Motion::of(&app)?;
         let font = crate::shaped::Font {
@@ -92,9 +182,23 @@ impl<C: Calls, H: Http> Frames<C, H> {
         let grid = Grid::new(layout, (size.width, size.height));
         let labels = labels::Labels::new(font.measurer(), grid)?;
         let platform = Box::new(font.for_plan(&app));
-        let links = exact_core_link::dynamic_window(super::StyleColumn::Neutral, true);
-        let mut host = Host::boot_measured(app, "/", calls, http, layout, links, platform)?;
+        let links = super::Links {
+            // GTK is the host that draws its own text and moves boxes itself, as a frame does.
+            native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
+            ..exact_core_link::dynamic_window(super::StyleColumn::Neutral, true)
+        };
+        let mut told = Ok(());
+        let start = (1, "/", |engine: &mut Engine| {
+            told = around.tell(engine, Duration::ZERO);
+        });
+        let mut host = Host::start_measured(app, start, calls, http, layout, links, platform)?;
+        told?;
         host.clear_ground();
+        let links = Rc::<RefCell<Vec<String>>>::default();
+        let pressed = links.clone();
+        host.on_browse(move |address| pressed.borrow_mut().push(address.into()));
+        host.set_dark(around.dark);
+        host.settle()?;
         let clock = Rc::new(Cell::new(0.));
         let read = clock.clone();
         host.lend_clock(Box::new(move || read.get()))?;
@@ -107,9 +211,24 @@ impl<C: Calls, H: Http> Frames<C, H> {
             opened: Instant::now(),
             spare: Vec::new(),
             damage: None,
+            links,
         };
+        if let Some(motion) = &mut frames.motion {
+            motion.still(around.reduced_motion);
+        }
         frames.paint()?;
         Ok(frames)
+    }
+
+    /// Change what surrounds the app without advancing the session's clock.
+    /// If the app refuses the time or preferences, it keeps the previous surroundings.
+    pub fn surround(&mut self, around: &Surroundings) -> Result<(), String> {
+        around.tell(&mut self.host.engine, self.at)?;
+        self.host.set_dark(around.dark);
+        if let Some(motion) = &mut self.motion {
+            motion.still(around.reduced_motion);
+        }
+        self.poll()
     }
 
     /// Move the session's clock on by exactly this time. Timers run at their own times on
@@ -162,10 +281,26 @@ impl<C: Calls, H: Http> Frames<C, H> {
         self.paint()
     }
 
+    /// Scroll what is under a pixel of the picture by this many pixels, down when above zero.
+    /// The innermost box there that can move that way moves, as for the wheel of a mouse.
+    pub fn scroll(&mut self, x: i32, y: i32, by: f32) -> Result<(), String> {
+        let (_, scale) = self.labels.grid.scale();
+        let (x, y) = self.labels.grid.logical(x, y);
+        self.host.wheel(x, y, by / scale)?;
+        self.paint()
+    }
+
     /// Press a key by its `KeyboardEvent.key` name, such as `Tab`, `Enter` or `a`.
     pub fn key(&mut self, name: &str, held: Held) -> Result<(), String> {
         self.host.stroke(name, held, false)?;
         self.paint()
+    }
+
+    /// Take the addresses of the links to other sites that were pressed since the last call,
+    /// in order, for the program to open. A link to one of the app's routes goes there in the
+    /// frame. An address begins with `http:`, `https:`, `mailto:` or `tel:`.
+    pub fn take_links(&mut self) -> Vec<String> {
+        self.links.take()
     }
 
     /// Go to one of the app's routes.
@@ -197,7 +332,7 @@ impl<C: Calls, H: Http> Frames<C, H> {
     fn paint(&mut self) -> Result<(), String> {
         for _ in 0..64 {
             let moved = match &mut self.motion {
-                Some(motion) => motion.follow(&self.host)?,
+                Some(motion) => motion.follow(&self.host, self.labels.grid.scale())?,
                 None => false,
             };
             if !moved && !self.host.stale() {
