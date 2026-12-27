@@ -82,31 +82,44 @@ fn named_height_uses_the_last_position_and_returns_on_no_write() {
 }
 
 #[test]
-fn a_released_pan_returns_to_the_style_of_that_moment() {
+fn a_released_drag_returns_to_the_style_of_that_moment() {
     // The scene reports each revision, also while a finger holds the box.
-    for edit in [None, Some(40.)] {
-        let mut s = HybridGestureSession::new(8.);
-        assert_ne!(s.register_dsl(9, "pan(x)"), 0);
-        assert!(s.observe_style(9, 0, 160., 0., 0.));
-        assert_eq!(s.sample_transform(9, 5.).0[0], 160.);
-        for (time, phase, x) in [(5., 0, 0.), (5.02, 1, 20.), (5.04, 1, 80.)] {
-            s.step_pointer(1, phase, x, 0., time, 100., 100., &[9]);
+    let drags = ["pan(x)", "swipe(both, resistance=1)"];
+    for (dsl, still) in drags
+        .into_iter()
+        .flat_map(|dsl| [(dsl, false), (dsl, true)])
+    {
+        for edit in [None, Some(40.), Some(300.)] {
+            let mut s = HybridGestureSession::new(8.);
+            assert_ne!(s.register_dsl(9, dsl), 0);
+            assert!(s.observe_style(9, 0, 160., 0., 0.));
+            assert_eq!(s.sample_transform(9, 5.).0[0], 160.);
+            s.set_still(still);
+            let finger = |s: &mut HybridGestureSession, time, phase, x: f64| {
+                s.step_pointer(1, phase, x, 0., time, 100., 100., &[9]);
+                s.sample_transform(9, time).0[0]
+            };
+            finger(&mut s, 5., 0, 0.);
+            assert_eq!(finger(&mut s, 5.02, 1, 20.), 160.);
+            assert_eq!(finger(&mut s, 5.04, 1, 70.), 210.);
+            if let Some(x) = edit {
+                assert!(!s.observe_style(9, 0, x, 0., 5.06), "the finger holds it");
+                assert_eq!(s.sample_transform(9, 5.07).0[0], 210.);
+            }
+            assert_eq!(finger(&mut s, 5.1, 1, 80.), 220.);
+            s.step_pointer(1, 2, 80., 0., 5.3, 100., 100., &[]);
+            let place: f64 = edit.unwrap_or(160.);
+            if !still {
+                let shown = [5.3, 5.35, 5.4].map(|now| s.sample_transform(9, now));
+                let left = shown.map(|(pose, active)| (active, (pose[0] - place).abs()));
+                assert!(
+                    left.is_sorted_by(|a, b| a.0 && a.1 > b.1) && left[0].1 <= (220. - place).abs(),
+                    "{dsl}: {left:?}"
+                );
+            }
+            let (settled, active) = s.sample_transform(9, if still { 5.31 } else { 12. });
+            assert_eq!((settled[0], active), (place, false), "{dsl}, {still}");
         }
-        let held = s.sample_transform(9, 5.05).0[0];
-        assert_eq!(held, 220.);
-        if let Some(x) = edit {
-            assert!(!s.observe_style(9, 0, x, 0., 5.06), "the finger holds it");
-            assert_eq!(s.sample_transform(9, 5.07).0[0], held);
-        }
-        s.step_pointer(1, 2, 80., 0., 5.2, 100., 100., &[]);
-        let (sample, active) = s.sample_transform(9, 5.25);
-        let place = edit.unwrap_or(160.);
-        assert!(
-            active && sample[0] > place && sample[0] < held,
-            "{sample:?}"
-        );
-        let (settled, active) = s.sample_transform(9, 12.);
-        assert_eq!((settled[0], active), (place, false));
     }
 }
 
