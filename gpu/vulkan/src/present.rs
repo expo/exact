@@ -552,9 +552,11 @@ impl<M: Mode> GraphicsQueue<M> {
             return Err(R::ERROR_SURFACE_LOST_KHR.into());
         }
         // Android can report the active chain's buffer extent until its replacement
-        // sets the new dimensions. Waiting for that change would keep the old picture.
+        // sets the new dimensions. Undo the old chain's axis swap to compare view sizes.
         let previous = if follow_window && self.cx.platform() == Some(SurfacePlatform::Android) {
-            s.chain.as_ref().map(|chain| chain.extent)
+            s.chain
+                .as_ref()
+                .map(|chain| chain.rotation.chain_extent(chain.extent))
         } else {
             None
         };

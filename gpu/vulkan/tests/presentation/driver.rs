@@ -15,6 +15,18 @@ pub type DedicatedPools = ();
 pub enum PresentRotation {
     #[default]
     Deg0,
+    Deg90,
+}
+impl PresentRotation {
+    pub fn chain_extent(self, size: Size) -> Size {
+        match self {
+            Self::Deg0 => size,
+            Self::Deg90 => Size {
+                width: size.height,
+                height: size.width,
+            },
+        }
+    }
 }
 
 pub struct Owned<T: NativeHandle + Copy> {
@@ -161,6 +173,7 @@ impl Context {
             id: self.handle::<vk::SurfaceKHR>().as_raw(),
             lost: Cell::new(false),
             extent: Cell::new(None),
+            rotation: Cell::default(),
             turned: Cell::new(None),
             hidden: Cell::new(false),
         }))
@@ -243,12 +256,13 @@ pub struct NativeSurface {
     pub id: u64,
     lost: Cell<bool>,
     pub extent: Cell<Option<Size>>,
+    pub rotation: Cell<PresentRotation>,
     /// The window's current transform, once a test has turned it.
     pub turned: Cell<Option<vk::SurfaceTransformFlagsKHR>>,
     /// A seeded defect: the capability query goes on reporting the identity.
     pub hidden: Cell<bool>,
 }
-pub struct Configuration(Size);
+pub struct Configuration(Size, PresentRotation);
 impl Configuration {
     pub fn format(&self) -> Format {
         Format::Bgra8Unorm
@@ -263,10 +277,10 @@ impl Configuration {
         false
     }
     pub fn extent(&self) -> Size {
-        self.0
+        self.1.chain_extent(self.0)
     }
     pub fn rotation(&self) -> PresentRotation {
-        PresentRotation::Deg0
+        self.1
     }
 }
 impl NativeSurface {
@@ -312,7 +326,7 @@ impl NativeSurface {
         ] {
             self.call(cx, point)?;
         }
-        Ok(Configuration(size))
+        Ok(Configuration(size, self.rotation.get()))
     }
     pub fn chain(
         self: &Rc<Self>,
@@ -477,7 +491,9 @@ impl Chain {
 fn idle_alone_cannot_release_a_chain_with_a_given_fence() {
     let cx = Context::new(Default::default());
     let surface = cx.headless().unwrap();
-    let (chain, _) = surface.chain(&cx, &Configuration(SIZE), None).unwrap();
+    let (chain, _) = surface
+        .chain(&cx, &Configuration(SIZE, PresentRotation::Deg0), None)
+        .unwrap();
     let mut acquire = cx.binary().unwrap();
     let mut acquired = cx.fence().unwrap();
     let ready = cx.binary().unwrap();

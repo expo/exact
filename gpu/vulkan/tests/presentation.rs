@@ -498,6 +498,7 @@ fn android_replaces_a_chain_while_the_window_still_reports_its_buffers() {
     d.resize_window(id, RESIZED).unwrap();
     d.show(0).unwrap();
     assert_eq!(d.serial, before, "unrelated extent must wait");
+    window.rotation.set(ffi::PresentRotation::Deg90);
     for (old, new) in [(SIZE, RESIZED), (RESIZED, SIZE)] {
         window.extent.set(Some(old));
         d.resize_window(id, new).unwrap();
