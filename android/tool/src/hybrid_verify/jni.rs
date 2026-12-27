@@ -161,6 +161,12 @@ pub(super) fn bridges(
     if dex.contains(class) != html {
         return Err(format!("{fix} DEX class {class}"));
     }
+    if let Some(symbol) = exports.iter().find(|s| {
+        s.starts_with("exact_clipboard_")
+            || **s == "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng"
+    }) {
+        return Err(format!("remove unused clipboard export {symbol}"));
+    }
     for method in ["sanitizeHtml", "plainText"] {
         let symbol =
             format!("Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_{method}");
