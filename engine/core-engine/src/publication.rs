@@ -903,14 +903,25 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Cancel,
                 );
+            let file_error = cfg!(all(
+                exact_host_appkit,
+                any(not(exact_core_product), exact_file_input)
+            )) && kind == Kind::File
+                && exact_core_plan::handles(
+                    &self.plan,
+                    &self.plan.node(exact_plan::NodesId(site.declaration)),
+                    exact_plan::EventKind::Error,
+                );
             let switch_press = cfg!(any(not(exact_core_product), exact_switch_control))
                 && kind == Kind::Switch
                 && site.press;
-            if SELECT & exact_core_plan::CARRIED != 0 || cancel || switch_press {
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || switch_press {
                 if let Some(mut fc) =
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
-                    fc.flags |= (u32::from(cancel) << 6) | (u32::from(switch_press) << 7);
+                    fc.flags |= (u32::from(cancel) << 6)
+                        | (u32::from(switch_press) << 7)
+                        | (u32::from(file_error) << 8);
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
@@ -1335,7 +1346,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
         {
-            let typeset = fields.typography.is_some() && kind != Kind::Field;
+            // UIKit and AppKit keep the text of an editor in the system's language.
+            let typeset = fields.typography.is_some()
+                && (kind != Kind::Field || cfg!(not(any(target_os = "ios", exact_host_appkit))));
             // A screen reader also reads the name, and on Android the description, of an element
             // that shows no text of its own.
             let named = cfg!(any(

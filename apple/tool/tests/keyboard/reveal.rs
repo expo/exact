@@ -34,6 +34,25 @@ fn slip(rows: &[Value]) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// Check the release as well as the drag. The presentation offset can still be
+/// past the new end when the finger takes over the growing list.
+fn settles(rows: &[Value]) {
+    let last = rows
+        .iter()
+        .rposition(|row| row["dragging"] == true)
+        .unwrap();
+    let excess = |row: &Value| number(row, "shown") - number(row, "limit");
+    let start = excess(&rows[last]);
+    let travel = &rows[last..];
+    let jump = travel
+        .windows(2)
+        .map(|pair| (excess(&pair[1]) - excess(&pair[0])).abs())
+        .fold(0.0, f64::max);
+    let end = excess(travel.last().unwrap());
+    eprintln!("released {start:.1} past the end, largest step {jump:.1}, settled at {end:.1}");
+    assert!(start > 15.0 && jump < start * 0.75 && end.abs() < 1.0);
+}
+
 /// How far the content jumps when a new message arrives. The travel of the frames after it is
 /// followed back to the frame before it.
 fn leap(rows: &[Value]) -> f64 {
@@ -96,6 +115,16 @@ fn a_list_kept_at_its_end_travels_with_the_keyboard() {
         let rows = sim.tree_in(&documents, "reveal.json", pid).unwrap();
         rows.as_array().unwrap().clone()
     };
+    for args in [&["--back", "--early"][..], &["--back", "--mid", "--cancel"]] {
+        let rows = run(&product, args);
+        let error = slip(&rows);
+        eprintln!("{args:?} drag slipped {error:.1} points");
+        assert!(error < 12.0);
+        settles(&rows);
+    }
+    let resize = slip(&run(&product, &["--back", "--early", "--hide-resize"]));
+    eprintln!("seeded resize slipped {resize:.1} points");
+    assert!(resize > 12.0);
     let rows = run(&product, &[]);
     for (step, motion) in [
         (1, "opening"),

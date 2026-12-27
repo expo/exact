@@ -6,6 +6,7 @@ struct FieldSuggestion: Equatable {
   let label: String
   let subtitle: String
   let value: String
+  let disabled: Bool
 }
 
 extension Snapshot {
@@ -26,11 +27,14 @@ extension Snapshot {
     return nil
   }
 
-  func choices(for field: UInt32, draft: String) -> [FieldSuggestion] {
+  func choices(for field: UInt32, draft: String, includingDisabled: Bool = false)
+    -> [FieldSuggestion]
+  {
     guard let list = suggestionList(for: field) else { return [] }
     return children(list).compactMap { id in
-      guard let row = node(id), row.flags & (SceneFlag.disabled | SceneFlag.authoredInert) == 0
-      else { return nil }
+      guard let row = node(id) else { return nil }
+      let disabled = row.flags & (SceneFlag.disabled | SceneFlag.authoredInert) != 0
+      guard includingDisabled || !disabled else { return nil }
       let value = option(id).value
       let label = text(id)
       let subtitle = suggestion(self, id)
@@ -42,7 +46,7 @@ extension Snapshot {
       else { return nil }
       return FieldSuggestion(
         node: id, generation: row.generation, label: label.isEmpty ? value : label,
-        subtitle: subtitle, value: value)
+        subtitle: subtitle, value: value, disabled: disabled)
     }
   }
 }
