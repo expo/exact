@@ -1063,3 +1063,39 @@ require('node:assert/strict').match(walk(root)[0], /^AAa/);
 ";
     runs_alike("Card", source, 4, events);
 }
+
+/// `press` for the events of `runs_alike`, which shows the page after it.
+const STEPS: &str = "
+const press = (...at) => { for (const i of at) { buttons(root)[i].onclick(ev()); show(); } };
+";
+
+#[test]
+fn a_statement_gives_the_bare_action_of_its_call_an_argument() {
+    let source = r#"component App:
+  state log = ""
+  action pick(id, n):
+    log = `${log}p${id}${n} `
+  action drop(from: string, id, n):
+    log = `${log}d${from}${id}${n} `
+  view:
+    column:
+      text log
+      Row(id="a", pick=pick)
+      for id in ["b", "c"] key=id:
+        Row(id=id, pick=drop(id))
+component Row(id: string, pick: action):
+  state taps = 0
+  action go:
+    let next = taps + 1
+    taps = next
+    pick(id, next)
+  view:
+    button press=go appearance="none":
+      text `${id}${taps}`
+"#;
+    let events = format!(
+        "{STEPS}press(0, 0, 1, 2, 2);
+require('node:assert/strict').equal(walk(root)[0], 'pa1 pa2 dbb1 dcc1 dcc2 ');"
+    );
+    runs_alike("Row", source, 2, &events);
+}

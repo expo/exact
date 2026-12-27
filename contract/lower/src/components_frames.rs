@@ -10,7 +10,7 @@
 
 use crate::components::component_inputs;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
-use contract_types::{ComponentTypes, Scope, Ty, Types};
+use contract_types::{ComponentTypes, Ref, Scope, Ty, Types};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
@@ -149,7 +149,7 @@ pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     ct: &ComponentTypes,
-    types: &Types,
+    signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     (keyed, strict): (bool, bool),
 ) -> Result<(bool, Signatures<'a>), &'static str> {
@@ -162,14 +162,18 @@ pub(crate) fn framed_candidate<'a>(
     {
         return Err("needs-list-row");
     }
-    let Some(untyped) = bare_signatures(c, ct, types) else {
-        return Err("incomplete-types-or-impure-action");
+    let untyped = match signatures.get(c.name.as_str()) {
+        None => Signatures::new(),
+        Some(Some(untyped)) => untyped.clone(),
+        Some(None) => return Err("incomplete-types-or-impure-action"),
     };
-    // A statement names no types, so it can call a bare action only without arguments.
     let action_props: BTreeMap<_, _> = component_inputs(c)
         .zip(&ct.props)
-        .filter(|(p, _)| untyped.get(p.name.as_str()).is_none_or(Vec::is_empty))
-        .filter_map(|(p, ty)| Some((p.name.as_str(), action_prop_params(ty)?.len())))
+        .filter_map(|(p, ty)| {
+            let name = p.name.as_str();
+            let params = untyped.get(name).map(Vec::as_slice);
+            Some((name, params.or(action_prop_params(ty))?.len()))
+        })
         .collect();
     let props_ok = ct.props.iter().all(Ty::is_complete);
     let states_ok =
@@ -194,10 +198,8 @@ pub(crate) fn framed_candidate<'a>(
     };
     let in_svg = root_tag == "svg";
     let icon = crate::components_drawings::drawings(c).is_some();
-    let mut saw_framed_feature = !c.states.is_empty()
-        || !c.actions.is_empty()
-        || !action_props.is_empty()
-        || !untyped.is_empty();
+    let mut saw_framed_feature =
+        !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
     for n in Node::walk(&c.view) {
         match n {
@@ -316,23 +318,62 @@ pub(crate) fn with_signatures(
     projected
 }
 
-/// What the handlers of `c` supply to each bare `action` prop: their arguments, then the
-/// event's payload. `None` when two handlers differ, a type is not known, or the prop is read
-/// anywhere else.
-fn bare_signatures<'a>(
-    c: &'a Component,
-    ct: &ComponentTypes,
+/// What each component with bare `action` props supplies to them, or `None` when that is not
+/// one known signature for each prop. Only the handlers of a component in `tied` tell it.
+pub(crate) type AllSignatures<'a> = BTreeMap<&'a str, Option<Signatures<'a>>>;
+
+pub(crate) fn bare_signatures<'a>(
+    file: &'a contract_syntax::File,
     types: &Types,
-) -> Option<Signatures<'a>> {
+    tied: &BTreeSet<&str>,
+) -> AllSignatures<'a> {
+    let mut all = AllSignatures::new();
+    let bare = |ct: &ComponentTypes| ct.props.iter().any(|ty| matches!(ty, Ty::Action(None)));
+    if types.components.iter().any(bare) {
+        let components = file.components.iter().zip(&types.components);
+        let by_name = components.map(|(c, ct)| (c.name.as_str(), (c, ct)));
+        let by_name = by_name.collect();
+        for c in &file.components {
+            bare_signature(&c.name, &by_name, types, tied, &mut all);
+        }
+    }
+    all
+}
+
+/// What `name` supplies to each of its bare `action` props: the arguments of a handler, then
+/// the event's payload, the arguments of a statement, or what the component that it passes the
+/// prop on to supplies. No signature is known when two of them differ, a type is not known, or
+/// the prop is read anywhere else.
+fn bare_signature<'a>(
+    name: &str,
+    by_name: &BTreeMap<&'a str, (&'a Component, &ComponentTypes)>,
+    types: &Types,
+    tied: &BTreeSet<&str>,
+    all: &mut AllSignatures<'a>,
+) {
+    let Some((&name, &(c, ct))) = by_name.get_key_value(name) else {
+        return;
+    };
     let bare: BTreeSet<&str> = component_inputs(c)
         .zip(&ct.props)
         .filter(|(_, ty)| matches!(ty, Ty::Action(None)))
         .map(|(p, _)| p.name.as_str())
         .collect();
-    let mut found = Signatures::new();
-    if bare.is_empty() {
-        return Some(found);
+    // A component that calls itself finds no signature here.
+    if bare.is_empty() || all.contains_key(name) {
+        return;
     }
+    all.insert(name, None);
+    for child in direct_use_targets(c) {
+        bare_signature(child, by_name, types, tied, all);
+    }
+    let tied = tied.contains(name);
+    let mut found = Signatures::new();
+    let mut agree = true;
+    let mut supply = |name: &'a str, params: Option<Vec<Ty>>| {
+        agree &= params
+            .is_some_and(|params| *found.entry(name).or_insert_with(|| params.clone()) == params);
+    };
     let mut reads = BTreeSet::new();
     for s in &c.states {
         collect_expr_idents(&s.expr, &mut reads);
@@ -340,23 +381,64 @@ fn bare_signatures<'a>(
     for d in &c.derives {
         collect_expr_idents(&d.expr, &mut reads);
     }
-    for a in &c.actions {
-        collect_stmt_idents(&a.body, &mut reads);
-    }
     let scope = types.component_scope(c, ct);
-    let mut agree = true;
-    contract_types::visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
-        let Node::Element {
-            tag,
-            positional,
-            attrs,
-            ..
-        } = node
-        else {
-            for e in node.exprs() {
-                collect_expr_idents(e, &mut reads);
+    for (a, params) in c.actions.iter().zip(&ct.actions) {
+        collect_stmt_idents(&a.body, &mut reads);
+        let params = a.params.iter().zip(params).enumerate();
+        let mut inner = scope.clone();
+        inner.push(
+            params
+                .map(|(i, (p, ty))| (p.name.clone(), Ref::Param(i as u32), ty.clone()))
+                .collect(),
+        );
+        let shapes = &types.shapes;
+        contract_types::visit_commands(&a.body, &inner, shapes, &mut |name, args, scope| {
+            if bare.contains(name) {
+                let known = args.is_empty() || !tied;
+                supply(name, argument_types(args, scope, types).filter(|_| known));
             }
-            return;
+        });
+    }
+    contract_types::visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
+        let (tag, positional, attrs) = match node {
+            Node::Element {
+                tag,
+                positional,
+                attrs,
+                ..
+            } => (tag, positional, attrs),
+            Node::Use { name, args, .. } => {
+                for a in args {
+                    let passed = split_action_arg(&a.value).filter(|(name, _)| bare.contains(name));
+                    let Some((prop, bound)) = passed else {
+                        collect_expr_idents(&a.value, &mut reads);
+                        continue;
+                    };
+                    bound
+                        .iter()
+                        .for_each(|e| collect_expr_idents(e, &mut reads));
+                    let rest = by_name.get(name.as_str()).and_then(|(child, types)| {
+                        let mut inputs = component_inputs(child).zip(&types.props);
+                        match inputs.find(|(p, _)| p.name == a.name)?.1 {
+                            Ty::Action(None) => {
+                                all.get(name.as_str())?.as_ref()?.get(a.name.as_str())
+                            }
+                            Ty::Action(params) => params.as_ref(),
+                            _ => None,
+                        }
+                    });
+                    let params = argument_types(bound, scope, types).zip(rest);
+                    let params = params.map(|(bound, rest)| [&bound[..], rest].concat());
+                    supply(prop, params.filter(|_| !tied));
+                }
+                return;
+            }
+            _ => {
+                for e in node.exprs() {
+                    collect_expr_idents(e, &mut reads);
+                }
+                return;
+            }
         };
         for e in positional {
             collect_expr_idents(e, &mut reads);
@@ -374,17 +456,23 @@ fn bare_signatures<'a>(
                 collect_expr_idents(value, &mut reads);
             }
             let control = contract_syntax::payload_control(tag, attrs);
-            let params = supplied(&a.name, control, args, scope, types);
-            agree &= params.is_some_and(|params| {
-                *found.entry(name).or_insert_with(|| params.clone()) == params
-            });
+            supply(name, supplied(&a.name, control, args, scope, types));
         }
     });
     for name in &bare {
         found.entry(name).or_default();
     }
-    // A statement checks its own arity (`framed_statements`), so `reads` holds only values.
-    (agree && reads.is_disjoint(&bare)).then_some(found)
+    if agree && reads.is_disjoint(&bare) {
+        all.insert(name, Some(found));
+    }
+}
+
+/// The types of `args`, if each is known without the caller.
+fn argument_types(args: &[Expr], scope: &Scope, types: &Types) -> Option<Vec<Ty>> {
+    let ty = |arg| contract_types::infer(arg, scope, &types.shapes).ok();
+    args.iter()
+        .map(|arg| ty(arg).filter(Ty::is_complete))
+        .collect()
 }
 
 /// The types of the values that a handler for `event` calls its action with, without the
@@ -396,11 +484,7 @@ fn supplied(
     scope: &Scope,
     types: &Types,
 ) -> Option<Vec<Ty>> {
-    let mut params = Vec::with_capacity(args.len());
-    for arg in args {
-        let ty = contract_types::infer(arg, scope, &types.shapes).ok()?;
-        params.push(ty.is_complete().then_some(ty)?);
-    }
+    let mut params = argument_types(args, scope, types)?;
     for (_, ty) in contract_types::handler_parameters(event, control) {
         params.push(match ty {
             "bool" => Ty::Bool,
