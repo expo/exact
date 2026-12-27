@@ -3158,6 +3158,16 @@ private fun turned(step: Int) {
 }
 ```
 
+A view on Android draws its own colors, so the host tells it those of the page
+around it. Override `setColors` to follow them. `accent` is `null` where the app
+sets no `accent-color`; use the accent of the system there.
+
+```kotlin
+override fun setColors(dark: Boolean, accent: Int?) {
+    dial.setTheme(dark, accent ?: systemAccent(dark))
+}
+```
+
 Send a record as a `JSONObject` and a list as a `JSONArray`, both from
 `org.json`.
 

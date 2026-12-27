@@ -1272,6 +1272,7 @@ pub(crate) fn verify_hybrid_with(
                 | "exact.android.SharedNativeModuleState"
                 | "exact.android.NativeViewProjection"
                 | "exact.android.ParsedNativeViewTail"
+                | "exact.android.NativeColours"
                 | "exact.android.NativeAffine2D"
                 | "exact.android.NativeContainerAxMode"
                 | "exact.android.BackdropClipOutScratch"

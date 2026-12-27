@@ -76,6 +76,15 @@ internal object NativeViewHostLifecycleTest {
         return buf
     }
 
+    /** An `EXNC` block of one view, as `native_views.rs` writes it, before [tail]. */
+    private fun coloured(id: Int, flags: Int, argb: Int, tail: ByteBuffer? = null): ByteBuffer {
+        val buf = ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(0x45584E43).putInt(1).putInt(id).put(flags.toByte()).putInt(argb)
+        tail?.let(buf::put)
+        buf.flip()
+        return buf
+    }
+
     internal fun syncModuleContext(ctx: Context): ExactModuleContext = ExactModuleContext(
         androidContext = ctx,
         postDelayedHook = { _, _ -> },
@@ -129,6 +138,11 @@ internal object NativeViewHostLifecycleTest {
             events: ExactNativeEvents,
         ) : ExactNativeInstance(events) {
             var lastProps: Map<String, String> = emptyMap()
+            val colours = ArrayList<Pair<Boolean, Int?>>()
+
+            override fun setColors(dark: Boolean, accent: Int?) {
+                colours += dark to accent
+            }
 
             override fun setProps(props: Map<String, String>) {
                 if (failNextSetProps) {
@@ -232,13 +246,13 @@ internal object NativeViewHostLifecycleTest {
                 scene.nativeViewLayoutSeq++
                 scene.nativeViewTopologySeq++
                 host.applyTail(
-                    encodeExnvTail(
+                    coloured(2, 1, 0, encodeExnvTail(
                         whole = true,
                         upserts = listOf(
                             Triple(2, "test-box", "{\"n\":\"vis\"}"),
                             Triple(3, "test-box", "{\"n\":\"off\"}"),
                         ),
-                    ),
+                    )),
                     deltaWhole = true,
                 )
             },
@@ -260,6 +274,18 @@ internal object NativeViewHostLifecycleTest {
             "offscreen Step 3 container hides descendants from accessibility",
         )
         requireEquals(false, offContainer.interceptHoverForDisabledProxy, "hidden container does not intercept proxy hover")
+
+        val coloured = mod.instances.values.single { it.lastProps["n"] == "vis" }
+        requireEquals(listOf<Pair<Boolean, Int?>>(true to null), coloured.colours, "a new view gets its colours")
+        repeat(2) {
+            host.applyTail(coloured(2, 2, 0xFF336699.toInt()), deltaWhole = false)
+            host.sync(failClosed = true)
+        }
+        requireEquals(
+            listOf(true to null, false to 0xFF336699.toInt()), coloured.colours, "a view gets each change of its colours once",
+        )
+        requireEquals(2, mod.createCount, "new colours mount nothing")
+        requireEquals(0, mod.setPropsCount, "new colours are no props")
 
         mod.failNextSetProps = true
         val err2 = host.publishScene(
