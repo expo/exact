@@ -20,6 +20,8 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
             &hit,
             &transfer,
             &offer,
+            &root.join("apple/image-pipeline/ExactAppFiles.swift"),
+            &root.join("apple/motion/SavedLinkFile.swift"),
             &preview,
             &lift,
             &path,

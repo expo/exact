@@ -6,6 +6,7 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
     let hooks = SwiftHooks {
         hrefs: crate::selection::hrefs(plan),
         drag_links: crate::selection::drag_links(plan),
+        drag_files: crate::selection::drag_files(plan),
         local_drops: crate::selection::local_drops(plan),
         file_drops: crate::selection::file_drops(plan),
         appearance: true,
@@ -19,6 +20,10 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
         assert!(hooks.select_appearance(plan, false, &mut Vec::new()));
     }
     hooks.emit(&mut links);
+    assert_eq!(
+        links.contains("fclonefileat"),
+        crate::selection::drag_files(plan)
+    );
     assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
     assert_eq!(links.contains("UIDropInteractionDelegate"), drop);
     assert_eq!(links.contains("struct DropPath"), drop);
@@ -181,6 +186,39 @@ fn reorder_reads_applied_credit_only_with_scroll_padding() {
             assert_eq!(out.contains("scrollInsets.applied["), active);
             assert_eq!(out.contains("let edges: UIEdgeInsets"), active);
             assert_eq!(out.contains("struct ReorderClearance:"), scroll && viewport);
+        }
+    }
+}
+
+#[test]
+fn link_files_require_a_possible_read_grant_before_lift() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let entry = root.join("app.contract");
+    for (file, allowed) in [
+        (r#""app:/tmp/download""#, true),
+        (r#""app:/data/mail/a""#, true),
+        (r#""app:/data/mailbox/a""#, false),
+        ("`app:/data/mail/${name}`", true),
+        ("`app:/data/other/${name}`", false),
+    ] {
+        std::fs::write(&entry, format!(r#"component App:
+  state name = "a"
+  view:
+    link href="/" draggable=true dataTransfer=DataTransfer(files=[{file}], names=["A"], effectAllowed="copy"):
+      text "Drag"
+"#)).unwrap();
+        std::fs::write(
+            root.join("app.ts"),
+            r#"export const grants = "fs.read app:/data/mail";"#,
+        )
+        .unwrap();
+        let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+        let reads = crate::build::drag_reads(&plan, &map);
+        if allowed {
+            assert_eq!(reads.unwrap(), ["app:/data/mail"]);
+        } else {
+            assert!(reads.unwrap_err().contains("fs.read app:/data"));
         }
     }
 }

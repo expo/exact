@@ -352,8 +352,14 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     }
     let dragged = |path: &contract_lower::DragPath| {
         let text = path.text.as_str();
-        let below = text.strip_prefix("app:/data/");
-        if let Some(below) = below.filter(|_| target == "linux") {
+        let below = text.strip_prefix("app:/data/").or_else(|| {
+            if target == "linux" {
+                None
+            } else {
+                text.strip_prefix("app:/tmp/")
+            }
+        });
+        if let Some(below) = below {
             // What `exact_fs::open_granted_file` opens. The last part of a computed path is open.
             let mut parts = below.split('/');
             if !path.whole {
@@ -365,7 +371,8 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         if !path.whole {
             return text.starts_with("assets/")
                 || "assets/".starts_with(text)
-                || target == "linux" && "app:/data/".starts_with(text);
+                || "app:/data/".starts_with(text)
+                || target != "linux" && "app:/tmp/".starts_with(text);
         }
         let ext = text.rsplit_once('.').map_or("", |(_, ext)| ext);
         text.starts_with("assets/")
@@ -375,7 +382,7 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     };
     let works = match target {
         "linux" => "`files` takes JPEG and PNG pictures below `assets/`, and files below `app:/data/` by their exact path, without `..`, `%` or `\\`.",
-        _ => "`files` takes JPEG and PNG pictures below `assets/`. Only Linux drags the files that an app keeps in `app:/data/`.",
+        _ => "`files` takes JPEG and PNG pictures below `assets/`, temporary files below `app:/tmp/` and readable files below `app:/data/`. Use an exact path without `..`, `%` or `\\`.",
     };
     let refused = sites.drag_paths.iter().filter(|path| !dragged(path));
     let refused: BTreeMap<_, _> = refused.map(|path| (path.span, path)).collect();

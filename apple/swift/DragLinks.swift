@@ -132,6 +132,7 @@ extension LinkOffer {
       return photos.map { photo in
         let provider = NSItemProvider()
         provider.suggestedName = photo.name
+        provider.preferredPresentationStyle = .attachment
         provider.registerFileRepresentation(
           forTypeIdentifier: photo.type.identifier, fileOptions: [], visibility: .all
         ) { done in

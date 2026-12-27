@@ -34,7 +34,7 @@ struct LinkLiftStyle {
   }
 }
 
-// Keep only the immutable bundle resource and its advertised identity.
+// Keep the bundle resource or a private copy with its advertised identity.
 // Byte delivery can happen after the originating view has been recycled.
 struct LinkPhoto: Sendable {
   let url: URL
@@ -42,6 +42,15 @@ struct LinkPhoto: Sendable {
   let size: Int
   let name: String
   let type: UTType
+
+}
+
+extension LinkPhoto {
+  static func visible(_ name: String) -> Bool {
+    !name.hasPrefix(".") && !name.isEmpty
+      && !name.utf8.contains(where: { [47, 58, 92].contains($0) })
+      && name.rangeOfCharacter(from: .controlCharacters) == nil
+  }
 
   init?(_ path: String, named title: String?, resources: URL) {
     let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -66,8 +75,7 @@ struct LinkPhoto: Sendable {
     self.size = size
     self.path = path
     if let title {
-      guard !title.isEmpty, !title.hasPrefix("."), !title.contains("/"), !title.contains(":"),
-        !title.contains("\\"), title.rangeOfCharacter(from: .controlCharacters) == nil
+      guard Self.visible(title)
       else { return nil }
       let suffix = (title as NSString).pathExtension.lowercased()
       let matches = suffix == ext || (type == .jpeg && ["jpg", "jpeg"].contains(suffix))
@@ -228,6 +236,8 @@ struct LinkOffer {
       paths.isEmpty || !names.isEmpty || offer.has_pictures == 1
     else { return nil }
     files = !names.isEmpty
+    guard !files || names.count <= 20 else { return nil }
+    var remaining = 512 << 20
     var images = [LinkPhoto]()
     for (index, path) in paths.enumerated() {
       if let resources,
@@ -235,7 +245,12 @@ struct LinkOffer {
       {
         images.append(photo)
       } else if files {
-        return nil
+        guard let file = savedLinkFile(path, names[index], resources, remaining) else {
+          NSLog("Cannot drag %@. Check the file, name, fs.read grant and size.", path)
+          return nil
+        }
+        remaining -= file.size
+        images.append(file)
       }
     }
     guard b > 0 || (files && !images.isEmpty) else { return nil }

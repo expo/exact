@@ -86,7 +86,8 @@ final class LinkSource: NSObject, NSDraggingSource {
     localTransfer = offer.localTransfer
     if offer.files {
       let queue = OperationQueue()
-      writers = offer.photos.map { photo in
+      writers = offer.photos.map { photo -> NSPasteboardWriting in
+        if photo.path.hasPrefix("app:") { return photo.url as NSURL }
         let file = LinkFile(photo, queue: queue)
         let promise = NSFilePromiseProvider(fileType: photo.type.identifier, delegate: file)
         // AppKit holds its delegate weakly. Retain it for the life of the promise.

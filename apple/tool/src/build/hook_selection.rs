@@ -211,6 +211,7 @@ impl SwiftHooks {
             || selection::group_opacity(plan)
             || (self.alpha_shadow && selection::emits_paint(plan));
         self.spring_links = shared || selection::spring_links(plan);
+        self.drag_files = shared || selection::drag_files(plan);
         self.drag_links = shared || selection::drag_links(plan);
         self.local_drops = shared || selection::local_drops(plan);
         self.image_accessibility_acceptance =

@@ -133,6 +133,24 @@ func followAppHref(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) -> Bool
   return true
 }
 
+func savedLinkFile(_ path: String, _ name: String, _ resources: URL?, _ remaining: Int)
+  -> LinkPhoto?
+{
+  LinkPhoto.saved(
+    path, name, ExactAppFiles(home: resources!.path, mac: ("test.app", resources!.path)),
+    [Array("app:/data/mail".utf8)], remaining)
+}
+
+if CommandLine.arguments.count == 2 {
+  let board = NSPasteboard(name: .init(CommandLine.arguments[1]))
+  let files =
+    board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as! [URL]
+  precondition(files.count == 1 && files[0].lastPathComponent == "Report.pdf")
+  let bytes = try! Data(contentsOf: files[0])
+  precondition(bytes == Data(repeating: 42, count: 3_000_000))
+  exit(0)
+}
+
 MainActor.assumeIsolated {
   _ = NSApplication.shared
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -175,6 +193,38 @@ MainActor.assumeIsolated {
   precondition(album("assets%2F..%2Fother.jpg\n", "X\n") == nil)
   precondition(album("assets%2Fescape.jpg\n", "X\n") == nil)
   precondition(album("", "") == nil)
+  let mail = folder.appendingPathComponent("Library/Application Support/test.app/data/mail")
+  try! FileManager.default.createDirectory(at: mail, withIntermediateDirectories: true)
+  let pdf = mail.appendingPathComponent("a81f.pdf")
+  let path = "app%3A%2Fdata%2Fmail%2Fa81f.pdf\n"
+  let name = "Report.pdf\n"
+  try! Data(repeating: 42, count: 3_000_000).write(to: pdf)
+  let sibling = mail.deletingLastPathComponent().appendingPathComponent("mailbox")
+  try! FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: false)
+  try! firstBytes.write(to: sibling.appendingPathComponent("b.pdf"))
+  precondition(album("app:/data/mailbox/b.pdf\n", name) == nil)
+  precondition(album(path, "..%2Fbad\n") == nil)
+  precondition(album(String(repeating: path, count: 21), String(repeating: name, count: 21)) == nil)
+  let saved = album(path, name)
+  precondition(saved != nil, "no saved file offer")
+  let source = LinkSource(saved!, lift: nil)!
+  defer {
+    try? FileManager.default.removeItem(at: saved!.photos[0].url.deletingLastPathComponent())
+  }
+  try! FileManager.default.removeItem(at: pdf)
+  precondition(album(path, name) == nil)
+  try! FileManager.default.createSymbolicLink(
+    at: pdf, withDestinationURL: folder.appendingPathComponent("other.jpg"))
+  precondition(album(path, name) == nil)
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  precondition(board.writeObjects(source.writers))
+  let reader = Process()
+  reader.executableURL = Bundle.main.executableURL!
+  reader.arguments = [board.name.rawValue]
+  try! reader.run()
+  reader.waitUntilExit()
+  precondition(reader.terminationStatus == 0)
   let fileOffer = album(pair, titles)!
   precondition(fileOffer.files && fileOffer.photos.map(\.name) == ["山.jpg", "A%.png"])
   @MainActor func missing(_ title: String, _ body: String) -> LinkOffer? {
