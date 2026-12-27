@@ -209,6 +209,32 @@ fn android_links_both_colours_of_a_grouped_button_with_bound_disabled() {
 }
 
 #[test]
+fn android_links_the_text_colour_of_a_rows_delete() {
+    let plan = contract::compile(
+        r#"component App:
+  state gone = false
+  action go:
+    gone = true
+  view:
+    list listStyle="none" height=200:
+      row delete=go:
+        text "Row"
+"#,
+    )
+    .unwrap();
+    for target in android_targets() {
+        let (links, _) = emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
+        let colour = plan.bindings.iter().find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::TextColor as u16
+        });
+        let value = exact_plan::Value::str("light-dark(#ffffff, #601410)");
+        let expected = crate::parse_style(&plan, &colour.unwrap(), &value).unwrap();
+        assert!(links.contains(&format!("{expected:?}")), "{links}");
+    }
+}
+
+#[test]
 fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
     let app = |scheme: &str, paint: &str| {
         let src = format!(

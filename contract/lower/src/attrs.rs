@@ -1036,6 +1036,22 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Prop(prop) => {
                 use exact_kernel_style::PropId;
+                if prop == PropId::KeyboardAccessory {
+                    if tag != "textarea" {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-keyboard-accessory` belongs on a `textarea`",
+                            a.span,
+                        );
+                    }
+                    if !matches!(&a.value, Expr::Str(value, _) if value == "done") {
+                        return err(
+                            "lower-attr-value",
+                            r#"`-exact-keyboard-accessory` takes the literal "done""#,
+                            a.span,
+                        );
+                    }
+                }
                 if tag == "textarea" && prop == PropId::KeyboardDismissMode {
                     if let Some(sites) = &mut self.sites {
                         sites.textarea_dismissal.get_or_insert(a.span);
@@ -1165,6 +1181,7 @@ impl Lowerer<'_> {
                     PropId::SmartQuotes
                         | PropId::SmartDashes
                         | PropId::TextReplacement
+                        | PropId::SmartInsertDelete
                         | PropId::WritingSuggestions
                 ) && control != Some("field")
                     && tag != "textarea"

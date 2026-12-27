@@ -13,6 +13,8 @@ pub(crate) struct Clicks {
     target: Option<(u32, u32)>,
     down: Option<(Instant, f32, f32)>,
     pub(crate) count: u32,
+    /// Whether the press came from a finger.
+    pub(crate) touch: bool,
 }
 
 impl Clicks {
@@ -30,6 +32,11 @@ impl Clicks {
         };
         self.target = target;
         self.down = Some((at, x, y));
+    }
+
+    /// The kind of the pointer in the bits of `MouseRelease::modifiers`.
+    pub(crate) fn pointer(&self) -> u8 {
+        u8::from(self.touch) << 4
     }
 }
 
@@ -234,6 +241,7 @@ impl<
                 .pressed
                 .and_then(|id| Some((id, self.snapshot.item(id)?.node.generation)));
             clicks.begin(target, x, y, at);
+            clicks.touch = false;
         }
         self.aim(self.pressed);
         #[cfg(feature = "dialogs")]
@@ -344,7 +352,10 @@ impl<
     pub fn touch_down(&mut self, id: i32, x: f32, y: f32) {
         let target = self.hit(x, y);
         if let Some(clicks) = self.clicks.as_deref_mut() {
-            *clicks = Clicks::default();
+            *clicks = Clicks {
+                touch: true,
+                ..Clicks::default()
+            };
         }
         self.contact.get_or_insert(Contact {
             id,
@@ -519,7 +530,8 @@ impl<
                     Some(first)
                 })
                 .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
-            let release = held.release([x, y], border, clicks.count.max(1));
+            let mut release = held.release([x, y], border, clicks.count.max(1));
+            release.modifiers |= clicks.pointer();
             return self.press_with(node, release.press(node));
         }
         self.settle()

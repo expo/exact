@@ -19,9 +19,11 @@ DeliveryStubKt.class
 DescriptionStubKt.class
 DialPaintsKt.class
 DialPaintsStubKt.class
+DialogBackdropStubKt.class
 DisclosureStubKt.class
 DisplayCornerStubKt.class
 ElementActionsStubKt.class
+EventFactsStubKt.class
 EventStreamsStubKt.class
 ExactAudioHostStubKt.class
 ExactBackdropBlurStubKt.class

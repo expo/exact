@@ -11,6 +11,9 @@ pub(super) struct Header<A = App> {
     /// An older presenter would name no other element of a focus move.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) focus_pairs: bool,
+    /// An older presenter would send no such fields of a key or a press.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) event_facts: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) settings: bool,
     pub(super) app: A,
@@ -39,6 +42,7 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
             protocol: package_protocol(app, plan),
             field_groups: field_groups(plan),
             focus_pairs: plan.reads_focus_pairs(),
+            event_facts: plan.reads_event_facts(),
             settings,
             schema: app
                 .regions
@@ -154,6 +158,7 @@ pub(super) fn validate_header<const MOTION: bool, const DATA: bool>(
     if header.protocol != package_protocol(&header.app, p)
         || header.field_groups != field_groups(p)
         || header.focus_pairs != p.reads_focus_pairs()
+        || header.event_facts != p.reads_event_facts()
         || (header.settings && !p.root_settings_required())
         || header.schema != header.app.binding.as_ref().map(Binding::fingerprint)
     {

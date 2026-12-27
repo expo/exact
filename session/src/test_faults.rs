@@ -803,7 +803,7 @@ impl Table {
     }
 
     pub fn arm(&mut self, step: &Step) -> bool {
-        if crate::test_driver::activities_answer(step).is_some() {
+        if crate::test_driver::host_answer(step).is_some() {
             return false;
         }
         if let Step::Prefer { name, value, span } = step {

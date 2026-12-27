@@ -397,6 +397,37 @@ component App:
             );
         }
     }
+    for documents in [false, true] {
+        let mut grants = vec!["device.cloudkit"];
+        if documents {
+            grants.push("device.icloud-documents");
+        }
+        let requires = grants.join("\n  requires ");
+        fs::write(
+            module.join("module.contract"),
+            format!("module:\n  requires {requires}\n  async read() -> string\n"),
+        )
+        .unwrap();
+        grants[0] = "device.cloudkit iCloud.org.shared";
+        fs::write(
+            &manifest,
+            approved.replace(
+                "[\"signin.apple\"]",
+                &serde_json::to_string(&grants).unwrap(),
+            ),
+        )
+        .unwrap();
+        let plan = plan(true, None);
+        let xml = plan["entitlements"].as_str().unwrap();
+        for value in ["CloudKit", "iCloud.org.shared", "Production"] {
+            assert!(xml.contains(&format!("<string>{value}</string>")), "{xml}");
+        }
+        assert_eq!(xml.contains("CloudDocuments"), documents);
+        assert_eq!(xml.contains("iCloud.test.probe"), documents);
+        assert_eq!(xml.matches("icloud-services").count(), 1);
+        assert!(build(false, false, None).contains("CloudKit"));
+        assert_eq!(build(true, true, None), staging);
+    }
 }
 
 #[test]
