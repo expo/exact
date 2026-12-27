@@ -31,6 +31,8 @@ fn run(contract: &str, script: &str) {
     let config = exact_macos::MacosAppConfig::defaults_for("fields");
     let selected = exact_macos::build::select_for_plan(&plan, &config, true);
     let (_, links) = exact_macos::build::emit_links(&selected);
+    let suggestions = links.contains("class MacSuggestions");
+    assert_eq!(suggestions, contract.contains("list="));
     let cells = &links[links.find("final class SceneTextFieldCell:").unwrap()..];
     let recipient = cells.find("final class SceneRecipientCell:").unwrap();
     // A plan without `maxlength` links stubs.
@@ -76,6 +78,16 @@ fn run(contract: &str, script: &str) {
         limit,
         include_str!("../../../../apple/selection/TextReplacement.swift"),
         replacement,
+        if suggestions {
+            include_str!("../../../../apple/scene/Suggestions.swift")
+        } else {
+            ""
+        },
+        if suggestions {
+            include_str!("../../swift/MacSuggestions.swift")
+        } else {
+            ""
+        },
         script,
     ]
     .join("\n");
@@ -85,4 +97,33 @@ fn run(contract: &str, script: &str) {
         .unwrap();
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{errors}");
+}
+
+#[test]
+fn suggestions_keep_the_editor_and_complete_once() {
+    let contract = include_str!("fields.contract").replacen(
+        "input(",
+        "datalist id=\"tags\":\n              option \"JLPT N2\" value=\"N2\"\n            input(list=\"tags\", ",
+        1,
+    );
+    let toolbar = include_str!("../../swift/ToolbarSearch.swift");
+    let common = include_str!("FieldInput.swift")
+        .split("NSApplication.shared")
+        .next()
+        .unwrap();
+    let script = [
+        &common.replace(
+            "final class SessionView {",
+            "final class SessionView {\n  let snapshot: Snapshot? = Snapshot()
+  var search: NSTextField?
+  var fieldFocus: Visit?
+  let testIds = [UInt32:String]()",
+        ),
+        &toolbar[toolbar
+            .find("private final class MacHeaderSearchCell")
+            .unwrap()..],
+        include_str!("Suggestions.swift"),
+    ]
+    .join("\n");
+    run(&contract, &script);
 }

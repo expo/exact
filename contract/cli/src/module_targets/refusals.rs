@@ -168,14 +168,14 @@ pub(crate) fn suggestions_refusal(
     let (hosts, remedy) = if kind == SuggestionKind::Range {
         ("The web, Linux and Windows mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
     } else if kind == SuggestionKind::Text {
-        ("The web and iOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
+        ("The web, iOS and macOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
     } else {
         ("The web offers", "`{target}` offers no suggestions for a picker. Remove `list` and show a `button` for each suggestion below the field")
     };
     let shown = target == "web"
         || matches!(
             (target, kind),
-            ("linux" | "windows", SuggestionKind::Range) | ("ios", SuggestionKind::Text)
+            ("linux" | "windows", SuggestionKind::Range) | ("ios" | "macos", SuggestionKind::Text)
         );
     (!shown).then(|| {
         contract_lower::LowerError {
