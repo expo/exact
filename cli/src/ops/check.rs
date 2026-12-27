@@ -15,7 +15,7 @@ use super::check_admit::{self as admit, rel_display};
 pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
-    "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
+    "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 

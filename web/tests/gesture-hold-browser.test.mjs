@@ -31,6 +31,7 @@ const app = `component App:
         button "Knee" press=note("p") width=300 height=60
       box testId="pan" width=300 height=60 gesture="pan(x)":
         button "Pan" press=note("p") width=300 height=60
+      box testId="offset" width=180 height=60 translate="40px 0px" gesture="swipe(both, commit=110)"
       box testId="sheet" width=300 height=tall opacity=shade gesture="detents(height, 60, 80, 200)" heightrelease=settle
       box testId="eased" width=300 height=tall gesture="detents(height, 60, 80, 200)" heightrelease=settle transition="height 200ms linear"
       box testId="photo" width=200 height=120 opacity=shade scale=1 translate="0px 0px" transition="scale 2s linear, translate 2s linear, opacity 2s linear" gesture="photo-transform(cx=100, cy=60)" transformrelease=drop
@@ -152,4 +153,26 @@ test('a hold stops the transitions of what it moves and a release restores them'
   await page.waitForFunction(() => document.querySelector('[data-testid=said]').textContent === 't');
   await photo.evaluate(el => { el.style.scale = '3'; });
   expect(await transitions(photo)).toContain('scale');
+}));
+
+test('a new swipe on the same card keeps its authored place', () => withPage(async page => {
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  const card = page.getByTestId('offset');
+  const offset = () => card.evaluate(el => parseFloat(getComputedStyle(el).translate));
+  async function drag(dx) {
+    const {x, y} = await card.boundingBox();
+    await page.mouse.move(x + 40, y + 30);
+    await page.mouse.down();
+    for (const d of [6, 6 + dx]) await page.mouse.move(x + 40 + d, y + 30);
+    await page.mouse.up();
+  }
+  expect(await offset()).toBe(40);
+  await drag(100);
+  expect(await offset()).toBe(150);
+  await card.evaluate(el => el.setAttribute('data-exact-gesture', 'swipe(both, commit=120)'));
+  expect(await offset()).toBe(150);
+  await drag(-90);
+  expect(await offset()).toBe(40);
+  await drag(100);
+  expect(await offset()).toBe(160);
 }));

@@ -300,6 +300,11 @@ pub struct Sites {
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
+    /// The instance whose action wrote each `showModal` and `close`, keyed as `commands`. Another
+    /// component's action can contain the call.
+    pub dialog_commands: std::collections::BTreeMap<(exact_plan::ActionsId, usize), u32>,
+    /// The instance of the called action whose body is lowered.
+    pub(crate) callee: Option<u32>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
 }

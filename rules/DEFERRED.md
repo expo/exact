@@ -578,7 +578,8 @@ than the beta still needs that reason answered.
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
-  so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
+  so do both elements in an Android app. A standalone iOS or Mac app can also listen for
+  `ratechange` on a `video`. `fastSeek` moves a `video` or `audio` on the Web and on
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
   a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.

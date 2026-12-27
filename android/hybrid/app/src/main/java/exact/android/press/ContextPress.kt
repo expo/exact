@@ -117,12 +117,11 @@ private fun SceneState.endContext() {
 
 /** What an accessibility service asks for: a long press on the middle of the element. */
 internal fun ExactCanvasView.askContext(node: SceneNode): Boolean {
-    val box = FieldPlacement()
+    val box = FieldPlacement(turns = true)
     if (!node.asksContext || !box.resolve(scene, node, renderRootOverride, density, gestures::transformFor)) return false
     val now = SystemClock.uptimeMillis()
-    val x = (box.x + node.shownWidth * box.scale / 2) * density
-    val y = (box.y + node.shownHeight * box.scaleY / 2) * density
-    val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+    val (x, y) = box.shown(node.shownWidth / 2, node.shownHeight / 2)
+    val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x * density, y * density, 0)
     sendContext(node, event, buttons = 0)
     event.recycle()
     return true

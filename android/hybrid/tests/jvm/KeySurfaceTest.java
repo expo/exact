@@ -190,6 +190,21 @@ final class KeySurfaceTest {
         test.expect("3 a|KeyA|false|false");
     }
 
+    /** A button of 60 by 20 dp at 0, 80, turned by a quarter around its center, in pixels. */
+    private static void aStopTurnsWithItsButton() {
+        var test = new KeySurfaceTest();
+        test.button(4, 0).setWidth(60);
+        var turn = java.nio.ByteBuffer.allocate(64).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        turn.putInt(0x45585446).put((byte) 3).putInt(0).putInt(1).putInt(4);
+        turn.putFloat(0).putFloat(0).putFloat(0).putFloat(0).putFloat(0).putFloat(90).flip();
+        test.scene.getTransforms$main().applyTail(turn, test.scene);
+        test.update(4, 3);
+        var stop = test.stops().get(0);
+        var box = List.of(stop.getLeft(), stop.getTop(), stop.getLeft() + stop.getWidth(), stop.getTop() + stop.getHeight());
+        var turned = List.of(40, 120, 80, 240);
+        for (int i = 0; i < 4; i++) check(Math.abs(box.get(i) - turned.get(i)) <= 1, "the turned stop is at " + box);
+    }
+
     /** The keyboard's focus stays with an element that a wheel scrolled away. */
     private static void anElementOutOfSightIsPressed() {
         var test = new KeySurfaceTest();
@@ -262,6 +277,7 @@ final class KeySurfaceTest {
     static void run() {
         mouseSourceWithoutMouseTool();
         drawnButtonsAreStops();
+        aStopTurnsWithItsButton();
         anElementOutOfSightIsPressed();
         onlyAFocusedSliderMoves();
         spacePressesNoLink();

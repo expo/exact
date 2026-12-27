@@ -122,6 +122,7 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     assert!((samples["midpoint"].as_f64().unwrap() - 100.).abs() < 2.);
     assert_eq!(samples["stopped"], 50.0);
     assert_eq!(samples["card"], 150.0);
+    assert_eq!(samples["swipe"], serde_json::json!([150, 150, 40, 160]));
     Ok(())
 }
 

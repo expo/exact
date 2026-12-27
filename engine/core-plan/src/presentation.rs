@@ -619,7 +619,7 @@ pub fn uses_planar_rotation(plan: &Plan) -> bool {
 pub(crate) fn android_motion_refusal(
     plan: &Plan,
     b: &BindingsRow,
-    painted_leaf: bool,
+    turns: impl FnOnce() -> bool,
     box_moves: impl FnOnce() -> bool,
 ) -> Option<&'static str> {
     let style = b.style_id()?;
@@ -627,9 +627,9 @@ pub(crate) fn android_motion_refusal(
         StyleId::LayoutTransition => layout_policy(plan, b)
             .is_none_or(|p| p.transitions & 16 != 0 && !box_moves())
             .then_some("value.style.layout_transition"),
-        // The paint unit checks the choices on a leaf. Other nodes need a fixed identity.
-        StyleId::Rotate | StyleId::RotateAxis if !painted_leaf => {
-            if planar_rotation(plan, b).is_some_and(|angle| angle % 360. == 0.) {
+        // The paint unit checks the choices on a box that turns. Others need a fixed identity.
+        StyleId::Rotate | StyleId::RotateAxis => {
+            if planar_rotation(plan, b).is_some_and(|angle| angle % 360. == 0.) || turns() {
                 return None;
             }
             Some(if style == StyleId::Rotate {

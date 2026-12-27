@@ -36,6 +36,12 @@ line_pattern = 'cli[.]internal'
 reason = "The diagnostic id describes an internal failure."
 
 [[exemption]]
+path = "session/web/tests"
+category = "internal-host"
+line_pattern = 'cli[.]internal'
+reason = "The diagnostic id describes an internal failure."
+
+[[exemption]]
 path = "contract"
 category = "internal-host"
 line_pattern = '\b(?:p|n|shape|self)[.]local\b'
