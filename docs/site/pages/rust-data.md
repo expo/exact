@@ -14,7 +14,7 @@ There are two forms, and an app uses one of them:
 | macOS and Android | No | No |
 | `exact test` | Yes | Yes |
 
-Android and iOS can pass `exact check` for data that nothing answers there, so build and run the app before you rely on it.
+On Android and iOS, `exact check` names the queries that need an `app.ts` export or a local module.
 
 On iOS, macOS and Android, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). On Linux and Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
 

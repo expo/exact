@@ -631,6 +631,34 @@ exact-data-seam={path="../../sdk/data/seam"}"#;
 }
 
 #[test]
+fn live_rust_queries_need_a_provider_on_mobile() {
+    let contract = br#"component App:
+  state page = 1
+  resource count = articles(page) as shape number
+  view:
+    text count.toString()
+"#;
+    let app = br#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
+    let files = live_files(contract, app);
+    for host in ["ios", "android"] {
+        let (answer, _) = run(&format!("exact check {host}"), &files);
+        assert_ne!(answer.exit_code, 0, "{host}");
+        assert!(
+            answer.findings.iter().any(|d| [
+                "rust.module.package",
+                "sample-logic",
+                "articles",
+                "app.ts"
+            ]
+            .iter()
+            .all(|part| d.message.contains(part))),
+            "{:?}",
+            answer.findings
+        );
+    }
+}
+
+#[test]
 fn seeded_live_rust_queries_select_the_declared_export_without_building() {
     let contract = br#"component App:
   state n = 0
