@@ -110,13 +110,11 @@ pub(crate) fn receivers(plan: &Plan, back: ActionsId) -> BTreeSet<ActionsId> {
 
 /// The routes on which a handler or a component argument can run this action.
 fn runs_on(plan: &Plan, action: ActionsId) -> Routes {
-    let scheduled = plan.timers.iter().any(|t| t.action == action)
-        || plan.tools.iter().any(|t| t.action == action)
-        || plan.module_events.iter().any(|e| e.action == action)
-        || plan.mutations.iter().any(|m| m.then == Some(action))
-        || plan.mutation_failures.iter().any(|m| m.action == action)
-        || plan.sequences.iter().any(|s| s.ended == Some(action));
-    if scheduled {
+    let mut scheduled = (plan.timers.iter().map(|t| t.action))
+        .chain(plan.external_actions())
+        .chain(plan.eventless_actions())
+        .chain(plan.facts.replies.actions());
+    if scheduled.any(|other| other == action) {
         return None;
     }
     let handled = plan.nodes.iter().filter(|node| {
@@ -146,7 +144,8 @@ fn runs_on(plan: &Plan, action: ActionsId) -> Routes {
             pending.extend(uses.map(|site| plan.caller_arm(site)));
         }
     }
-    Some(routes)
+    // No caller found is no proof that there is none.
+    (!routes.is_empty()).then_some(routes)
 }
 
 /// The route that `visit.name == "route"` around these arms requires, in the only loop over visits.
@@ -180,8 +179,13 @@ fn opens(plan: &Plan, push: Code) -> Routes {
         return None;
     }
     let routes = plan.routes.iter();
-    let opened = routes.filter(|row| may_match(plan.str(row.pattern), path));
-    Some(opened.map(|row| row.name).collect())
+    // A route with `pages=` leaves its other addresses to a redirect or to the not-found route.
+    // The page that a guard shows instead is no picker (see `wire`).
+    let opened = routes.filter(|row| row.notfound || may_match(plan.str(row.pattern), path));
+    let redirects = plan.redirects.iter();
+    let redirected = redirects.filter(|row| may_match(plan.str(row.from_pattern), path));
+    let redirected = redirected.map(|row| plan.route(row.to_route));
+    Some(opened.chain(redirected).map(|row| row.name).collect())
 }
 
 fn may_match(pattern: &str, path: &str) -> bool {

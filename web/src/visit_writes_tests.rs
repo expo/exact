@@ -344,6 +344,28 @@ component Secret:
     ] {
         assert_eq!(leaks(&[(from, to)]), [1, 1], "{to}");
     }
+    // The password goes to every receiver when nothing shows which page returns it (the end of an
+    // animation, or no caller), and when an address outside `pages=` can open its page.
+    let button = "aria-label=\"Password\"\n    button \"Use\" press=select\n";
+    let field = "aria-label=\"Password\"\n";
+    let back = "    nav = back(nav, result=draft)\n";
+    let ending = format!("{back}  action leave:\n    motion(\"card\", then=select)\n");
+    let card = "aria-label=\"Password\"\n    box id=\"card\" opacity=(draft == \"\" ? 0 : 1) transition=\"opacity 200ms\"\n    button \"Use\" press=select\n    button \"Leave\" press=leave\n";
+    let pages = (
+        "\"/pick/:kind\" Picker",
+        "\"/pick/:kind\" render=build pages=[\"b\"] Picker",
+    );
+    let secret = "\"/secret\" Secret\n";
+    let redirect = format!("{secret}  redirect \"/pick/a\" -> secret\n");
+    let notfound = format!("{secret}  notfound Secret\n");
+    assert_eq!(leaks(&[pages]), [0, 0]);
+    let unsure = [
+        leaks(&[(back, &ending), (button, card)]),
+        leaks(&[(button, field)]),
+        leaks(&[pages, (secret, &redirect)]),
+        leaks(&[pages, (secret, &notfound)]),
+    ];
+    assert_eq!(unsure, [[1, 1]; 4]);
     // Without a page of its own, the password can return from either picker.
     let stack = "      for e in stack(nav) key=e.id:\n        if e.name == \"edit\":\n          Editor()\n        else:\n          Secret()\n";
     assert_eq!(leaks(&[("      outlet\n", stack)]), [1, 1]);
