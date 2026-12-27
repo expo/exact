@@ -13,6 +13,7 @@ cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --ex
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact midi_notes_keep_their_time_across_split_and_running_messages
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact microphone_samples_keep_their_time_across_drops_and_pauses
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact sounds_end_together_and_start_only_with_a_new_hit
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact app_surface::an_app_surface_and_its_page_hear_each_other_in_order
 command -v gradle || { echo "The tests of the Material controls need Gradle." >&2; exit 77; }
 export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 gradle --no-daemon --console=plain -p android/hybrid/tests/material --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest

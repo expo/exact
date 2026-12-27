@@ -359,7 +359,7 @@ impl std::fmt::Display for BuildError {
         match self {
             Self::ExternalSigning => write!(
                 f,
-                "Sign in with Apple, iCloud Documents and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
+                "Sign in with Apple, CloudKit, iCloud Documents and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
             ),
             Self::EntitlementsConflict(path, SigningConflict::Plist(reason)) => write!(
                 f,
@@ -392,7 +392,7 @@ impl std::fmt::Display for BuildError {
     }
 }
 
-pub const EXTERNAL_PROFILE: &str = r#"The external signer must embed a provisioning profile that authorizes every entitlement in the plist. For iCloud Documents, enable iCloud for the App ID and include the container in the profile. com.apple.developer.applesignin = ["Default"] needs a Mac development or Mac App Store profile. A Developer ID profile cannot authorize Sign in with Apple."#;
+pub const EXTERNAL_PROFILE: &str = r#"The external signer must embed a provisioning profile that authorizes every entitlement in the plist. For CloudKit or iCloud Documents, enable iCloud for the App ID and include the container in the profile. com.apple.developer.applesignin = ["Default"] needs a Mac development or Mac App Store profile. A Developer ID profile cannot authorize Sign in with Apple."#;
 
 struct PresentedApp {
     plan: Plan,
@@ -658,6 +658,7 @@ fn build_compiled(
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
+    selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor();
     selected.archive_plan.event_streams = streams;
     if config.store {

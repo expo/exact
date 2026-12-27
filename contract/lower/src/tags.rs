@@ -507,6 +507,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "max" => Prop(Max),
         "step" => Prop(Step),
         "-exact-neutral-value" => Prop(NeutralValue),
+        "-exact-enabled-min" => Prop(EnabledMin),
+        "-exact-enabled-max" => Prop(EnabledMax),
         "list" => Prop(List),
         "rows" => Prop(Rows),
         "maxlength" => Prop(Maxlength),
@@ -581,7 +583,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D5 — a guest's window request and its downloads.
         "newwindow" => Handler("newwindow"),
         "download" => Handler("download"),
-        // @ref LLP 1020.002 D7 — the answer to a frame's `captureScreenshot`.
+        // @ref LLP 1020.002 D7 — the answer to the `captureScreenshot` of a canvas or a frame.
         "capture" => Handler("capture"),
         // @ref LLP 1020.002 D9 — an agent-controlled frame's dialog.
         "userpromptopened" => Handler("userpromptopened"),
@@ -728,6 +730,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // HTML's attribute is `inputmode`; the kernel's prop keeps the DOM
         // property's spelling, as the schema does for every prop.
         "inputmode" => Prop(InputMode),
+        "-exact-keyboard-accessory" => Prop(KeyboardAccessory),
         "enterkeyhint" => Prop(EnterKeyHint),
         "autocomplete" => Prop(Autocomplete),
         "alt" => Prop(AccessibilityLabel),
@@ -1038,6 +1041,8 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
         "accessibilityValue" => "-exact-accessibility-value",
         "neutralValue" => "-exact-neutral-value",
+        "enabledMin" => "-exact-enabled-min",
+        "enabledMax" => "-exact-enabled-max",
         "overflow-clip-margin" | "scrollClipDisabled" => "-exact-scroll-clip-margin",
         "severity" | "dialogSeverity" => "-exact-severity",
         "-webkit-app-region" | "appRegion" | "WebkitAppRegion" => "app-region",

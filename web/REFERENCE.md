@@ -219,7 +219,9 @@ The build then writes a [service worker](https://www.w3.org/TR/service-workers/)
   {"host": {"web": {"offline": {"except": ["modules/web/handwriting", "assets/words.bin"]}}}}
   ```
 
-  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is never kept. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` with the scripts that it imports with `import … from`.
+  For a file that a standard package loads on demand, name the package as in `packages`, or the package and the file, as for the [barcode scanner](../modules/PACKAGES.md#exactbarcode-scanner).
+
+  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is never kept. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` or the entry of a package with the scripts that it imports with `import … from`.
 - **A new version.** The next visit fetches only the files that changed. The new version is used once every tab and window of the site has been closed. Until then all of them stay on the version they opened with, also after a reload.
 - **A failed download.** It is tried four times. Then the console says that this version is not stored and names the file, and the next visit fetches what is missing. The site itself works as before.
 - **Turning it off.** Remove the setting and publish, so that `/exact-offline.js` answers 404. The next visit still opens the stored site and finds that out. The page load after it comes from the server, and the browser drops the worker and its files.
@@ -397,10 +399,9 @@ The feed uses unseeded list resources with an empty placeholder, scalar
 record fields and constant string arguments. A press can pass scalar arguments
 to an action that assigns a value or refreshes a resource. You can match
 `failure(feed)` inside a keyed loop or put the loop inside a match arm.
-Show the failure's `code` and the list's `length`. The feed has no mutation,
-`pages` or event stream, so the build refuses the failure's `message`. See
-[when a page can show the message](../docs/site/pages/contract.md#limit-how-long-a-request-may-take).
-The build also refuses a whole list interpolated as text.
+Show the failure's `code` or `message` and the list's `length`. A page that
+shows a `message` takes the larger transactional runtime. The build refuses a
+whole list interpolated as text.
 The build omits unused state, actions and sources.
 
 The page keeps at most the last 64 entries of each diagnostic list.
@@ -1192,8 +1193,11 @@ page with a single palette. An authored subtree scheme takes precedence.
 Fixed and empty shadows leave the page's scheme alone. A color with a side for
 each scheme does the same as a paired shadow: `light-dark()`, an Exact color
 role such as `-exact-background`, or an `-exact-platform-color()` with a paired
-fallback. The accent, a link's color and CSS system colors such as `Canvas`
-follow the page's scheme but do not enable it.
+fallback. CSS system colors such as `Canvas`, `-exact-link`, `-exact-symbol` and
+a `backgroundMaterial` such as `glass` enable it on a page of its own that has
+no fixed color. The color of a link that sets none does not enable it.
+A `--fragment` build with a fixed `userInterfaceStyle` also sets its default
+text color, which could otherwise come from a page of the other scheme.
 An `--embed` build with a fixed `userInterfaceStyle` keeps that scheme and its
 text color inside any page. Give its root a background. Without the setting, it
 takes the scheme of the page around it.

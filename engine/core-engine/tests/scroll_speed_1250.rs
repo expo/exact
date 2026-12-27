@@ -917,19 +917,16 @@ fn native_scroll_range_distinguishes_a_jump_to_the_end_from_a_reading_row() {
         let shown = writes[0].value.parse::<f64>().unwrap();
         if cfg!(exact_host_appkit) && offset == 3000. {
             assert_eq!(shown, offset);
-            #[cfg(debug_assertions)]
-            {
-                // Without a listener the window can settle beyond the reported clip.
-                let (engine, list) = jump(&source);
-                let window = engine.probe_window_position(list.node).unwrap();
-                assert!(window.maximum > offset);
-                let goal = if phase == Changed {
-                    offset
-                } else {
-                    window.maximum
-                };
-                assert_eq!(window.offset, goal);
-            }
+            // Without a listener the window can settle beyond the reported clip.
+            let (engine, list) = jump(&source);
+            let window = engine.probe_window_position(list.node).unwrap();
+            assert!(window.maximum > offset);
+            let goal = if phase == Changed {
+                offset
+            } else {
+                window.maximum
+            };
+            assert_eq!(window.offset, goal);
         } else {
             assert!(shown > offset, "lost the row above {offset}");
         }
@@ -991,11 +988,8 @@ fn native_scroll_range_keeps_list_window_bounded_while_reporting_the_real_end() 
             .collect();
         assert_eq!(mounted.last().unwrap().0, 79);
         assert_eq!(landing.get_or_insert_with(|| mounted.clone()), &mounted);
-        #[cfg(debug_assertions)]
-        {
-            let window = engine.probe_window_position(list.node).unwrap();
-            assert_eq!((window.offset, window.maximum), (3084., 3000.));
-        }
+        let window = engine.probe_window_position(list.node).unwrap();
+        assert_eq!((window.offset, window.maximum), (3084., 3000.));
     }
 }
 

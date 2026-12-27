@@ -171,10 +171,19 @@ internal class ExactFieldHost(
             super.onFocusChanged(focused, direction, previous)
         }
 
+        /**
+         * Each Enter ends an `input`. TextView types a line break for one with a modifier, and before
+         * API 30 for the one of the number pad.
+         */
+        private fun inputKey(event: KeyEvent): KeyEvent = if (!isSingleLine || !event.isEnter) returnKey(event) else KeyEvent(
+            event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_ENTER, event.repeatCount, 0,
+            event.deviceId, event.scanCode, event.flags, event.source,
+        )
+
         // A keyboard can hold the press back while it edits, and let the release through.
         override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
             if (event.isEnter && event.repeatCount == 0) enterDown = true
-            val sent = returnKey(event)
+            val sent = inputKey(event)
             val handled = super.onKeyDown(sent.keyCode, sent)
             if (enterDown && event.downTime == earlyRelease) onKeyUp(keyCode, KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
             return handled
@@ -187,7 +196,7 @@ internal class ExactFieldHost(
             val moves = enterDown && binding?.acceptsSubmit != true
             enterDown = false
             if (!moves) return true
-            val sent = returnKey(event)
+            val sent = inputKey(event)
             return super.onKeyUp(sent.keyCode, sent)
         }
 
@@ -710,6 +719,8 @@ internal class ExactFieldHost(
                     }
                     current?.view?.clipAccessibilityBounds(info)
                     current?.view?.describeInput(info)
+                    if (DESCRIPTIONS) scene.nodes[id]?.describe(info)
+                    if (TEXT_LANGUAGE) info.contentDescription = info.contentDescription?.let { scene.nodes[id]?.spoken(it) ?: it }
                     val testId = current?.testId.orEmpty()
                     if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
                     if (current?.isReadonly == true) {
@@ -791,6 +802,8 @@ internal class ExactFieldHost(
         val id = binding.id
         val edit = binding.view
         edit.binding = binding
+        // An alert has no canvas of its own.
+        if (KEY_SURFACES) (canvasView ?: (context as? ExactActivity)?.canvasView)?.let { edit.hearKeys(it, id) }
         if (CANVAS_SCROLL && rootLayout is FieldScrollLayout && canvasView != null) {
             // The canvas draws editors inside scroll ports.
             edit.setOnScrollChangeListener { _, _, _, _, _ ->
@@ -1048,6 +1061,7 @@ internal class ExactFieldHost(
             binding.contentDesc = desc
             edit.contentDescription = desc.ifEmpty { null }
         }
+        if (DESCRIPTIONS && !axHidden) node.tellDescription(edit)
         val fSize = if (node.fontSize > 0f) node.fontSize else 14f
         if (binding.fontSize != fSize) {
             binding.fontSize = fSize

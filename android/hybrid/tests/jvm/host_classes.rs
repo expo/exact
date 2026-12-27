@@ -22,6 +22,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "PointerCanvas.class",
             "PointerHit.class",
             "FocusPairs.class",
+            "EventFactsKt.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }
@@ -90,6 +91,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "WindowScheme.class",
             "ExactDocumentActivity.class",
             "PictureActivity.class",
+            "CaptureActivity.class",
+            "CanvasCaptures.class",
             "PictureInsets.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
@@ -142,8 +145,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        let picture = "extends exact.android.PictureActivity";
-        assert_eq!(activity.contains(picture), selected);
+        let capture = "extends exact.android.CaptureActivity";
+        assert_eq!(activity.contains(capture), selected);
         assert!(!activity.contains("VideoPictureStubKt."));
         assert_eq!(activity.contains("Method bindAudio"), selected);
         assert!(!activity.contains("ExactAudioHostStubKt."));
@@ -164,9 +167,12 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
                     .arg(host.join("MotionActivity.class"))
                     .arg(host.join("OpenUrlKt.class"))
                     .arg(host.join("PlaybackLevelActivity.class"))
-                    .arg(host.join("PictureActivity.class")),
+                    .arg(host.join("PictureActivity.class"))
+                    .arg(host.join("CaptureActivity.class")),
                 "javap action and motion bridges",
             );
+            assert!(bases.contains("CaptureActivity extends exact.android.PictureActivity"));
+            assert!(bases.contains("CanvasCaptures.close:"));
             assert!(bases.contains("PictureActivity extends exact.android.PlaybackLevelActivity"));
             assert!(bases.contains("PlaybackLevelActivity extends exact.android.ShortcutActivity"));
             assert!(bases.contains("ShortcutActivity extends exact.android.AudioActivity"));
@@ -189,6 +195,11 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert!(!activity.contains("PlayerReportsStubKt."));
         assert_eq!(activity.contains("ExactAudioHostKt.seekAudio"), selected);
         assert!(!activity.contains("MediaSeekStubKt."));
+        assert_eq!(
+            activity.contains("CanvasCaptureKt.captureCanvases:"),
+            selected
+        );
+        assert!(!activity.contains("CanvasCaptureStubKt."));
         assert!(!activity.contains("PlaybackLevelStubKt."));
         assert_eq!(activity.contains("Method exchangeOrientation"), selected);
         assert!(!activity.contains("OrientationActivityStubKt."));

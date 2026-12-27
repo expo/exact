@@ -1125,10 +1125,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 self.journal.push("geometry-feedback".into());
                 break;
             }
-            let demands = updates
-                .iter()
-                .map(|&(_, i, ..)| (i, Demand::Refresh))
-                .collect();
+            let demands =
+                exact_core::small_map(updates.iter().map(|&(_, i, ..)| (i, Demand::Refresh)));
             let swap = |state: &mut State,
                         updates: &mut Vec<(usize, usize, Option<SlotId>, Reading, Value)>| {
                 let entries = &mut state.geometry.as_mut().unwrap().entries;

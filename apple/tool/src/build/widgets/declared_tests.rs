@@ -13,7 +13,7 @@ fn each_entry_becomes_a_widget_of_the_bundle() {
         ..Default::default()
     };
     let widgets = manifest.widgets().unwrap();
-    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), "");
+    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &[], "");
     assert!(!swift.contains("AppIntents"));
     for part in [
         r#"StaticConfiguration(kind: "card-1", provider: WidgetProvider(kind: "card-1"))"#,
@@ -53,7 +53,7 @@ fn a_configured_widget_offers_its_choices_alongside_static_widgets() {
     };
     let mut widgets = manifest.widgets().unwrap();
     for _ in 0..2 {
-        let swift = bundle(&widgets.iter().collect::<Vec<_>>(), "");
+        let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &[], "");
         for part in [
             r#"AppIntentConfiguration(kind: "plan-card", intent: Choices_plan_2dcard.self"#,
             r#"AppIntentConfiguration(kind: "plan_card", intent: Choices_plan_5fcard.self"#,
@@ -84,12 +84,21 @@ fn edit_widget_has_the_declared_parameter() -> Result<()> {
         &source,
         r#"type Props = { title: string }
 type Entry = { date: number, props: Props }
-type Options = { categories: string }
+type Options = { categories: string, country: string?, city: string? }
+type Row = { id: string, title: string, within: string }
+type Placement = { family: string, categories: string, country: string?, city: string? }
+type Placed = { readAt: number?, placements: Placement[] }
 component App:
+  resource placed = placedWidgets(kind="plan-card") as shape Placed
   state title = "Plan"
+  derive countries = [Row(id="no", title="Norway", within="")]
+  derive cities = [Row(id="oslo", title="Oslo", within="no")]
   derive card = [Entry(date=0, props=Props(title=title))]
   view:
-    text title
+    column hatch="marker":
+      text (placed.readAt == none ? "Waiting" : "Read")
+      text placed.placements.map(p => p.family + " " + p.categories).join(", ")
+      text placed.placements.map(p => p.city ?? "No city").join(", ")
 component Card:
   inject:
     snapshot_configuration: Options
@@ -99,19 +108,102 @@ component Card:
     column:
       text title
       text snapshot_configuration.categories
+      text (snapshot_configuration.city ?? "Choose a city")
 "#,
     )?;
+    let mut widget = plan_widget();
+    let mut rows = weather().json;
+    let parameters = &mut rows["widgets"][2]["configuration"]["parameters"];
+    widget["configuration"]["parameters"]
+        .as_array_mut()
+        .unwrap()
+        .append(parameters.as_array_mut().unwrap());
+    rows["intents"]["entities"]["city"]["search"] = false.into();
+    let mut unread = widget.clone();
+    unread["kind"] = "other".into();
+    unread["configuration"]["parameters"][1]["entity"] = "region".into();
+    unread["configuration"]["parameters"][2]["entity"] = "town".into();
+    rows["intents"]["entities"]["region"] = json!({"title":"Region","rows":"countries"});
+    rows["intents"]["entities"]["town"] = json!({"title":"Town","rows":"cities","within":"region"});
     let manifest = json!({"app": {"id": "org.example.dailyplan", "name": "Daily Plan"},
-        "widgets": [plan_widget()]});
+        "hatches": {"marker":["ios"]}, "intents": rows["intents"], "widgets": [widget, unread]});
     fs::write(app.path().join("app.json"), manifest.to_string())?;
+    let modules = app.path().join("modules/apple");
+    fs::create_dir_all(&modules)?;
+    fs::write(
+        modules.join("Local.swift"),
+        r#"import UIKit
+final class MarkerModule: ExactModule, ExactHatchProvider {
+  func updateHatch(_ name: String, view: UIView, data: [String: String]) {}
+}
+let exactModule: ExactModule.Type = MarkerModule.self
+"#,
+    )?;
     let product = build_path(Options::development(true), "daily-plan", &source, true)?;
+    let data = fs::read(
+        product
+            .bundle
+            .join("Metadata.appintents/extract.actionsdata"),
+    )?;
+    let app_intents: Value = serde_json::from_slice(&data)?;
     let extension = product.bundle.join(EXTENSION);
     let data = fs::read(extension.join("Metadata.appintents/extract.actionsdata"))?;
     let intents: Value = serde_json::from_slice(&data)?;
-    let row = &intents["actions"]["Choices_plan_2dcard"]["parameters"][0];
+    let generated =
+        fs::read_to_string(product.bundle.parent().unwrap().join("PlacedWidgets.swift"))?;
+    for name in ["Choices_other", "Row_region", "Row_town"] {
+        assert!(intents.to_string().contains(name), "{name}");
+        assert!(!generated.contains(name), "{name}");
+        assert!(!app_intents.to_string().contains(name), "{name}");
+    }
+    let parameters = &intents["actions"]["Choices_plan_2dcard"]["parameters"];
+    assert_eq!(parameters[1]["name"], "choice_country", "{intents}");
+    assert_eq!(parameters[2]["name"], "choice_city", "{intents}");
+    for (parameter, kind) in [(&parameters[1], "country"), (&parameters[2], "city")] {
+        let entity = format!("Row_{kind}");
+        let query = format!("Rows_{kind}");
+        assert_eq!(
+            parameter["valueType"]["entity"]["wrapper"]["typeName"],
+            entity
+        );
+        assert_eq!(
+            intents["entities"][&entity]["defaultQueryIdentifier"],
+            format!("ExactWidgets.{query}")
+        );
+        assert_eq!(intents["queries"][&query]["entityType"], entity);
+    }
+    // Xcode records the dependency key path in the extractor's input only.
+    let values = product
+        .bundle
+        .parent()
+        .unwrap()
+        .join("widget.swiftconstvalues");
+    let types: Vec<Value> = serde_json::from_slice(&fs::read(values)?)?;
+    let city = types
+        .iter()
+        .find(|t| t["typeName"] == "ExactWidgets.Rows_city")
+        .unwrap();
+    assert!(
+        city["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|property| {
+                let init = &property["value"];
+                init["type"]
+                    == "AppIntents.IntentParameterDependency<ExactWidgets.Choices_plan_2dcard>"
+                    && init["arguments"][0]["value"]["path"] == "$choice_country"
+            }),
+        "{city}"
+    );
+    let row = &parameters[0];
+    assert_eq!(
+        parameters,
+        &app_intents["actions"]["Choices_plan_2dcard"]["parameters"]
+    );
     assert_eq!(row["name"], "choice_categories", "{intents}");
     assert_eq!(row["title"]["key"], "Categories");
-    let cases = intents["enums"][0]["cases"].as_array().unwrap();
+    let cases = app_intents["enums"][0]["cases"].as_array().unwrap();
     let titles: Vec<_> = cases
         .iter()
         .map(|item| {
@@ -121,6 +213,153 @@ component Card:
         })
         .collect();
     assert_eq!(titles, ["Automatic", "1", "3", "7"]);
+    Ok(())
+}
+
+fn weather() -> contract::Manifest {
+    let row = |kind: &str, rows: &[(&str, &str)]| {
+        let rows = rows.iter().map(|(name, entity)| {
+            json!({"name": name, "type": "entity", "title": "Row", "entity": entity})
+        });
+        json!({"kind": kind, "component": "Card", "props": "Props", "refresh": "card",
+            "families": ["systemSmall"], "preview": {},
+            "configuration": {"title": "Card", "parameters": rows.collect::<Vec<_>>()}})
+    };
+    contract::Manifest {
+        json: json!({
+            "intents": {"entities": {
+                "country": {"title": "Country", "rows": "countries"},
+                "city": {"title": "City", "rows": "cities", "within": "country"}}},
+            "widgets": [
+                row("now", &[("land", "country"), ("city", "city")]),
+                row("later", &[("place", "city")]),
+                row("week", &[("country", "country"), ("city", "city")])]
+        }),
+        ..Default::default()
+    }
+}
+
+/// The rows of a kind with a parent follow the row that the person chose for that parent.
+#[test]
+fn a_kind_of_rows_is_listed_within_the_chosen_one_in_each_widget() {
+    let manifest = weather();
+    let widgets = manifest.widgets().unwrap();
+    let kinds = manifest.entity_kinds(&widgets).unwrap();
+    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &kinds, "");
+    for part in [
+        "\
+struct Rows_city: EntityStringQuery {
+  @IntentParameterDependency<Choices_now>(\\.$choice_land) var parent0
+  @IntentParameterDependency<Choices_week>(\\.$choice_country) var parent1
+  private var parent: String? { parent0?.choice_land.id ?? parent1?.choice_country.id }
+",
+        "\
+struct Rows_country: EntityStringQuery {
+  private var parent: String? { nil }
+",
+        "  @Parameter(title: \"Row\") var choice_city: Row_city?\n",
+        "    let kept_city = choice_land == nil ? choice_city?.id : kept_land.flatMap { Row_city.kept(choice_city?.id, within: $0) }\n",
+        "    let kept_place = choice_place?.id\n",
+    ] {
+        assert!(swift.contains(part), "{part}\n{swift}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the generated queries and reads the rows on an iPhone simulator"]
+fn a_city_that_moves_no_longer_matches_the_chosen_country() -> Result<()> {
+    let mut manifest = weather();
+    let entities = &mut manifest.json["intents"]["entities"];
+    entities["region"] = json!({"title":"Region","rows":"regions"});
+    entities["country"]["within"] = "region".into();
+    manifest.json["widgets"][2]["configuration"]["parameters"]
+        .as_array_mut()
+        .unwrap()
+        .insert(
+            0,
+            json!({"name":"region","type":"entity","title":"Region","entity":"region"}),
+        );
+    let widgets = manifest.widgets()?;
+    let kinds = manifest.entity_kinds(&widgets)?;
+    let refs = widgets.iter().collect::<Vec<_>>();
+    let mut source =
+        String::from("import AppIntents\nimport WidgetKit\nprotocol WidgetChoices {}\n");
+    for kind in &kinds {
+        source += &choices::entity(kind, &refs);
+    }
+    for widget in &widgets {
+        source += &choices::swift(widget, widget.configuration.as_ref().unwrap(), &kinds);
+    }
+    // The command-line probe has no App Group.
+    source += r##"
+let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+func widgetFolder() -> URL? { folder }
+@main struct Probe {
+  static func main() async throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("city.rows")
+    let cities = #"[{"id":"a","title":"Oslo","within":"no"},{"id":"b","title":"Rome","within":"it"},{"id":"c","title":"Other","within":"e\u0301"}]"#
+    try Data(cities.utf8).write(to: file)
+    let ids = ["a", "absent"]
+    let resolved = try await Rows_city().entities(for: ids)
+    for rows in [Row_city.chosen(ids), resolved] {
+      precondition(rows.map(\.id) == ids)
+      precondition(rows.map(\.title) == ["Oslo", "City"])
+    }
+    let norway = Row_city.offered(within: "no")
+    precondition(norway.map(\.id) == ["a"])
+    precondition(Row_city.offered("Rome", within: "no").isEmpty)
+    precondition(Row_city.offered(within: "é").isEmpty)
+    var intent = Choices_now()
+    intent.choice_city = norway[0]
+    precondition(intent.choices[1].1 == "a")
+    intent.choice_land = Row_country(id: "no", title: "Norway", detail: nil)
+    precondition(intent.choices[1].1 == "a")
+    var week = Choices_week()
+    week.choice_region = Row_region(id: "north", title: "North", detail: nil)
+    week.choice_country = intent.choice_land
+    week.choice_city = norway[0]
+    let countries = folder.appendingPathComponent("country.rows")
+    let country = #"[{"id":"no","title":"Norway","within":"north"}]"#
+    try Data(country.utf8).write(to: countries)
+    precondition(week.choices.map(\.1) == ["north", "no", "a"])
+    try Data(country.replacingOccurrences(of: "north", with: "south").utf8).write(to: countries)
+    precondition(week.choices.map(\.1) == ["north", nil, nil])
+    try Data(cities.replacingOccurrences(of: "no", with: "it").utf8).write(to: file)
+    precondition(intent.choices[1].1 == nil)
+    try Data("[]".utf8).write(to: file)
+    precondition(intent.choices[1].1 == "a")
+    print("passed")
+  }
+}
+"##;
+    let work = tempfile::tempdir()?;
+    let main = work.path().join("Probe.swift");
+    let probe = work.path().join("Probe");
+    fs::write(&main, source)?;
+    let args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-target",
+        "arm64-apple-ios17.0-simulator",
+        "apple/widget/WidgetRows.swift",
+        main.to_str().unwrap(),
+        "-o",
+        probe.to_str().unwrap(),
+    ]);
+    crate::run_swift(&args, work.path())?;
+    let simulator = crate::simulator::Simulator::named_for_automation("widget-rows")?;
+    let output = simulator.run_probe(&probe)?;
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "passed",
+        "{output:?}"
+    );
     Ok(())
 }
 
@@ -209,6 +448,26 @@ fn an_unused_activity_adds_nothing_to_a_widget_bundle() {
     assert_eq!(names.len(), 1, "{names:?}");
     assert!(names[0].starts_with("host.ios.v1.widget:card#"));
 
+    let action = BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
+    let mut selected = core_product::Selected::of(&action);
+    selected.select_companions(&action, &manifest).unwrap();
+    let mut sources = Vec::new();
+    selected
+        .link_companions(
+            app.path(),
+            &manifest,
+            &plan,
+            &mut String::new(),
+            &mut sources,
+        )
+        .unwrap();
+    assert!(sources.iter().any(|path| path.ends_with("Values.swift")));
+    assert!(!sources.iter().any(|path| path.ends_with("Placed.swift")));
+    assert!(selected.placed_widgets.is_none());
+
     manifest.json.as_object_mut().unwrap().remove("widgets");
     let selected = crate::build::activities::for_plan(&manifest, &plan, false);
     assert!(!crate::build::images::declared(&selected));
@@ -223,23 +482,33 @@ fn a_widget_has_another_digest_when_an_update_would_leave_it_behind() {
         let contract = r#"type Props = { title: string }
 type Entry = { date: number, props: Props }
 type Time = { epochAtZero: number }
+type Pot = { id: string, title: string }
+type Choice = { pot: string? }
 component App
   resource clock = exactTime() as shape Time
   resource other = exactTime() as shape Time
   derive card = [Entry(date=clock.epochAtZero, props=Props(title="Tea"))]
+  derive pots = clock.epochAtZero > 0 ? [Pot(id="1", title="Red pot")] : []
   view
     text `Kettle ${other.epochAtZero}`
 component Card
+  inject
+    snapshot_configuration: Choice
   props
     title: string
   view
-    text title font-size=20
+    column
+      text title font-size=20
+      text (snapshot_configuration.pot ?? "Any pot")
 "#;
         let manifest = json!({
             "app": {"id": "example.card", "name": "Card"},
             "widgets": [{"kind": "card", "title": "Tea", "families": ["systemSmall"],
                 "component": "Card", "props": "Props", "refresh": "card",
-                "preview": {"title": "Tea"}}]
+                "preview": {"title": "Tea"}, "configuration": {"title": "Card", "parameters": [
+                    {"name": "pot", "type": "entity", "title": "Pot", "entity": "pot"}]}}],
+            "intents": {"entities": {"pot": {"title": "Pot", "rows": "pots"},
+                "cup": {"title": "Cup"}}}
         });
         for (name, text) in [
             ("app.contract", contract.to_owned()),
@@ -262,6 +531,9 @@ component Card
         // What only the app shows, and a value that the app computes.
         ("`Kettle ", "`The kettle is on "),
         ("props=Props(title=\"Tea\")", "props=Props(title=\"Milk\")"),
+        ("Red pot", "Blue pot"),
+        // A kind that the widget does not offer.
+        (r#"{"title":"Cup"}"#, r#"{"title":"Mug"}"#),
     ] {
         assert_eq!(digest(edit), installed, "{edit:?}");
     }
@@ -270,6 +542,11 @@ component Card
         ("text title", "text `${title}!`"),
         (r#""title":"Tea""#, r#""title":"Milk""#),
         ("date=clock.", "date=other."),
+        ("pots = clock.", "pots = other."),
+        (
+            r#""rows":"pots","title":"Pot""#,
+            r#""rows":"pots","title":"Kettle""#,
+        ),
     ] {
         assert_ne!(digest(edit), installed, "{edit:?}");
     }
@@ -293,7 +570,7 @@ fn the_extension_knows_the_shape_and_the_public_placements_of_an_activity() {
     assert!(table.contains(&shape), "{table}");
     let shown = "shown: [true, false, false, false, false, false, false, true]";
     assert!(table.contains(shown), "{table}");
-    assert!(bundle(&[], &table).contains("some Widget {\n    ActivityWidget()\n  }"));
+    assert!(bundle(&[], &[], &table).contains("some Widget {\n    ActivityWidget()\n  }"));
 }
 
 #[cfg(target_os = "macos")]
@@ -367,7 +644,8 @@ fn the_extension_lays_out_what_the_check_admits() {
     )
     .unwrap();
     let triple = "arm64-apple-ios17.0-simulator";
-    let (mut args, _) = module(&work, &entries, "iphonesimulator", sdk.trim(), triple).unwrap();
+    let (mut args, _) =
+        module(&work, &entries, &[], "iphonesimulator", sdk.trim(), triple).unwrap();
     // The probe starts instead of the extension.
     let declared = work.join("Declared.swift");
     let swift = fs::read_to_string(&declared).unwrap();

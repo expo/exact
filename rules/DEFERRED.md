@@ -250,9 +250,16 @@ than the beta still needs that reason answered.
   admit the paired grants for the port of a shipped track recorder under
   When In Use authorization. The owner waiver of 2026-12-23 releases
   relaunch: a provider granted `app.launch` may rejoin a recording that
-  the user started. Always access and background starts remain deferred.
-  Recording on a locked physical iPhone is unverified. Withhold the
-  support announcement until D7 passes and revert the waiver at beta
+  the user started. It also admits the paired grants on Android, where the
+  app approves the location service itself. Always access and background
+  starts remain deferred.
+  A report of 2026-12-22 covers a physical iPhone with iOS 27.2.1: it
+  recorded a simulated route for 14 minutes while locked. After a kill, iOS
+  started the app again within 3 to 4 seconds, but that build had no
+  `launch()` and recorded nothing until the app was opened. Resuming from
+  `launch()` has run on a simulator only. The two-hour run with real
+  movement and a resume on a locked iPhone remain to be qualified. Withhold
+  the support announcement until D7 passes and revert the waiver at beta
   exit if that evidence is missing.
 
 - **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
@@ -344,14 +351,23 @@ than the beta still needs that reason answered.
   the web, AppKit, UIKit, Android, Linux and Windows. A press without a
   pointer sequence has a click count of zero.
 
+- **What an event was meant for and what sent it** (LLP 1190 C10,
+  LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
+  `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, Android and Linux.
+  On the web it also covers `target`, `isPrimary`, the contact size, the
+  movement and the lock keys of a `PointerEvent`. The other hosts refuse a
+  read at check.
+
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
   pending the owner's ratification. An app-owned provider on iOS or the web may read,
   retry and discard a finished `@exact/media` recording through the
   session's temporary app files. Speech recognition and persistent storage
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
-  iOS providers that read or remove a file input’s temporary copy, including
-  read-only access for the duration of one async operation.
+  iOS and macOS providers that borrow a read-only URL for one async
+  operation and release a picked file passed to the call. This includes
+  Finder drops on macOS. General temporary writes stay unavailable on macOS.
 
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
@@ -385,8 +401,11 @@ than the beta still needs that reason answered.
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
   editor can use the panel’s typed colors in `::backdrop`, inline or in a
-  reusable style, so a scheme change preserves the open draft. Native
-  backdrop painting remains deferred.
+  reusable style, so a scheme change preserves the open draft.
+
+- **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
+  releases `::backdrop` on Android, with its blur, and the color on Linux.
+  iOS, macOS and Windows still refuse the part.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner
@@ -446,7 +465,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
-  The same waiver covers declared WebSocket streams on iOS and macOS.
+  The same waiver covers declared WebSocket streams on iOS, macOS, Linux and Windows.
   Keep ordinary app output unchanged. Streaming source results, CRDTs and
   rich-text editing keep their prior milestones.
 

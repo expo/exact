@@ -25,6 +25,8 @@ mod atoms;
 pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
+#[cfg(all(exact_native, exact_canvas_capture))]
+mod captures;
 #[cfg(all(exact_native, exact_context_events))]
 mod context;
 mod core_engine;
@@ -90,6 +92,8 @@ pub mod sounds;
 mod sources;
 #[cfg(exact_event_streams)]
 mod streams;
+#[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+mod surfaces;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -346,6 +350,7 @@ pub struct Session {
         exact_field_commands,
         exact_android_frames,
         exact_media_seek,
+        exact_canvas_capture,
         exact_motion_transaction,
         exact_video_picture
     ))]
@@ -359,6 +364,9 @@ pub struct Session {
     pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
     #[cfg(all(exact_native, exact_geometry_observers))]
     sizes: sizes::Sizes,
+    /// The last answer of `take_shown_surfaces`.
+    #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+    shown_surfaces: Vec<u8>,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -700,6 +708,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_motion_transaction,
                 exact_video_picture
             ))]
@@ -717,6 +726,8 @@ impl Session {
             live_native_view_flags: BTreeMap::new(),
             #[cfg(all(exact_native, exact_geometry_observers))]
             sizes: Default::default(),
+            #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+            shown_surfaces: Vec::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]

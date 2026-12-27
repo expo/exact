@@ -36,3 +36,6 @@ internal class ExactWorldHost {
     fun dispatchKeyEvent(event: KeyEvent): Boolean = false
     fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = false
 }
+
+typealias SurfaceCanvas = KeyCanvas
+internal const val isOverSurface = false

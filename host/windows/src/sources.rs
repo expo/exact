@@ -84,6 +84,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     fn artwork(&self) -> Option<&Arc<Artwork>> {
         None
     }
+    /// The font files packed with the plan.
+    #[cfg(feature = "forms")]
+    fn fonts(&self) -> Option<&Arc<Fonts>> {
+        None
+    }
     /// The documents that this app shows in an `iframe`.
     #[cfg(feature = "web")]
     fn web(&self) -> Option<&Arc<crate::frames::Web>> {

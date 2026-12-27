@@ -7,8 +7,10 @@
     "app"
   ],
   "if": {
-    "required": ["worlds"],
-    "properties": { "worlds": { "required": ["world"] } }
+    "anyOf": [
+      { "required": ["worlds"], "properties": { "worlds": { "required": ["world"] } } },
+      { "required": ["surfaces"], "properties": { "surfaces": { "minProperties": 1 } } }
+    ]
   },
   "then": {
     "properties": {
@@ -687,7 +689,7 @@
         "type": "string",
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$"
       },
-      "description": "Canvases that the app's own Rust draws on iOS, macOS, Linux and the web (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
+      "description": "Canvases that the app's own Rust draws on iOS, macOS, Android, Linux and the web (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
       "x-ios-impact": "native-binary"
     },
     "worlds": {
@@ -1203,8 +1205,7 @@
                   "required": [
                     "name",
                     "title",
-                    "type",
-                    "values"
+                    "type"
                   ],
                   "properties": {
                     "name": {
@@ -1219,9 +1220,14 @@
                     "type": {
                       "type": "string",
                       "enum": [
-                        "enum"
+                        "enum",
+                        "entity"
                       ],
-                      "description": "A fixed list of choices; data-backed options are not supported."
+                      "description": "`enum` offers the fixed list in values. `entity` offers the rows of a kind of intents.entities, and the component reads the chosen row's id as `string?`."
+                    },
+                    "entity": {
+                      "type": "string",
+                      "description": "For the type `entity`: a kind of intents.entities that has `rows`."
                     },
                     "values": {
                       "type": "array",
@@ -1506,6 +1512,19 @@
               "title": {
                 "type": "string",
                 "minLength": 1
+              },
+              "search": {
+                "type": "boolean",
+                "const": false,
+                "description": "Keep these rows out of Spotlight. Widget rows stay in the App Group by default."
+              },
+              "rows": {
+                "type": "string",
+                "description": "The derive, state or resource of the root component with the rows that an iPhone widget offers, `{ id: string, title: string, description: string?, within: string? }[]`."
+              },
+              "within": {
+                "type": "string",
+                "description": "Another kind. In a widget that offers both, only the rows whose `within` is the chosen row of that kind are listed."
               }
             }
           }
@@ -1853,6 +1872,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnWeb" },
             "head": {
@@ -1867,7 +1888,7 @@
               "$ref": "#/$defs/webCsp"
             },
             "offline": {
-              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app that are stored once a page has loaded them.",
+              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app and its packages that are stored once a page has loaded them.",
               "oneOf": [
                 { "type": "boolean" },
                 {
@@ -1880,8 +1901,8 @@
                       "minItems": 1,
                       "items": {
                         "type": "string",
-                        "pattern": "^(assets|modules/web)(/[^./\\\\][^/\\\\]*)*$",
-                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\"."
+                        "pattern": "^(assets|modules/web|@exact/[a-z][a-z-]*)(/[^./\\\\][^/\\\\]*)*$",
+                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\", or a file of a package, such as \"@exact/barcode-scanner/decoder.mjs\"."
                       }
                     }
                   }
@@ -2060,6 +2081,16 @@
               },
               "x-ios-impact": "stamp-entitlements"
             },
+            "extendedVirtualAddressing": {
+              "type": "boolean",
+              "description": "Request a larger virtual address space for the iOS device app.",
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "increasedMemoryLimit": {
+              "type": "boolean",
+              "description": "Request a higher memory limit for the iOS device app.",
+              "x-ios-impact": "stamp-entitlements"
+            },
             "mailClient": {
               "type": "boolean",
               "description": "Let a person choose the app as their default mail app (`com.apple.developer.mail-client`). Apple grants this entitlement on request. Register mailto in every build through protocol_handlers or host.ios.urlSchemes.",
@@ -2148,6 +2179,8 @@
             },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": {
               "description": "Let the native store serve local MCP clients over HTTP at this URL.",
@@ -2209,6 +2242,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" },
             "applicationId": {
@@ -2226,7 +2261,7 @@
               "type": "integer",
               "minimum": 29,
               "maximum": 36,
-              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. An app with an embedded world requires at least 30 and defaults to 33."
+              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. An app with an embedded world or app surfaces requires at least 30 and defaults to 33."
             },
             "notificationChannels": {
               "type": "array",
@@ -2262,6 +2297,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
           },
@@ -2273,6 +2310,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
           },
@@ -2284,6 +2323,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
           },
@@ -2295,6 +2336,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
           },
@@ -2792,6 +2835,10 @@
     "keychainGroupsOutsideIos": {
       "not": {},
       "x-hint": "Remove keychainGroups from this host. Only host.ios.keychainGroups configures Keychain sharing."
+    },
+    "memoryOutsideIos": {
+      "not": {},
+      "x-hint": "Remove this setting from this host. Only host.ios accepts extendedVirtualAddressing and increasedMemoryLimit."
     },
     "mailClientOutsideIos": {
       "not": {},

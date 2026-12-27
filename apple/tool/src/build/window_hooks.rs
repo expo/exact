@@ -459,6 +459,7 @@ pub(crate) struct OwnerPolicy {
     pub reorder_credit: bool,
     pub section_reorder: bool,
     pub element_scroll: bool,
+    pub resize_end: bool,
     pub smooth_end: bool,
     pub smooth_row: bool,
     pub scroll_policy: bool,
@@ -591,6 +592,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         reorder_credit: insets.scroll_credit && has(PropId::ReorderFor),
         section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
+        resize_end: exact_core_plan::any_command(plan, |name, n| {
+            name == "scrollIntoView" && n == 4
+        }),
         smooth_end: selection::smooth_end_reveal(plan),
         smooth_row: selection::smooth_row_reveal(plan),
         keep_height: owner_keyboard
@@ -1139,6 +1143,10 @@ impl super::SwiftHooks {
         sources.swift(self.swipe_actions, "swift/SwipeActions");
         let rests = dynamic || exact_core_plan::presentation::has_swipe_toggles(plan);
         sources.swift(self.snap && self.row_recycle && rests, "swift/SwipeRest");
+        sources.swift(
+            self.snap && self.row_recycle && self.appearance,
+            "list-placement/PageReuse",
+        );
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             sources.swift(true, "list-placement/GroupedTitle");

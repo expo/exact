@@ -565,6 +565,10 @@ pub(super) fn lower_ops(
                             None => pick(plan.has_send_keys(), "undefined,").into(),
                         };
                         statements.push_str(&format!("moduleSend({key}{id},{call});"));
+                    } else if crate::text_ranges::sent(plan, i) {
+                        let args = args.join(",");
+                        statements
+                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
                     } else if crate::outbound::sent(plan, i) {
                         let data = crate::outbound::data(plan, &args)?;
                         // A test can read each argument that the app sent, also one that the
@@ -763,7 +767,7 @@ pub(super) fn lower_ops(
                 Opcode::Field => {
                     let record = pop(&mut stack)?;
                     if record.failure && id == 1 && !crate::resource::sources::has_messages(plan) {
-                        return Err("resource failure message is host-specific".into());
+                        return Err("the page has no message for this failure".into());
                     }
                     let printed = record.project(plan, id);
                     let project = record.value.is_some() || scope.credential_alternatives.is_some();

@@ -53,6 +53,15 @@ fn role_flat(text: &str) -> Option<u8> {
         .and_then(|i| u8::try_from(i).ok())
 }
 
+/// The role `name`, where `css` is its keyword or the neutral pair that the web writes for it.
+fn neutral_named(name: &str, css: &str) -> Option<u8> {
+    let id = role_flat(name)?;
+    let mut pair = String::new();
+    crate::gradient::color_css(&mut pair, role_pair(id, Column::Neutral));
+    pair.retain(|c| c != ' ');
+    (eq_ascii_no_ws(css, name) || eq_ascii_no_ws(css, &pair)).then_some(id)
+}
+
 /// The role a keyword names, in any ASCII case: CSS's system colours by
 /// their names, Exact's roles as `-exact-<role>` (LLP 1081 D2), WebKit's
 /// `-apple-system-*` names for those it has, and the web form a role is
@@ -60,16 +69,19 @@ fn role_flat(text: &str) -> Option<u8> {
 /// Exact role's bare name is not a colour.
 pub fn role(text: &str) -> Option<u8> {
     let text = text.trim();
-    // The tint as the web writes it, `var(--exact-accent, <name>)`, reads
-    // back as the named role (`reference_css`).
+    // The tint as the web writes it (`reference_css`).
     if let Some(name) =
         strip_prefix_ascii_ci(text, "var(--exact-accent,").and_then(|rest| rest.strip_suffix(')'))
     {
-        return role_flat(name).filter(|&id| role_of(id).is_some_and(web_accent));
+        return role_flat(name)
+            .filter(|&id| role_of(id).is_some_and(web_accent))
+            .or_else(|| neutral_named("AccentColor", name));
     }
     // The ink on the accent as the web writes it (`reference_css`).
-    if eq_ascii_no_ws(text, "var(--exact-accent-text,accentcolortext)") {
-        return role_flat("AccentColorText");
+    if let Some(name) = strip_prefix_ascii_ci(text, "var(--exact-accent-text,")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return neutral_named("AccentColorText", name);
     }
     role_flat(text)
 }
@@ -225,8 +237,7 @@ pub fn takes_accent(id: u8, macos: bool) -> bool {
 /// and `LinkText` (LLP 1115.000 D3.5); and an Exact role that is the tint
 /// on iOS (`-exact-link`, and `-exact-symbol`, D3.9: the web draws a symbol
 /// nobody tinted in its accent). Each reads the page's `--exact-accent`
-/// (LLP 1116.001 D2), else the browser's accent, or for a link what
-/// [`reference_css`] says. CSS's `ButtonText` is the tint on iOS and the
+/// (LLP 1116.001 D2), else its neutral pair. CSS's `ButtonText` is the tint on iOS and the
 /// browser's own keyword here.
 pub fn web_accent(r: &ColorRole) -> bool {
     matches!(r.name, "AccentColor" | "LinkText") || (!is_css_system(r) && r.ios == "@tint")
@@ -522,7 +533,7 @@ thread_local! {
 /// ancestor authored (the inherited row), which the roles the browser draws
 /// in the accent ([`web_accent`]: `AccentColor`, `LinkText`, `-exact-link`,
 /// `-exact-symbol`) resolve to while it lasts, as the web's
-/// `var(--exact-accent, AccentColor)` reads the nearest one. Restored when
+/// `var(--exact-accent, …)` reads the nearest one. Restored when
 /// the scope ends.
 ///
 /// `accent-color="AccentColor"` keeps the one around, as css.rs leaves
@@ -768,15 +779,15 @@ pub fn parse_platform(text: &str) -> Option<ColorValue> {
 /// page's sheet may define (WebKit's own dynamic colour) and which reads
 /// back as the role; a `-exact-platform-color()` as its web colour, else its
 /// fallback, and on the wire as itself. A role the browser draws in the
-/// accent ([`web_accent`]) is the page's `--exact-accent` for it, else the
-/// browser's, `var(--exact-accent, AccentColor)`, and its name on the wire; any other of
+/// accent ([`web_accent`]) is the page's `--exact-accent` for it, else its
+/// neutral pair, `var(--exact-accent, light-dark(…))`, and its name on the wire; any other of
 /// them is that under its own name, `var(--exact-symbol,
-/// var(--exact-accent, AccentColor))`, a property no sheet defines, so it
+/// var(--exact-accent, light-dark(…)))`, a property no sheet defines, so it
 /// reads back as itself and not as `AccentColor`, which another platform
 /// resolves differently (the Mac's `linkColor` is not its accent, nor its
-/// symbols' colour). A link's last fallback is the neutral pair, because
-/// browsers choose their own accents for fills, and as text these can fall
-/// below WCAG AA's 4.5:1.
+/// symbols' colour). `AccentColorText` falls back to its neutral pair too. The
+/// browser's own accent does not serve: its ink can fall below WCAG AA's
+/// 4.5:1 on it, and so can it as text.
 #[track_caller]
 #[doc(hidden)]
 pub fn reference_css(out: &mut String, c: ColorValue, mode: ColorText) {
@@ -821,20 +832,16 @@ pub fn reference_css(out: &mut String, c: ColorValue, mode: ColorText) {
                     out.push_str(", ");
                 }
                 out.push_str("var(--exact-accent, ");
-                if matches!(r.name, "LinkText" | "link") {
-                    crate::gradient::color_css(out, role_pair(id, Column::Neutral));
-                } else {
-                    out.push_str("AccentColor");
-                }
+                crate::gradient::color_css(out, role_pair(id, Column::Neutral));
                 out.push(')');
                 if named {
                     out.push(')');
                 }
             } else if mode == ColorText::Css && r.name == "AccentColorText" {
-                // The ink on the accent is the web's filled button's: black or
-                // white by the accent's lightness (`neutral.css`), where the
-                // browser's keyword is white on any accent.
-                out.push_str("var(--exact-accent-text, AccentColorText)");
+                // Black or white by the accent's lightness (`neutral.css`).
+                out.push_str("var(--exact-accent-text, ");
+                crate::gradient::color_css(out, role_pair(id, Column::Neutral));
+                out.push(')');
             } else if is_css_system(r) {
                 out.push_str(r.name);
             } else {
@@ -1087,7 +1094,10 @@ mod tests {
         // still `LinkText` when read back. With no accent it is the neutral
         // pair.
         for (name, web) in [
-            ("AccentColor", "var(--exact-accent, AccentColor)"),
+            (
+                "AccentColor",
+                "var(--exact-accent, light-dark(#0b66d6ff, #68a5feff))",
+            ),
             (
                 "LinkText",
                 "var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)))",
@@ -1112,17 +1122,14 @@ mod tests {
         // An Exact role that is the tint on iOS is the accent for the browser
         // too, under its own name: a link named by its role, and a symbol
         // nobody tinted (LLP 1115.000 D3.9).
-        for (name, unsaid) in [
-            ("-exact-link", "light-dark(#0b66d6ff, #68a5feff)"),
-            ("-exact-symbol", "AccentColor"),
-        ] {
+        for name in ["-exact-link", "-exact-symbol"] {
             let tint = ColorValue::Role(role(name).unwrap());
             css.clear();
             reference_css(&mut css, tint, ColorText::Css);
             assert_eq!(
                 css,
                 format!(
-                    "var(--exact-{}, var(--exact-accent, {unsaid}))",
+                    "var(--exact-{}, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)))",
                     &name["-exact-".len()..]
                 )
             );
@@ -1375,12 +1382,13 @@ mod tests {
         let ink = role("AccentColorText").unwrap();
         let mut css = String::new();
         reference_css(&mut css, ColorValue::Role(ink), ColorText::Css);
-        assert_eq!(css, "var(--exact-accent-text, AccentColorText)");
-        assert_eq!(
-            role(&css),
-            Some(ink),
-            "the web's spelling is the role again"
-        );
+        let web = "var(--exact-accent-text, light-dark(#ffffffff, #000000ff))";
+        assert_eq!(css, web);
+        for text in [&css, "var(--exact-accent-text, AccentColorText)"] {
+            assert_eq!(role(text), Some(ink), "{text}");
+        }
+        assert_eq!(role("var(--exact-accent-text, #fff)"), None);
+        assert_eq!(role("var(--exact-accent, light-dark(#fff, #000))"), None);
     }
 
     #[test]

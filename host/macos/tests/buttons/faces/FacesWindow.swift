@@ -204,6 +204,34 @@ extension ExactMacAppDelegate {
     let app: [UInt32] = [0x0b6b3a, 0x7fe0a8]
     let steps: [[UInt32]] = [[0xfde047, 0x7a1fa2], [0x7a1fa2, 0xfde047], app]
     for (step, around) in steps.enumerated() {
+      reference.controlSize = step == 0 ? .small : .regular
+      reference.bezelStyle = .push
+      let diameter = reference.cell!.cellSize.height
+      expect(!face("dynamic").faceSpec.circle, "a titled button uses the capsule fallback")
+      let padded = control("padded").bounds
+      expect(
+        padded.width == diameter + 24 && padded.height == padded.width,
+        "circle diameter with padding \(padded)")
+      for name in ["close", "more"] {
+        let cell = face(name).cell
+        let box = control(name).bounds
+        let mask = macDrawBitmap(box.size, 2) { _ in control(name).drawFocusRingMask() }!
+        let pixels = NSBitmapImageRep(cgImage: mask)
+        expect(pixels.colorAt(x: 4, y: 4)!.alphaComponent < 0.1, "square focus mask")
+        expect(pixels.colorAt(x: mask.width / 2, y: mask.height / 2)!.alphaComponent > 0.9)
+        control(name).setPressed(true)
+        control(name).updateLayer()
+        expect(cell.isHighlighted, "missing press feedback")
+        control(name).setPressed(false)
+        control(name).updateLayer()
+        expect(!cell.isHighlighted)
+        expect(
+          cell.controlSize == reference.controlSize,
+          "\(name) step \(step) has size \(cell.controlSize)")
+        expect(cell.bezelStyle == .circular && cell.imagePosition == .imageOnly, name)
+        expect(
+          box.width == diameter && box.height == diameter, "\(name) \(box) expected \(diameter)")
+      }
       for dark in [false, true] {
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.refreshAllAppearances()

@@ -105,6 +105,10 @@ person's own choice in system settings. Android, Linux and the web follow
 `formatLocale`, which includes that choice on Android 14 and later. A
 browser that does not report week data gives 7.
 
+An iOS app with an account collection reads the local clock, time zone and
+calendar settings each time it mounts a view, including after a change of
+account. Changes to those settings take effect on the next mount.
+
 ### Viewport fields
 
 | Field | Type | Measured on | Value elsewhere |
@@ -192,8 +196,8 @@ On iOS, `visibilityState` is `"hidden"` while the window's
 is in the background: the person went to the Home Screen or another app, or
 locked the screen. `hasFocus` is `true` while the scene is active. A call or
 Control Center over the app makes it `false` and leaves the page `"visible"`.
-In an iOS app that declares an origin collection, both keep the value in the
-last column.
+An app with an account collection reads the scene state each time it mounts
+a view and follows that scene while the view is open.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
@@ -473,6 +477,29 @@ component App:
     button "Copy code" press=copy
 ```
 
+## Copy a picture
+
+On iOS and macOS, `copyImage("#chart")` copies the same picture as
+`share(files=["#chart"])` without opening the share sheet. Add
+`"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
+
+```contract
+component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    column:
+      scroll height=100:
+        column id="chart" height=240 flex-shrink=0:
+          text "12 reviewed"
+      button "Copy Chart" -exact-menu="edit" press=copy
+```
+
+Give the ID to the content inside the scroller. The PNG includes the whole
+mounted element, even the part below the scroll area. The menu command stays
+outside the picture. If the element is hidden, missing or no longer mounted,
+the previous clipboard item stays in place.
+
 ## Read the HTML of a paste
 
 On iOS, macOS and the web, a `paste=` handler can read the HTML that the reader copied beside
@@ -660,12 +687,16 @@ it refuses [`wakelock`](#keep-the-screen-on).
 Add `controls=true` to a `video` element to show playback controls on the
 web, iOS, Android and macOS. If the app declares an origin collection,
 `exact check macos` requires you to omit `controls` or set it to the
-literal `false`. On iOS, macOS and Android, remote videos use `http` or
-`https` URLs, and bundled video files must be `.mp4` or `.m4v`. A video
-can also play a file that native code in the app put in its
-`app:/data/`, `app:/cache/` or `app:/tmp/` folder, such as
-`app:/data/movie.mp4`. On iOS and Android, `audio` can too. Save the
-file before you set `src`, because saving it later does not start the
+literal `false`.
+
+On iOS, macOS and Android, remote videos use `http` or `https` URLs.
+Bundled video files can be `.mp4` or `.m4v`, and on iOS and macOS also
+`.mov`. For Android, bundle an `.mp4` or `.m4v` file instead of a `.mov`.
+
+On iOS, macOS and Android, a video can also play a file that native code
+in the app put in its `app:/data/`, `app:/cache/` or `app:/tmp/` folder,
+such as `app:/data/movie.mp4`. On iOS and Android, `audio` can too. Save
+the file before you set `src`, because saving it later does not start the
 player.
 
 ```contract

@@ -107,6 +107,7 @@ pub struct Node {
     pub image_url: String,
     pub object_fit: u8,
     pub placeholder: String,
+    pub description: String,
     pub picker: Option<(u8, i32, i32)>,
     /// Whether a time has a date, its bounds and its step.
     pub time: Option<(bool, [i64; 2], i32)>,
@@ -161,6 +162,8 @@ pub struct Applied {
     pub seeks: Vec<(u32, u32)>,
     /// The node of the video that floats, or 0 to close its window.
     pub picture: Option<u32>,
+    /// The canvases to save, each with its file, its clip and whether it has a surface.
+    pub captures: Vec<(u32, String, Option<[f32; 4]>, bool)>,
     pub still: bool,
 }
 
@@ -317,6 +320,7 @@ impl Mirror {
                 audio: None,
                 seeks: Vec::new(),
                 picture: None,
+                captures: Vec::new(),
                 still: false,
             };
         }
@@ -522,6 +526,11 @@ impl Mirror {
                     has_hints = r.u8();
                     set
                 });
+                node.description = String::new();
+                if has_hints == 0x2c {
+                    node.description = r.string();
+                    has_hints = r.u8();
+                }
                 node.shared_element = String::new();
                 if has_hints == 0x26 {
                     node.shared_element = r.string();
@@ -659,8 +668,10 @@ impl Mirror {
         {
             r.u32();
             for _ in 0..r.u32() {
-                let (page, _source) = (r.u32(), r.u32());
-                assert!(self.entries.iter().any(|entry| entry.node == page));
+                let (node, _source) = (r.u32(), r.u32());
+                // Without the Android canvas the engine pairs shared elements here too.
+                let page = self.entries.iter().any(|entry| entry.node == node);
+                assert!(page || !self.nodes[&node].shared_element.is_empty());
             }
         }
         let mut seen_valued: HashSet<u32> = HashSet::new();
@@ -786,6 +797,18 @@ impl Mirror {
             let _ = r.u32();
             r.u32()
         });
+        let mut captures = Vec::new();
+        if bytes[r.at..].starts_with(b"PCXE") {
+            let _ = r.u32();
+            let count = r.u32();
+            assert!(count > 0, "the EXCP tail has a request");
+            for _ in 0..count {
+                let (node, path) = (r.u32(), r.string());
+                let flags = r.u8();
+                let clip = (flags & 1 != 0).then(|| [(); 4].map(|()| r.f32()));
+                captures.push((node, path, clip, flags & 2 != 0));
+            }
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -923,6 +946,7 @@ impl Mirror {
             audio,
             seeks,
             picture,
+            captures,
             still,
         }
     }

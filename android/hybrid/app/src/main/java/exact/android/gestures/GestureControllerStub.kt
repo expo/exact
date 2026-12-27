@@ -21,6 +21,9 @@ class GestureController(
     internal val canvasRoot get() = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
     internal val handoffPointerId get() = -1
     internal val autoScrollListId get() = 0
+    internal var pressWaits: Boolean
+        get() = false
+        set(_) {}
 
     internal var onTransformUpdated: (() -> Unit)? = null
     val hiddenReorderRowId get() = 0

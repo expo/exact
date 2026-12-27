@@ -10,6 +10,7 @@ use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use exact_core::door::CapabilityRecord;
 #[cfg(exact_live_reads)]
 use exact_core::CoreVerdict;
+use exact_core::SmallSort;
 use exact_core::{CoreFault, Turn};
 use exact_core_eval::{QuestionSite, ResourcePart, Scope, Step, Trap};
 use exact_plan::{FetchesRow, Items, Plan, TypeKind, TypesId, Value};
@@ -910,7 +911,7 @@ impl<
         if SENDS {
             self.prepare_mutations(plan, turn, mutations, &mut prepared)?;
         } else {
-            prepared.cancelled.sort_unstable();
+            prepared.cancelled.small_sort();
         }
         let (mut calls, mut http) = (0, 0);
         let mut count = |w: &Work, n| match w {

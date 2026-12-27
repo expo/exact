@@ -8,6 +8,7 @@ const INHERITS_IMAGE_HEIGHT: u16 = 1 << 13;
 const DEFINITE_IMAGE_HEIGHT: u16 = 1 << 14;
 
 mod compute;
+use crate::SmallSort;
 pub use compute::BorderGrid;
 mod controls;
 mod face;
@@ -286,8 +287,7 @@ impl StylePropId {
             && n.is_finite()
             && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
     }
-    /// Whether a calculation on this property can hold the live number of a binding. A gap
-    /// takes no calculation.
+    /// Whether a calculation on this property can hold the live number of a binding.
     pub fn accepts_math_input(self) -> bool {
         self.offset()
             || self.padding_side().is_some()
@@ -369,7 +369,7 @@ impl StylePropId {
                 matches!(v, Keyword(0..=2))
             }
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
-            Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=5)),
+            Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=6)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
             Self::TEXT_WRAP_STYLE | Self::WRITING_MODE | Self::FIELD_SIZING => {
                 matches!(v, Keyword(0..=1))
@@ -587,7 +587,7 @@ impl StyleIr {
         sorted.try_reserve_exact(rules.len())?;
         sorted.extend_from_slice(rules);
         // Stable declaration order, including ties in a single declaration block.
-        sorted.sort_by_key(|r| (r.specificity, r.order));
+        sorted.small_sort_by_key(|r| (r.specificity, r.order));
         let mut subscriptions = Vec::new();
         for (i, rule) in sorted.iter().enumerate() {
             for input in rule.selector.inputs() {
@@ -595,7 +595,7 @@ impl StyleIr {
                 subscriptions.push((input, i));
             }
         }
-        subscriptions.sort_unstable();
+        subscriptions.small_sort();
         Ok(Self {
             rules: sorted,
             subscriptions,

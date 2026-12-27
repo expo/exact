@@ -536,3 +536,45 @@ fn a_group_hears_whether_the_focus_stays_inside_it_in_a_real_window() {
         move_through_a_group(),
     );
 }
+
+const PRESSES: &str = r#"component App
+  state log = ""
+  action pressed(e: MouseEvent)
+    log = log + " " + e.target + "[" + e.pointerType + "]" + (e.getModifierState("CapsLock") ? "caps" : "")
+  view
+    column width=300 height=300
+      button id="save" press=pressed
+        column
+          text "Draft" id="label"
+          text "Save"
+      text `Log${log}`
+"#;
+
+async fn press_in_turn() {
+    let hand = Hand::opened("Log").await;
+    let mut log = "Log".to_string();
+    for (key, part, heard) in [
+        (None, Some("Draft"), " label[mouse]"),
+        (None, Some("Save"), " save[mouse]"),
+        (Some("space"), None, " save[]"),
+        (Some("Caps_Lock"), Some("Save"), " save[mouse]caps"),
+        (Some("Caps_Lock"), Some("Draft"), " label[mouse]"),
+    ] {
+        if let Some(key) = key {
+            hand.key(key).await;
+        }
+        if let Some(part) = part {
+            hand.click("1", part).await;
+        }
+        log.push_str(heard);
+        hand.shows(&log).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_press_names_its_element_its_pointer_and_caps_lock_in_a_real_window() {
+    let name = "forms::tests::a_press_names_its_element_its_pointer_and_caps_lock_in_a_real_window";
+    in_window(name, contract::compile(PRESSES).unwrap(), press_in_turn());
+}

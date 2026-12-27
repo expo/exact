@@ -187,7 +187,9 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
         }
     }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
-        let world = value.pointer("/worlds/world").is_some();
+        let surfaces = value["surfaces"].as_object();
+        let world = value.pointer("/worlds/world").is_some()
+            || surfaces.is_some_and(|rows| !rows.is_empty());
         if let Err(why) = super::Manifest::android_minimum(value, world, None) {
             issues.add("manifest-value", super::Manifest::ANDROID_MINIMUM, why);
         }

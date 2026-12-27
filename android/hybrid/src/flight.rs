@@ -82,6 +82,7 @@ impl Session {
             exact_field_commands,
             all(exact_native, exact_android_frames),
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction,
             exact_video_picture,
             exact_app_scheme,
@@ -117,6 +118,8 @@ impl Session {
                 SeekMedia(..) => self.host_commands.push(command),
                 #[cfg(exact_video_picture)]
                 FloatVideo(..) => self.host_commands.push(command),
+                #[cfg(exact_canvas_capture)]
+                CaptureCanvas(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
@@ -162,6 +165,7 @@ impl Session {
             exact_field_commands,
             exact_android_frames,
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction,
             exact_video_picture
         ))]
@@ -279,6 +283,7 @@ impl Session {
                     exact_field_commands,
                     exact_android_frames,
                     exact_media_seek,
+                    exact_canvas_capture,
                     exact_video_picture
                 )
             ))]
@@ -317,6 +322,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_video_picture
             )
         ))]
@@ -446,6 +452,7 @@ impl Session {
             exact_field_commands,
             exact_android_frames,
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction,
             exact_video_picture
         ))]
@@ -479,6 +486,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_video_picture
             )
         ))]
@@ -499,6 +507,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_video_picture
             )
         ))]

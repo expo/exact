@@ -90,6 +90,8 @@ mod raw;
 mod streams;
 #[cfg(test)]
 mod strings_tests;
+#[cfg(all(exact_native, exact_android_surfaces))]
+mod surfaces;
 #[cfg(exact_wakelock)]
 mod wake;
 #[cfg(exact_wall_clock)]

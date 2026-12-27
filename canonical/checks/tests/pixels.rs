@@ -7,14 +7,57 @@ mod device;
 #[path = "../../../painted/tests/support/mod.rs"]
 mod support;
 
+use area::Seen;
 use device::Screen;
-use exact_canonical::{Quad, Scheme, lower};
-use exact_painted::Drawing;
-use std::path::{Path, PathBuf};
+use exact_canonical::{Corners, Glyph, Item, Page, Picture, Pictures, Scheme, lower};
+use exact_canonical_text::InterShaper;
+use exact_painted::Read;
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 const PAGE: [u8; 3] = [255; 3];
 /// The pages of `painted`'s pixel check that are boxes with solid borders.
-const PAGES: [&str; 5] = ["border", "overlap", "clip", "round-clip", "hidden"];
+const BOXES: [&str; 5] = ["border", "overlap", "clip", "round-clip", "hidden"];
+/// A page of this check, its size in points, and how far the content of each clipper in it
+/// has moved right and down, in points.
+struct Own {
+    name: &'static str,
+    page: &'static str,
+    size: [u32; 2],
+    moved: &'static [[i32; 2]],
+}
+const OWN: [Own; 6] = [
+    Own {
+        name: "text",
+        page: "text",
+        size: [200, 176],
+        moved: &[],
+    },
+    scroll("scroll-start", &[]),
+    scroll("scroll-within", &[[0, -29], [-41, -17]]),
+    scroll("scroll-end", &[[0, -103], [-60, -53]]),
+    picture("picture", &[]),
+    picture("picture-end", &[[0, -91]]),
+];
+const fn picture(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "picture",
+        size: [200, 206],
+        moved,
+    }
+}
+const fn scroll(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "scroll",
+        size: [160, 142],
+        moved,
+    }
+}
 /// How far a channel may be from the exact covered area.
 const AREA: u8 = 3;
 
@@ -25,12 +68,52 @@ fn directory(path: &str) -> PathBuf {
     Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("run by Cargo")).join(path)
 }
 
-fn list(name: &str) -> Vec<Drawing> {
-    let path = directory("../../painted/tests/pixels").join(format!("{name}.contract"));
-    let page = std::fs::read_to_string(path).unwrap();
-    exact_painted::read(support::source(&page).snapshot())
-        .unwrap()
-        .display
+fn own(name: &str) -> Option<&'static Own> {
+    OWN.iter().find(|own| own.name == name)
+}
+
+fn list(name: &str) -> Read {
+    let path = match own(name) {
+        Some(own) => directory("tests/pages").join(own.page),
+        None => directory("../../painted/tests/pixels").join(name),
+    };
+    page_list(&std::fs::read_to_string(path.with_extension("contract")).unwrap()).unwrap()
+}
+
+/// A page's display list, with its text laid out in the renderer's font.
+fn page_list(page: &str) -> Result<Read, String> {
+    let session = support::start_with(contract::compile(page).unwrap(), |engine| {
+        let driver = || {
+            let shaper = Rc::new(RefCell::new(InterShaper::default()));
+            exact_core_layout::driver_all_with_inline(shaper)
+        };
+        engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));
+    });
+    exact_painted::read(session.snapshot())
+}
+
+/// A page's width and height in device pixels.
+fn size(name: &str, scale: u32) -> [u32; 2] {
+    match own(name) {
+        Some(own) => own.size.map(|side| side * scale),
+        None => {
+            let (width, height, _) = exact2(name, scale);
+            [width, height]
+        }
+    }
+}
+
+/// How far each node's content has moved, in device pixels.
+fn scrolled(name: &str, page: &Page, scale: u32) -> impl Fn(u32) -> [i32; 2] + use<> {
+    let moved = own(name).map_or(&[][..], |own| own.moved);
+    let clippers = page.groups[1..].iter().map(|group| group.node);
+    let moved: Vec<_> = clippers.zip(moved).collect();
+    // An odd number of pixels at both scales.
+    let pixels = move |by: i32| by * scale as i32 - by.signum() * (scale as i32 - 1);
+    move |node| {
+        let of = moved.iter().find(|(clipper, _)| *clipper == node);
+        of.map_or([0, 0], |(_, by)| by.map(pixels))
+    }
 }
 
 fn read(path: &Path) -> Image {
@@ -60,8 +143,39 @@ fn exact2(name: &str, scale: u32) -> Image {
     read(&directory("../../painted/tests/pixels").join(format!("{name}-{scale}x.png")))
 }
 
-fn quads(list: &[Drawing], scale: u32) -> Vec<Quad> {
-    lower(list, Scheme::Light, scale as f32).unwrap()
+fn page(list: &Read, scale: u32) -> Page {
+    let mut known = Pictures::default();
+    for (name, picture) in NAMES.iter().zip(pictures()) {
+        known.insert(name, picture.size);
+    }
+    lower(
+        &list.display,
+        &list.clippers,
+        &known,
+        Scheme::Light,
+        scale as f32,
+    )
+    .unwrap()
+}
+
+/// The pictures' names, in the order of `pictures`.
+const NAMES: [&str; 2] = ["photo", "clear"];
+
+/// A gradient under rings, and one that fades out to the right.
+fn pictures() -> [Picture; 2] {
+    let picture = |[width, height]: [u32; 2], pixel: &dyn Fn(u32, u32) -> [u32; 4]| {
+        let rows = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+        let pixels = rows.flat_map(|(x, y)| pixel(x, y).map(|channel| channel as u8));
+        Picture {
+            size: [width, height],
+            pixels: pixels.collect(),
+        }
+    };
+    let ring = |x, y| (x * x + y * y) / 700 % 2;
+    [
+        picture([120, 150], &|x, y| [x * 2, y, 90 + ring(x, y) * 120, 255]),
+        picture([44, 30], &|x, y| [230, y * 8, 40, 255 - x * 5]),
+    ]
 }
 
 /// The pixels that differ by more than `within` in some channel: where, and by how much.
@@ -76,11 +190,18 @@ fn differing(a: &[u8], b: &[u8], width: u32, within: u8) -> Vec<((u32, u32), u8)
         .collect()
 }
 
-/// Every page at both scales, on one device.
-fn each(mut check: impl FnMut(&mut Screen, &str, u32) -> Result<(), String>) {
+fn still(_: u32) -> [i32; 2] {
+    [0, 0]
+}
+
+/// Pages at both scales, on one device.
+fn each<'a>(
+    pages: impl IntoIterator<Item = &'a str>,
+    mut check: impl FnMut(&mut Screen, &str, u32) -> Result<(), String>,
+) {
     let mut screen = Screen::open();
     let mut failures = vec![];
-    for name in PAGES {
+    for name in pages {
         for scale in [1, 2] {
             if let Err(why) = check(&mut screen, name, scale) {
                 failures.push(format!("{name}@{scale}x: {why}"));
@@ -90,20 +211,24 @@ fn each(mut check: impl FnMut(&mut Screen, &str, u32) -> Result<(), String>) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+fn all() -> impl Iterator<Item = &'static str> {
+    BOXES.into_iter().chain(OWN.map(|own| own.name))
+}
+
 #[test]
 #[ignore = "requires a GPU and its shader compiler"]
 fn every_pixel_holds_its_covered_area() {
-    each(|screen, name, scale| {
-        let quads = quads(&list(name), scale);
-        let (width, height, _) = exact2(name, scale);
-        let drawn = screen.draw(width, height, PAGE, &quads);
-        match differing(
-            &drawn,
-            &area::draw(width, height, PAGE, &quads),
-            width,
-            AREA,
-        )[..]
-        {
+    each(all(), |screen, name, scale| {
+        let page = page(&list(name), scale);
+        let size = size(name, scale);
+        let scrolled = scrolled(name, &page, scale);
+        let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
+        let seen = Seen {
+            page: &page,
+            pictures: &pictures(),
+            scrolled: &scrolled,
+        };
+        match differing(&drawn, &seen.draw(size, PAGE), size[0], AREA)[..] {
             [] => Ok(()),
             [first, ..] => Err(format!("differs from the covered area first at {first:?}")),
         }
@@ -115,10 +240,16 @@ fn every_pixel_holds_its_covered_area() {
 #[test]
 #[ignore = "requires a GPU and its shader compiler"]
 fn pixels_away_from_an_edge_are_exact2s() {
-    each(|screen, name, scale| {
-        let quads = quads(&list(name), scale);
+    each(BOXES, |screen, name, scale| {
+        let page = page(&list(name), scale);
         let (width, height, expected) = exact2(name, scale);
-        let drawn = screen.draw(width, height, PAGE, &quads);
+        let drawn = screen.draw([width, height], PAGE, &page, &pictures(), still);
+        let seen = Seen {
+            page: &page,
+            pictures: &pictures(),
+            scrolled: &still,
+        };
+        let edges = seen.edges([width, height]);
         let stray = differing(&drawn, &expected, width, 0)
             .into_iter()
             .find(|((x, y), _)| {
@@ -127,7 +258,7 @@ fn pixels_away_from_an_edge_are_exact2s() {
                 let (px, py) = (*x as f32 / scale as f32, *y as f32 / scale as f32);
                 let awaited =
                     name == "round-clip" && (12. ..52.).contains(&px) && (12. ..40.).contains(&py);
-                !awaited && !area::on_an_edge(&quads, *x, *y)
+                !awaited && !edges[(y * width + x) as usize]
             });
         stray.map_or(Ok(()), |stray| {
             Err(format!("differs from exact2 at {stray:?}"))
@@ -163,19 +294,26 @@ fn stored(
     })
 }
 
-/// The same picture on every device, but for the last step of an antialiased edge, where
-/// devices round a blend differently (LLP 1172.023.007 D3).
+/// The same picture on every device, but for the last step where a colour is blended with the
+/// one under it, which devices round differently (LLP 1172.023.007 D3).
 #[test]
 #[ignore = "requires a GPU and its shader compiler"]
 fn every_device_draws_the_stored_picture() {
-    each(|screen, name, scale| {
-        let (width, height, _) = exact2(name, scale);
-        let quads = quads(&list(name), scale);
-        let drawn = screen.draw(width, height, PAGE, &quads);
+    each(all(), |screen, name, scale| {
+        let size @ [width, height] = size(name, scale);
+        let page = page(&list(name), scale);
+        let scrolled = scrolled(name, &page, scale);
+        let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
+        let seen = Seen {
+            page: &page,
+            pictures: &pictures(),
+            scrolled: &scrolled,
+        };
+        let blended = seen.blended(size);
         stored(
             &format!("{name}-{scale}x"),
             (width, height, drawn),
-            |(x, y), by| by > 1 || !area::on_an_edge(&quads, x, y),
+            |(x, y), by| by > 1 || !blended[(y * width + x) as usize],
         )
     });
 }
@@ -185,18 +323,35 @@ fn every_device_draws_the_stored_picture() {
 #[test]
 #[ignore = "requires a GPU and its shader compiler"]
 fn every_device_covers_the_same_part_of_each_pixel() {
-    each(|screen, name, scale| {
-        let (width, height, _) = exact2(name, scale);
+    each(all(), |screen, name, scale| {
+        let size @ [width, height] = size(name, scale);
+        let page = page(&list(name), scale);
+        let scrolled = scrolled(name, &page, scale);
         let mut all = vec![0; (width * height * 4) as usize];
-        for quad in quads(&list(name), scale).into_iter().skip(1) {
+        // Each box alone. Every other glyph is clear of the last, so two frames show them all.
+        let mut frames = vec![vec![], vec![]];
+        for mut item in page.items.iter().copied().skip(1) {
+            match &mut item {
+                Item::Quad(quad) => {
+                    quad.colour = [255; 4];
+                    frames.push(vec![item]);
+                }
+                Item::Image(_) => frames.push(vec![item]),
+                Item::Glyph(glyph) => {
+                    glyph.colour = [255; 4];
+                    frames[0].push(item);
+                    frames.swap(0, 1);
+                }
+            }
+        }
+        for items in frames {
+            let groups = page.groups.clone();
             let drawn = screen.draw(
-                width,
-                height,
+                size,
                 [0; 3],
-                &[Quad {
-                    colour: [255; 4],
-                    ..quad
-                }],
+                &Page { items, groups },
+                &pictures(),
+                &scrolled,
             );
             all.iter_mut()
                 .zip(drawn)
@@ -211,18 +366,25 @@ fn every_device_covers_the_same_part_of_each_pixel() {
 }
 
 /// A page drawn wrongly must fail the check that the right one passes.
-fn refused(name: &str, wrong: impl Fn(&mut Vec<Drawing>), fault: impl Fn(&mut Vec<Quad>)) {
+fn refused(name: &str, wrong: impl Fn(&mut Read), fault: impl Fn(&mut Page)) {
     let mut screen = Screen::open();
     for scale in [1, 2] {
-        let (width, height, _) = exact2(name, scale);
-        let right = area::draw(width, height, PAGE, &quads(&list(name), scale));
+        let size = size(name, scale);
         let mut list = list(name);
+        let right = page(&list, scale);
+        let scrolled = scrolled(name, &right, scale);
+        let seen = Seen {
+            page: &right,
+            pictures: &pictures(),
+            scrolled: &scrolled,
+        };
+        let right = seen.draw(size, PAGE);
         wrong(&mut list);
-        let mut quads = quads(&list, scale);
-        fault(&mut quads);
-        let drawn = screen.draw(width, height, PAGE, &quads);
+        let mut page = page(&list, scale);
+        fault(&mut page);
+        let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
         assert!(
-            !differing(&drawn, &right, width, AREA).is_empty(),
+            !differing(&drawn, &right, size[0], AREA).is_empty(),
             "{name}@{scale}x passed"
         );
     }
@@ -231,18 +393,21 @@ fn refused(name: &str, wrong: impl Fn(&mut Vec<Drawing>), fault: impl Fn(&mut Ve
 #[test]
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_boxes_out_of_order_are_refused() {
-    refused("overlap", |list| list.swap(1, 2), |_| ());
+    refused("overlap", |list| list.display.swap(1, 2), |_| ());
 }
 
 #[test]
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_inner_curve_with_the_outer_radii_is_refused() {
-    let fault = |quads: &mut Vec<Quad>| {
-        let border = quads
-            .iter_mut()
-            .find(|quad| quad.hole != Default::default())
-            .unwrap();
-        border.hole.corners = border.outer.corners;
+    let fault = |page: &mut Page| {
+        let border = |item: &mut Item| match item {
+            Item::Quad(quad) if quad.hole != Default::default() => {
+                quad.hole.corners = quad.outer.corners;
+                true
+            }
+            _ => false,
+        };
+        assert!(page.items.iter_mut().any(border));
     };
     refused("border", |_| (), fault);
 }
@@ -250,7 +415,62 @@ fn seeded_inner_curve_with_the_outer_radii_is_refused() {
 #[test]
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_clip_against_the_scrollers_own_box_is_refused() {
-    let wrong =
-        |list: &mut Vec<Drawing>| list[2].clip = exact_painted::Clip::Rectangle(list[1].rectangle);
+    let wrong = |list: &mut Read| list.clippers[0].clip = list.display[1].rectangle;
     refused("clip", wrong, |_| ());
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_scroller_that_stays_when_the_one_around_it_moves_is_refused() {
+    refused("scroll-within", |_| (), |page| page.groups[2].within = 0);
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_picture_with_square_corners_is_refused() {
+    let square = |page: &mut Page| {
+        for item in &mut page.items {
+            if let Item::Image(image) = item {
+                image.shape.corners = Corners::default();
+            }
+        }
+    };
+    refused("picture", |_| (), square);
+}
+
+fn every_glyph(change: impl Fn(&mut Glyph)) -> impl Fn(&mut Page) {
+    move |page| {
+        for item in &mut page.items {
+            if let Item::Glyph(glyph) = item {
+                change(glyph);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_glyphs_on_whole_pixels_are_refused() {
+    refused("text", |_| (), every_glyph(|glyph| glyph.key.quarter = 0));
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_glyphs_a_pixel_low_are_refused() {
+    refused("text", |_| (), every_glyph(|glyph| glyph.origin[1] += 1));
+}
+
+/// Glyph lines carry a run's text and not its box.
+#[test]
+#[ignore = "runs with the pages' engine"]
+fn seeded_run_with_its_own_background_is_refused() {
+    let page = |style: &str| {
+        let run = format!("        text \"b\"{style}\n");
+        page_list(&format!(
+            "component Run:\n  view:\n    column:\n      text:\n        text \"a\"\n{run}"
+        ))
+    };
+    assert!(page("").is_ok());
+    let why = page(" background-color=\"#ff0000\"").unwrap_err();
+    assert!(why.contains("empty frame"), "{why}");
 }

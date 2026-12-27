@@ -41,8 +41,8 @@ pub(crate) struct Worlds {
     live: BTreeMap<u32, Vec<(String, exact_plan::Code)>>,
     /// The nodes whose own `touch-action` their canvas takes.
     touch: BTreeSet<usize>,
-    /// Whether an app's own surface draws a canvas.
-    surfaces: bool,
+    /// Whether a canvas is drawn from a worker of the page's origin.
+    workers: bool,
 }
 
 impl Worlds {
@@ -121,6 +121,7 @@ impl Worlds {
                     plan.facts.worlds.scales.insert(name.clone(), expr);
                 }
                 plan.facts.worlds.names.insert(name.clone());
+                plan.facts.worlds.workers |= bundle.delivery.worker;
                 plan.facts
                     .worlds
                     .bundles
@@ -149,8 +150,8 @@ impl Worlds {
         self.scales.get(name).copied()
     }
 
-    pub(crate) fn has_surfaces(&self) -> bool {
-        self.surfaces
+    pub(crate) fn has_workers(&self) -> bool {
+        self.workers
     }
 
     pub(crate) fn has_live_values(&self) -> bool {
