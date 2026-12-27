@@ -640,8 +640,10 @@ pub fn stage_hybrid(
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == clipboard::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
-            write(dir, "ReadText.kt", clipboard::ANDROID_SOURCE)?;
-            sources += 1;
+            for (name, source) in clipboard::android_sources(&schema) {
+                write(dir, name, source)?;
+                sources += 1;
+            }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;

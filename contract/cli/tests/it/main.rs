@@ -55,6 +55,7 @@ mod disabled_look;
 mod disclosure;
 mod docs;
 mod document;
+mod drag_files;
 mod drag_timelines;
 mod enum_prop_literals;
 #[path = "../support/core_runner.rs"]
