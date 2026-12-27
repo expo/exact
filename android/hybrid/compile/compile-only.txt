@@ -5,6 +5,7 @@ AppSchemeStubKt.class
 AppUploadStubKt.class
 AtomsStubKt.class
 BorderPatternStubKt.class
+BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
 CanvasEffectsKt.class
