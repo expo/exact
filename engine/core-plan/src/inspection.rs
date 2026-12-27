@@ -750,8 +750,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if media.is_some() && !sound {
                 a.count_str("node.UnsupportedVideo", 1, true);
             }
-            let plays =
-                host == UIKit || host == AndroidCanvas && native_tables::unmoved_audio(p, &n);
+            let plays = host == UIKit || host == AndroidCanvas && native_tables::whole_audio(p, &n);
             if sound && !(plays && native_tables::foreground_audio(p, &n)) {
                 site(AdmissionSite::Node(node_id), "node.Audio");
                 a.count_str("node.Audio", 1, true);
