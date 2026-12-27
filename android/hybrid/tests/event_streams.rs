@@ -41,6 +41,7 @@ enum Command {
     Start(u64, u32, u32, String),
     Read(u64),
     Stop(u64),
+    Send(u64, String),
 }
 
 fn commands(session: &mut Session, now: u64) -> Vec<Command> {
@@ -66,7 +67,15 @@ fn commands(session: &mut Session, now: u64) -> Vec<Command> {
                 Command::Start(id, idle, wait, request)
             }
             1 => Command::Read(id),
-            _ => Command::Stop(id),
+            2 => Command::Stop(id),
+            _ => {
+                let count = u32::from_le_bytes(take(4).try_into().unwrap());
+                left -= 4 + count as usize;
+                Command::Send(
+                    id,
+                    String::from_utf8(take(count as usize).to_vec()).unwrap(),
+                )
+            }
         });
     }
     found
@@ -119,6 +128,17 @@ impl App {
         }
         self.mirror.texts_under(self.mirror.roots[0])[0].clone()
     }
+}
+
+/// Gives one input as `EventStreams.kt` does.
+fn hear(app: &mut App, id: u64, kind: i32, status: u16, text: &str) {
+    let heard = Heard {
+        id,
+        kind,
+        status,
+        data: text.into(),
+    };
+    app.session.hear_stream(heard, 1);
 }
 
 fn start(id: u64, wait: u32, room: &str) -> Command {
@@ -287,16 +307,6 @@ component App:
         answer(app, operation, [Value::Bool(true), "ok".into()]);
     }
 
-    fn hear(app: &mut App, id: u64, kind: i32, text: &str) {
-        let heard = Heard {
-            id,
-            kind,
-            status: 200,
-            data: text.into(),
-        };
-        app.session.hear_stream(heard, 1);
-    }
-
     /// An app whose first reader has an open stream with one event.
     fn signed_in() -> App {
         let mut app = App::with(FEED, EVENTS);
@@ -307,8 +317,8 @@ component App:
         assert_eq!(commands(&mut app.session, 0), []);
         account(&mut app, "ann");
         assert_eq!(commands(&mut app.session, 0), [start(1, 0, "ann")]);
-        hear(&mut app, 1, 0, "text/event-stream");
-        hear(&mut app, 1, 1, "data: \"a\"\n\n");
+        hear(&mut app, 1, 0, 200, "text/event-stream");
+        hear(&mut app, 1, 1, 0, "data: \"a\"\n\n");
         assert_eq!(commands(&mut app.session, 0), [Command::Read(1)]);
         assert_eq!(app.shown(), "a ann got a|");
         app
@@ -318,15 +328,15 @@ component App:
     fn a_new_account_gets_nothing_from_the_stream_of_the_one_before() {
         let mut app = signed_in();
         changes(&mut app, "login", "exactSignIn");
-        hear(&mut app, 1, 1, "data: \"late\"\n\n");
+        hear(&mut app, 1, 1, 0, "data: \"late\"\n\n");
         assert_eq!(commands(&mut app.session, 1), []);
         account(&mut app, "bob");
         let replaced = [Command::Stop(1), start(2, 0, "bob")];
         assert_eq!(commands(&mut app.session, 1), replaced);
-        hear(&mut app, 1, 1, "data: \"later\"\n\n");
+        hear(&mut app, 1, 1, 0, "data: \"later\"\n\n");
         assert_eq!(app.shown(), " ann got a|");
-        hear(&mut app, 2, 0, "text/event-stream");
-        hear(&mut app, 2, 1, "data: \"b\"\n\n");
+        hear(&mut app, 2, 0, 200, "text/event-stream");
+        hear(&mut app, 2, 1, 0, "data: \"b\"\n\n");
         assert_eq!(app.shown(), "b ann got a|bob got b|");
     }
 
@@ -334,10 +344,10 @@ component App:
     fn a_sign_out_stops_the_stream_and_drops_what_came_late() {
         let mut app = signed_in();
         changes(&mut app, "logout", "exactSignOut");
-        hear(&mut app, 1, 1, "data: \"late\"\n\n");
+        hear(&mut app, 1, 1, 0, "data: \"late\"\n\n");
         account(&mut app, "");
         assert_eq!(commands(&mut app.session, 1), [Command::Stop(1)]);
-        hear(&mut app, 1, 1, "data: \"later\"\n\n");
+        hear(&mut app, 1, 1, 0, "data: \"later\"\n\n");
         assert_eq!(app.shown(), " ann got a|");
     }
 
@@ -345,12 +355,63 @@ component App:
     fn the_same_account_keeps_its_stream_and_what_it_brought() {
         let mut app = signed_in();
         changes(&mut app, "login", "exactSignIn");
-        hear(&mut app, 1, 1, "data: \"b\"\n\n");
-        hear(&mut app, 1, 1, "data: \"c\"\n\n");
+        hear(&mut app, 1, 1, 0, "data: \"b\"\n\n");
+        hear(&mut app, 1, 1, 0, "data: \"c\"\n\n");
         assert_eq!(app.shown(), "a ann got a|");
         account(&mut app, "ann");
         let read = [Command::Read(1), Command::Read(1)];
         assert_eq!(commands(&mut app.session, 1), read);
         assert_eq!(app.shown(), "c ann got a|ann got b|ann got c|");
     }
+}
+
+#[cfg(exact_socket_streams)]
+#[test]
+fn a_socket_echoes_what_the_app_sends_until_its_gate_closes() {
+    let source = r#"
+source room() -> string:
+  url "wss://127.0.0.1:4433/room"
+source say(text: string) -> bool:
+  socket room
+  body json
+component App:
+  state live = true
+  state log = ""
+  resource event = room() when live as shape string else empty()
+  mutation said as shape bool queue
+  action opened:
+    log = log + "open|"
+    send said = say("hello")
+  action record:
+    log = log + event + "|"
+  action closed:
+    log = log + "end|"
+  action leave:
+    live = false
+  view:
+    column:
+      text `${log}${match said { case some(ok) => "said", case none => "" }}`
+      button "Leave" press=leave testId="leave"
+"#;
+    let mut app = App::with(source, "event record opened closed 1000 1 socket");
+    let request = "wss://127.0.0.1:4433/room".to_owned();
+    let opened = [Command::Start(1, 1000, 0, request)];
+    assert_eq!(commands(&mut app.session, 0), opened);
+    hear(&mut app, 1, 0, 101, "");
+    let sent = [Command::Send(1, r#"{"text":"hello"}"#.into())];
+    assert_eq!(commands(&mut app.session, 1), sent);
+    hear(&mut app, 1, 6, 1, "");
+    hear(&mut app, 1, 5, 0, "\"hello\"");
+    assert_eq!(commands(&mut app.session, 1), [Command::Read(1)]);
+    assert_eq!(app.shown(), "open|hello|said");
+    app.press("leave");
+    assert_eq!(commands(&mut app.session, 1), [Command::Stop(1)]);
+    hear(&mut app, 1, 5, 0, "\"late\"");
+    assert_eq!(app.shown(), "open|hello|said");
+
+    let mut app = App::with(source, "event record opened closed 1000 1 socket");
+    commands(&mut app.session, 0);
+    hear(&mut app, 1, 7, 0, "Binary WebSocket message");
+    assert_eq!(commands(&mut app.session, 1), [Command::Stop(1)]);
+    assert_eq!(app.shown(), "end|");
 }

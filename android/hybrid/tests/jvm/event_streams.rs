@@ -1,4 +1,4 @@
-//! The reader of declared streams (LLP 1016.000 D12) against servers in the test process.
+//! The readers of declared streams (LLP 1016.000 D12, D15) against servers in the test process.
 use super::*;
 
 const HOST: &str = "app/src/main/java/exact/android";
@@ -12,7 +12,9 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
     let android_jar = tools::android_jar(36, true);
     let root = repo_root().join("android/hybrid");
     let stage = tempfile::tempdir().unwrap();
-    let source = fs::read_to_string(root.join(HOST).join("streams/EventStreams.kt")).unwrap();
+    let sources = ["EventStreams.kt", "SocketStream.kt"];
+    let read = |file| fs::read_to_string(root.join(HOST).join("streams").join(file)).unwrap();
+    let sources = sources.map(|file| (file, read(file)));
     let seeds = [
         ("real", "", "", ""),
         (
@@ -54,20 +56,74 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
         (
             "waiting",
             "a wake ends the current wait and leaves the next wait alone",
-            "        open.values.forEach(EventStream::retryNow)\n",
+            "        open.values.forEach(StreamConnection::retryNow)\n",
             "",
         ),
         (
             "asleep",
             "an app that slept hears once that the stream was silent",
-            "kind >= CLOSED && due",
+            "kind in CLOSED..FAILED && due",
             "false && due",
         ),
         (
             "lingering",
             "a stopped stream closes its socket and says nothing more",
-            "        connection?.disconnect()\n        taken.release()",
+            "        close()\n        taken.release()",
             "        taken.release()",
+        ),
+        (
+            "greedy",
+            "the engine takes one message at a time",
+            "            taken.acquire()\n            if",
+            "            if",
+        ),
+        (
+            "mute",
+            "a socket echoes text, answers a ping and hears the end",
+            "frames.putFirst(Frame(PONG, body))",
+            "Unit",
+        ),
+        (
+            "unasked",
+            "only the echo of a ping keeps a quiet socket open",
+            "        frames.put(Frame(PING, token))\n",
+            "",
+        ),
+        (
+            "soothed",
+            "only the echo of a ping keeps a quiet socket open",
+            " && ping.contentEquals(body)",
+            "",
+        ),
+        (
+            "abrupt",
+            "a stopped socket closes with 1000 and says nothing more",
+            "        end(1000)\n",
+            "        tcp.close()\n",
+        ),
+        (
+            "gullible",
+            "a server that proves nothing or takes no subprotocol is no WebSocket",
+            "answer(\"Sec-WebSocket-Accept\") != Base64.getEncoder().encodeToString(proof) ||",
+            "proof.isEmpty() ||",
+        ),
+        (
+            "boundless",
+            "a message that no other connection can repair is refused",
+            "0..(LONGEST - held)",
+            "0..Int.MAX_VALUE",
+        ),
+        (
+            "exposed",
+            "a cleartext socket needs the permission of the app",
+            "!secure && !Net",
+            "false && !Net",
+        ),
+        (
+            "trusting",
+            "a certificate must name the host",
+            "endpointIdentificationAlgorithm = \"HTTPS\"",
+            "endpointIdentificationAlgorithm = null",
         ),
     ];
     let mut compile = kotlinc();
@@ -75,28 +131,54 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
         .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
         .arg(std::env::join_paths([&stdlib, &android_jar]).unwrap());
     for (name, _, from, to) in seeds {
-        assert!(
-            name == "real" || source.matches(from).count() == 1,
-            "{name}"
-        );
+        let places = sources.iter().map(|(_, text)| text.matches(from).count());
+        assert!(name == "real" || places.sum::<usize>() == 1, "{name}");
         let package = format!("package exact.android.{name}\n\nimport exact.android.*\n");
-        let copy = (source.replacen(from, to, 1)).replacen("package exact.android\n", &package, 1);
-        let staged = stage.path().join(format!("{name}.kt"));
-        fs::write(&staged, copy).unwrap();
-        compile.arg(staged);
+        for (file, text) in &sources {
+            let copy = text.replacen(from, to, usize::from(name != "real"));
+            let copy = copy.replacen("package exact.android\n", &package, 1);
+            let staged = stage.path().join(format!("{name}{file}"));
+            fs::write(&staged, copy).unwrap();
+            compile.arg(staged);
+        }
     }
     let tests = root.join("tests/jvm/streams");
     let jar = stage.path().join("streams.jar");
     run_checked(
         compile
-            .arg(tests.join("SystemClock.kt"))
-            .arg(tests.join("EventStreamsTest.kt"))
+            .args(
+                ["SystemClock", "NetworkSecurityPolicy"]
+                    .map(|name| tests.join(name).with_extension("kt")),
+            )
+            .args(
+                ["EventStreamsTest", "SocketStreamTest"]
+                    .map(|name| tests.join(name).with_extension("kt")),
+            )
             .arg("-d")
             .arg(&jar),
         "kotlinc EventStreams",
     );
+    // The certificate names only `localhost`, and only this process trusts it.
+    let store = stage.path().join("localhost.p12");
+    run_checked(
+        jdk.command("keytool")
+            .args(["-genkeypair", "-alias", "localhost", "-keyalg", "EC"])
+            .args(["-dname", "CN=localhost", "-ext", "san=dns:localhost"])
+            .args(["-storetype", "PKCS12", "-storepass", "changeit"])
+            .arg("-keystore")
+            .arg(&store),
+        "keytool",
+    );
+    let stores = ["keyStore", "trustStore"].map(|kind| {
+        let store = store.display();
+        [
+            format!("-Djavax.net.ssl.{kind}={store}"),
+            format!("-Djavax.net.ssl.{kind}Password=changeit"),
+        ]
+    });
     let stdout = run_checked(
         jdk.command("java")
+            .args(stores.as_flattened())
             .arg("-cp")
             .arg(std::env::join_paths([&jar, &stdlib, &android_jar]).unwrap())
             .arg("exact.android.EventStreamsTest")

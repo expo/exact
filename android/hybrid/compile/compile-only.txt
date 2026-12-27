@@ -99,6 +99,7 @@ SharedElementsStubKt.class
 ShortcutsStubKt.class
 SliderStubKt.class
 SnapChangesStubKt.class
+SocketStreamStubKt.class
 SoundsStubKt.class
 SpinbuttonStubKt.class
 StateWordsStubKt.class

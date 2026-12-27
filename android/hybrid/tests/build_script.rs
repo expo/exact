@@ -1221,7 +1221,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_canvas_capture=0
+rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0
 {questions}
 {flags}
 done
