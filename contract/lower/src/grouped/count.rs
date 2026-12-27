@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 const HOSTS: [&str; 4] = ["web", "android", "ios", "macos"];
 
 /// The text that `Count` draws.
-fn text(node: &Node) -> bool {
+pub(crate) fn text(node: &Node) -> bool {
     matches!(node, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == ROW_LOOK
         && matches!(&a.value, Expr::Str(look, _) if look == "count")))
 }

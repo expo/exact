@@ -64,6 +64,8 @@ final class Snapshot {
     case 11: return [8]
     case 8: return [1]
     case 1: return rows
+    case 19: return marks[19] == 17 ? [2, 20] : [20, 22, 21]
+    case 22: return [2]
     case 2: return arrow ? (marks[18] == nil ? [7, 5] : [7, 18, 5]) : [5]
     case 3: return boxed ? [6, 13] : [6, 7]
     case 13: return [7]
@@ -390,6 +392,38 @@ final class List: UIScrollView {
       scene.links[3] = "/other"
       refreshSidebar(host, primary, detail, force: true)
       precondition(count.isHighlighted)
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        for contrast in [UIAccessibilityContrast.normal, .high] {
+          let traits = first.traitCollection.modifyingTraits {
+            $0.listEnvironment = .sidebar
+            $0.userInterfaceStyle = style
+            $0.accessibilityContrast = contrast
+          }
+          traits.performAsCurrent {
+            var state = UICellConfigurationState(traitCollection: traits)
+            state.isSelected = true
+            let ink = UIListContentConfiguration.sidebarCell().updated(for: state)
+              .secondaryTextProperties.resolvedColor().resolvedColor(with: traits)
+            let actual = count.highlightedTextColor?.resolvedColor(with: traits)
+            precondition(
+              actual == ink, "appearance \(traits) got \(String(describing: actual)), want \(ink)")
+          }
+        }
+      }
+      resetInspectorCard(host, 18, count)
+      precondition(!count.isHighlighted && count.highlightedTextColor == nil, "recycled count")
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(count.isHighlighted, "reselected count")
+      scene.rows = [19]
+      scene.nodes[19] = ExactSceneNode(
+        node: 19, kind: SceneKind.box.rawValue, flags: SceneFlag.scrolls, frame: first.bounds)
+      for policy: UInt32 in [1 | 16, 1, 1 | 256 | 1 << 11] {
+        scene.marks[19] = policy
+        refreshSidebar(host, primary, detail, force: true)
+        precondition(
+          count.isHighlighted && first.accessibilityTraits.contains(.selected), "swipe \(policy)")
+      }
+      scene.rows = [2, 3]
       scene.marks[18] = nil
       refreshSidebar(host, primary, detail, force: true)
       precondition(!count.isHighlighted && first.accessibilityTraits.contains(.selected))

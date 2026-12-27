@@ -924,6 +924,28 @@ fn runtime_translations_select_the_place_without_a_data_source() {
 }
 
 #[test]
+fn grouped_link_live_time_is_not_a_count() {
+    let source = r#"component Inbox:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/inbox":
+          text "Inbox"
+          time datetime=120000 format="relative"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let policies = exact_core_plan::presentation::resolve_for(&plan, None, host);
+        assert!(
+            policies
+                .iter()
+                .all(|(_, row)| row.grouped_edges & (1 << 11) == 0),
+            "{policies:?}"
+        );
+    }
+}
+
+#[test]
 fn grouped_link_count_marks_only_the_accessory_on_apple_hosts() {
     let source = r#"use Count from "exact:content"
 component Inbox:

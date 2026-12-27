@@ -734,12 +734,13 @@ pub fn invalid_handles(plan: &Plan) -> impl Iterator<Item = (u32, &'static str)>
     })
 }
 
-/// The grouped sheet alone supplies tabular digits. An authored font on a title
-/// or a Badge must never turn it into a navigation accessory.
-pub fn grouped_count(plan: &Plan, b: &BindingsRow) -> bool {
-    !b.written
-        && b.is_style(StyleId::FontVariantNumeric)
-        && b.direct_text(plan) == Some("tabular-nums")
+/// Count writes a grouped edge on its text. Row separators and titles are implied.
+fn grouped_count(b: &BindingsRow) -> bool {
+    b.written && b.is_prop(PropId::GroupedRowSeparator)
+}
+
+pub fn has_grouped_counts(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| grouped_count(&b))
 }
 
 pub fn has_grouped_rows(plan: &Plan) -> bool {
@@ -873,7 +874,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             } else if matches!(
                 host,
                 AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-            ) && grouped_count(plan, &b)
+            ) && grouped_count(&b)
             {
                 row.grouped_edges |= 1 << 11;
             } else if grouped_row(&b) {

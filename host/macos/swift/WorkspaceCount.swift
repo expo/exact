@@ -5,15 +5,19 @@ extension MacDataTable {
 
     @MainActor mutating func take(_ id: UInt32, _ text: String, _ snapshot: Snapshot) -> Bool {
       let site: ExactSceneSite? = snapshot.row(id, .site)
-      guard site?.grouped_edges == 1 << 11 else { return false }
+      guard let site, site.grouped_edges & (1 << 11) != 0, site.grouped_edges & 256 == 0 else {
+        return false
+      }
       digits = text
       return true
     }
 
     mutating func detail(_ parts: [String], _ title: String) -> String {
-      guard digits != nil else { return MacDataTable.details(parts, title) }
-      label = parts.joined(separator: " ")
-      return ""
+      label = title
+      if let digits, title == (parts + [digits]).joined(separator: " ") {
+        label = parts.first ?? ""
+      }
+      return MacDataTable.details(parts, label)
     }
   }
 

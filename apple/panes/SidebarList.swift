@@ -13,6 +13,14 @@ import UIKit
   }
 }
 
+@available(iOS 26.0, *)
+@MainActor func sidebarSelectionState(_ row: UIView) -> UICellConfigurationState {
+  let traits = row.traitCollection.modifyingTraits { $0.listEnvironment = .sidebar }
+  var state = UICellConfigurationState(traitCollection: traits)
+  state.isSelected = true
+  return state
+}
+
 @MainActor private final class SidebarColumn {
   weak var primary: UINavigationController?
   weak var detail: UINavigationController?
@@ -26,7 +34,7 @@ import UIKit
   var cards = Set<UInt32>()
   private var disclosures: [UInt32: UIView] = [:]
   private var highlight: UIView?
-  private weak var selectedCount: UILabel?
+  private var count = SidebarCount()
   private var addedTrait = false
 
   func mount(_ next: UIView?) {
@@ -41,25 +49,7 @@ import UIKit
     next?.isOpaque = false
   }
 
-  @available(iOS 26.0, *)
-  private func selectionState(_ row: UIView) -> UICellConfigurationState {
-    let traits = row.traitCollection.modifyingTraits { $0.listEnvironment = .sidebar }
-    var state = UICellConfigurationState(traitCollection: traits)
-    state.isSelected = true
-    return state
-  }
-
-  func select(_ row: UIView?, count: UILabel?) {
-    if selectedCount !== count {
-      selectedCount?.isHighlighted = false
-      selectedCount?.highlightedTextColor = nil
-      selectedCount = count
-      if #available(iOS 26.0, *), let row, let count {
-        let content = UIListContentConfiguration.sidebarCell().updated(for: selectionState(row))
-        count.highlightedTextColor = content.secondaryTextProperties.resolvedColor()
-        count.isHighlighted = true
-      }
-    }
+  func select(_ row: UIView?) {
     if let highlight, let row, highlight.superview === row {
       if addedTrait { row.accessibilityTraits.insert(.selected) }
       return
@@ -70,7 +60,7 @@ import UIKit
     guard #available(iOS 26.0, *), let row else { return }
     addedTrait = !row.accessibilityTraits.contains(.selected)
     row.accessibilityTraits.insert(.selected)
-    let config = UIBackgroundConfiguration.listCell().updated(for: selectionState(row))
+    let config = UIBackgroundConfiguration.listCell().updated(for: sidebarSelectionState(row))
     let plate = UIView(frame: row.bounds)
     plate.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     plate.isUserInteractionEnabled = false
@@ -107,6 +97,7 @@ import UIKit
               continue
             }
             cards.insert(card)
+            let id = SidebarCount.link(scene, id)
             guard let href: ExactSceneHref = scene.row(id, .href), href.external == 0 else {
               continue
             }
@@ -134,13 +125,8 @@ import UIKit
     for view in arrows.values where !view.isHidden { view.isHidden = true }
     disclosures = arrows
     let selected = matches.count == 1 ? matches.first : nil
-    let count = selected.flatMap { row in
-      scene.children(row).first { id in
-        let site: ExactSceneSite? = scene.row(id, .site)
-        return site?.grouped_edges == 1 << 11
-      }
-    }
-    select(selected.flatMap { host.views[$0] }, count: count.flatMap { host.views[$0] as? UILabel })
+    count.select(host, scene, selected)
+    select(selected.flatMap { host.views[$0] })
     mount(cards.isEmpty ? nil : next)
     if !cards.isEmpty, let chrome, let next {
       fills = cards
@@ -218,6 +204,7 @@ import UIKit
 }
 
 @MainActor func resetInspectorCard(_ host: SessionView, _ id: UInt32, _ view: UIView) {
+  SidebarCount.reset(view)
   if let plate = host.groupedLines.sidebars.inspectorCards[id], plate.superview === view {
     plate.removeFromSuperview()
   }

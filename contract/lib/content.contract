@@ -343,6 +343,7 @@ component Count:
     if value > 0:
       text `${value}` -exact-row-look="count"
         color="-exact-secondary-label"
+        font-variant-numeric="tabular-nums"
         white-space="nowrap"
         flex-shrink=0
 
