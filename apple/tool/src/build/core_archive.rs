@@ -282,6 +282,7 @@ pub(super) fn ios_dynamic_recipe(
         ),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
+        (true, "exact_copy_image"),
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
@@ -479,6 +480,7 @@ pub struct CoreArchivePlan {
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
+    pub copy_image: bool,
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
@@ -703,6 +705,7 @@ fn host_cfgs(
         ),
         (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
+        (plan.copy_image, "exact_copy_image"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),
         (plan.text_ranges, "exact_text_ranges"),

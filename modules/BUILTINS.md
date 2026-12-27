@@ -473,6 +473,29 @@ component App:
     button "Copy code" press=copy
 ```
 
+## Copy a picture
+
+On iOS and macOS, `copyImage("#chart")` copies the same picture as
+`share(files=["#chart"])` without opening the share sheet. Add
+`"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
+
+```contract
+component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    column:
+      scroll height=100:
+        column id="chart" height=240 flex-shrink=0:
+          text "12 reviewed"
+      button "Copy Chart" -exact-menu="edit" press=copy
+```
+
+Give the ID to the content inside the scroller. The PNG includes the whole
+mounted element, even the part below the scroll area. The menu command stays
+outside the picture. If the element is hidden, missing or no longer mounted,
+the previous clipboard item stays in place.
+
 ## Read the HTML of a paste
 
 On iOS, macOS and the web, a `paste=` handler can read the HTML that the reader copied beside

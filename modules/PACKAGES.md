@@ -565,6 +565,10 @@ On some Macs the iOS simulator cannot show the question, and the call fails
 at once. After the first try, open Settings in the simulator, choose Apps,
 your app and Paste from Other Apps, and select Allow.
 
+To copy a mounted element on iOS or macOS, use the built-in
+[`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
+The host takes the picture and writes the PNG.
+
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a

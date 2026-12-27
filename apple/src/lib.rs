@@ -734,7 +734,21 @@ pub unsafe extern "C" fn exact_session_delivery_checked(
     session.record(result)
 }
 
-pub type ClipboardEmit = Option<extern "C" fn(*mut c_void, *const u8, usize)>;
+/// A null text pointer identifies an image of the specified node generation.
+pub type ClipboardEmit = Option<extern "C" fn(*mut c_void, *const u8, usize, u32, u32)>;
+
+pub fn emit_clipboard(
+    emit: ClipboardEmit,
+    context: *mut c_void,
+    text: Option<&str>,
+    node: u32,
+    generation: u32,
+) {
+    if let Some(emit) = emit {
+        let bytes = text.map_or(core::ptr::null(), str::as_ptr);
+        emit(context, bytes, text.map_or(0, str::len), node, generation);
+    }
+}
 
 /// # Safety
 /// The session is live and exclusive. Text belongs to the call; the receiver
@@ -746,10 +760,12 @@ pub unsafe extern "C" fn exact_session_take_clipboard(
     context: *mut c_void,
     emit: ClipboardEmit,
 ) {
-    if let (Some(loaded), Some(emit)) = (raw.as_mut().and_then(|s| s.engine.as_mut()), emit) {
+    if let Some(loaded) = raw.as_mut().and_then(|s| s.engine.as_mut()) {
         loaded
             .engine
-            .take_clipboard_writes(|s| emit(context, s.as_ptr(), s.len()));
+            .take_clipboard_items(|text, node, generation| {
+                emit_clipboard(emit, context, text, node, generation)
+            });
     }
 }
 

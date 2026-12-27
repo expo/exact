@@ -121,7 +121,9 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
             }
             if i.op == Opcode::Command {
                 let name = p.str(StrId(i.args[0] as u32));
-                let copy = i.args[1] == 1 && admits_clipboard(ClipboardSite::Command(name));
+                let copy = i.args[1] == 1
+                    && admits_clipboard(ClipboardSite::Command(name))
+                    && (apple || name != COPY_IMAGE || p.module_named(name).is_some());
                 match (name, i.args[1]) {
                     // An unreachable write needs no host command.
                     _ if copy && (!writer || controls()) => {}

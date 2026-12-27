@@ -360,16 +360,21 @@ pub(super) fn plan_refusals(
         ));
     }
     if exact_core_plan::clipboard_writer_required(plan) {
+        let command = if exact_core_plan::copy_image_required(plan) {
+            "copyImage"
+        } else {
+            "copyText"
+        };
         let result = if is_origin {
-            let why =
-                "copyText requires a standalone AppKit product with the clipboard writer linked";
-            Err(why.into())
+            Err(format!(
+                "{command} requires a standalone AppKit product with the clipboard writer linked"
+            ))
         } else {
             contract::Manifest::read(app_dir)
                 .and_then(|m| clipboard_writer(plan, &m.json).map(|_| ()))
         };
         if let Err(message) = result {
-            out.push(keyed("command.copyText", message));
+            out.push(keyed(&format!("command.{command}"), message));
         }
     }
     // A manifest that does not read is no fault of a stream: the build refuses it by itself.

@@ -20,18 +20,10 @@ import AppKit
 
   private func present(_ request: AppleShareDecoder.Request, in host: SessionView) -> Bool {
     guard let owner = macInputWindow(host), let content = owner.contentView else { return false }
-    func mounted(_ id: UInt32) -> NSView? {
-      guard let view = host.views[id], view.window === owner, !view.isHiddenOrHasHiddenAncestor,
-        !view.bounds.isEmpty, host.snapshot?.node(id) != nil
-      else { return nil }
-      return view
-    }
     guard var items = request.initialItems() else { return false }
     for id in request.pictures {
-      guard let view = mounted(id), macPictureReady(view),
-        let pixels = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+      guard let view = host.mountedPictureView(id, in: owner), let pixels = picturePixels(view)
       else { return false }
-      view.cacheDisplay(in: view.bounds, to: pixels)
       let image = NSImage(size: view.bounds.size)
       image.addRepresentation(pixels)
       if !request.title.isEmpty { image.accessibilityDescription = request.title }
@@ -40,7 +32,7 @@ import AppKit
     guard !items.isEmpty else { return false }
     // Capturing a picture can run layout. Choose the anchor after the last capture.
     func anchor(_ id: UInt32) -> (NSView, NSRect)? {
-      guard let view = mounted(id) else { return nil }
+      guard let view = host.mountedPictureView(id, in: owner) else { return nil }
       let rect = view.visibleContentBounds
       return rect.isEmpty ? nil : (view, rect)
     }

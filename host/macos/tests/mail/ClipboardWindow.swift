@@ -45,6 +45,26 @@ extension ExactMacAppDelegate {
         fail("only one write reached the pasteboard")
       }
     }
+    func press(_ id: String) {
+      guard let node = host.testIds.first(where: { $0.value == id })?.key,
+        host.performAccessiblePress(node)
+      else { fail("refused press \(id)") }
+    }
+    press("picture")
+    until("picture") { board.types?.contains(.png) == true }
+    let scale = Int(window.backingScaleFactor)
+    guard let png = board.data(forType: .png), let image = NSBitmapImageRep(data: png),
+      image.pixelsWide == 160 * scale, image.pixelsHigh == 240 * scale,
+      let top = image.colorAt(x: 5, y: 5)?.usingColorSpace(.sRGB),
+      let bottom = image.colorAt(x: 5, y: 230 * scale)?.usingColorSpace(.sRGB),
+      top.redComponent > 0.9, bottom.blueComponent > 0.9
+    else { fail("picture lost the chart bounds or the marker below the scroll port") }
+    press("remove")
+    until("removed chart") { board.string(forType: .string) == "Keep" }
+    var drained = false
+    afterClipboardWrites(host) { drained = true }
+    until("committed copies") { drained }
+    guard board.string(forType: .string) == "Keep" else { fail("copied an unmounted chart") }
     let version = board.changeCount
     let previousChecks = activityChecks
     active = false
