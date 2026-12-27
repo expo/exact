@@ -464,6 +464,8 @@ impl Session {
             }
             #[cfg(all(exact_native, exact_context_events))]
             mark_rows!(context_menus, MASK_META_STR);
+            #[cfg(all(exact_native, any(exact_pointer_events, not(target_os = "android"))))]
+            mark_rows!(pointer_targets, MASK_META_STR);
             mark_rows!(clips, MASK_CLIP);
             #[cfg(any(
                 exact_scroll_clip,
@@ -541,6 +543,11 @@ impl Session {
                     Some(Table::PressFeedback) => MASK_META_STR,
                     #[cfg(all(exact_native, exact_context_events))]
                     Some(Table::ContextMenu) => MASK_META_STR,
+                    #[cfg(all(
+                        exact_native,
+                        any(exact_pointer_events, not(target_os = "android"))
+                    ))]
+                    Some(Table::PointerTarget) => MASK_META_STR,
                     #[cfg(all(
                         exact_native,
                         any(exact_access_actions, not(target_os = "android"))
@@ -1191,6 +1198,10 @@ impl Session {
                 if let Some((acts, menu)) = crate::context::asks(&self.snapshot, id) {
                     buf.push(0x24 | u8::from(acts));
                     push_u32(&mut buf, menu);
+                }
+                #[cfg(all(exact_native, any(exact_pointer_events, not(target_os = "android"))))]
+                if let Some((hears, _)) = self.snapshot.row::<exact_scene::PointerTarget>(id) {
+                    buf.push(0x2a | hears.motion as u8);
                 }
                 #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
                 if let Some((press, _)) = self.snapshot.row::<exact_scene::PressFeedback>(id) {

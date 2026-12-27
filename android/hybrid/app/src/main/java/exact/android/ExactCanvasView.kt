@@ -117,6 +117,7 @@ class ExactCanvasView(
 
     private val scroller = OverScroller(context)
     private val drags = if (SCROLL_DRAGS) scrollDrags(this, scene) else null
+    private val pointers = if (POINTER_EVENTS) pointerHold(this) else null
     internal val edges = ScrollEdges(context)
     private var velocityTracker: VelocityTracker? = null
 
@@ -199,6 +200,7 @@ class ExactCanvasView(
         // A sheet can detach and settle a drag before onSceneUpdated runs. Authored writes win.
         reports.discardAuthored(renderRootOverride, capturedScroll)
         if (LAYOUT_PANS) gestures.refreshLayoutPans(downHit)
+        if (POINTER_EVENTS) pointers?.recheck()
         if (lastGesturesVersion != scene.gesturesVersion) {
             lastGesturesVersion = scene.gesturesVersion
             val hadHandoff = gestures.handoffPointerId >= 0
@@ -257,7 +259,7 @@ class ExactCanvasView(
         else if (kind == 17) rejectReorderHold()
     }
 
-    private fun cancelActivePress() {
+    internal fun cancelActivePress() {
         downTargetId = 0
         downTargetGen = 0
         if (ripple.targetId != 0) ripple.cancel()
@@ -271,6 +273,7 @@ class ExactCanvasView(
         if (SLIDERS) scene.cancelSlide(this)
         if (PULL_REFRESH) scene.cancelPull(this)
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
+        if (POINTER_EVENTS) pointers?.takeAway()
         cancelActivePress()
         releaseVelocityTracker()
         if (dragging) reportVelocity(0f)
@@ -1015,6 +1018,7 @@ class ExactCanvasView(
     private fun processTouch(event: MotionEvent, handoffHit: CanvasHitResult?): Boolean {
         if (PRESS_DETAIL) rippleLayer.observeTouch(event)
         val action = event.actionMasked
+        if (POINTER_EVENTS) pointers?.follow(event)
         if (LAYOUT_PANS && action != MotionEvent.ACTION_MOVE) downHit?.discardPans()
         if (action == MotionEvent.ACTION_DOWN) {
             if (LAYOUT_PANS) gestures.cancelLayoutPan()
@@ -1118,7 +1122,7 @@ class ExactCanvasView(
                 if (LAYOUT_PANS && hits.hasPan) hits.rememberPanDown(event)
                 if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 &&
                     !(LAYOUT_PANS && hits.hasPan) && hits.gestures.isEmpty() && !(TEXT_SELECTION && hits.textId != 0) &&
-                    !(CONTEXT_MENUS && hits.contextId != 0) &&
+                    !(CONTEXT_MENUS && hits.contextId != 0) && !(POINTER_EVENTS && hits.pointerId != 0) &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
                     // The game behind the page gets the touch, so its canvas takes the keys now.
@@ -1145,6 +1149,8 @@ class ExactCanvasView(
                     )
                     if (LAYOUT_MOTION) rippleAt = shownRippleTarget()
                 }
+                // A text field or a native view that hands over a touch already has its start.
+                if (POINTER_EVENTS && handoffHit == null) pointers?.began(hits.pointerId, event)
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> return true
@@ -1183,6 +1189,7 @@ class ExactCanvasView(
                     }
                     if (LAYOUT_PANS) downHit?.discardPans()
                     dragging = true
+                    if (POINTER_EVENTS && lock.nodeId != 0) pointers?.takeAway()
                     cancelActivePress()
                 }
                 if (draggingScroll) {
@@ -1273,9 +1280,13 @@ class ExactCanvasView(
     private val capturedScroll get() = if (draggingScroll) activeScrollId else 0
     private val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
 
-    /** A control takes the rest of this touch from the page and its gestures. */
-    internal fun yieldTouch(event: MotionEvent) {
+    /**
+     * A control takes the rest of this touch from the page and its gestures. As in a browser, the
+     * elements around a slider still hear the pointer that moves it.
+     */
+    internal fun yieldTouch(event: MotionEvent, keepsPointer: Boolean = false) {
         parent?.requestDisallowInterceptTouchEvent(true)
+        if (POINTER_EVENTS && !keepsPointer) pointers?.takeAway()
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
         if (gestures.hasGestures()) {
             event.dispatchCancel { gestures.onTouchEvent(it, SceneNode.EMPTY_INTS, activeScrollId) }
@@ -1348,6 +1359,7 @@ class ExactCanvasView(
     /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
+        if (POINTER_EVENTS && !active) pointers?.takeAway()
         ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
 
@@ -1356,6 +1368,7 @@ class ExactCanvasView(
         // Go on, before the next draw, with the keyframes that nobody could see.
         if (KEYFRAMES && visibility == VISIBLE) gestures.syncFromScene()
         if (LAYOUT_PANS && visibility != VISIBLE) gestures.cancelLayoutPan(downHit, drain = true)
+        if (POINTER_EVENTS && visibility != VISIBLE) pointers?.takeAway()
         ax.onSurfaceVisibilityChanged(visibility == VISIBLE)
     }
 

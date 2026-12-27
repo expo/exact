@@ -1403,6 +1403,10 @@ mod scroll_end;
 mod scroll_drag;
 
 #[cfg(exact_native)]
+#[path = "session/pointer.rs"]
+mod pointer;
+
+#[cfg(exact_native)]
 #[path = "session/snap_change.rs"]
 mod snap_change;
 

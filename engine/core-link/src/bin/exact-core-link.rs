@@ -65,6 +65,7 @@ const QUERIES: &[&str] = &[
     "--has-pan",
     "--has-paragraphs",
     "--has-player-events",
+    "--has-pointer-events",
     "--has-popover-anchor",
     "--has-popovers",
     "--has-press-detail",
@@ -238,6 +239,7 @@ fn main() {
                 "--has-key-shortcuts" => exact_core_plan::key_shortcuts(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-scroll-drags" => exact_core_plan::scroll_drags(&plan),
+                "--has-pointer-events" => exact_core_plan::pointer_events(&plan),
                 "--has-snap-changes" => exact_core_plan::snap_changes(&plan),
                 "--has-dialogs" => {
                     exact_core_link::plan_uses_dialogs(&plan)

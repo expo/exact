@@ -6615,6 +6615,10 @@
     [
       "scroll-snap-change",
       67
+    ],
+    [
+      "pointer-cancel",
+      68
     ]
   ],
   "geometry_events": [

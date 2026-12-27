@@ -209,6 +209,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ContextPressTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/PointerInputTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -618,6 +619,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("AppSchemeStubKt.class")).unwrap();
     fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
     fs::remove_file(android.join("ContextPressStubKt.class")).unwrap();
+    fs::remove_file(android.join("PointerInputStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("AtomsStubKt.class")).unwrap();
@@ -672,6 +674,7 @@ object PlainStubParityTest {
                 "SliderStubKt",
                 "TextSelectionStubKt",
                 "ContextPressStubKt",
+                "PointerInputStubKt",
                 "startActionMode",
                 "setOnKeyListener",
                 "setSystemGestureExclusionRects",
@@ -744,6 +747,7 @@ object PlainStubParityTest {
             "SelectionOwner.class",
             "ScrollDrags.class",
             "SnapChanges.class",
+            "PointerHold.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }

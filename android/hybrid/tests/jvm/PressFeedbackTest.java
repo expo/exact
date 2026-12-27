@@ -9,6 +9,8 @@ import android.view.MotionEvent;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
 import kotlin.Unit;
+import kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function3;
 import static android.view.MotionEvent.*;
 import static exact.android.SceneKt.*;
 
@@ -437,22 +439,22 @@ final class PressFeedbackTest {
         }
     }
 
-    private static void longPresses() {
-        ContextPressTestKt.testContextPresses((scene, press, heard) -> {
-            var context = new CanvasHandoffTest.ScrollContext();
-            context.getResources().getDisplayMetrics().density = 2f;
-            var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
-                    new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                    (r, i, g) -> press.invoke(i), (i, y) -> Unit.INSTANCE,
-                    (r, i, g, kind, value) -> kind == 0 ? press.invoke(i) : heard.invoke(i, kind, value), () -> Unit.INSTANCE);
-            view.setSizeForTest(800, 1400);
-            view.setAttachedToWindowForTest(true);
-            return view;
-        });
+    private static ExactCanvasView canvas(SceneState scene, Function1<? super Integer, Unit> press,
+            Function3<? super Integer, ? super Integer, ? super String, Unit> heard) {
+        var context = new CanvasHandoffTest.ScrollContext();
+        context.getResources().getDisplayMetrics().density = 2f;
+        var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                (r, i, g) -> press.invoke(i), (i, y) -> Unit.INSTANCE,
+                (r, i, g, kind, value) -> kind == 0 ? press.invoke(i) : heard.invoke(i, kind, value), () -> Unit.INSTANCE);
+        view.setSizeForTest(800, 1400);
+        view.setAttachedToWindowForTest(true);
+        return view;
     }
 
     static void run() throws ReflectiveOperationException {
-        longPresses();
+        ContextPressTestKt.testContextPresses(PressFeedbackTest::canvas);
+        PointerInputTestKt.testPointerInput(PressFeedbackTest::canvas);
         heldThenLifted();
         lateFrame();
         quickTap();

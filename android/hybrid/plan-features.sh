@@ -63,6 +63,7 @@ plan_answers \
     --has-pan \
     --has-paragraphs \
     --has-player-events \
+    --has-pointer-events \
     --has-popover-anchor \
     --has-popovers \
     --has-press-detail \
@@ -170,6 +171,7 @@ read -r \
     has_pan \
     has_paragraphs \
     has_player_events \
+    has_pointer_events \
     has_popover_anchor \
     has_popovers \
     has_press_detail \

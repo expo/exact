@@ -1075,6 +1075,11 @@ echo "$f"
             "scroll/ScrollDrags.kt",
         ),
         (
+            "PointerInputStub.kt",
+            "has_pointer_events",
+            "press/PointerInput.kt",
+        ),
+        (
             "SnapChangesStub.kt",
             "has_snap_changes",
             "scroll/SnapChanges.kt",
