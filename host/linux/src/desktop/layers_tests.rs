@@ -130,6 +130,8 @@ impl Hand {
             let window = Window::list_toplevels().pop().and_downcast::<Window>();
             if let Some(window) = window.filter(|w| labelled(w.upcast_ref(), text).is_some()) {
                 let hand = Self(window);
+                // A test that failed during a press left the button of the display down.
+                xdotool(&["mouseup", "1"]).await;
                 hand.run(&["windowmove", "%1", "0", "0", "windowfocus", "--sync", "%1"])
                     .await;
                 return hand;

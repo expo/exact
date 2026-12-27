@@ -680,10 +680,7 @@ fn check_report(
             Ok(Collection(coll)) => {
                 account = coll.plan.account_partition().is_some();
                 let admission = match host {
-                    "linux" => {
-                        super::linux::collection(&coll.map, coll.envelope, &coll.plan, false, false)
-                            .map(|_| ())
-                    }
+                    "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll),
                     "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
