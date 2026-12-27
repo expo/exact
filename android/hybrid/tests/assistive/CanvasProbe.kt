@@ -170,7 +170,7 @@ class CanvasProbe : Instrumentation() {
     override fun onStart() {
         val run = runCatching {
             onMain {
-                if (Build.VERSION.SDK_INT < 31) checkFallbackWidth()
+                if (Build.VERSION.SDK_INT < 31) checkFallbackText()
                 checkBoxClips(targetContext)
                 checkSheetBars(targetContext)
                 checkDefaultSheetDrag(targetContext)
@@ -790,19 +790,29 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
     box.radiusBL = 0f
 }
 
-private fun checkFallbackWidth() {
+private fun checkFallbackText() {
     val density = 1.5f
     val label = SceneNode(1).apply {
         text = "Delete"
         fontSize = 16f
     }
     val paint = TextMeasurer(density).drawPaintFor(label, Color.WHITE)
-    val run = Tier2Shaper(density = density).shapeRun(
-        label.text, 0, label.text.length, "sans-serif", label.fontSize, 400, false, "en-US",
-    )
-    val width = ByteBuffer.wrap(run).order(ByteOrder.LITTLE_ENDIAN).float * density
+    fun width(at: Float) = ByteBuffer.wrap(
+        Tier2Shaper(density = at).shapeRun(
+            label.text, 0, label.text.length, "sans-serif", label.fontSize, 400, false, "en-US",
+        ),
+    ).order(ByteOrder.LITTLE_ENDIAN).float
+    val measured = width(density) * density
     val drawn = paint.measureText(label.text)
-    check(kotlin.math.abs(width - drawn) < 0.5f) { "Delete measured $width px but draws at $drawn px" }
+    check(kotlin.math.abs(measured - drawn) < 0.5f) { "Delete measured $measured px but draws at $drawn px" }
+    for (invalid in listOf(0f, -1f, Float.NaN)) {
+        check(width(invalid) == width(1f)) { "Density $invalid gives width ${width(invalid)}" }
+    }
+    val (ascent, descent) = Tier2Shaper(density = density).fontMetrics("sans-serif", label.fontSize, 400)
+    val font = paint.fontMetrics
+    check(kotlin.math.abs(ascent * density + font.ascent) < 0.01f && kotlin.math.abs(descent * density - font.descent) < 0.01f) {
+        "The metrics are $ascent and $descent, drawn at ${font.ascent} and ${font.descent} px"
+    }
 }
 
 private fun checkBoxClips(context: Context) {

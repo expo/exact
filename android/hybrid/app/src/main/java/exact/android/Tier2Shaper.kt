@@ -28,8 +28,12 @@ import kotlin.math.abs
  */
 class Tier2Shaper(
     private val fontRegistry: ExactFontRegistry? = null,
-    private val density: Float = 1f,
+    density: Float = 1f,
 ) {
+    // Before API 31, StaticLayout draws the text again at display density.
+    // Round advances and metrics at that size, then return them in layout units.
+    private val scale = if (Build.VERSION.SDK_INT < 31 && density.isFinite() && density > 0f) density else 1f
+
     private fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.textSize = sizePx
@@ -112,9 +116,6 @@ class Tier2Shaper(
     ): ByteArray {
         val safeStart = targetStart.coerceIn(0, context.length)
         val safeLen = targetLen.coerceIn(0, context.length - safeStart)
-        // Before API 31, StaticLayout draws the text again at display density.
-        // Round advances at that size, then return them in layout units.
-        val scale = if (Build.VERSION.SDK_INT < 31) density else 1f
         val paint = makePaint(faceKey, sizePx * scale, weight, langTag)
         val faces = ArrayList<String>()
         val faceIds = HashMap<String, Int>()
@@ -316,11 +317,11 @@ class Tier2Shaper(
 
     /** Returns `[ascent, descent, leading, xHeight]` in pixels (positive magnitudes). */
     fun fontMetrics(faceKey: String, sizePx: Float, weight: Int): FloatArray {
-        val paint = makePaint(faceKey, sizePx, weight, "")
+        val paint = makePaint(faceKey, sizePx * scale, weight, "")
         val fm = paint.fontMetrics
-        val ascent = (-fm.ascent).coerceAtLeast(0f)
-        val descent = fm.descent.coerceAtLeast(0f)
-        val leading = fm.leading.coerceAtLeast(0f)
+        val ascent = (-fm.ascent / scale).coerceAtLeast(0f)
+        val descent = (fm.descent / scale).coerceAtLeast(0f)
+        val leading = (fm.leading / scale).coerceAtLeast(0f)
         val xHeight = ascent * 0.52f
         return floatArrayOf(ascent, descent, leading, xHeight)
     }
