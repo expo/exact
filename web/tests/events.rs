@@ -314,7 +314,7 @@ fn copy_source(attributes: &str) -> String {
     preventDefault()
     copies = copies + 1
   view:
-    column{attributes} copy=copied:
+    column{attributes} copy=copied cut=copied:
       text copies.toString()
 "#
     )

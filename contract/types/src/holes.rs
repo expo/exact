@@ -804,6 +804,8 @@ impl<'a> HoleWalker<'a, '_> {
                 | "max"
                 | "step"
                 | "-exact-neutral-value"
+                | "-exact-enabled-min"
+                | "-exact-enabled-max"
                 | "tabindex"
                 | "columns"
                 | "rows"

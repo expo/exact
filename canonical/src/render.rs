@@ -1,23 +1,39 @@
-use crate::Quad;
+use crate::{
+    Glyph, Group, Item, Page, Quad, Shape,
+    atlas::{Atlas, Place},
+    lower::{Placed, placed},
+};
+use exact_canonical_text::Mask;
 use exact_gpu_device::*;
+use std::ops::Range;
 
 pub const CANONICAL_WGSL: &str = include_str!("canonical.wgsl");
 
-const STRIDE: u32 = 116;
-const UNIFORM: u64 = 16;
+const STRIDE: u32 = 108;
+/// The most groups a page may have. Every device's uniform buffers hold this many.
+const GROUPS: usize = 255;
+/// The viewport, then 32 bytes for each group.
+const UNIFORM: u64 = 16 + 32 * GROUPS as u64;
+/// How many instances share one test of whether they are on the screen.
+const CHUNK: u32 = 64;
+/// The atlas's sides in texels. The first holds over a thousand glyphs of a 34-pixel font.
+const SIDES: [u32; 3] = [1024, 2048, 4096];
+/// Marks an instance that is no glyph.
+const NO_MASK: u32 = u32::MAX;
 
 pub fn vertex_layout() -> VertexLayout {
     let format = |location| match location {
-        7 => VertexFormat::Unorm8x4,
+        6 => VertexFormat::Unorm8x4,
+        7 | 8 => VertexFormat::Uint32,
         _ => VertexFormat::Float32x4,
     };
     VertexLayout {
         stride: u64::from(STRIDE),
         step: VertexStep::Instance,
-        attributes: (0..8)
+        attributes: (0..9u32)
             .map(|location| VertexAttribute {
                 format: format(location),
-                offset: u64::from(location) * 16,
+                offset: u64::from(location.min(6) * 16 + location.saturating_sub(6) * 4),
                 location,
             })
             .collect(),
@@ -25,7 +41,8 @@ pub fn vertex_layout() -> VertexLayout {
 }
 
 impl Quad {
-    fn write(&self, out: &mut Vec<u8>) {
+    /// `mask` is the texel of the atlas that the quad's first pixel shows.
+    fn write(&self, mask: u32, out: &mut Vec<u8>) {
         for part in [
             self.outer.edges,
             self.outer.corners.x,
@@ -33,16 +50,42 @@ impl Quad {
             self.hole.edges,
             self.hole.corners.x,
             self.hole.corners.y,
-            self.clip,
         ] {
             out.extend(part.iter().flat_map(|value| value.to_le_bytes()));
         }
         out.extend(self.colour);
+        out.extend(mask.to_le_bytes());
+        out.extend(self.group.to_le_bytes());
     }
 }
 
-/// Draws quads into a texture view of one format. It owns the handles of each kind from
-/// `first_handle` up, and submits nothing: the host submits the frames in order.
+impl Glyph {
+    /// The box of the glyph's mask.
+    fn quad(&self, place: Place) -> Quad {
+        let [x, y] = [0, 1].map(|i| (self.origin[i] + place.from[i]) as f32);
+        let [width, height] = place.size.map(|side| side as f32);
+        Quad {
+            outer: Shape {
+                edges: [x, y, x + width, y + height],
+                ..Shape::default()
+            },
+            hole: Shape::default(),
+            group: self.group,
+            colour: self.colour,
+        }
+    }
+}
+
+/// Consecutive instances of one group, and the box around them.
+struct Chunk {
+    instances: Range<u32>,
+    group: u32,
+    bounds: [f32; 4],
+}
+
+/// Keeps a page and draws it into a texture view of one format, scrolled or not. It owns the
+/// handles of each kind from `first_handle` up, and submits nothing: the host submits the
+/// frames in order.
 pub struct Renderer {
     key: ShaderKey,
     format: Format,
@@ -51,6 +94,16 @@ pub struct Renderer {
     /// buffer, because a destroyed handle cannot be used again.
     buffer: Option<(u32, u32)>,
     ready: bool,
+    pub(crate) atlas: Atlas,
+    /// The handle and side of the atlas's texture. Its view and the bind group share the handle.
+    texture: Option<(u32, u32)>,
+    groups: Vec<Group>,
+    chunks: Vec<Chunk>,
+    /// What the next frame writes: masks of the atlas, and the page's instances.
+    masks: Vec<(Place, Mask)>,
+    instances: Option<Vec<u8>>,
+    /// The uniform buffer's bytes as last written.
+    uniform: Vec<u8>,
 }
 
 fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
@@ -71,20 +124,73 @@ impl Renderer {
             first_handle,
             buffer: None,
             ready: false,
+            atlas: Atlas::new(SIDES[0]),
+            texture: None,
+            groups: vec![],
+            chunks: vec![],
+            masks: vec![],
+            instances: None,
+            uniform: vec![],
         }
+    }
+
+    /// Draws `page` from the next frame on. Fails, and then draws no page, when it has too many
+    /// groups or its glyphs are more than the largest atlas holds.
+    pub fn show(&mut self, page: &Page) -> Result<(), String> {
+        self.chunks.clear();
+        self.instances = None;
+        if page.groups.len() > GROUPS {
+            return Err(format!(
+                "the page has {} boxes that clip their content, and the canonical renderer draws {GROUPS} with the page's own; fix: draw this page with the platform's renderer",
+                page.groups.len()
+            ));
+        }
+        self.glyphs(&page.items)?;
+        self.groups.clone_from(&page.groups);
+        let mut data = Vec::with_capacity(page.items.len() * STRIDE as usize);
+        for item in &page.items {
+            let (quad, mask) = match item {
+                Item::Quad(quad) => (*quad, NO_MASK),
+                Item::Glyph(glyph) => match self.atlas.places[&glyph.key] {
+                    Some(place) => (glyph.quad(place), place.at[0] | place.at[1] << 16),
+                    None => continue,
+                },
+            };
+            let at = data.len() as u32 / STRIDE;
+            quad.write(mask, &mut data);
+            let edges = quad.outer.edges;
+            match self.chunks.last_mut() {
+                Some(last) if last.group == quad.group && last.instances.len() < CHUNK as usize => {
+                    last.instances.end = at + 1;
+                    last.bounds = std::array::from_fn(|i| match i {
+                        0 | 1 => last.bounds[i].min(edges[i]),
+                        _ => last.bounds[i].max(edges[i]),
+                    });
+                }
+                _ => self.chunks.push(Chunk {
+                    instances: at..at + 1,
+                    group: quad.group,
+                    bounds: edges,
+                }),
+            }
+        }
+        self.instances = Some(data);
+        Ok(())
     }
 
     fn handle<K>(&self) -> Handle<K> {
         Handle::new(self.first_handle, 1)
     }
 
-    /// The frame that clears `target` to `page`, an opaque colour, and draws `quads` over it.
+    /// The frame that clears `target` to `background`, an opaque colour, and draws the page
+    /// over it. `scrolled` gives how far, in device pixels, a node's content has moved right
+    /// and down. A frame that only scrolls writes the groups that moved and no instance.
     pub fn draw(
         &mut self,
         target: Handle<TextureView>,
         size: Size,
-        page: [u8; 3],
-        quads: &[Quad],
+        background: [u8; 3],
+        scrolled: impl Fn(u32) -> [i32; 2],
     ) -> Frame {
         let mut frame = Frame {
             commands: vec![],
@@ -94,31 +200,33 @@ impl Renderer {
             self.create(&mut frame);
             self.ready = true;
         }
-        let mut viewport = [0; UNIFORM as usize];
-        viewport[..4].copy_from_slice(&(size.width as f32).to_le_bytes());
-        viewport[4..8].copy_from_slice(&(size.height as f32).to_le_bytes());
-        let bytes = append(&mut frame, &viewport);
-        frame.commands.push(Command::WriteBuffer {
-            buffer: self.handle(),
-            offset: 0,
-            bytes,
-        });
-
-        let count = quads.len() as u32;
-        let instances = (count > 0).then(|| {
-            let buffer = self.instances(&mut frame, count);
-            let mut data = Vec::with_capacity(quads.len() * STRIDE as usize);
-            quads.iter().for_each(|quad| quad.write(&mut data));
+        let texture = self.texture(&mut frame);
+        for (place, mask) in std::mem::take(&mut self.masks) {
+            let bytes = append(&mut frame, &mask.coverage);
+            let region = Rect {
+                x: place.at[0],
+                y: place.at[1],
+                width: mask.width,
+                height: mask.height,
+            };
+            let write =
+                Command::WriteTexture(Handle::new(texture, 1), region, bytes, mask.width, 0);
+            frame.commands.push(write);
+        }
+        let screen = [size.width as f32, size.height as f32];
+        let placed = placed(&self.groups, scrolled);
+        self.place(&mut frame, screen, &placed);
+        if let Some(data) = self.instances.take().filter(|data| !data.is_empty()) {
+            let buffer = self.buffer(&mut frame, data.len() as u32 / STRIDE);
             let bytes = append(&mut frame, &data);
             frame.commands.push(Command::WriteBuffer {
                 buffer,
                 offset: 0,
                 bytes,
             });
-            buffer
-        });
+        }
 
-        let [red, green, blue] = page.map(|channel| Scalar::new(f32::from(channel) / 255.));
+        let [red, green, blue] = background.map(|channel| Scalar::new(f32::from(channel) / 255.));
         frame.commands.push(Command::BeginRenderPass(PassDesc {
             colors: vec![ColorAttachment {
                 view: target,
@@ -127,29 +235,145 @@ impl Renderer {
                 store: Store::Store,
             }],
             depth: None,
-            reads: vec![],
+            reads: vec![Handle::new(texture, 1)],
             pass: 0,
         }));
-        if let Some(buffer) = instances {
+        let visible = self.visible(screen, &placed);
+        if let (Some((buffer, holds)), false) = (self.buffer, visible.is_empty()) {
             frame.commands.extend([
                 Command::SetPipeline(self.handle()),
-                Command::SetBindGroup(0, self.handle()),
-                Command::SetVertexBuffer(0, buffer, 0, u64::from(count * STRIDE)),
-                Command::Draw(
-                    Span { start: 0, end: 4 },
-                    Span {
-                        start: 0,
-                        end: count,
-                    },
-                ),
+                Command::SetBindGroup(0, Handle::new(texture, 1)),
+                Command::SetVertexBuffer(0, Handle::new(buffer, 1), 0, u64::from(holds * STRIDE)),
             ]);
+            let draw = |Range { start, end }| {
+                Command::Draw(Span { start: 0, end: 4 }, Span { start, end })
+            };
+            frame.commands.extend(visible.into_iter().map(draw));
         }
         frame.commands.push(Command::EndRenderPass);
         frame
     }
 
+    /// Writes what differs from the uniform buffer's present bytes.
+    fn place(&mut self, frame: &mut Frame, screen: [f32; 2], placed: &[Placed]) {
+        let mut now = Vec::with_capacity(self.uniform.len());
+        let mut write = |values: [f32; 4]| now.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        write([screen[0], screen[1], 0., 0.]);
+        for group in placed {
+            write([group.offset[0], group.offset[1], 0., 0.]);
+            write(group.clip);
+        }
+        self.uniform.resize(now.len(), 0xff);
+        let differs =
+            |at: &usize| now[at * 16..at * 16 + 16] != self.uniform[at * 16..at * 16 + 16];
+        let vectors = 0..now.len() / 16;
+        let Some(first) = vectors.clone().find(differs) else {
+            return;
+        };
+        let last = vectors.rev().find(differs).unwrap_or(first);
+        let bytes = append(frame, &now[first * 16..last * 16 + 16]);
+        frame.commands.push(Command::WriteBuffer {
+            buffer: self.handle(),
+            offset: first as u64 * 16,
+            bytes,
+        });
+        self.uniform = now;
+    }
+
+    /// The instances whose chunks reach the screen, as few ranges as they make.
+    fn visible(&self, screen: [f32; 2], placed: &[Placed]) -> Vec<Range<u32>> {
+        let mut out: Vec<Range<u32>> = vec![];
+        for chunk in &self.chunks {
+            let Placed { offset, clip } = placed[chunk.group as usize];
+            let shown = (0..2).all(|axis| {
+                let start = chunk.bounds[axis] + offset[axis];
+                let end = chunk.bounds[axis + 2] + offset[axis];
+                start < clip[axis + 2].min(screen[axis]) && end > clip[axis].max(0.)
+            });
+            if shown {
+                match out.last_mut() {
+                    Some(last) if last.end == chunk.instances.start => {
+                        last.end = chunk.instances.end;
+                    }
+                    _ => out.push(chunk.instances.clone()),
+                }
+            }
+        }
+        out
+    }
+
+    /// Gives every glyph of `items` a place in the atlas. An atlas that is full starts again,
+    /// with twice the side while it can grow, holding these glyphs alone.
+    fn glyphs(&mut self, items: &[Item]) -> Result<(), String> {
+        if let Some(new) = self.atlas.add(items) {
+            self.masks.extend(new);
+            return Ok(());
+        }
+        self.masks.clear();
+        let next = SIDES[2].min(self.atlas.side * 2);
+        for side in SIDES.into_iter().filter(|side| *side >= next) {
+            self.atlas = Atlas::new(side);
+            if let Some(new) = self.atlas.add(items) {
+                self.masks = new;
+                return Ok(());
+            }
+        }
+        self.atlas = Atlas::new(next);
+        Err("the glyphs of this page are more than the largest atlas holds; fix: draw this page with the platform's renderer".into())
+    }
+
+    /// The handle of the atlas's texture, made again when the atlas has grown.
+    fn texture(&mut self, frame: &mut Frame) -> u32 {
+        let side = self.atlas.side;
+        let index = match self.texture {
+            Some((index, made)) if made == side => return index,
+            Some((index, _)) => {
+                frame.commands.extend([
+                    Command::Destroy(Kind::BindGroup, Handle::new(index, 1)),
+                    Command::Destroy(Kind::TextureView, Handle::new(index, 1)),
+                    Command::Destroy(Kind::Texture, Handle::new(index, 1)),
+                ]);
+                index + 1
+            }
+            None => self.first_handle,
+        };
+        self.texture = Some((index, side));
+        let view = Handle::new(index, 1);
+        frame.commands.extend([
+            Command::CreateTexture(
+                Handle::new(index, 1),
+                TextureDesc {
+                    size: Size {
+                        width: side,
+                        height: side,
+                    },
+                    format: Format::R8Unorm,
+                    usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+            ),
+            Command::CreateTextureView(view, Handle::new(index, 1)),
+            Command::CreateBindGroup(
+                Handle::new(index, 1),
+                self.handle(),
+                vec![
+                    Binding {
+                        binding: 0,
+                        resource: BindingResource::Buffer(self.handle(), 0, UNIFORM),
+                    },
+                    Binding {
+                        binding: 1,
+                        resource: BindingResource::Texture(view),
+                    },
+                ],
+            ),
+        ]);
+        index
+    }
+
     /// The instance buffer, replaced by one twice as large as needed when it is too small.
-    fn instances(&mut self, frame: &mut Frame, count: u32) -> Handle<Buffer> {
+    fn buffer(&mut self, frame: &mut Frame, count: u32) -> Handle<Buffer> {
         if let Some((index, holds)) = self.buffer {
             if holds >= count {
                 return Handle::new(index, 1);
@@ -191,21 +415,20 @@ impl Renderer {
             Command::CreateBakedShaderModule(self.handle(), self.key, Capabilities::default()),
             Command::CreateBindGroupLayout(
                 self.handle(),
-                vec![BindingLayout {
-                    binding: 0,
-                    visibility: Stages::Vertex,
-                    kind: BindingKind::Uniform,
-                }],
+                vec![
+                    BindingLayout {
+                        binding: 0,
+                        visibility: Stages::Vertex,
+                        kind: BindingKind::Uniform,
+                    },
+                    BindingLayout {
+                        binding: 1,
+                        visibility: Stages::Fragment,
+                        kind: BindingKind::Texture,
+                    },
+                ],
             ),
             Command::CreatePipelineLayout(self.handle(), vec![self.handle()]),
-            Command::CreateBindGroup(
-                self.handle(),
-                self.handle(),
-                vec![Binding {
-                    binding: 0,
-                    resource: BindingResource::Buffer(self.handle(), 0, UNIFORM),
-                }],
-            ),
             Command::CreateRenderPipeline(
                 self.handle(),
                 PipelineDesc {

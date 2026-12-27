@@ -204,6 +204,8 @@ pub struct Sites {
     pub button_value: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
+    /// First slider with a limit on selectable values.
+    pub slider_limits: Option<Span>,
     /// First range drawn as a stepper.
     pub stepper: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
@@ -630,8 +632,9 @@ impl Sites {
                     | CaptureSites::Publication { omissions: true }
             ),
             capture_uses: capture != CaptureSites::Verification,
-            surface_signatures: for_host.then(Default::default),
-            needs_signatures: capture != CaptureSites::Admission,
+            surface_signatures: (for_host || capture == CaptureSites::WithOmissions)
+                .then(Default::default),
+            needs_signatures: matches!(capture, CaptureSites::Publication { .. }),
             binding_spans: for_host.then(|| BindingSpans {
                 literal_props: capture == CaptureSites::Admission,
                 ..Default::default()

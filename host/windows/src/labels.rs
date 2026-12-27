@@ -1,11 +1,14 @@
 //! DirectWrite layout for software and device painting (LLP 1197 D3–D4).
 #[cfg(feature = "quads")]
 pub mod hardware;
+mod kept;
 #[cfg(exact_markdown_labels)]
 mod markdown;
 mod runs;
 #[cfg(feature = "forms")]
 mod scrolled;
+#[cfg(feature = "forms")]
+pub(crate) use runs::generic;
 pub use runs::Face;
 use runs::{Runs, Span};
 
@@ -42,11 +45,16 @@ use windows::{
     },
 };
 use windows_numerics::{Matrix3x2, Vector2};
+#[cfg(feature = "forms")]
+use {crate::Fonts, exact_windows_editor::tsf::FontList, std::sync::Arc};
 
 #[derive(Clone)]
 pub struct Measurer {
     factory: IDWriteFactory,
     failure: Rc<Cell<Option<HRESULT>>>,
+    /// The fonts of an app that packs its own.
+    #[cfg(feature = "forms")]
+    fonts: Option<Arc<Fonts>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,12 +75,30 @@ impl Style {
     }
 
     pub fn format(&self, factory: &IDWriteFactory) -> Result<IDWriteTextFormat> {
+        self.format_with(
+            factory,
+            #[cfg(feature = "forms")]
+            None,
+        )
+    }
+
+    fn format_with(
+        &self,
+        factory: &IDWriteFactory,
+        #[cfg(feature = "forms")] list: Option<&FontList>,
+    ) -> Result<IDWriteTextFormat> {
+        let face = &self.face;
+        let weight = DWRITE_FONT_WEIGHT(face.weight.into());
+        let choice = (face.family(), None, weight, face.slant());
+        #[cfg(feature = "forms")]
+        let choice = list.map_or(choice, |list| list.lead().asked());
+        let (family, collection, weight, slant) = choice;
         unsafe {
             let format = factory.CreateTextFormat(
-                self.face.family(),
-                None,
-                DWRITE_FONT_WEIGHT(self.face.weight.into()),
-                self.face.slant(),
+                family,
+                collection,
+                weight,
+                slant,
                 DWRITE_FONT_STRETCH_NORMAL,
                 self.face.size.max(0.01),
                 w!(""),
@@ -95,7 +121,23 @@ impl Measurer {
         Ok(Self {
             factory: unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? },
             failure: Rc::default(),
+            #[cfg(feature = "forms")]
+            fonts: None,
         })
+    }
+
+    #[cfg(feature = "forms")]
+    pub fn with_fonts(mut self, fonts: Option<Arc<Fonts>>) -> Self {
+        self.fonts = fonts;
+        self
+    }
+
+    /// The fonts that draw `face`, in an app that packs its own.
+    #[cfg(feature = "forms")]
+    pub(crate) fn list(&self, face: &Face) -> Result<Option<FontList>> {
+        let list =
+            |fonts: &Arc<Fonts>| fonts.list(face.family, face.weight, face.italic, face.size);
+        self.fonts.as_ref().map(list).transpose()
     }
 
     pub fn check(&self) -> std::result::Result<(), String> {
@@ -114,10 +156,14 @@ impl Measurer {
     ) -> Result<(IDWriteTextLayout, Metrics)> {
         let factory = &self.factory;
         let layout = unsafe {
-            let format = style.format(factory)?;
+            let format = style.format_with(
+                factory,
+                #[cfg(feature = "forms")]
+                self.list(&style.face)?.as_ref(),
+            )?;
             factory.CreateTextLayout(&runs.chars, &format, width.max(1.), height.max(1.))?
         };
-        runs.apply(factory, &layout, &style.face)?;
+        runs.apply(self, &layout, &style.face)?;
         let mut metrics = space_lines(&layout, style.height)?;
         if style.balance && style.wraps() {
             runs::balance(&layout)?;
@@ -162,6 +208,7 @@ pub(crate) fn line_box(
     factory: &IDWriteFactory,
     face: &Face,
     height: Option<f32>,
+    #[cfg(feature = "forms")] list: Option<&FontList>,
 ) -> Result<(f32, f32)> {
     let style = Style {
         face: *face,
@@ -174,7 +221,11 @@ pub(crate) fn line_box(
     };
     let mut lines = [DWRITE_LINE_METRICS::default()];
     unsafe {
-        let format = style.format(factory)?;
+        let format = style.format_with(
+            factory,
+            #[cfg(feature = "forms")]
+            list,
+        )?;
         let layout = factory.CreateTextLayout(&[u16::from(b'x')], &format, 1e6, 1e6)?;
         layout.GetLineMetrics(Some(&mut lines), &mut 0)?;
     }
@@ -265,6 +316,7 @@ pub struct Labels {
     pub(super) shown: Grid,
     measure: Measurer,
     layouts: HashMap<u64, Laid>,
+    kept: kept::Kept,
     frame: u64,
     software: Option<Software>,
     pub(super) pending: Vec<Ink>,
@@ -286,6 +338,7 @@ impl Labels {
                 shown: Grid::ONE,
                 measure: Measurer::new()?,
                 layouts: HashMap::new(),
+                kept: Default::default(),
                 frame: 0,
                 software: None,
                 pending: Vec::new(),
@@ -296,13 +349,21 @@ impl Labels {
         }
     }
 
-    /// Start a frame. Forget what neither of the last two frames drew, once
-    /// there are many layouts.
+    /// Draw with the fonts that the app packs. Set them before `platform`.
+    #[cfg(feature = "forms")]
+    pub fn with_fonts(mut self, fonts: Option<Arc<Fonts>>) -> Self {
+        self.measure = self.measure.with_fonts(fonts);
+        self
+    }
+
+    /// Start a frame. Forget the pixels of what neither of the last two frames drew, and
+    /// its layouts too once there are many.
     pub(super) fn begin(&mut self, grid: Grid) {
         self.grid = grid;
         self.frame += 1;
+        let recent = self.frame.saturating_sub(2);
+        self.kept.begin(recent);
         if self.layouts.len() > LAYOUTS {
-            let recent = self.frame - 2;
             self.layouts.retain(|_, laid| laid.frame >= recent);
         }
     }
@@ -420,9 +481,9 @@ impl Labels {
         #[cfg(exact_markdown_labels)]
         let cached = cached.filter(|_| wire.is_none());
         let mut inks = Vec::new();
-        let layout = if let Some(laid) = cached {
+        let (layout, lasting) = if let Some(laid) = cached {
             laid.frame = now;
-            laid.layout.clone()
+            (laid.layout.clone(), true)
         } else {
             let cacheable = plain && (several || label.text.len() <= 256);
             let own;
@@ -448,8 +509,13 @@ impl Labels {
                     layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
                 }
                 if label.field(view) {
-                    let factory = &self.measure.factory;
-                    let (height, baseline) = line_box(factory, &face, style.height)?;
+                    let (height, baseline) = line_box(
+                        &self.measure.factory,
+                        &face,
+                        style.height,
+                        #[cfg(feature = "forms")]
+                        self.measure.list(&face)?.as_ref(),
+                    )?;
                     let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
                     layout.SetLineSpacing(uniform, height, baseline)?;
                 }
@@ -472,7 +538,7 @@ impl Labels {
                 };
                 self.layouts.insert(place, laid);
             }
-            layout
+            (layout, cacheable)
         };
         // A balanced paragraph is narrower than its box. Place it as its lines align.
         let spare = if style.balance {
@@ -527,14 +593,18 @@ impl Labels {
         unsafe {
             let edges = layout.GetOverhangMetrics()?;
             let edge = |v: f32| -(v.ceil() as i32) - 2;
-            let ink = rect
-                .inset([
-                    edge(edges.top * sy + above),
-                    edge((edges.right - spare) * sx),
-                    edge(edges.bottom * sy - above),
-                    edge(edges.left * sx),
-                ])
-                .intersect(clip.rect);
+            let ink = rect.inset([
+                edge(edges.top * sy + above),
+                edge((edges.right - spare) * sx),
+                edge(edges.bottom * sy - above),
+                edge(edges.left * sx),
+            ]);
+            let whole = ink.intersect(Rect {
+                x: 0,
+                w: frame.width as i32,
+                ..ink
+            });
+            let ink = whole.intersect(clip.rect);
             if ink.is_empty() {
                 return Ok(None);
             }
@@ -546,7 +616,9 @@ impl Labels {
                 color: color(if mixed { label.ink } else { label.ink | 255 }),
                 opacity: if mixed { 255 } else { label.ink & 255 },
                 clip,
+                whole,
                 bounds: ink,
+                lasting,
                 at: 0,
             }))
         }
@@ -556,7 +628,14 @@ impl Labels {
         if self.software.is_none() {
             self.software = Some(Software::new()?);
         }
-        self.software.as_mut().unwrap().paint(frame, ink)
+        let software = self.software.as_mut().unwrap();
+        frame.materialize();
+        if ink.lasting && self.kept.paint(software, frame, ink, self.frame)? {
+            return Ok(());
+        }
+        software.rows(ink, ink.bounds, |x, y, row| {
+            lay(frame, ink, x, y, words(row))
+        })
     }
 
     fn draw(
@@ -624,7 +703,11 @@ pub(super) struct Ink {
     color: D2D1_COLOR_F,
     opacity: u32,
     clip: Clip,
+    /// All that the label draws within the width of the frame, and the part that shows.
+    whole: Rect,
     bounds: Rect,
+    /// The layout stays the same object in later frames.
+    lasting: bool,
     at: usize,
 }
 
@@ -706,18 +789,23 @@ impl Software {
         }
     }
 
-    fn paint(&mut self, frame: &mut Frame, label: &Ink) -> Result<()> {
-        let ink = label.bounds;
-        frame.materialize();
+    /// Draw `area` of the label, and pass on the pixels of each line of each tile with their
+    /// first column and their line.
+    fn rows(
+        &mut self,
+        label: &Ink,
+        area: Rect,
+        mut row: impl FnMut(i32, i32, &[u8]),
+    ) -> Result<()> {
         label.dye(&self.target)?;
         unsafe {
-            for y in (ink.y..ink.y + ink.h).step_by(TILE_HEIGHT as usize) {
+            for y in (area.y..area.y + area.h).step_by(TILE_HEIGHT as usize) {
                 // A changing clip must not shift the subpixel origin of a glyph.
-                let first = ink.x / TILE_WIDTH * TILE_WIDTH;
-                for origin in (first..ink.x + ink.w).step_by(TILE_WIDTH as usize) {
-                    let x = origin.max(ink.x);
-                    let w = (ink.x + ink.w).min(origin + TILE_WIDTH) - x;
-                    let h = (ink.y + ink.h - y).min(TILE_HEIGHT);
+                let first = area.x / TILE_WIDTH * TILE_WIDTH;
+                for origin in (first..area.x + area.w).step_by(TILE_WIDTH as usize) {
+                    let x = origin.max(area.x);
+                    let w = (area.x + area.w).min(origin + TILE_WIDTH) - x;
+                    let h = (area.y + area.h - y).min(TILE_HEIGHT);
                     let left = x - origin;
                     let part = D2D_RECT_F {
                         left: left as f32,
@@ -733,27 +821,21 @@ impl Software {
                     label.draw(&self.target, &self.brush, origin, y);
                     self.target.PopAxisAlignedClip();
                     self.target.EndDraw(None, None)?;
-                    let area = WICRect {
+                    let part = WICRect {
                         X: left,
                         Y: 0,
                         Width: w,
                         Height: h,
                     };
-                    // The drawing stays locked until this tile is blended.
-                    let lock = self.bitmap.Lock(&area, WICBitmapLockRead.0 as u32)?;
+                    // The drawing stays locked until this tile is read.
+                    let lock = self.bitmap.Lock(&part, WICBitmapLockRead.0 as u32)?;
                     let stride = lock.GetStride()? as usize;
                     let (mut size, mut data) = (0, std::ptr::null_mut());
                     lock.GetDataPointer(&mut size, &mut data)?;
                     // SAFETY: the lock owns this many readable bytes until it drops.
                     let pixels = std::slice::from_raw_parts(data, size as usize);
-                    for dy in 0..h {
-                        let (a, b) = label.clip.columns(y + dy, x, x + w);
-                        for col in a..b {
-                            let pixel = &mut frame.pixels
-                                [(y + dy) as usize * frame.width as usize + col as usize];
-                            let start = dy as usize * stride + (col - x) as usize * 4;
-                            blend(pixel, &pixels[start..start + 4], label.opacity);
-                        }
+                    for (dy, line) in (0..h).zip(pixels.chunks(stride)) {
+                        row(x, y + dy, &line[..w as usize * 4]);
                     }
                 }
             }
@@ -762,14 +844,34 @@ impl Software {
     }
 }
 
-fn blend(pixel: &mut u32, bgra: &[u8], opacity: u32) {
-    let alpha = u32::from(bgra[3]) * opacity;
+/// The `0xAARRGGBB` words of a line that Direct2D drew.
+fn words(row: &[u8]) -> impl ExactSizeIterator<Item = u32> + '_ {
+    row.chunks_exact(4)
+        .map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]))
+}
+
+/// Blend one line of a label's pixels over the part of the frame that its clip leaves.
+fn lay(frame: &mut Frame, label: &Ink, x: i32, y: i32, row: impl ExactSizeIterator<Item = u32>) {
+    let (from, to) = label.clip.columns(y, x, x + row.len() as i32);
+    if from >= to {
+        return;
+    }
+    let line = y as usize * frame.width as usize;
+    let pixels = &mut frame.pixels[line + from as usize..line + to as usize];
+    for (pixel, ink) in pixels.iter_mut().zip(row.skip((from - x) as usize)) {
+        blend(pixel, ink, label.opacity);
+    }
+}
+
+/// Blend a premultiplied pixel over another.
+fn blend(pixel: &mut u32, ink: u32, opacity: u32) {
+    let alpha = (ink >> 24) * opacity;
     if alpha == 0 {
         return;
     }
     let channel = |i: usize| {
         let shift = i * 8;
-        let sum = u32::from(bgra[i]) * opacity * 255 + (*pixel >> shift & 255) * (65025 - alpha);
+        let sum = (ink >> shift & 255) * opacity * 255 + (*pixel >> shift & 255) * (65025 - alpha);
         ((sum + 32512) / 65025).min(255) << shift
     };
     *pixel = channel(3) | channel(2) | channel(1) | channel(0);

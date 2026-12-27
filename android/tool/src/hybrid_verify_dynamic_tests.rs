@@ -17,6 +17,7 @@ fn seeded_hybrid_verify_enforces_dynamic_colour_p9_isolation_and_strict_exports(
         manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -182,6 +183,7 @@ fn seeded_hybrid_verify_refuses_malformed_dex_tables_and_secondary_dex() {
         manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

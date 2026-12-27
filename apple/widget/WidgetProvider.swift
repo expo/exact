@@ -13,6 +13,13 @@ struct WidgetEntry: TimelineEntry {
   var choices = WidgetSelection()
 }
 
+/// The App Group in which the app saves what its widgets show.
+func widgetFolder() -> URL? {
+  Bundle.main.bundleIdentifier.flatMap {
+    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\($0)")
+  }
+}
+
 struct WidgetProvider: TimelineProvider {
   let kind: String
 
@@ -29,10 +36,7 @@ struct WidgetProvider: TimelineProvider {
 
   /// What the app saved (LLP 1126.000 D8), from the entry that is due now.
   func saved(_ context: Context) -> [WidgetEntry] {
-    let folder = Bundle.main.bundleIdentifier.flatMap {
-      FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\($0)")
-    }
-    let text = try? folder.map {
+    let text = try? widgetFolder().map {
       try String(contentsOf: $0.appendingPathComponent("\(kind).values"), encoding: .utf8)
     }
     let entries = (text ?? "").split(separator: "\n").compactMap { line -> WidgetEntry? in

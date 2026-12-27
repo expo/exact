@@ -10,12 +10,16 @@ mod captions;
 mod composition;
 #[path = "dials.rs"]
 mod dials;
+#[path = "faces.rs"]
+mod faces;
 #[path = "fitting.rs"]
 mod fitting;
 #[path = "gestures.rs"]
 mod gestures;
 #[path = "ground_fills.rs"]
 mod ground_fills;
+#[path = "held.rs"]
+mod held;
 #[path = "hints.rs"]
 mod hints;
 #[path = "hover.rs"]

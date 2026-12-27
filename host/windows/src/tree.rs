@@ -380,9 +380,13 @@ fn build<C: Sources>(
     };
     // A dialog's place in the page is where its author wrote it. What the
     // dialog covers was not painted into `places`.
-    let mut stack: Vec<(u32, Option<u32>)> =
-        scene.roots().iter().rev().map(|&n| (n, None)).collect();
-    while let Some((node, parent)) = stack.pop() {
+    let mut stack: Vec<_> = scene
+        .roots()
+        .iter()
+        .rev()
+        .map(|&n| (n, None, false))
+        .collect();
+    while let Some((node, parent, mut part)) = stack.pop() {
         let Some(item) = scene.item(node) else {
             continue;
         };
@@ -392,7 +396,11 @@ fn build<C: Sources>(
             continue;
         }
         let mut inside = parent;
-        let place = places.get(&node);
+        // A heading or control speaks for its contents. A part with its own
+        // tabindex still needs an element for the reader to follow.
+        let place = places
+            .get(&node)
+            .filter(|_| !part || companion.node(node).is_some_and(|m| m.tab_index.is_some()));
         if let Some((kind, name)) = place.and_then(|_| describe(host, node)) {
             let bounds = *place.unwrap();
             let id = Id::of(host, node).unwrap();
@@ -464,11 +472,14 @@ fn build<C: Sources>(
                         | Kind::Slider
                         | Kind::Choice
                 );
-            if whole && SceneKind::of(item.node.kind) != Some(SceneKind::Text) {
-                continue;
-            }
+            part |= whole && SceneKind::of(item.node.kind) != Some(SceneKind::Text);
         }
-        stack.extend(item.children.iter().rev().map(|&child| (child, inside)));
+        stack.extend(
+            item.children
+                .iter()
+                .rev()
+                .map(|&child| (child, inside, part)),
+        );
     }
     tree
 }
@@ -549,5 +560,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Kind::Group => live || !name.trim().is_empty(),
         _ => true,
     };
-    speaks.then_some((kind, name))
+    // A reader follows the focus, so what can take it is there without a name too.
+    let stops = meta.is_some_and(|m| m.tab_index.is_some());
+    (speaks || stops).then_some((kind, name))
 }

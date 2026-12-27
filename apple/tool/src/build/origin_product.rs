@@ -218,7 +218,7 @@ pub(super) fn command(
     let mut flags = Vec::new();
     let images = selected.list_selection && hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
-    let supported = if selected.list_selection {
+    let supported = if selected.list_selection || selected.slider_limits {
         flags.contains(&"exact_native")
     } else if hooks.press_detail || hooks.context_events || hooks.access_focus {
         catalogue == "rust-native"
@@ -273,6 +273,9 @@ pub(super) fn command(
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
     }
+    if selected.slider_limits {
+        directory.as_mut_os_string().push("-slider-limits");
+    }
     if selected.text_language {
         directory.as_mut_os_string().push("-language");
     }
@@ -304,6 +307,7 @@ pub(super) fn command(
         (hooks.access_focus, "exact_access_focus"),
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
+        (selected.slider_limits, "exact_slider_limits"),
         (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),

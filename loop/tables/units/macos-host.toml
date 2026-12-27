@@ -166,6 +166,7 @@ paths = [
     "vector/tests/dashes",
     "vector/tests/loops",
     "apple/vectors/swift/VectorRecord.swift",
+    "apple/swift/RangeSteps.swift",
     "apple/swift/ScrollPositionAxes.swift",
     "apple/swift/ShareRequest.swift",
     "apple/excerpt/Excerpt.swift",

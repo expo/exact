@@ -46,7 +46,7 @@ pub(crate) enum Attachment {
     Gesture,
     Reorder,
     Window,
-    /// `copy` and `paste` of the focused element, which the document hears.
+    /// `copy`, `cut` and `paste` of the focused element, which the document hears.
     Clipboard,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +62,7 @@ pub(crate) enum Disposition {
     Refused(&'static str),
 }
 
-/// As in a browser, a copy has no data until the action writes the clipboard.
+/// As in a browser, a copy or a cut has no data until the action writes the clipboard.
 const COPY_ARGS: &[&str] = &["['',[]]"];
 const COPY_HTML_ARGS: &[&str] = &["['',[],null]"];
 const IMAGE_LOAD_ARGS: &[&str] = &["[e.target.naturalWidth,e.target.naturalHeight]"];
@@ -170,7 +170,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pointercancel => Disposition::Lowered(Lowered { dom: "pointercancel", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Copy => Disposition::Lowered(Lowered { dom: "copy", inline: false, carried: Carried::Fixed(COPY_ARGS), attachment: Attachment::Clipboard }),
-        E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
+        E::Cut => Disposition::Lowered(Lowered { dom: "cut", inline: false, carried: Carried::Fixed(COPY_ARGS), attachment: Attachment::Clipboard }),
         E::Paste => Disposition::Lowered(Lowered { dom: "paste", inline: false, carried: Carried::Paste(false), attachment: Attachment::Listener }),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
@@ -320,9 +320,12 @@ pub(crate) fn on_node(
                     .into(),
             );
         }
-        if html() {
-            row.carried = Carried::Fixed(COPY_HTML_ARGS);
-        }
+    }
+    if kind == EventKind::Cut && !takes_focus(plan, id) {
+        return Err("cut needs an element that takes the focus. Add `tabindex=0` to a grid or a canvas. A field keeps the browser's cut: read its `input`, or its `beforeinput` to cancel the cut".into());
+    }
+    if matches!(kind, EventKind::Copy | EventKind::Cut) && html() {
+        row.carried = Carried::Fixed(COPY_HTML_ARGS);
     }
     if kind == EventKind::Toggle && exact_core_plan::presentation::has_swipe(plan, &node) {
         return Err("the web has no swipe actions, so it reports no `toggle` for them. Remove `toggle` here and use explicit buttons".into());
@@ -564,6 +567,7 @@ pub(crate) fn extended_events(
         EventKind::Compositionend,
         EventKind::Beforeinput,
         EventKind::Copy,
+        EventKind::Cut,
         EventKind::Paste,
         EventKind::Dragenter,
         EventKind::Dragleave,
@@ -1201,9 +1205,18 @@ fn runtime_for(
     let pastes = kinds.contains(&EventKind::Paste);
     let outside = pastes && hooks.paste_outside;
     let copies = kinds.contains(&EventKind::Copy);
-    if outside || copies {
-        let script = select_template(include_str!("clipboard.js"), "paste", outside);
-        removal.push_str(&compact_script(&select_template(&script, "copy", copies)));
+    let cuts = kinds.contains(&EventKind::Cut);
+    if outside || copies || cuts {
+        let parts = [
+            ("text", copies || cuts),
+            ("copy", copies),
+            ("cut", cuts),
+            ("paste", outside),
+        ];
+        removal.push_str(&compact_script(&select(
+            include_str!("clipboard.js"),
+            &parts,
+        )));
         let read = choose(
             outside,
             "row.event[0]==='paste'?readPaste(n,run):run",
