@@ -886,13 +886,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.submit-target")
                 }
-                #[cfg(any(
-                    not(exact_core_product),
-                    target_os = "linux",
-                    all(exact_host_appkit, exact_file_input)
-                ))]
+                #[cfg(any(not(exact_core_product), target_os = "linux", exact_file_error))]
                 E::Error if sites::file_input(p, &n) => {
-                    (!matches!(host, AdmissionHost::Gtk | AppKit) && !preview)
+                    (host != AdmissionHost::Gtk && !apple && !preview)
                         .then_some("handlers.file-error")
                 }
                 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops))]

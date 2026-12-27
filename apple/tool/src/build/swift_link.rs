@@ -510,10 +510,14 @@ pub(super) fn select_opt_in_hosts(
     );
     sources.swift(hooks.color_well, "scene/ColorChoice");
     sources.swift(hooks.color_well, "swift/ColorWell");
-    hooks.file_cancel = hooks.file_picker
-        && (reloadable
-            || exact_core_plan::file_inputs(plan)
-                .any(|id| handles(plan, &plan.node(id), exact_plan::EventKind::Cancel)));
+    let file_listener = |event| {
+        hooks.file_picker
+            && (reloadable
+                || exact_core_plan::file_inputs(plan)
+                    .any(|id| handles(plan, &plan.node(id), event)))
+    };
+    hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
     sources.swift(hooks.file_drops, "motion/FileDrop");
     sources.swift(hooks.file_picker, "swift/FilePicker");

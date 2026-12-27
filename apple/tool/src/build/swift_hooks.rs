@@ -460,6 +460,7 @@ pub(super) struct SwiftHooks {
     pub file_picker: bool,
     pub picked_files: bool,
     pub file_cancel: bool,
+    pub file_error: bool,
     pub date_picker: selection::DatePickers,
     pub material: bool,
     pub progressive_blur: bool,
