@@ -191,6 +191,7 @@ impl BoxGeometry {
         let box_edges =
             core::array::from_fn(|a| start[a] + padding_sides[a][1] + border_sides[a][1]);
         let mut edges = box_edges;
+        space.fit_edges(style, &mut edges);
         if style.display == Display::Table && !style.grid.columns.is_empty() {
             for a in 0..2 {
                 let gap = used_gap(style.gap[a], None, calc)?;
