@@ -3,11 +3,13 @@ package exact.modules.exact_contacts
 import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
+import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
+import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
 import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import exact.android.ExactModuleContext
@@ -21,11 +23,12 @@ private const val DATA_FIELDS = "android.provider.extra.PICK_CONTACTS_REQUESTED_
 private val kinds = mapOf(
     "tel" to Phone.CONTENT_ITEM_TYPE,
     "email" to Email.CONTENT_ITEM_TYPE,
+    "address" to StructuredPostal.CONTENT_ITEM_TYPE,
     "name" to StructuredName.CONTENT_ITEM_TYPE,
 )
 
 internal suspend fun selectContacts(context: ExactModuleContext, properties: List<String>, multiple: Boolean?): List<ContactInfo> {
-    require(properties.isNotEmpty()) { "Name at least one of name, email and tel" }
+    require(properties.isNotEmpty()) { "Name at least one of name, email, tel and address" }
     val picked = context.present(request(properties, multiple == true))
     val uri = picked.data?.data
     if (picked.resultCode != Activity.RESULT_OK || uri == null) return emptyList()
@@ -49,9 +52,22 @@ private fun request(properties: List<String>, multiple: Boolean): Intent {
     val rows = when {
         "tel" in properties -> Phone.CONTENT_URI
         "email" in properties -> Email.CONTENT_URI
+        "address" in properties -> StructuredPostal.CONTENT_URI
         else -> Contacts.CONTENT_URI
     }
     return Intent(Intent.ACTION_PICK, rows)
+}
+
+private fun address(rows: Cursor): ContactAddress {
+    fun part(column: String) = rows.getString(rows.getColumnIndexOrThrow(column)).orEmpty()
+    return ContactAddress(
+        addressLine = (part(StructuredPostal.STREET).lines() + part(StructuredPostal.POBOX)).filter(String::isNotBlank),
+        dependentLocality = part(StructuredPostal.NEIGHBORHOOD),
+        city = part(StructuredPostal.CITY),
+        region = part(StructuredPostal.REGION),
+        postalCode = part(StructuredPostal.POSTCODE),
+        country = part(StructuredPostal.COUNTRY),
+    )
 }
 
 /** The rows have the columns of [Data], or those of [Contacts] for a picked name. */
@@ -66,13 +82,14 @@ private fun read(resolver: ContentResolver, uri: Uri, properties: List<String>):
             val id = rows.getString(key) ?: continue
             val person = people.getOrPut(id) {
                 val names = if ("name" in properties) listOfNotNull(rows.getString(name)) else emptyList()
-                ContactInfo(name = names, email = emptyList(), tel = emptyList())
+                ContactInfo(name = names, email = emptyList(), tel = emptyList(), address = emptyList())
             }
             val found = if (kind < 0 || value < 0) null else rows.getString(value)
             if (found == null) continue
             people[id] = when (properties.find { kinds[it] == rows.getString(kind) }) {
                 "email" -> person.copy(email = person.email + found)
                 "tel" -> person.copy(tel = person.tel + found)
+                "address" -> person.copy(address = person.address + address(rows))
                 else -> person
             }
         }

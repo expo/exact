@@ -725,24 +725,33 @@ Call `selectContacts` directly from a press.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `selectContacts` | `properties: ("name" \| "email" \| "tel")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
+| `selectContacts` | `properties: ("name" \| "email" \| "tel" \| "address")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
 
 The names follow the
 [Contact Picker API](https://developer.mozilla.org/en-US/docs/Web/API/ContactsManager/select).
 List at least one of the `properties`. `multiple` is `false` by default.
-`ContactInfo` is `{ name: string[], email: string[], tel: string[] }`. A
-property is empty if you did not request it or the contact does not have it.
+`ContactInfo` is `{ name: string[], email: string[], tel: string[], address:
+ContactAddress[] }`. A property is empty if you did not request it or the
+contact does not have it.
 Closing the picker returns an empty list. Numbers arrive as the person wrote
 them, so `555-0100` has no country code.
 
+`ContactAddress` is `{ addressLine: string[], dependentLocality: string, city:
+string, region: string, postalCode: string, country: string }`, with the names
+of the [Contact Picker API](https://w3c.github.io/contact-picker/#contact-address).
+`addressLine` is the street, `dependentLocality` a district of the city and
+`region` the state or province. A part that the contact does not have is `""`.
+`country` is a code such as `US` where the system knows it, and otherwise what
+the person wrote.
+
 | Host | What the person can choose |
 |---|---|
-| iOS | One or several contacts, each with all its addresses and numbers |
-| Android 17 or later | One contact, or up to 50, each with its addresses and numbers. If you request only `tel` or only `email`, the person can leave some out |
-| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
-| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
+| iOS | One or several contacts, each with everything you requested |
+| Android 17 or later | One contact, or up to 50, each with everything you requested. If you request only `tel` or only `email`, the person can leave some out |
+| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one email address if you request `email`, otherwise one postal address if you request `address` |
+| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android. A browser can lack a property: the call then fails, and the message names it |
 
-If you request `email` or `tel`, iOS and Android 17 offer only contacts that
+If you request `email`, `tel` or `address`, iOS and Android 17 offer only contacts that
 have at least one of the requested kinds, also when you request `name`. In
 other browsers the call fails, and so does an empty `properties` list on
 every host. Offer a text field as well, as here:
@@ -767,7 +776,7 @@ In `app.test.contract`, supply the reply before the press.
 
 ```contract
 test "Choose a friend":
-  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"]}]
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"],"address":[]}]
   tap "choose"
   expect text "chosen" == "555-0100"
 ```
