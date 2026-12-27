@@ -4,8 +4,14 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 43] = [
-    ("only_one", "mounted.size < 4", "mounted.isEmpty()"),
+const SEEDS: [(&str, &str, &str); 45] = [
+    ("only_one", "mounted.count { !it.ending } < 4", "mounted.isEmpty()"),
+    ("failed_pane_counts", "mounted.count { !it.ending } < 4", "mounted.size < 4"),
+    (
+        "outgoing_pane_counts",
+        "if (shown.none(current.row::isSame)) unmount(current)",
+        "if (shown.none(current.row::isSame)) activity.postOwnerResult { unmount(current) }",
+    ),
     ("first_texture", "surfaces.find { it.matches(node) }", "surfaces.firstOrNull()"),
     ("first_recipient", "ExactWorldSurface.POST_ACCEPTED -> continue", "ExactWorldSurface.POST_ACCEPTED -> return"),
     ("no_scale", "canvas.scale(width / w, height / h)", "Unit"),

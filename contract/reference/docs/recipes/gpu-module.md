@@ -405,7 +405,8 @@ nothing, and its `error=` hears why:
 At most 4 app surfaces can be mounted at a time. Remove one before showing "terminal".
 ```
 
-A canvas on a page behind the one in front still counts. On the web each canvas has a worker of its
+A canvas on a page behind the one in front still counts, also while a new page moves in. One more is
+refused at once and stays stopped when the other page leaves. On the web each canvas has a worker of its
 own, and several at once have not been tried.
 
 Canvases can share a name. Some things then belong to each canvas, and some to the name:

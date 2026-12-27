@@ -200,7 +200,7 @@ internal class ExactWorldHost {
             when {
                 current != null -> current.surface.setArgs(row.args)
                 ended.any { it.row.isSame(row) } -> continue
-                mounted.size < 4 -> mount(row)
+                mounted.count { !it.ending } < 4 -> mount(row)
                 else -> {
                     val report = SurfaceReport(row)
                     ended = ended + report

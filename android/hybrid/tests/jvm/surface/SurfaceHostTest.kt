@@ -218,6 +218,30 @@ class SurfaceHostTest {
         for (pane in ExactAppSurface.opened) expect(1, pane.calls.count { it == "destroy" })
     }
 
+    fun aPaneTakesThePlaceOfOneThatTheSameTurnRemoves() {
+        shows(*four)
+        val first = ExactAppSurface.opened.first()
+        shows(*four.drop(1).toTypedArray(), fifth)
+        expect(emptyList<String>(), heard())
+        expect(5, ExactAppSurface.opened.size)
+        expect("destroy", first.calls.last())
+        expect(4, root.children.size)
+    }
+
+    fun aFailedPaneLeavesItsPlaceBeforeItsViewGoes() {
+        shows(*four)
+        SurfaceNative.shown = four.toList() + fifth
+        SurfaceNative.scene = SurfaceNative.shown
+        queue.drainOnOwner(1L, host) {}
+        ExactAppSurface.opened[1].listener.onFailure("lost")
+        // The turn reaches the main thread before the failed pane is detached.
+        activity.onMain.removeFirst()()
+        activity.settle()
+        expect(listOf("5 error lost"), heard())
+        expect(5, ExactAppSurface.opened.size)
+        expect(4, root.children.size)
+    }
+
     fun aRefusalWaitsForItsCanvas() {
         SurfaceNative.shown = four.toList() + fifth
         turn()
@@ -308,6 +332,8 @@ fun main() {
     SurfaceHostTest().thePageHearsEachTextOnceItHasTheCanvas()
     SurfaceHostTest().aNewCanvasGetsANewSurface()
     SurfaceHostTest().panesHaveIndependentLives()
+    SurfaceHostTest().aPaneTakesThePlaceOfOneThatTheSameTurnRemoves()
+    SurfaceHostTest().aFailedPaneLeavesItsPlaceBeforeItsViewGoes()
     SurfaceHostTest().aRefusalWaitsForItsCanvas()
     SurfaceHostTest().aRefusalOfACanvasThatIsGoneEnds()
     SurfaceHostTest().aMessageThatNoSurfaceTakesIsLogged()
