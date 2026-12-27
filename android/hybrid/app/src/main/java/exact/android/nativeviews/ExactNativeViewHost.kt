@@ -245,6 +245,11 @@ internal class ExactNativeViewHost private constructor(
 
     private fun showsThroughCanvas(nodeId: Int): Boolean = bindings[nodeId]?.showsThroughCanvas == true
 
+    /** Whether a video or native view is one that the canvas leaves a hole for when it is visible. */
+    private fun isUnderlay(id: Int): Boolean =
+        if (scene.nodes[id]?.kind == KIND_NATIVE_VIEW) bindings[id]?.isOverlay != true
+        else canvasView.videoLiveSpecCheck?.invoke(id) != false
+
     fun punchNativeViewDescendants(
         canvas: Canvas, container: SceneNode, wPx: Float, hPx: Float, density: Float, viewHeightPx: Float,
         hiddenReorderRowId: Int, transformFor: (Int) -> GestureController.TransformState?,
@@ -928,6 +933,8 @@ internal class ExactNativeViewHost private constructor(
                 binding.lastPropsJson = spec.propsJson
                 binding.instance = inst
                 lastVisibleOrder.clear()
+                // The canvas resets this only for a view behind it, which an overlay is not.
+                binding.viewport.inRow = false
             }
             if (!wasDeferring) shared.flushPendingEvents()
         } catch (t: Throwable) {
@@ -1033,7 +1040,7 @@ internal class ExactNativeViewHost private constructor(
             hiddenReorderRowId = hiddenReorderRowId,
             density = density,
             cache = occlusionCache,
-            isVideoUnderlay = canvasView.videoLiveSpecCheck ?: { true },
+            isUnderlay = ::isUnderlay,
             transformFor = transformFor,
         )
         binding.container.setBorder(

@@ -223,22 +223,34 @@ internal object NativeViewOcclusionAndLifecycleTest {
             host.applyTail(NativeViewHardeningTest.encodeExnvTail(true, specs), deltaWhole = true)
             host.sync(failClosed = true)
         }
-        // The same node changes its view, so an order or a hole kept from the last update shows.
-        for (tag in listOf("plain", "cover", "plain", "cover")) {
-            val covers = tag == "cover"
-            update(5 to "plain", 4 to tag)
-            val (row, top) = (0 until root.childCount).map(root::getChildAt).filterIsInstance<NativeViewport>().sortedBy { it.z }
-            requireTrue(row.z < canvas.z) { "$tag: the view in the list lies behind the canvas" }
-            requireEquals(covers, top.z > canvas.z, "$tag: above the canvas")
-            requireEquals(0.5f, top.container.alpha * top.container.contentAlpha, "$tag: opacity")
-            val hole = canvas.nativeViewPunchClipOut!!(Canvas(), 4, 1f, 100f, 100f)
-            requireEquals(covers, hole == ExactCanvasView.PUNCH_SKIP_HIDDEN, "$tag: no hole of its own")
+        // The same nodes change their views, so an order, a hole or a clip kept from the last update shows.
+        val cases = listOf("plain" to "plain", "plain" to "cover", "cover" to "cover", "cover" to "plain", "plain" to "cover")
+        for ((rowTag, topTag) in cases) {
+            val case = "$rowTag row, $topTag top"
+            val rowCovers = rowTag == "cover"
+            val covers = topTag == "cover"
+            update(5 to rowTag, 4 to topTag)
+            val (row, top) = (0 until root.childCount).map(root::getChildAt).filterIsInstance<NativeViewport>()
+            requireEquals(rowCovers, row.z > canvas.z, "$case: row above the canvas")
+            requireEquals(covers, top.z > canvas.z, "$case: top above the canvas")
+            if (rowCovers == covers) requireTrue(row.z < top.z) { "$case: the views keep the order of the page" }
+            requireEquals(0.5f, top.container.alpha * top.container.contentAlpha, "$case: opacity")
+            val under = listOf(5 to rowCovers, 4 to covers).filter { !it.second }.map { it.first }
+            val punch = canvas.nativeViewPunchClipOut!!
+            val own = listOf(5, 4).filter { punch(Canvas(), it, 1f, 100f, 100f) != ExactCanvasView.PUNCH_SKIP_HIDDEN }
+            requireEquals(under, own, "$case: holes of their own")
+            requireTrue(!row.inRow && !top.inRow) { "$case: a view is still cut away for the list that stretched before" }
             val holes = ArrayList<Int>()
             host.punchNativeViewDescendants(Canvas(), page, 100f, 100f, 1f, 100f, 0, { null }) { _, node, _, _ -> holes.add(node.id) }
-            requireEquals(if (covers) listOf(5) else listOf(5, 4), holes, "$tag: holes in a translucent page")
-            requireEquals(!covers, canvas.edges.behind.any { it(2) }, "$tag: the list keeps still when pulled")
-            val drawn = Canvas().also { top.container.draw(it) }
-            requireEquals(!covers, drawn.ops.any { it.op == "drawRect" && it.color == -1 }, "$tag: the page's background again")
+            requireEquals(under, holes, "$case: holes in a translucent page")
+            requireEquals(if (under.isEmpty()) 0 else 1, canvas.hardwareLayerAcquireCount, "$case: canvas layers for holes")
+            requireEquals(under.size == 2, canvas.edges.behind.any { it(2) }, "$case: the list keeps still when pulled")
+            val drawn = Canvas().also { top.container.draw(it) }.ops
+            requireEquals(!covers, drawn.any { it.op == "drawRect" && it.color == -1 }, "$case: the page's background again")
+            requireEquals(under.size == 2, drawn.any { it.isClear }, "$case: the row's hole in that background")
+            canvas.edges.recording = true
+            punch(Canvas(), 5, 1f, 100f, 40f)
+            canvas.edges.recording = false
         }
         host.onDestroy()
     }
