@@ -141,6 +141,9 @@ pub struct SizeIndex {
     next_generation: u64,
     /// Main-axis padding before and after the rows (LLP 1010 §6.9).
     padding: [f64; 2],
+    /// Space after each row that has a size. Every stored size includes it, and the extent
+    /// leaves out the one after the last row.
+    gap: f64,
     /// What the turn that armed it changed ([`SizeIndex::arm`]).
     journal: Option<Box<Journal>>,
 }
@@ -177,6 +180,7 @@ impl SizeIndex {
             epoch: u64::from(RETAINED) + 1,
             next_generation: 0,
             padding: [0.; 2],
+            gap: 0.,
             journal: None,
         })
     }
@@ -323,7 +327,7 @@ impl SizeIndex {
 
     fn estimate(&self) -> RowHeight {
         RowHeight {
-            height: self.estimate,
+            height: self.spaced(self.estimate),
             epoch: 0,
         }
     }
@@ -402,14 +406,55 @@ impl SizeIndex {
 
     /// The measured or provisional extent at this position.
     pub fn height(&self, index: usize) -> Option<f64> {
-        (index < self.len()).then(|| self.tree.leaf(index).height)
+        (index < self.len()).then(|| self.unspaced(self.tree.leaf(index).height))
+    }
+
+    fn spaced(&self, size: f64) -> f64 {
+        if size > 0. {
+            size + self.gap
+        } else {
+            0.
+        }
+    }
+
+    fn unspaced(&self, size: f64) -> f64 {
+        (size - self.gap).max(0.)
+    }
+
+    pub fn gap(&self) -> f64 {
+        self.gap
+    }
+
+    /// Put `gap` between the rows that have a size, measured or estimated.
+    pub fn set_gap(&mut self, gap: f64) -> Result<(), IndexError> {
+        let gap = valid_height(gap)?;
+        if gap == self.gap {
+            return Ok(());
+        }
+        let mut tree = self.tree.clone();
+        let first = tree.base + tree.head;
+        for size in &mut tree.sums[first..first + tree.len] {
+            if *size > 0. {
+                *size = self.unspaced(*size) + gap;
+            }
+        }
+        tree.rebuild();
+        if !tree.total().is_finite() {
+            return Err(IndexError::ExtentOverflow);
+        }
+        let old = core::mem::replace(&mut self.tree, tree);
+        if let Some(journal) = active_journal(&mut self.journal) {
+            journal.undo.push(Undo::Tree(Box::new(old)));
+        }
+        self.gap = gap;
+        Ok(())
     }
 
     /// Restore a collapsed row so it can enter the window for measurement.
     pub fn restore_estimate(&mut self, key: &str) -> Result<(), IndexError> {
         if let Some(i) = self.position(key) {
             self.note_row(i, self.tree.leaf(i));
-            self.tree.set(i, self.estimate)?;
+            self.tree.set(i, self.spaced(self.estimate))?;
             self.tree.set_epoch(i, 0);
         }
         Ok(())
@@ -421,16 +466,18 @@ impl SizeIndex {
             return None;
         }
         let row = self.tree.leaf(index);
-        (row.epoch != 0 && row.epoch != self.tree.pack_epoch(self.epoch)).then_some(row.height)
+        (row.epoch != 0 && row.epoch != self.tree.pack_epoch(self.epoch))
+            .then(|| self.unspaced(row.height))
     }
 
-    /// Height of rows `[0, end)`, including `end == len()`; O(log N).
+    /// Height of rows `[0, end)` with the gap after each, including `end == len()`; O(log N).
     pub fn prefix(&self, end: usize) -> Option<f64> {
         (end <= self.len()).then(|| self.tree.prefix(end))
     }
 
+    /// The height of all rows and of the gaps between them.
     pub fn total_height(&self) -> f64 {
-        self.tree.total()
+        self.unspaced(self.tree.total())
     }
 
     /// The rows and the padding after them: past every offset a port takes.
@@ -512,7 +559,7 @@ impl SizeIndex {
         token: MeasurementToken,
         height: f64,
     ) -> Result<bool, IndexError> {
-        let height = valid_height(height)?;
+        let height = self.spaced(valid_height(height)?);
         if self.measurement_token_at(i) != Some(token) {
             return Ok(false);
         }
@@ -723,7 +770,7 @@ fn valid_geometry(value: f64) -> Result<(), IndexError> {
 /// A turn's changes to an index, oldest first, after its scalars as armed.
 #[derive(Debug, Default)]
 struct Journal {
-    scalars: Option<(u64, u64, [f64; 2])>,
+    scalars: Option<(u64, u64, [f64; 2], f64)>,
     undo: Vec<Undo>,
 }
 
@@ -746,7 +793,7 @@ impl SizeIndex {
         let journal = self.journal.get_or_insert_with(Default::default);
         journal
             .scalars
-            .get_or_insert((self.epoch, self.next_generation, self.padding));
+            .get_or_insert((self.epoch, self.next_generation, self.padding, self.gap));
     }
 
     /// The turn stood: nothing more is recorded.
@@ -781,7 +828,7 @@ impl SizeIndex {
                     Undo::Membership(old) => (self.members, self.tree) = *old,
                 }
             }
-            (self.epoch, self.next_generation, self.padding) = scalars;
+            (self.epoch, self.next_generation, self.padding, self.gap) = scalars;
         }
         journal.undo.shrink_to(64);
         self.journal = Some(journal);

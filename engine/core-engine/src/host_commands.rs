@@ -453,12 +453,15 @@ fn reveal<const DATA: bool, const SELECT: u32>(
                 _ => return None,
             };
             let smooth = matches!(position, RevealPosition::Align { smooth: true, .. });
-            let block = block.as_str().unwrap_or("start");
+            let align = [
+                block.as_str().unwrap_or("start"),
+                inline.as_str().unwrap_or("nearest"),
+            ];
             let (row, offset) = session
                 .reveal_row(
                     name.as_str()?,
                     key,
-                    block,
+                    align,
                     outer,
                     offset.as_number(),
                     smooth,
@@ -818,13 +821,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             last = Some((slot, *position));
         }
-        if let (Some((slot, RevealPosition::Align { block, smooth, .. })), Some(session)) =
-            (last, self.session.as_mut())
+        if let (
+            Some((
+                slot,
+                RevealPosition::Align {
+                    block,
+                    inline,
+                    smooth,
+                },
+            )),
+            Some(session),
+        ) = (last, self.session.as_mut())
         {
-            let block = ["start", "center", "end", "nearest"][usize::from(block)];
+            let align = [block, inline]
+                .map(|edge| ["start", "center", "end", "nearest"][usize::from(edge)]);
             // If the list refuses the rows it needs there, the clip still moves and its report
             // asks for them again.
-            let _ = session.prepare_reveal(slot, block, smooth);
+            let _ = session.prepare_reveal(slot, align, smooth);
         }
     }
 

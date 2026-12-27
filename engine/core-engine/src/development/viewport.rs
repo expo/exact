@@ -246,10 +246,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return None;
             }
         }
-        // Windowed lists take vertical input even when their rows scroll horizontally.
+        // A vertical windowed list takes vertical input even when its rows scroll horizontally.
         let windowed = SELECT & exact_core_plan::WINDOWS != 0
             && session.observed_window_position(id).is_some();
-        let horizontal = !windowed && style.horizontal_scroll();
+        let horizontal = style.horizontal_scroll() && (!windowed || session.lists_across(id));
         let [x, y] = Self::overflow(session, id, &style);
         let (along, across) = if horizontal { (x, y) } else { (y, x) };
         Self::finger_scrolls(along, across).then_some(horizontal)

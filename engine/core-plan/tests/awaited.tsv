@@ -64,6 +64,7 @@ prop.initialItemCount	A bootstrap count on an eager list or another node has no 
 list.row-percentage-inset	Rounding percentage padding or margins on each row accumulates in the scroll range.	Use fixed lengths for vertical padding and margins. Eager rows and their contents also accept `0%`. Virtualized rows and their contents accept literal `0%` for padding if no theme token has that name.
 list.window-flex-percentage-height	A percentage height bound beneath an automatic-height flex row can resolve against different cross sizes.	Give the flex row a fixed height or its descendants fixed height bounds.
 list.row-percentage-height	Percentage heights below an eager row can fall between grid points or lack a definite basis. A direct row can use a percentage of the list height. A nested block view can use a percentage when every fixed parent height yields an exact 1/64-point result.	A single leaf can fill a fixed-height column in block flow with `100%` when neither box has padding or borders. A horizontal flex strip permits `100%` through definite boxes. Use fixed lengths for other heights and for minimum and maximum heights.
+list.row-percentage-width	An item of a horizontal window has a share of the list as its width. Its wrapper fits the item, so the share has nothing to resolve against.	Give the item a fixed width, `width="100%"`, or no width.
 list.row-image	An image in list content needs image layout and publication.	Use a row with supported content until the image entry is available.
 list.row-margin	The windowed wrapper requires a nonnegative definite outer block margin.	Use fixed, nonnegative top and bottom margins on the row.
 list.row-flex-basis	A definite flex basis changes the measured wrapper's height on one layout path.	Leave the outer row's flex basis automatic and give it a height.
@@ -76,12 +77,12 @@ list.scroll-overflow	Visible or clipped vertical overflow on an eager list leave
 list.content-alignment	Aligning overflowing list content at the center or end can change the origin of its rows.	Start the rows at the block start.
 list.collapsing-margin	A list's vertical margins can collapse through one or more block ancestors and change the parent's submitted frame.	Use a flex parent to contain the margin or move the spacing inside a row.
 list.percentage-box	A percentage flex basis, horizontal flex padding or percentage corner can resolve against a different list box or rounded dimension.	Give these list lengths in points.
-list.window-axis	A window has a flex, grid or changing display. Its index measures vertical block rows.	Use a vertical block list.
+list.window-axis	A window has a flex, grid or changing display, and its host windows vertical block rows only. The web and the test runner also window one row of items from left to right.	Use a vertical block list.
 list.window-insets	A window declares nonzero padding or gaps between rows. These change the position at which the port meets the rows.	Put the spacing inside the measured row.
 list.window-slot	A windowed row renders children supplied to a component outside the window.	Use an eager list or create the component call inside each row.
-list.window-policy	A window requests another start, end following, an alternate estimate axis or pinned membership.	Use the default scroll origin and retained-row policy, or select the host collection implementation.
+list.window-policy	A window requests another start, end following, an estimate for the other axis or pinned membership.	Use the default scroll origin and retained-row policy, or select the host collection implementation.
 list.grouped-cells	Two list declarations in one plan ask for native grouped-cell presentation.	Use the ungrouped cell style or select a grouped-cell host.
-list.estimate	The row estimate is computed, nonfinite or nonpositive.	Give the list a finite positive literal height estimate.
+list.estimate	The row estimate changes at run time, or is nonfinite or nonpositive.	Give the list a finite positive estimate, as a number or a derive without inputs.
 list.extent-range	The sum of estimated and measured extents exceeds signed 1/64-point layout coordinates. The prior window survives the refused turn.	Reduce the number of items or their row heights until the total fits.
 list.window-layout	The geometry turn cannot reserve or lay out a new window. The previous window and anchor remain available.	Retry the report after releasing retained work or simplifying the row.
 list.window-settlement	Repeated size and edge feedback has failed to settle within the collection report limit.	Use a stable row size and an edge handler that stops adding pages.

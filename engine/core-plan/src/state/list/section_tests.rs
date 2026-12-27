@@ -428,7 +428,14 @@ fn a_key_reveals_a_row_in_a_section_that_was_never_built() {
     let number = |n: u32| Value::Number(f64::from(n));
     let reveal = |s: &mut Session, row: u32, section: Option<u32>| {
         let outer = section.map(number);
-        let shown = s.reveal_row("list", &number(row), "start", outer.as_ref(), None, false);
+        let shown = s.reveal_row(
+            "list",
+            &number(row),
+            ["start"; 2],
+            outer.as_ref(),
+            None,
+            false,
+        );
         let (slot, _) = shown.unwrap().expect("the row is there");
         assert_eq!(s.target(&format!("r{row}")), Some(slot));
         // The host aligns the row that it finds in the scene, and then reports.
@@ -461,7 +468,14 @@ fn a_key_reveals_a_row_in_a_section_that_was_never_built() {
     let last = built.map(|name| name[1..].parse().unwrap()).max().unwrap();
     assert!((201..250).contains(&last), "{last}");
     reveal(&mut s, last, None);
-    let absent = s.reveal_row("list", &number(5), "start", Some(&number(2)), None, false);
+    let absent = s.reveal_row(
+        "list",
+        &number(5),
+        ["start"; 2],
+        Some(&number(2)),
+        None,
+        false,
+    );
     assert!(absent.unwrap().is_none());
 }
 
