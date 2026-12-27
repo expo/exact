@@ -320,8 +320,11 @@ pub(super) fn project<const MOTION: bool>(
         let hovered = paint::hover_paints(scene, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
-        // that has lost its last child can still hold that child's exit.
+        // that has lost its last child can still hold that child's exit. An image is a box too,
+        // and the widget that draws it takes its opacity.
+        let pictured = symbol.is_some() || photo.is_some() || graphic.is_some();
         let fades = !whole
+            && !pictured
             && matches!(kind, Kind::Box | Kind::Scroll)
             && (MOTION || !item.children.is_empty())
             && (meta.opacity < 1. || meta.opacity_varies);
@@ -529,7 +532,7 @@ pub(super) fn project<const MOTION: bool>(
             Kind::WebView => String::new(),
             Kind::Progress => String::new(),
             Kind::Field => paint::field_value(scene, companion, host.view.typed, node).to_owned(),
-            _ if symbol.is_some() || photo.is_some() || graphic.is_some() => String::new(),
+            _ if pictured => String::new(),
             Kind::Box if flags & (flag::SCROLLS | flag::EDITABLE | flag::PRESSABLE) == 0 => {
                 passive = meta.semantic_tag.as_deref() != Some("label")
                     && background.is_none()

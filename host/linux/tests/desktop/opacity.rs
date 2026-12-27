@@ -236,8 +236,16 @@ fn seeded_closed_transparent_section_shows_nothing() {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_form_that_dims_keeps_its_field_and_focus() {
-    let host = motion::boot(
-        r##"component App:
+    for (style, dims) in [
+        ("", "opacity=(busy ? 0.5 : 1)"),
+        ("style Dim:\n  opacity=0.5\n\n", "style=[busy ? Dim : none]"),
+    ] {
+        dimmed_form(style, dims);
+    }
+}
+
+fn dimmed_form(style: &str, dims: &str) {
+    let source = r##"component App:
   state busy = false
   state name = "Ada"
   action edit(next: string):
@@ -247,10 +255,10 @@ fn seeded_form_that_dims_keeps_its_field_and_focus() {
   view:
     column width=400 height=300:
       button "Dim" testId="dim" press=dim
-      box opacity=(busy ? 0.5 : 1):
+      box DIMS:
         input testId="name" aria-label="Name" value=name input=edit
-"##,
-    );
+"##;
+    let host = motion::boot(&format!("{style}{}", source.replace("DIMS", dims)));
     let [field, dim] = ["name", "dim"].map(|id| target(&host, id));
     let actions = [
         Action::Presented(1),
@@ -276,7 +284,7 @@ fn seeded_form_that_dims_keeps_its_field_and_focus() {
         state.present(frame).unwrap();
         assert!(
             state.widgets[&field].widget == entry,
-            "the field was rebuilt"
+            "{dims}: the field was rebuilt"
         );
         assert_eq!(draft.text(), "Ada Lovelace");
         assert_eq!(
@@ -286,5 +294,37 @@ fn seeded_form_that_dims_keeps_its_field_and_focus() {
         shown.push(entry.parent().unwrap().opacity());
     }
     assert!((shown[0] - 0.5).abs() < 0.01 && shown[1] == 1., "{shown:?}");
+    state.window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_faded_icon_keeps_its_widget() {
+    let host = motion::boot(
+        r##"component App:
+  state step = 0
+  action go:
+    step = step + 1
+  view:
+    column width=400 height=300:
+      button "{step}" testId="go" press=go
+      image "symbol:home" testId="fixed" width=20 height=20 opacity=0.5
+      image "symbol:home" testId="varies" width=20 height=20 opacity=(step == 1 ? 0.5 : 1)
+"##,
+    );
+    let icons = ["fixed", "varies"].map(|id| target(&host, id));
+    let go = target(&host, "go");
+    let actions = [Action::Presented(1), Action::Press(go), Action::End];
+    let mut frames = replies_with::<true>(host, actions, Options::default()).into_iter();
+    let mut state = window();
+    state.present(frames.next().unwrap()).unwrap();
+    let first = icons.map(|icon| state.widgets[&icon].widget.clone());
+    let mut frames = frames.peekable();
+    assert!(frames.peek().is_some());
+    for frame in frames {
+        state.present(frame).unwrap();
+        assert!(icons.map(|icon| state.widgets[&icon].widget.clone()) == first);
+    }
+    assert!(first.iter().all(|icon| (icon.opacity() - 0.5).abs() < 0.01));
     state.window.destroy();
 }
