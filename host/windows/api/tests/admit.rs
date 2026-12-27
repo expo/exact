@@ -596,6 +596,11 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     );
     let motion = using("motion(transition=\"none\")");
     assert!(motion.contains("each change already shows at once"));
+    let ended = using("motion(\"a\", then=seen)\n  action seen:\n    focus(\"a\")");
+    assert!(
+        ended.contains("do what `seen` does in this action"),
+        "{ended}"
+    );
     // Nobody could bring back the window of an app that does not keep running.
     let hidden = using("hideWindow()");
     assert!(hidden.contains("requires a primary window with keepRunning or a status item"));
