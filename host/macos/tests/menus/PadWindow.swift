@@ -13,7 +13,9 @@ extension ExactMacAppDelegate {
     let small = GCController.withMicroGamepad()
     // A game reads the small controller on a queue of its own.
     let game = GameButtons()
-    small.handlerQueue = DispatchQueue(label: "game")
+    let delivery = DispatchQueue(label: "game")
+    small.handlerQueue = delivery
+    full.handlerQueue = delivery
     small.physicalInputProfile.buttons[GCInputButtonX]!.pressedChangedHandler = { _, _, _ in
       game.changes += 1
     }
@@ -28,7 +30,13 @@ extension ExactMacAppDelegate {
     }
     func expect(_ log: String, _ press: () -> Void) {
       press()
-      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      // The controller calls its handler on delivery, which forwards the event to main.
+      delivery.sync {}
+      var drained = false
+      DispatchQueue.main.async { drained = true }
+      let deadline = Date().addingTimeInterval(5)
+      while !drained && Date() < deadline { _ = RunLoop.main.run(mode: .default, before: deadline) }
+      precondition(drained)
       let heard = host.snapshot?.text(node("log")) ?? "nothing"
       if heard != log { fatalError("\(heard) instead of \(log)") }
     }
