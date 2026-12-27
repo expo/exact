@@ -1,5 +1,5 @@
 use crate::compiled_components::{
-    boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, PropId,
+    boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, Plan, PropId,
 };
 
 #[test]
@@ -193,6 +193,65 @@ fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
         let plain = contract::compile_inline(&plain).unwrap();
         let [keyed, plain] = [keyed, plain].map(|plan| snap_tree(&boot(plan).unwrap()));
         assert_eq!(keyed == plain, equal, "{page}");
+    }
+}
+
+/// Two nested calls read a derive of the component around them. Eight calls of another component
+/// leave every body shared, and each derive still comes before what reads it.
+#[test]
+fn nested_calls_read_their_parents_derive_beside_other_shared_calls() {
+    let page = |pads: usize| {
+        format!(
+            r#"component App:
+  state name = "a"
+  view:
+    column:
+{}      column testId="outer":
+        Outer(name=name)
+        Outer(name="z")
+component Outer(name: string):
+  derive label = name + "!"
+  view:
+    column:
+      Inner(words=label + "1")
+      Inner(words=label + "2")
+component Inner(words: string):
+  derive shown = words + words
+  view:
+    column:
+      text shown
+      text `${{shown}}x`
+component Pad:
+  view:
+    text "pad"
+"#,
+            "      Pad()\n".repeat(pads)
+        )
+    };
+    let shown = |pads: usize, tier: contract::ComponentTier| {
+        let plan = contract::compile_at_tier(&page(pads), tier).unwrap();
+        let runner = boot(Plan::decode(&plan.encode()).unwrap()).unwrap();
+        let mut stack = vec![find_by_test_id(&runner, "outer").unwrap()];
+        let mut texts = Vec::new();
+        while let Some(view) = stack.pop() {
+            let node = runner.kernel().node(view).unwrap();
+            texts.extend(node.props.str(PropId::Text).map(str::to_owned));
+            stack.extend(node.children().iter().rev());
+        }
+        texts
+    };
+    use contract::ComponentTier::{Defs, Frames, Inline};
+    for pads in [0, 8] {
+        for tier in [Inline, Defs, Frames] {
+            assert_eq!(
+                shown(pads, tier),
+                [
+                    "a!1a!1", "a!1a!1x", "a!2a!2", "a!2a!2x", "z!1z!1", "z!1z!1x", "z!2z!2",
+                    "z!2z!2x"
+                ],
+                "{pads}"
+            );
+        }
     }
 }
 
