@@ -81,6 +81,10 @@ def refused(result, code):
         assert envelope["verdict"] != "pass" and envelope["exit_code"] == result.returncode
         observed = finding["actual"] or finding["id"]
         assert observed == code, (code, finding)
+    elif result.args[0] == BINS / "exact":
+        # The CLI prints uncatalogued codes in the finding's actual field.
+        actual, = [line.split() for line in result.stderr.splitlines() if line.split()[:1] == ["actual"]]
+        assert actual == ["actual", code], (code, result.stderr)
     else:
         diagnostic, = [line.strip() for line in result.stderr.splitlines() if line.strip().startswith("toolchain.")]
         assert diagnostic.partition(":")[0] == code, (code, diagnostic)
