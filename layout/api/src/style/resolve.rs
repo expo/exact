@@ -60,13 +60,13 @@ impl BoxStyle {
         self.automatic_content_minimum(axis) && !self.max_size[axis].is_intrinsic_keyword()
     }
 
-    /// Whether the width is `max-content` or `fit-content`, in a box that the cold flex path
-    /// sizes in a flex container as one with an automatic width that nothing stretches.
+    /// Whether the width is `max-content` or `fit-content`, in a box that the fast paths of a
+    /// block and of a flex container make as wide as its content.
     pub fn fits_content(&self) -> bool {
         matches!(
             self.size[0],
             LengthValue::Keyword(SizeKeyword::MaxContent | SizeKeyword::FitContent)
-        ) && self.display == Display::Flex
+        ) && matches!(self.display, Display::Block | Display::Flex | Display::Grid)
             && self.aspect_ratio.is_none()
     }
 

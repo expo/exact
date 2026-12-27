@@ -172,14 +172,14 @@ pub(crate) fn suggestions_refusal(
     let (hosts, remedy) = if kind == SuggestionKind::Range {
         ("The web, Linux and Windows mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
     } else if kind == SuggestionKind::Text {
-        ("The web and iOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
+        ("The web, iOS and macOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
     } else {
         ("The web offers", "`{target}` offers no suggestions for a picker. Remove `list` and show a `button` for each suggestion below the field")
     };
     let shown = target == "web"
         || matches!(
             (target, kind),
-            ("linux" | "windows", SuggestionKind::Range) | ("ios", SuggestionKind::Text)
+            ("linux" | "windows", SuggestionKind::Range) | ("ios" | "macos", SuggestionKind::Text)
         );
     (!shown).then(|| {
         contract_lower::LowerError {
@@ -211,7 +211,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
         format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
-        let shows_at_once = matches!(target, "android" | "linux" | "web");
+        let shows_at_once = matches!(target, "linux" | "web");
         let mut times = local::REMINDER_TIMES.iter();
         let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
         format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform == \"ios\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")

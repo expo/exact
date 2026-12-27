@@ -16,7 +16,8 @@ hit-slop = []
 image-blur = []
 press = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
-clipboard-html = ["dep:exact-pkg-clipboard"]
+clipboard-html = ["dep:exact-pkg-clipboard", "exact-pkg-clipboard/html"]
+clipboard-png = ["dep:exact-pkg-clipboard", "exact-pkg-clipboard/png"]
 inline-text = []
 select = ["exact-core-engine/form-controls"]
 toggles = ["exact-core-engine/form-controls"]
@@ -55,6 +56,9 @@ exact-schema = { path = "../../kernel/schema" }
 
 [target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
 exact-stdlib = { path = "../../engine/stdlib" }
+
+[target.'cfg(exact_inline_atoms)'.dependencies]
+exact-markdown = { path = "../../markdown" }
 
 [target.'cfg(exact_canvas_images)'.dependencies]
 exact-svg-parse = { path = "../../svg-parse" }
@@ -161,6 +165,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_scroll_zoom)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',
+  'cfg(exact_selection_events)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',

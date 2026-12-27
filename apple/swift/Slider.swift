@@ -61,7 +61,7 @@ final class SceneSlider: UISlider {
   override func accessibilityIncrement() { adjust(1) }
   override func accessibilityDecrement() { adjust(-1) }
   private func adjust(_ direction: Float) {
-    guard isEnabled else { return }
+    guard isEnabled, isUserInteractionEnabled else { return }
     value += direction * (step > 0 ? step : (maximumValue - minimumValue) / 10)
     moved()
   }
@@ -159,8 +159,10 @@ extension SessionView {
       let form: ExactSceneFormControl = snapshot.row(id, .formcontrol)
     else { return }
     slider.host = self
-    slider.isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
-    if !slider.isEnabled || slider.identity != (id, node.generation) { slider.drag = nil }
+    slider.isEnabled = node.flags & SceneFlag.disabled == 0
+    if !slider.isEnabled || snapshot.inert(id) || slider.identity != (id, node.generation) {
+      slider.drag = nil
+    }
     slider.identity = (id, node.generation)
     slider.accessibilityLabel = snapshot.name(id)
     // Without a direction, UIKit mirrors a control under a language read from the right.

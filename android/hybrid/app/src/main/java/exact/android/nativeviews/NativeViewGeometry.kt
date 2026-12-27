@@ -349,7 +349,7 @@ internal fun resolveEffectiveInertAndDisabledGeometry(
  * enclosing canvas BEFORE opening a translucent ancestor's `saveLayerAlpha`, matching
  * `ExactVideoHost.punchVideoDescendants` so overlays painted after the native view composite cleanly.
  */
-internal fun punchNativeViewDescendantsGeometry(
+internal fun CanvasPrimitives.punchNativeViewDescendantsGeometry(
     canvas: Canvas,
     scene: SceneState,
     container: SceneNode,
@@ -367,18 +367,11 @@ internal fun punchNativeViewDescendantsGeometry(
 ) {
     if (depth >= MAX_SCENE_DEPTH || container.children.isEmpty()) return
     val scSave = canvas.save()
+    clipContent(canvas, container, wPx, hPx)
     if (container.isScrollable) {
-        canvas.clipRect(0f, 0f, wPx, hPx)
         canvas.translate(
             -(container.scrollX * density).roundToInt().toFloat(),
             -(scene.shownScrollY(container) * density).roundToInt().toFloat(),
-        )
-    } else if (container.clipEnabled) {
-        canvas.clipRect(
-            container.clipX * density,
-            container.clipY * density,
-            (container.clipX + container.shownClipW) * density,
-            (container.clipY + container.shownClipH) * density,
         )
     }
     for (cid in container.children) {

@@ -12,6 +12,10 @@ private func resizeGradient<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CAL
 @inline(__always)
 private func stopGradientEnds(_: some Sequence<CALayer>) {}
 
+@MainActor private func applyGestureTransform(_: ExactSceneTransform, in _: some UIView) -> Bool {
+  false
+}
+
 /// Session-owned model transforms.
 @MainActor
 final class TransformHost {
@@ -58,6 +62,21 @@ final class TransformHost {
 
   private func applyRow(_ row: ExactSceneTransform, on session: SessionView) {
     let id = row.node
+    let gesture = row.transitions & (1 | 4 | 128) != 0 && applyGestureTransform(row, in: session)
+    var row = row
+    // A photo can fade or resize while the handle supplies its transform.
+    if gesture { row.transitions &= ~(1 | 4 | 32 | 128) }
+    if row.touch_action != 0 || row.transitions != 0 {
+      let policy = policies[id] ?? PresentationPolicy(row)
+      policies[id] = policy
+      policy.sync(row, in: session)
+    } else {
+      clear(id)
+    }
+    if gesture {
+      active.remove(id)
+      return
+    }
     var dx = CGFloat(row.tx)
     var dy = CGFloat(row.ty)
     if row.tx_pct != 0 || row.ty_pct != 0 {
@@ -67,13 +86,6 @@ final class TransformHost {
         } ?? .zero
       dx += CGFloat(row.tx_pct) * 0.01 * bounds.width
       dy += CGFloat(row.ty_pct) * 0.01 * bounds.height
-    }
-    if row.touch_action != 0 || row.transitions != 0 {
-      let policy = policies[id] ?? PresentationPolicy(row)
-      policies[id] = policy
-      policy.sync(row, in: session)
-    } else {
-      clear(id)
     }
     var matrix = CATransform3DMakeTranslation(dx, dy, CGFloat(row.tz))
     if row.angle != 0 {

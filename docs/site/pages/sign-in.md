@@ -19,7 +19,7 @@ routes nav:
   notes "/" Notes:
     when signedIn else redirect login
     note "/note/:id" Note
-  login "/login" Login
+  login "/login" ?next: string = "/" Login
   notfound render=build
 
 component App:
@@ -28,9 +28,9 @@ component App:
   provide:
     signIn
     signOut
-  action signIn(name: string):
+  action signIn(name: string, location: string):
     me = name
-    nav = reset(nav, path("notes"))
+    nav = reset(nav, location)
   action signOut:
     me = ""
     nav = reset(nav, path("login"))
@@ -40,13 +40,13 @@ component App:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
       outlet
 
-component Login:
+component Login(next: string):
   inject:
-    signIn: action(string)
+    signIn: action(string, string)
   view:
     column gap=8 padding=16:
       h1 "Sign in"
-      button "Sign in as Kit" press=signIn("Kit") testId="sign-in"
+      button "Sign in as Kit" press=signIn("Kit", next) testId="sign-in"
 
 component Notes:
   inject:
@@ -63,10 +63,13 @@ component Note(id: string):
 ```
 
 - A guard also covers the routes indented under its route.
+- The query `next` of the login route receives the address that the guard refused. A person who opens a link to `/note/groceries` while signed out signs in and arrives at that note. Without `?next`, the address is lost.
+- A link can carry any `next`. An action that calls `reset` with an address outside the app is refused and its changes are undone, so such a link opens no other site and signs nobody in.
 - A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
 - Give every resource of the root that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Signing out then removes its answer at once. Without the `when`, the next person sees the last one's answer until a new one arrives. `exact check` names such resources (`lower-signed-out-answer`).
 - An action that switches from one person to another, with no moment signed out between them, shows the first one's answer until the new one arrives. If the request has the token or ID as an argument, `current(orders)` is false meanwhile.
 - Call `reset` only for a sign-in and a sign-out. [To move between screens](contract.md#move-between-screens), use `select`, `open` or `go`.
+- For a code that several people share, such as a class code, write `input type="password" autocomplete="off"`. The field hides the code, and iOS does not offer to save it. After a sign-in with a password field that has no `autocomplete`, or has `current-password` or `new-password`, iOS shows its "Save Password?" sheet over the app. Use `one-time-code`, which has no sheet either, for a code that the person receives in a message. A browser can still [offer to save](https://developer.mozilla.org/docs/Web/Security/Practical_implementation_guides/Turning_off_form_autocompletion) what is typed in a password field. If the code need not be hidden, use `type="text"`.
 - A guard chooses the screen and protects no data. The server must still check who asks before it answers.
 - If the guard reads a resource with `keep`, the last answer opens the guarded screen at the next launch and in a new window when the server cannot be reached. An answer 401 or 403 from the server deletes it, and the guard refuses. In an app without `partition account`, `reset` deletes it too. A state of the app, such as `locked`, does not: it starts at its declared value in the next window, which then opens the screen. Let the server or a sign-out with `reset` end the access.
 - Keep what a person types [where the next person cannot see it](forms.md).
@@ -428,6 +431,8 @@ login to that account. Delete them before sign-out if required.
 The standalone iOS account host supports SVG, alerts, dialogs, gestures,
 drag handles, reorder lists and `share`. For `copyText`, declare
 `@exact/clipboard` in `packages` and `clipboard.write` in `grants`.
+With `share_target`, the iOS share sheet can [post a share with the
+login's token](../../@main/contract/reference/APP-JSON.md#posting-the-text-from-the-sheet).
 For a sign-out confirmation, call `showModal("confirm")` from the first
 button. Call `exactSignOut()` only in the dialog's confirmation action.
 

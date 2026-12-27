@@ -23,11 +23,16 @@ exact-gpu-manifest = { path = "../../gpu/manifest" }
 exact-painted = { path = "../../painted" }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
+exact-vector = { path = "../../vector" }
 png = "0.18"
 
 [[example]]
 name = "scroll"
 path = "scroll/canonical.rs"
+
+[[example]]
+name = "page"
+path = "page/main.rs"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
@@ -45,7 +50,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = ["std", 
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CADisplayLink", "CAFrameRateRange", "CALayer", "CAMediaTimingFunction", "CAMetalLayer", "CARenderer", "CATransaction", "CATransform3D", "CABase", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-video", "objc2-metal"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }
 
 # These compute pictures a pixel at a time.
 [profile.dev.package.exact-canonical]

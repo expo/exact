@@ -99,6 +99,32 @@ fn a_photo_measures_both_touches_in_its_own_space() -> Result<()> {
     )
 }
 
+#[test]
+#[ignore = "samples the mounted photo and gesture layers on an owned simulator"]
+fn gesture_timing_follows_the_current_style() -> Result<()> {
+    let source = root().join("apple/tool/tests/gestures/gesture-timing/app.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "gesture-timing", &source)?;
+    let mut device = Simulator::named(&format!("gesture-timing-{}", std::process::id()))?;
+    let result = device
+        .install(&product)
+        .and_then(|_| device.launch_once(&product, "timing.json", &["--gesture-timing-suite"]));
+    device.delete()?;
+    let samples = result?;
+    eprintln!("{samples}");
+    assert_eq!(samples["mounted"], 50.0);
+    assert_eq!(samples["competing"], false);
+    assert_eq!(samples["fade"], true);
+    assert!((samples["midpoint"].as_f64().unwrap() - 100.).abs() < 2.);
+    assert_eq!(samples["stopped"], 50.0);
+    assert_eq!(samples["card"], 150.0);
+    Ok(())
+}
+
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
     let source = root()
         .join("apple/tool/tests")

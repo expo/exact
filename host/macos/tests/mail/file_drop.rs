@@ -25,7 +25,7 @@ final class ReaderModule: ExactModule {
     return try await context.withFile(args.path, for: call) { [context] url in
       try await context.releasePickedFile(args.path, for: call)
       let copy = try Data(contentsOf: url)
-      precondition(copy == bytes && url.lastPathComponent == "file.txt")
+      precondition(copy == bytes && url.lastPathComponent == "file.csv")
       return String(decoding: copy, as: UTF8.self)
     }
   }
