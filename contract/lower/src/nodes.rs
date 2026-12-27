@@ -68,6 +68,18 @@ impl Lowerer<'_> {
                 *span,
             );
         }
+        let (player_attrs, player_children) = media::sources(
+            (tag, parent_tag),
+            !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
+            attrs,
+            children,
+            self.cx.shortcut_platform,
+            *span,
+        )?
+        .unzip();
+        let attrs = player_attrs.as_ref().unwrap_or(attrs);
+        let written_children = children;
+        let children = player_children.as_ref().unwrap_or(children);
         let capture_omissions = self
             .sites
             .as_ref()
@@ -97,7 +109,6 @@ impl Lowerer<'_> {
             )?
             .unzip();
         let attrs = bar_attrs.as_ref().unwrap_or(attrs);
-        let written_children = children;
         let children = bar_children.as_ref().unwrap_or(children);
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
@@ -294,9 +305,7 @@ impl Lowerer<'_> {
                 if let Some(sites) = &mut self.sites {
                     sites.dialog_bind.get_or_insert(a.span);
                 }
-                if self.profile == Profile::Terminal
-                    || self.cx.shortcut_platform.is_some_and(|host| host != "web")
-                {
+                if self.profile == Profile::Terminal || self.cx.shortcut_platform == Some("tvos") {
                     return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
                 }
                 let mut owner = arm;
@@ -504,14 +513,6 @@ impl Lowerer<'_> {
         // As written: the refusal of a `class` names it, not the rows it expands to.
         options::check_optgroup(tag, attrs, *span)?;
         controls::multiple::check_options(tag, expanded, children)?;
-        media::check_sources(
-            (tag, parent_tag),
-            !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
-            attrs,
-            children,
-            self.cx.shortcut_platform,
-            *span,
-        )?;
         let option_text = options::held_text(tag, positional, attrs, children, *span)?;
         let (positional, children) = match &option_text {
             Some((text, _)) => (std::slice::from_ref(text), &[][..]),
@@ -851,6 +852,16 @@ impl Lowerer<'_> {
             &mut bindings,
         );
         self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        // CSS Overflow 4 §5.1.1: a clamped text ends in an ellipsis. A browser draws it, and a
+        // native host reads it from this row.
+        if self.cx.native_scene && crate::shorthands::clamped(tag, expanded) {
+            let end = self.fixed(true, "ellipsis");
+            bindings.push(style_row(
+                exact_kernel_style::StyleId::TextOverflow,
+                end,
+                IMPLIED,
+            ));
+        }
         if tag == "time" && expanded.iter().any(|a| a.name == "format" && matches!(&a.value, Expr::Str(v, _) if matches!(v.as_str(), "relative" | "timer" | "countdown"))) {
             bindings.push(style_row(exact_kernel_style::StyleId::FontVariantNumeric, self.fixed(true, "tabular-nums"), IMPLIED));
         }
@@ -1341,6 +1352,8 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(children)
         } else if option_text.is_some() {
             std::borrow::Cow::Borrowed(&[][..])
+        } else if let Some(children) = player_children {
+            std::borrow::Cow::Owned(children)
         } else {
             std::borrow::Cow::Borrowed(written_children.as_slice())
         };

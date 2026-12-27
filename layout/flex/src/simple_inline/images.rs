@@ -16,7 +16,7 @@ pub(super) fn image_child_is_simple(
 ) -> bool {
     let s = info.style;
     let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
-    let limit = |v: LengthValue| v == LengthValue::Auto || given(v);
+    let limit = |v: LengthValue| v.is_auto() || given(v);
     let align = s.alignment_in(parent);
     s.leaf_sizing.is_replaced()
         && allowed & ALLOW_LEAF != 0
@@ -50,7 +50,7 @@ fn open_sizes_are_simple(
 ) -> bool {
     let unresolved = |v: LengthValue| v.is_percentage() && basis[0].is_none();
     let has_ratio = || src.measure([None; 2]).is_ok_and(|m| m.ratio.is_some());
-    (0..2).all(|a| size[a].is_some() || s.size[a] == LengthValue::Auto)
+    (0..2).all(|a| size[a].is_some() || s.size[a].is_auto())
         && !unresolved(s.min_size[0])
         && !unresolved(s.max_size[0])
         && has_ratio()
@@ -95,7 +95,7 @@ pub(super) fn settle_images(
         }
         // The least width of an image that is as wide as its style gives counts only where the
         // line shrinks it, which the general solver does.
-        let as_given = it.size[0].is_some() && s.flex_basis == LengthValue::Auto;
+        let as_given = it.size[0].is_some() && s.flex_basis.is_auto();
         proved &= m.a != 0
             || !it.stretch()
             || it.basis_definite() && (as_given || !s.automatic_content_minimum(0));
@@ -122,7 +122,7 @@ pub(super) fn settle_images(
             continue;
         }
         // A column as wide as its content does not read the width that a flex basis gives.
-        if m.c_inner[0].is_none() && s.flex_basis != LengthValue::Auto {
+        if m.c_inner[0].is_none() && !s.flex_basis.is_auto() {
             return None;
         }
         let natural = it.nat_w + it.edges[0];

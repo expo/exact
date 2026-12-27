@@ -541,7 +541,11 @@ pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
             api["events"][&view.name][&event.name] = serde_json::json!(wire_type(&event.payload));
         }
         for command in &view.commands {
-            api["commands"][&view.name][&command.name] = serde_json::json!(fields(&command.args));
+            let args = serde_json::json!(fields(&command.args));
+            api["commands"][&view.name][&command.name] = match command.answers() {
+                true => serde_json::json!([args, wire_type(&command.result)]),
+                false => args,
+            };
         }
     }
     api

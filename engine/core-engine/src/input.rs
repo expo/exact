@@ -39,6 +39,7 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
+        Files(wire) if wire.is_empty() => EventKind::Error,
         Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
         Blur => EventKind::Blur,
         Submit => EventKind::Submit,
@@ -1283,6 +1284,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         #[cfg(not(exact_core_no_std))]
+        if event == EventKind::Close && self.retires_close(target.node) {
+            return Verdict::Dropped;
+        }
+        #[cfg(not(exact_core_no_std))]
         self.collect_before_cancel(event);
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
@@ -1420,6 +1425,7 @@ mod contact;
 
 #[cfg(any(
     exact_engine_development,
+    feature = "pointer-events",
     feature = "contact-input",
     all(exact_native, any(exact_host_appkit, exact_context_events))
 ))]

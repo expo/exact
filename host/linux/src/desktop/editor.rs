@@ -140,7 +140,11 @@ impl Inbox {
             .iter()
             .filter_map(|b| Some((b.package, b.present?)))
             .collect();
-        if factories.is_empty() && !cfg!(any(feature = "clipboard", feature = "clipboard-read")) {
+        // A view command reaches its view only while the window is in front.
+        if factories.is_empty()
+            && !calls.commands_views()
+            && !cfg!(any(feature = "clipboard", feature = "clipboard-read"))
+        {
             return Ok(None);
         }
         let (tx, requests) = unbounded();

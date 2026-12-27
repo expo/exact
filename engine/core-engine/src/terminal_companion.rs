@@ -448,6 +448,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, if cancel { Cancel } else { Close }, None)
     }
 
+    /// Whether an item opens the dialog (LLP 1259.003).
+    pub fn binds_dialog(&self, node: u32) -> bool {
+        let close = self
+            .mounted_node(node)
+            .and_then(|(session, id)| session.handler_row(id, EventKind::Close));
+        close.is_some_and(|row| exact_core_plan::closes_bound_dialog(&self.plan, &row))
+    }
+
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
         use EventKind::{Blur, Focus};
         let Some((session, id)) = self.mounted_node(node) else {
@@ -644,6 +652,36 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
         self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
+    }
+
+    /// Send a mouse event to the element that the host chose.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_pointer(
+        &mut self,
+        node: u32,
+        event: EventKind,
+        sample: PointerSample,
+    ) -> Result<(), String> {
+        let button = match event {
+            EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel => 0.,
+            EventKind::Pointermove => -1.,
+            _ => return Err("invalid companion pointer event".into()),
+        };
+        // A mouse without a pressure sensor reports 0.5 while a button is down.
+        let (buttons, pressure) = if sample.pressed { (1., 0.5) } else { (0., 0.) };
+        let primary = self.plan.names_primary().then_some(Value::Bool(true));
+        let character = self.plan.names_character().then_some(Value::NONE);
+        let record = super::input::pointer_record(
+            "mouse",
+            sample.border.map(f64::from),
+            sample.client.map(f64::from),
+            button,
+            buttons,
+            pressure,
+            sample.modifiers,
+            [primary, character],
+        );
+        self.companion_dispatch(node, event, None, &[record])
     }
 
     /// Runs the action of a canvas for a text that its surface sent, or for why it ended.
@@ -874,6 +912,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 );
                             }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointerdown => meta.pointer.down = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointermove => meta.pointer.moves = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointerup => meta.pointer.up = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointercancel => meta.pointer.cancel = true,
                             #[cfg(feature = "shortcut-menu")]
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,

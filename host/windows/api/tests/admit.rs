@@ -236,6 +236,69 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn seeded_pointer_events_need_the_standard_program() {
+    let page = |events: &str| {
+        plan(&format!(
+            "component App:\n  state x = 0\n  action at(e: PointerEvent):\n    x = e.offsetX\n  view:\n    box width=80 height=80{events}\n"
+        ))
+    };
+    let runner = |events: &str| admit(&page(events), &App::default()).unwrap();
+    assert_eq!(runner(""), Runner::Plain);
+    for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
+        assert_eq!(runner(&format!(" {event}=at")), Runner::Standard, "{event}");
+        for (element, why) in [
+            (r#"text "Outer" {event}=at"#, None),
+            (
+                "text:\n      text \"Outer \"\n      text \"inner\" {event}=at",
+                Some("inside another `text`"),
+            ),
+            (
+                "text:\n      if x == 0:\n        text \"inner\" {event}=at",
+                Some("inside another `text`"),
+            ),
+            (
+                r#"input type="range" value=x aria-label="Level" {event}=at"#,
+                None,
+            ),
+            (
+                r#"input value="" aria-label="Name" {event}=at"#,
+                Some("text field"),
+            ),
+        ] {
+            let page = plan(&format!(
+                "component App:\n  state x = 0\n  action at(e: PointerEvent):\n    x = e.offsetX\n  view:\n    {}\n",
+                element.replace("{event}", event)
+            ));
+            match why {
+                None => assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard),
+                Some(why) => assert!(refused(&page).contains(why), "{element}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_a_part_of_a_paragraph_that_does_something_is_refused() {
+    for part in [
+        "hover=over",
+        "press=go role=\"button\"",
+        "href=\"https://example.com\"",
+    ] {
+        let page = |outer: &str, inner: &str| {
+            plan(&format!(
+                "component App:\n  state on = false\n  action over(now: bool):\n    on = now\n  action go:\n    on = true\n  view:\n    text {outer}:\n      text \"Outer \"\n      text \"inner\" {inner}\n"
+            ))
+        };
+        admit(&page("hover=over", ""), &App::default()).unwrap();
+        let why = refused(&page("hover=over", part));
+        assert!(
+            why.contains("inside another `text`, and opens no link"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn a_drag_of_a_list_is_refused_with_what_windows_has() {
     for event in ["scrolldragstart", "scrolldragend"] {
         let why = refused(&plan(&format!(
@@ -701,7 +764,7 @@ fn an_app_surface_is_refused_by_the_build() {
     let app = r#"{"app": {"id": "a.b"}, "surfaces": {"meter": "meter_view::Meter"}}"#;
     std::fs::write(dir.path().join("app.json"), app).unwrap();
     let why = describe(dir.path(), false).unwrap_err();
-    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS, macOS or Linux, or leave the canvas out.");
+    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.");
 }
 
 #[test]
@@ -909,4 +972,37 @@ fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
         let message = refused(&page(&format!("aria-keyshortcuts={keys}")));
         assert!(message.contains("Write `Mod`"), "{message}");
     }
+}
+
+#[test]
+fn only_an_app_with_a_stream_needs_the_streams_program() {
+    let feed = |header: &str| {
+        plan(&format!(
+            "source edits() -> string:\n  url \"https://example.test/edits\"\n{header}component App:\n  resource event = edits() as shape string else empty()\n  view:\n    text event\n"
+        ))
+    };
+    let (mut app, _) = hello();
+    let header = "  header \"Authorization\" \"Bearer x\"\n";
+    assert_eq!(admit(&feed(""), &app).unwrap(), Runner::Standard);
+    assert!(refused(&feed(header)).contains("Windows cannot send"));
+    app.streams = "event record - - 60000 0 0".into();
+    let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
+    assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
+    assert!(decode(&bytes, Runner::Web).is_err());
+    let secret = header.replace("Bearer x", "Bearer {secret:token}");
+    assert!(admit(&feed(&secret), &app).is_err());
+    let rows = exact_linux_api::Binding {
+        version: 1,
+        url: "https://example.test/edits".into(),
+        rows: Vec::new(),
+    };
+    let app = App {
+        local: Some(rows),
+        ..app
+    };
+    let refusals = format!("{:?}", admit(&feed(""), &app).unwrap_err());
+    assert!(
+        refusals.contains("Sample rows cannot answer a stream"),
+        "{refusals}"
+    );
 }
