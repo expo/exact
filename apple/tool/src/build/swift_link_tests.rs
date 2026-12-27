@@ -218,6 +218,7 @@ fn status_bar_declarations_select_only_the_optional_controller_source() {
         ("", false, false),
         (r#"status-bar-animation="fade""#, false, false),
         (r#"status-bar-style="auto""#, false, true),
+        (r#"-exact-defer-system-gestures="bottom""#, false, true),
         ("system-bars-hidden=false", false, true),
         ("", true, true),
     ] {
