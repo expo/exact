@@ -5,13 +5,13 @@ import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
 
-const source = (gate, write) => `routes nav:
+const source = (gate, write, parts) => `${parts ? 'use getInfo, DeviceInfo from "local/hardware"\n' : ''}routes nav:
   home "/" render=client
   about "/about/:id" render=client
 component App:
   state opened = false
   resource label = load() as shape string${gate}
-${write ? '  mutation saved as shape string\n  action keep:\n    send saved = save()\n' : ''}  action open:
+${write ? '  mutation saved as shape string\n  action keep:\n    send saved = save()\n' : ''}${parts ? '  mutation info as shape DeviceInfo\n  action inspect:\n    send info = getInfo()\n' : ''}  action open:
     opened = true
   view:
     column navigationKey=\`\${top(nav).id}\`:
@@ -20,7 +20,7 @@ ${write ? '  mutation saved as shape string\n  action keep:\n    send saved = sa
           text "Home"
           text label testId="label"
           button "Open" press=open
-${write ? '          button "Keep" press=keep\n' : ''}          link "About" href=path("about", "us")
+${write ? '          button "Keep" press=keep\n' : ''}${parts ? '          button "Inspect" press=inspect\n          box width=300 height=60 gesture="swipe(right)" swiperight=open\n' : ''}          link "About" href=path("about", "us")
       if top(nav).name == "about":
         text "About"
 `;
@@ -29,19 +29,31 @@ const kinds = {
   shell: [{web_routes: {client_shell: true}}, /\/assets\/session\.[^/]*\.js$/],
   split: [{}, /^\/regions\//, true],
 };
+const own = {script: {type: 'importmap', text: {imports: {site: '/site.mjs'}}}};
+const mapped = {'shell with an import map': [{...kinds.shell[0], host: {web: {head: [own]}}}, kinds.shell[1]]};
+/** The views of this shell load by themselves. */
+const parted = {parts: [{...kinds.shell[0], packages: ['local/hardware']}, kinds.split[1], false, true]};
+const hardware = {
+  'module.contract': 'type DeviceInfo = {\n  os: string,\n}\n\nmodule:\n  async getInfo() -> DeviceInfo\n',
+  'web/index.mjs': "export function implementation() { return {getInfo: async () => ({os: 'web'})}; }",
+};
 
 /** Publishes the app and opens it with its startup scripts held. */
-async function held(kind, gate, check) {
-  const [config, startup, write] = kinds[kind];
+async function held(kind, gate, check, address = '') {
+  const [config, startup, write, parts] = {...kinds, ...mapped, ...parted}[kind];
   const root = mkdtempSync(join(tmpdir(), 'exact-startup-modules-')), app = join(root, 'app'), site = join(root, 'site');
   const requests = [], waiting = [], release = Promise.withResolvers(), started = Promise.withResolvers();
   let browser, server;
   try {
     mkdirSync(app);
     writeFileSync(join(app, 'app.json'), JSON.stringify({name: 'Labels', app: {id: 'dev.exact.labels', name: 'Labels'}, ...config}));
+    if (parts) {
+      mkdirSync(join(app, 'modules/hardware/web'), {recursive: true});
+      for (const [name, text] of Object.entries(hardware)) writeFileSync(join(app, 'modules/hardware', name), text);
+    }
     writeFileSync(join(app, 'label.ts'), 'export const label = "Written by the app";');
     writeFileSync(join(app, 'app.ts'), "import {label} from './label'; export function load() { return label; } export async function save() { return label; }");
-    writeFileSync(join(app, 'app.contract'), source(gate, write));
+    writeFileSync(join(app, 'app.contract'), source(gate, write, parts));
     const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site]);
     expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
     server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
@@ -52,16 +64,16 @@ async function held(kind, gate, check) {
         started.resolve();
         await release.promise;
       }
-      const file = Bun.file(join(site, pathname === '/' ? 'index.html' : pathname));
+      const file = Bun.file(join(site, pathname === '/' || pathname === '/about/us' ? 'index.html' : pathname));
       return await file.exists() ? new Response(file) : new Response(null, {status: 404});
     }});
     browser = await suiteBrowser();
     const page = await browser.newPage(), errors = [];
     page.setDefaultTimeout(5000);
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(server.url.href, {waitUntil: 'commit'});
+    await page.goto(server.url.href + address, {waitUntil: 'commit'});
     await started.promise;
-    const modules = () => requests.filter(path => /^\/assets\/app\..*\.mjs$/.test(path)).sort();
+    const modules = (names = /^\/assets\/app\..*\.mjs$/) => requests.filter(path => names.test(path)).sort();
     const arrival = () => new Promise(resolve => waiting.push(resolve));
     await check({page, modules, arrival, release: release.resolve});
     expect(errors).toEqual([]);
@@ -73,7 +85,7 @@ async function held(kind, gate, check) {
   }
 }
 
-for (const kind of Object.keys(kinds)) {
+for (const kind of Object.keys({...kinds, ...mapped})) {
   test(`the modules of app.ts are requested before the startup script arrives: ${kind}`, () =>
     held(kind, '', async ({page, modules, arrival, release}) => {
       while (modules().length < 2) await arrival();
@@ -94,3 +106,22 @@ for (const kind of Object.keys(kinds)) {
       expect(modules()).toHaveLength(2);
     }), 30000);
 }
+
+test('the module host and the gesture runtime are requested before the startup script arrives', () =>
+  held('parts', '', async ({page, modules, arrival, release}) => {
+    const runtimes = /^\/exact-(modules|motion)\..*\.mjs$/;
+    while (modules(runtimes).length < 2) await arrival();
+    const early = modules(runtimes);
+    release();
+    await page.getByTestId('label').filter({hasText: 'Written by the app'}).waitFor();
+    await page.waitForLoadState('networkidle');
+    expect(modules(runtimes)).toEqual(early);
+  }), 30000);
+
+test('a client shell does not request a module that only another address asks for', () =>
+  held('shell', ' when top(nav).name == "home"', async ({page, modules, release}) => {
+    release();
+    await page.getByText('About', {exact: true}).waitFor();
+    await page.waitForLoadState('networkidle');
+    expect(modules()).toEqual([]);
+  }, 'about/us'), 30000);

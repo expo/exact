@@ -93,16 +93,24 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             !html.contains(&module.import)
                 && scripts.iter().any(|script| script.contains(&module.import))
         };
-        let app = app.iter().filter(late).filter(|_| asks_app(plan, url));
+        let app =
+            (app.iter().filter(late)).filter(|_| match plan.facts.route_options.client_shell {
+                // The one document opens at every address.
+                true => crate::routes::requests::samples(plan).all(|url| asks_app(plan, &url)),
+                false => asks_app(plan, url),
+            });
         let wanted = starts.iter().filter(late).chain(app);
         let addresses: Vec<_> = wanted.flat_map(|module| &module.addresses).collect();
         if addresses.is_empty() {
             continue;
         }
-        let map = html.find(r#"<script type="importmap">"#);
+        let Some(head) = html.find("</head><body") else {
+            continue;
+        };
+        let map = html[head..].find(r#"<script type="importmap">"#);
         // A browser that takes one import map ignores it after a module request, so a page with a
-        // map asks behind it.
-        let (at, requests): (_, String) = if let Some(map) = map {
+        // map in its body asks behind it. A map of the site's own head is before the links.
+        let (at, requests): (_, String) = if let Some(map) = map.map(|at| head + at) {
             let boot = html[map..].find(BOOT).map(|at| map + at);
             let end = boot.and_then(|at| Some(at + html[at..].find("}</script>")?));
             let Some(end) = end else { continue };
@@ -110,13 +118,10 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             let requests = LINKS.replace("$hrefs", &addresses.join(","));
             (end, requests)
         } else {
-            let Some(at) = html.find("</head><body") else {
-                continue;
-            };
             let link = |address: &&String| {
                 format!(r#"<link rel="modulepreload" href="{}">"#, escape(address))
             };
-            (at, addresses.iter().map(link).collect())
+            (head, addresses.iter().map(link).collect())
         };
         let html = [&html[..at], &requests, &html[at..]].concat();
         changed.insert(file.clone(), html.into_bytes());

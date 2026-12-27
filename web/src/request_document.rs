@@ -153,8 +153,10 @@ impl Shell {
             .ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
         let head = head.strip_suffix(&tags).ok_or_else(whole)?;
+        // The images stand before the first style, also where the published page asks for none.
+        let (head, sheets) = head.split_at(head.find("<style").ok_or_else(whole)?);
         let preloads = crate::output::image_preloads(&page);
-        let (head, sheets) = head.split_once(&preloads).ok_or_else(whole)?;
+        let head = head.strip_suffix(&preloads).ok_or_else(whole)?;
         if page.html != body[start..end] || recipe.title(&page) != title {
             return Err("A request cannot render the published view of this page".into());
         }

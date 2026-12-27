@@ -102,6 +102,22 @@ fn the_document_is_the_published_page_with_the_settled_markup_and_its_answers() 
     }
 }
 
+/// The published page asks for no image here, so it marks no place for them.
+#[test]
+fn an_image_of_an_answer_is_asked_for_where_a_published_page_asks() {
+    let image = "        image `https://shop.example/${item.name}.png` alt=\"Lamp\" fetchpriority=\"high\"\n        SaveButton()\n";
+    let source = replaced(&[("        SaveButton()\n", image)]);
+    let page = render(&server(&source), "/products/7", LIMITS, found);
+    let (before, after) = page
+        .html
+        .split_once(r#"<link rel="preload" as="image" href="https://shop.example/Lamp"#)
+        .unwrap_or_else(|| panic!("{page:?}"));
+    assert!(before.contains("<meta name=\"viewport\""));
+    assert!(before.contains(r#"<link rel="preconnect" href="https://shop.example""#));
+    let (link, _) = after.split_once("<style").unwrap();
+    assert_eq!(link.matches('<').count(), 0, "{link}");
+}
+
 #[test]
 fn a_failure_keeps_what_the_upstream_said_out_of_the_document() {
     let server = server(FIXTURE);
