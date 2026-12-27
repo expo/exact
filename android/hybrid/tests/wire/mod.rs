@@ -154,6 +154,8 @@ pub struct Applied {
     pub audio: Option<Vec<Audio>>,
     /// The players that `fastSeek` moved, with the milliseconds.
     pub seeks: Vec<(u32, u32)>,
+    /// The node of the video that floats, or 0 to close its window.
+    pub picture: Option<u32>,
     /// The canvases to save, each with its file and its clip.
     pub captures: Vec<(u32, String, Option<[f32; 4]>)>,
     pub still: bool,
@@ -308,6 +310,7 @@ impl Mirror {
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
                 seeks: Vec::new(),
+                picture: None,
                 captures: Vec::new(),
                 still: false,
             };
@@ -765,6 +768,10 @@ impl Mirror {
             assert!(count > 0, "the EXSK tail has a move");
             seeks.extend((0..count).map(|_| (r.u32(), r.u32())));
         }
+        let picture = bytes[r.at..].starts_with(b"PPXE").then(|| {
+            let _ = r.u32();
+            r.u32()
+        });
         let mut captures = Vec::new();
         if bytes[r.at..].starts_with(b"PCXE") {
             let _ = r.u32();
@@ -912,6 +919,7 @@ impl Mirror {
             #[cfg(all(exact_native, exact_audio))]
             audio,
             seeks,
+            picture,
             captures,
             still,
         }

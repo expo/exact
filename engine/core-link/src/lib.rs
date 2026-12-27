@@ -721,15 +721,10 @@ fn link_product<const EMIT: bool>(
                     || leaves_app
                     || has("command.fastSeek")
                     || has("command.captureScreenshot")
-                    || has("command.motion"))
-            || apple
-                && [
-                    "command.requestPictureInPicture",
-                    "command.exitPictureInPicture",
-                    "send.commitTextRange",
-                ]
-                .into_iter()
-                .any(has)
+                    || has("command.motion")
+                    || has("command.requestPictureInPicture")
+                    || has("command.exitPictureInPicture"))
+            || apple && has("send.commitTextRange")
             || host == AdmissionHost::AppKit
                 && (has("command.saveFile.text")
                     || plan_closes_window(p)

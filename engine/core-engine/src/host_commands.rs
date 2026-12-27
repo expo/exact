@@ -465,7 +465,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_android_frames,
         exact_media_seek,
         exact_canvas_capture,
-        exact_motion_transaction
+        exact_motion_transaction,
+        exact_video_picture
     ))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
         if let Some((ack, commands)) = &mut self.window.in_flight_host_commands {
@@ -475,6 +476,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Frame(..) => true,
                     #[cfg(exact_media_seek)]
                     SeekMedia(..) => true,
+                    #[cfg(exact_video_picture)]
+                    FloatVideo(..) => true,
                     #[cfg(exact_canvas_capture)]
                     CaptureCanvas(..) => true,
                     #[cfg(exact_motion_transaction)]
@@ -534,7 +537,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "captureScreenshot" => !authored && n == 3,
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             "requestPictureInPicture" | "exitPictureInPicture" => {
-                apple && !authored && n == usize::from(name.starts_with('r'))
+                (apple || cfg!(exact_video_picture))
+                    && !authored
+                    && n == usize::from(name.starts_with('r'))
             }
             "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
             #[cfg(any(not(exact_core_product), exact_reveal_results))]

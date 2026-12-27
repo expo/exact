@@ -84,6 +84,7 @@ impl Session {
             exact_media_seek,
             exact_canvas_capture,
             exact_motion_transaction,
+            exact_video_picture,
             exact_app_scheme,
             not(exact_core_product)
         )) {
@@ -115,6 +116,8 @@ impl Session {
                 Frame(..) => self.host_commands.push(command),
                 #[cfg(exact_media_seek)]
                 SeekMedia(..) => self.host_commands.push(command),
+                #[cfg(exact_video_picture)]
+                FloatVideo(..) => self.host_commands.push(command),
                 #[cfg(exact_canvas_capture)]
                 CaptureCanvas(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
@@ -161,7 +164,8 @@ impl Session {
             exact_android_frames,
             exact_media_seek,
             exact_canvas_capture,
-            exact_motion_transaction
+            exact_motion_transaction,
+            exact_video_picture
         ))]
         if !self.host_commands.is_empty() {
             return true;
@@ -277,7 +281,8 @@ impl Session {
                     exact_field_commands,
                     exact_android_frames,
                     exact_media_seek,
-                    exact_canvas_capture
+                    exact_canvas_capture,
+                    exact_video_picture
                 )
             ))]
             self.host_commands.clear();
@@ -315,7 +320,8 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
-                exact_canvas_capture
+                exact_canvas_capture,
+                exact_video_picture
             )
         ))]
         if !self.host_commands.is_empty() {
@@ -445,7 +451,8 @@ impl Session {
             exact_android_frames,
             exact_media_seek,
             exact_canvas_capture,
-            exact_motion_transaction
+            exact_motion_transaction,
+            exact_video_picture
         ))]
         self.engine
             .take_scene_commands(ack, &mut self.host_commands);
@@ -477,7 +484,8 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
-                exact_canvas_capture
+                exact_canvas_capture,
+                exact_video_picture
             )
         ))]
         let held = (self.engine.has_in_flight_dialog_commands()
@@ -497,7 +505,8 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
-                exact_canvas_capture
+                exact_canvas_capture,
+                exact_video_picture
             )
         ))]
         if let Some(commands) = held {

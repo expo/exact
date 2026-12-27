@@ -104,7 +104,8 @@ pub(crate) fn boot_with_plan(
 #[cfg(all(exact_vectors, not(exact_core_product)))]
 fn binds_unlinked_shapes(plan: &Plan) -> bool {
     !cfg!(exact_bound_shapes) && exact_vector::lower::binds_shapes(plan)
-        || !cfg!(exact_bound_dashes) && exact_vector::has_live_dashes(plan)
+        || !cfg!(exact_bound_dashes)
+            && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Android)
 }
 
 #[cfg(not(any(exact_vectors, exact_core_product)))]
@@ -148,6 +149,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "alpha on a video requires --cfg exact_video_alpha"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
         "fastSeek requires --cfg exact_media_seek"
+    } else if !cfg!(exact_video_picture) && native_tables::drives_picture(plan) {
+        "picture in picture requires --cfg exact_video_picture"
     } else if !(native && cfg!(exact_canvas_capture)) && exact_core_plan::uses_canvas_capture(plan)
     {
         "captureScreenshot requires --cfg exact_native --cfg exact_canvas_capture"

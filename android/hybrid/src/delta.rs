@@ -1356,6 +1356,8 @@ impl Session {
         self.encode_audio_tail(&mut buf, whole);
         #[cfg(exact_media_seek)]
         self.encode_seeks(&mut buf);
+        #[cfg(exact_video_picture)]
+        self.encode_picture(&mut buf);
         #[cfg(all(exact_native, exact_canvas_capture))]
         self.encode_captures(&mut buf);
         #[cfg(all(exact_native, exact_android_frames))]
