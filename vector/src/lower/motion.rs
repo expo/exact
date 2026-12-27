@@ -127,7 +127,8 @@ impl<'a, const META: bool> Lowering<'a, META> {
             ("a transition", names, remove)
         };
         if names.is_empty() {
-            return list;
+            // Only UIKit moves a paint of the `svg` itself.
+            return if plays { list } else { Transitions::NONE };
         }
         self.refuse_transition(site, format!("{what} of {} on <{tag}>", names.join(", ")), fix);
         Transitions::NONE

@@ -101,10 +101,12 @@ fn write(dir: &Path) {
     save("large-0".into(), &bake(LARGE_UNITS));
     let timing = "stroke-dashoffset 1s cubic-bezier(0.333333, 1, 0.666667, 0.444444) 200ms";
     let moving = format!("transition=\"{timing}\" stroke-dashoffset=(");
-    save(
-        "moving-0".into(),
-        &bake(&change(DRAWING, "stroke-dashoffset=(", &moving)),
-    );
+    let moving = change(DRAWING, "stroke-dashoffset=(", &moving);
+    // A transition of the colour around them leaves nothing in the catalogue.
+    let color =
+        "stroke=(radius > 99 ? \"red\" : \"black\") transition=\"stroke 1s\" stroke-width=10";
+    let moving = change(&moving, "stroke=\"#000000\" stroke-width=10", color);
+    save("moving-0".into(), &bake(&moving));
 }
 
 fn run(command: &mut Command) -> String {
@@ -144,7 +146,8 @@ fn android_draws_dashes_that_follow_state_as_the_browser_does() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let vectors = root.join("app/src/main/java/exact/android/vectors");
     let sources = ["BoundDashes.kt", "ExactVectorRenderer.kt"]
-        .map(|file| (file, fs::read_to_string(vectors.join(file)).unwrap()));
+        .map(|file| (file, fs::read_to_string(vectors.join(file)).unwrap()))
+        .map(|(file, code)| (file, code.replace("SystemClock.uptimeMillis()", "clock")));
     // The host's own code first, then a seeded fault each.
     let faults = [
         ("", ""),
@@ -164,6 +167,9 @@ fn android_draws_dashes_that_follow_state_as_the_browser_does() {
             "if (still) return",
         ),
         ("if (shown == next) continue", ""),
+        ("?.takeIf { it.runs(time) }", ""),
+        ("scene.landed = {", "run {"),
+        ("scene.markEnclosingRowDirty(id)", ""),
         ("replaced = HashMap(nodeStates)", "replaced = null"),
         (
             "?: return false\n        ensureCatalogue()",

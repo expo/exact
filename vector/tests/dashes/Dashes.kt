@@ -20,15 +20,28 @@ internal const val MOTION_TRANSACTION = true
 
 class SceneNode(val generation: Int)
 
+/** Stands in for the system's clock. */
+internal var clock = 0L
+
 class SceneState {
     var still = false
+    internal var landed: (() -> Unit)? = null
+    val dirty = HashSet<Int>()
     val nodes = HashMap<Int, SceneNode>()
     val generation = 1
     internal var vectorTailHook: ((ByteBuffer, (Int) -> Unit) -> Unit)? = null
     internal var vectorClearHook: (() -> Unit)? = null
     internal var vectorRemoveHook: ((Int) -> Unit)? = null
 
-    fun markEnclosingRowDirty(@Suppress("UNUSED_PARAMETER") id: Int) = Unit
+    fun markEnclosingRowDirty(id: Int) {
+        dirty += id
+    }
+
+    /** The end of each scene, also of one that only moves boxes. */
+    fun land(still: Boolean) {
+        this.still = still
+        landed?.invoke()
+    }
 }
 
 internal class ReleaseFiles(private val catalogue: File) {
@@ -59,8 +72,11 @@ private class Drawing(catalogue: File) {
             scene.vectorClearHook!!()
             bytes[4] = 1
         }
-        scene.vectorTailHook!!(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)) { node = it }
-        scene.still = still
+        scene.vectorTailHook!!(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)) {
+            node = it
+            scene.markEnclosingRowDirty(it)
+        }
+        scene.land(still)
     }
 
     fun ink(): IntArray {
@@ -76,6 +92,19 @@ private class Drawing(catalogue: File) {
     }
 }
 
+/** A page or a sheet. It draws a frame when one is due, and records its drawing again when that has changed. */
+private class Surface(private val drawing: Drawing, private val shows: Boolean) {
+    private var due = true
+    var ink = IntArray(0)
+        private set
+
+    fun frame(now: Long) {
+        if (!due) return
+        due = drawing.renderer.step(drawing.scene, now, true)
+        if (shows && drawing.scene.dirty.remove(drawing.node)) ink = drawing.ink()
+    }
+}
+
 /**
  * Plays the strokes with a transition of 1 s after a delay of 0.2 s. Its curve is half way after 0.25 s, so the
  * offset is then between those of two states, where the browser has drawn the third.
@@ -86,6 +115,7 @@ private fun play(dir: File, pages: List<Page>): List<String> {
     fun show(state: Int, still: Boolean = false, whole: Boolean = false) =
         drawing.show(File(dir, "strokes-tail$state"), still, whole)
     fun expect(what: String, now: Long, moves: Boolean, page: Int, animated: Boolean = true) {
+        clock = now
         if (drawing.renderer.step(drawing.scene, now, animated) != moves) wrong += "$what: moves is not $moves"
         wrong += pages[page].differences(drawing.ink()).take(4).map { "$what, $it" }
     }
@@ -106,6 +136,11 @@ private fun play(dir: File, pages: List<Page>): List<String> {
     show(0, still = true)
     expect("a change that skips transitions", 4_000, false, 0)
     show(2, still = true)
+    drawing.scene.land(still = false)
+    expect("a frame that moves boxes after such a change", 4_500, false, 2)
+    show(0, still = true)
+    expect("another change that skips transitions", 4_600, false, 0)
+    show(2, still = true)
     show(2)
     expect("a frame after such a change", 5_000, false, 2)
     show(0)
@@ -118,6 +153,34 @@ private fun play(dir: File, pages: List<Page>): List<String> {
     expect("a new theme on the way", 7_450, true, 1)
     drawing.scene.vectorRemoveHook!!(drawing.node)
     if (drawing.renderer.moves) wrong += "a removed drawing: moves is not false"
+
+    // No frame is drawn while the app is in the background.
+    for ((away, page) in listOf(8_450L to 1, 9_500L to 2)) {
+        drawing = Drawing(File(dir, "moving-0"))
+        show(0)
+        show(2)
+        expect("a change before a pause", 8_000, true, 0)
+        clock = away
+        show(0)
+        expect("a turn after a pause until $away", away, true, page)
+    }
+
+    // The ring is on one surface, and either can draw first.
+    for (first in 0..1) {
+        drawing = Drawing(File(dir, "moving-0"))
+        show(0)
+        show(2)
+        val surfaces = listOf(true, false).map { Surface(drawing, it) }
+        for (now in listOf(10_000L, 10_450L, 11_190L)) {
+            surfaces[first].frame(now)
+            surfaces[1 - first].frame(now + 5)
+        }
+        // The one that draws second reaches the end of the transition here.
+        surfaces[first].frame(11_199)
+        surfaces[1 - first].frame(11_204)
+        surfaces[first].frame(11_216)
+        wrong += pages[2].differences(surfaces[0].ink).take(4).map { "surface $first first, $it" }
+    }
 
     // A drawing can change before it was ever drawn, as below the fold.
     drawing = Drawing(File(dir, "moving-0"))

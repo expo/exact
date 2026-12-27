@@ -92,7 +92,7 @@ internal fun movingDashes(dashes: List<LiveDashes>) = dashes.filter { it.timing 
 private class Glide(
     private val from: Float, val to: Float, val origin: Float, private val share: Float, private val timing: DashTiming,
 ) {
-    /** The frame that started it is the last one, which can still end it at once. */
+    /** The scene that started it has not yet said whether it skips transitions. */
     var fresh = true
     var shown = from
         private set
@@ -110,6 +110,9 @@ private class Glide(
         return true
     }
 
+    /** Whether it still moves at [now]. One that no frame has drawn has not started. */
+    fun runs(now: Long) = start < 0 || move(now)
+
     /** What a change that turns back takes of the full time (CSS Transitions 1 §3.1). */
     fun back() = abs(progress * share + 1f - share).coerceAtMost(1f)
 }
@@ -121,14 +124,14 @@ internal class DashCuts {
     private val cuts = HashMap<LiveDashes, Cut>()
     private val glides = HashMap<LiveDashes, Glide>()
 
-    /** Goes on from [last], whose parts had other values, and returns whether an offset is on its way. */
+    /** Goes on from what [last] shows at [time], and returns whether an offset is on its way. */
     fun follow(
-        last: DashCuts, moving: List<LiveDashes>, was: (Int) -> BoundDashes?, now: (Int) -> BoundDashes?,
+        last: DashCuts, time: Long, moving: List<LiveDashes>, was: (Int) -> BoundDashes?, now: (Int) -> BoundDashes?,
     ): Boolean {
         for (dashes in moving) {
             val old = was(dashes.offsetSite)?.offset ?: 0f
             val next = now(dashes.offsetSite)?.offset ?: 0f
-            val running = last.glides[dashes]
+            val running = last.glides[dashes]?.takeIf { it.runs(time) }
             if (old == next) {
                 if (running != null) glides[dashes] = running
             } else if (old.isFinite() && next.isFinite()) {
@@ -145,7 +148,7 @@ internal class DashCuts {
         return glides.isNotEmpty()
     }
 
-    /** Ends the frame that started a change, which shows it at once if [still]. */
+    /** Keeps the changes that a scene started, or shows them at once if it is [still]. */
     fun settle(still: Boolean) {
         if (still) glides.values.removeAll { it.fresh }
         for (glide in glides.values) glide.fresh = false

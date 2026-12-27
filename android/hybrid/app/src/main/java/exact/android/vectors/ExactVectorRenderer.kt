@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Collections
@@ -138,16 +139,17 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
 
     fun attach(scene: SceneState) {
         scene.vectorTailHook = { buf, markDirty ->
-            settle(scene)
             applyTail(buf, if (BOUND_DASHES) scene else null, markDirty)
             if (BOUND_DASHES) replaced = null
         }
         scene.vectorClearHook = {
-            settle(scene)
             if (BOUND_DASHES) replaced = HashMap(nodeStates)
             clear()
         }
         scene.vectorRemoveHook = { id -> removeNode(id) }
+        if (BOUND_DASHES && MOTION_TRANSACTION) {
+            scene.landed = { for (id in moving) nodeStates[id]?.cuts?.settle(scene.still) }
+        }
     }
 
     fun clear() {
@@ -235,22 +237,16 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         val last = (nodeStates[id] ?: replaced?.get(id))?.takeIf { it.site == next.site && it.mount == next.mount } ?: return false
         ensureCatalogue()
         val moving = records[next.site]?.moving ?: return false
-        return next.cuts!!.follow(last.cuts!!, moving, { last.overrides[it]?.dashes }, { next.overrides[it]?.dashes })
+        return next.cuts!!.follow(last.cuts!!, SystemClock.uptimeMillis(), moving, { last.overrides[it]?.dashes }, { next.overrides[it]?.dashes })
     }
 
     /** Which element has an id, which a new one can take over. It has no transition from the old one's value. */
     private fun mountOf(scene: SceneState?, id: Int): Long =
         if (scene == null) 0 else (scene.generation.toLong() shl 32) or (scene.nodes[id]?.generation ?: 0).toLong()
 
-    /** A frame says after its drawings whether it skips their transitions, so the next step or frame asks. */
-    private fun settle(scene: SceneState) {
-        if (BOUND_DASHES) for (id in moving) nodeStates[id]?.cuts?.settle(MOTION_TRANSACTION && scene.still)
-    }
-
     /** Moves the dashes that a transition moves, and returns whether one is still on its way. */
     fun step(scene: SceneState, now: Long, animated: Boolean): Boolean {
         if (!BOUND_DASHES || moving.isEmpty()) return false
-        settle(scene)
         moving.removeAll { id ->
             scene.markEnclosingRowDirty(id)
             nodeStates[id]?.cuts?.advance(now, animated) != true

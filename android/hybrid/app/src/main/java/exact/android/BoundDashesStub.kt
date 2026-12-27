@@ -26,6 +26,7 @@ internal fun readDashTimings(
 internal fun movingDashes(@Suppress("UNUSED_PARAMETER") dashes: List<LiveDashes>) = dashes
 internal fun DashCuts.follow(
     @Suppress("UNUSED_PARAMETER") last: DashCuts,
+    @Suppress("UNUSED_PARAMETER") time: Long,
     @Suppress("UNUSED_PARAMETER") moving: List<LiveDashes>,
     @Suppress("UNUSED_PARAMETER") was: (Int) -> BoundDashes?,
     @Suppress("UNUSED_PARAMETER") now: (Int) -> BoundDashes?,
