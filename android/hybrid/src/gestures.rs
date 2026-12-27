@@ -12,38 +12,7 @@ use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
 
-pub(crate) fn android_transition(
-    property: TransitionProperty,
-    curve: i32,
-    duration: f64,
-    delay: f64,
-    parameters: [f64; 4],
-) -> Option<Transition> {
-    use exact_motion::{Easing, SpringConfig};
-    let timing = match curve {
-        0 => TimingFunction::Easing(Easing::Linear),
-        1 => TimingFunction::Easing(Easing::Ease),
-        2 => TimingFunction::Easing(Easing::EaseIn),
-        3 => TimingFunction::Easing(Easing::EaseOut),
-        4 => TimingFunction::Easing(Easing::EaseInOut),
-        5 => TimingFunction::Spring(SpringConfig {
-            stiffness: parameters[0],
-            damping: parameters[1],
-            mass: parameters[2],
-        }),
-        6 => {
-            let [x1, y1, x2, y2] = parameters;
-            TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 })
-        }
-        _ => return None,
-    };
-    Some(Transition {
-        property,
-        duration: if curve == 5 { 0.0 } else { duration },
-        delay,
-        timing,
-    })
-}
+pub(crate) use exact_motion::native::transition as android_transition;
 
 /// The properties of a gesture that an authored `transition` can time, in the order of their rows.
 const CLOCKED: [Property; 3] = [Property::Translate, Property::Scale, Property::Rotate];
@@ -409,11 +378,16 @@ impl HybridGestureSession {
 
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
-        let evs = self.runtime.detach_node(node, &mut self.engine);
+        self.unregister(node, false);
+    }
+
+    pub(crate) fn unregister(&mut self, node: u64, replacing: bool) {
+        let evs = self
+            .runtime
+            .unregister_host(&mut self.engine, node, replacing);
         self.height_handles.remove(&node);
         #[cfg(any(test, exact_android_drag_timelines))]
         self.follows.remove(&node);
-        self.engine.remove(node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
@@ -494,7 +468,10 @@ impl HybridGestureSession {
             return false;
         }
         let value = Value::four(x, y, z, w);
-        if self.engine.target(node, prop) == Some(value) {
+        if !self
+            .runtime
+            .needs_style_update(&self.engine, node, prop, value)
+        {
             return false;
         }
         if prop == Property::Translate {
@@ -821,14 +798,14 @@ pub(crate) fn encode_gesture_tail(
         let Some((g, _)) = snapshot.row::<crate::Gesture>(gid) else {
             continue;
         };
-        // A translation, scale, rotation or opacity that the style no longer has goes back to
-        // its initial value, which the row holds.
+        // A removed transform returns to its initial value. Paint owns opacity, so leave
+        // its wire slot at one even if a transform changes in the same revision.
         let sent = prev_gesture_styles.get(&gid).map_or(0, |(mask, ..)| *mask);
-        let smask = (g.style_mask & 0x1F) as u8 | sent & 0xF;
+        let smask = (g.style_mask & 0x17) as u8 | sent & 7;
         if smask == 0 {
             continue;
         }
-        let vals = [g.tx, g.ty, g.scale, g.rotate, g.opacity, g.height];
+        let vals = [g.tx, g.ty, g.scale, g.rotate, 1., g.height];
         // The transform section carries the percentages. The host reads them with this row, so a
         // new percentage sends the row again.
         let percent = snapshot

@@ -17,3 +17,4 @@ serde_json = "1"
 tempfile = "3"
 exact-engine-api = { path = "../engine/api" }
 exact-core-engine = { path = "../engine/core-engine", features = ["development", "shape-values"] }
+exact-scene = { path = "../scene" }

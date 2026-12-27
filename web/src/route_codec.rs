@@ -46,6 +46,8 @@ pub(crate) struct Options {
     pub(crate) client_shell: bool,
     /// The document of an embedded app stands for all of its routes.
     pub(crate) embedded: bool,
+    /// The app is a part of another page, which can make the element around it inert.
+    pub(crate) hosted: bool,
     pub(crate) sheets: std::collections::BTreeSet<String>,
     pub(crate) slide: bool,
     preserve_query_order: bool,

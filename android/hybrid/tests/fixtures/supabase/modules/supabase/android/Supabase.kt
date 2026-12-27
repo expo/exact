@@ -18,7 +18,7 @@ internal fun json(text: String): Body {
 private const val REPLY_LIMIT = 4 shl 20
 
 internal class Supabase(project: String, private val key: String) : Service {
-    private val origin = "https://$project.supabase.co"
+    val origin = "https://$project.supabase.co"
 
     init {
         require(project.matches(Regex("[a-z0-9]+")) && key.startsWith("sb_publishable_"))

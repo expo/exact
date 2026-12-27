@@ -382,7 +382,7 @@ fn type_fixed(design: &Design, tokens: &[Checked]) -> Vec<Diagnostic> {
 /// WCAG 2's text ratio, below which a declared pair is warned of.
 pub const TEXT_CONTRAST: f64 = 4.5;
 
-fn half_rgba(h: Half) -> [f64; 4] {
+fn half_rgba(h: &Half) -> [f64; 4] {
     rgba(h.clipped())
 }
 
@@ -447,8 +447,8 @@ fn contrast(design: &Design, tokens: &[Checked], tuples: usize, vocab: &Vocab) -
     }
     let sides = |v: &Folded| -> Option<([Option<Shown>; 2], bool)> {
         match v {
-            Folded::One(h) => Some(([Some(Shown::of(*h)); 2], false)),
-            Folded::Pair(l, d) => Some(([Some(Shown::of(*l)), Some(Shown::of(*d))], false)),
+            Folded::One(h) => Some(([Some(Shown::of(h)); 2], false)),
+            Folded::Pair(l, d) => Some(([Some(Shown::of(l)), Some(Shown::of(d))], false)),
             Folded::Host(_) => fallback(v, vocab)
                 .map(|f| ([&f[0], &f[1]].map(|c| hex_rgba(c).map(Shown::Fixed)), true)),
         }
@@ -562,9 +562,9 @@ enum Shown {
 }
 
 impl Shown {
-    fn of(h: Half) -> Shown {
+    fn of(h: &Half) -> Shown {
         match h {
-            Half::Dial(f) => Shown::Dial(f),
+            Half::Dial(f) => Shown::Dial(**f),
             h => Shown::Fixed(half_rgba(h)),
         }
     }
@@ -672,8 +672,8 @@ fn white_over_token(t: &Checked) -> Option<(f64, bool)> {
     let mut lowest: Option<(f64, bool)> = None;
     for v in t.values.iter().filter_map(Value::color) {
         let sides = match v {
-            Folded::One(h) => [*h, *h],
-            Folded::Pair(l, d) => [*l, *d],
+            Folded::One(h) => [h, h],
+            Folded::Pair(l, d) => [l, d],
             Folded::Host(_) => continue,
         };
         for (dark, h) in [false, true].into_iter().zip(sides) {
@@ -696,8 +696,8 @@ pub fn accent_as_text(tokens: &[Checked]) -> Option<(f64, bool)> {
     let role = |name: &str| tokens.iter().find(|t| t.role.as_deref() == Some(name));
     let page = role("Canvas").or_else(|| role("background"));
     let sides = |value: Option<&Value>| match value.and_then(Value::color) {
-        Some(Folded::One(h)) => Some([half_rgba(*h); 2]),
-        Some(Folded::Pair(l, d)) => Some([half_rgba(*l), half_rgba(*d)]),
+        Some(Folded::One(h)) => Some([half_rgba(h); 2]),
+        Some(Folded::Pair(l, d)) => Some([half_rgba(l), half_rgba(d)]),
         _ => None,
     };
     let mut lowest: Option<(f64, bool)> = None;

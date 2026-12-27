@@ -15,6 +15,46 @@ fn findings(app: &Path, host: &str) -> Vec<exact_diag::Diagnostic> {
 }
 
 #[test]
+fn seeded_the_check_and_the_build_give_one_minimum_ios() {
+    let app = TempDir::new().unwrap();
+    let source = "component App\n  view\n    text \"Old\"\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    let run = |args: &str| {
+        let args: Vec<_> = args.split(' ').map(str::to_owned).collect();
+        let found = exact_cli::run(&args, app.path()).findings;
+        let row =
+            |f: exact_diag::Diagnostic| (f.severity == exact_diag::Severity::Error, f.message);
+        found.into_iter().map(row).collect::<Vec<_>>()
+    };
+    for (version, stamped, linked) in [
+        ("17.0", true, true),
+        ("16.0", false, true),
+        ("15.9", false, false),
+    ] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.old","name":"Old"}},"host":{{"ios":{{"minimumOS":"{version}"}}}}}}"#
+        );
+        fs::write(app.path().join("app.json"), manifest).unwrap();
+        let refusal = format!(
+            "host.ios.minimumOS {version:?} < host minimum 17.0. Set it to \"17.0\" or later."
+        );
+        let build = run("build ios --profile app-drop --plan");
+        let check = run("check ios --profile app-drop");
+        let plain = run("check ios");
+        if stamped {
+            assert!(build.is_empty() && check.is_empty() && plain.is_empty());
+            continue;
+        }
+        assert_eq!(build, [(true, refusal.clone())]);
+        assert_eq!(check, build);
+        assert_eq!(plain.len(), 1, "{plain:?}");
+        assert_eq!(plain[0].0, !linked, "{plain:?}");
+        assert!(plain[0].1.starts_with(&refusal), "{plain:?}");
+        assert_eq!(run("check ios --strict").is_empty(), linked);
+    }
+}
+
+#[test]
 fn seeded_background_modes_without_host_code_are_refused_at_their_lines() {
     let app = TempDir::new().unwrap();
     let write = |modes: &str| {
@@ -218,7 +258,7 @@ fn an_unsigned_build_gives_the_repair_of_the_check() {
   action grade
     row = "done"
   view
-    column gesture="swipe(right, haptic=outward)" swiperight=grade
+    column refresh=grade
       text row
 "#;
     fs::write(app.path().join("app.contract"), source).unwrap();
@@ -228,7 +268,7 @@ fn an_unsigned_build_gives_the_repair_of_the_check() {
     assert_eq!(refused["message"], checked.message.as_str());
     let message = &checked.message;
     assert!(
-        message.contains("`prop.gesture.haptic`") && message.contains("Omit `haptic`"),
+        message.contains("`handlers.refresh-target`") && message.contains("fix: attach `refresh=`"),
         "{message}"
     );
     assert_eq!(refused["range"]["line"], 6);

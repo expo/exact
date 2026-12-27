@@ -5,6 +5,10 @@ import android.os.PersistableBundle
 
 abstract class Context {
     abstract fun <T> getSystemService(type: Class<T>): T
+
+    companion object {
+        const val CLIPBOARD_SERVICE = "clipboard"
+    }
 }
 
 class ClipboardManager {

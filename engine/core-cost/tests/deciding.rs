@@ -188,7 +188,8 @@ const ROWS_MOST: [Most; 17] = [
     ("remove-middle", [290_000, 12_300_000, 124_000_000]),
     ("remove-tail", [218_000, 3_440_000, 32_900_000]),
     ("move-head-to-tail", [338_000, 21_800_000, 226_000_000]),
-    ("scroll-one-row", [16_900, 17_000, 16_900]),
+    // An M5 Max reads about 2,000 more than an M4 here, half in each of the two brackets.
+    ("scroll-one-row", [18_900, 18_900, 18_900]),
 ];
 const NOTES_MOST: [Most; 7] = [
     ("open", [1_920_000, 126_000_000, 1_330_000_000]),

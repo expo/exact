@@ -180,6 +180,10 @@ pub fn buffer_event(event: EventKind) -> bool {
     BUFFER_EVENTS.iter().any(|row| row.0 == event)
 }
 
+/// The event of a video whose system controls have a speed menu, with its handler key.
+pub(crate) const SPEED_EVENT: (EventKind, &str) =
+    (EventKind::Ratechange, "handlers.event.ratechange");
+
 /// The events of a video that floats above other apps, with their handler keys.
 pub const PICTURE_EVENTS: [(EventKind, &str); 3] = [
     (
@@ -228,9 +232,19 @@ pub fn picture_button(plan: &Plan, named: bool) -> bool {
 pub fn video_parts(
     plan: &Plan,
 ) -> impl Iterator<Item = (exact_plan::BindingsId, &'static str)> + '_ {
+    media_parts(plan, false)
+}
+
+#[cfg(not(exact_core_product))]
+pub fn media_parts(
+    plan: &Plan,
+    audio: bool,
+) -> impl Iterator<Item = (exact_plan::BindingsId, &'static str)> + '_ {
     plan.nodes
         .iter()
-        .filter(|node| node.node_type == NodeType::Video as u8 && !is_audio(plan, node))
+        .filter(move |node| {
+            node.node_type == NodeType::Video as u8 && is_audio(plan, node) == audio
+        })
         .flat_map(|node| node.bindings.iter())
         .filter_map(|id| {
             let b = plan.binding(id);
@@ -249,7 +263,11 @@ pub fn video_parts(
 pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
     node.node_type == NodeType::Video as u8
-        && events.any(|event| event == EventKind::Error || player_event(event))
+        && events.any(|event| {
+            event == EventKind::Error
+                || player_event(event)
+                || event == SPEED_EVENT.0 && !is_audio(plan, node)
+        })
 }
 
 /// Whether a video or an audio of the app has a handler.
@@ -265,9 +283,17 @@ pub(crate) fn moves_audio(plan: &Plan) -> bool {
     })
 }
 
+/// Whether this audio plays its whole file. Android plays no part of one.
+pub(crate) fn whole_audio(plan: &Plan, node: &NodesRow) -> bool {
+    !node_bindings(plan, node).any(|b| {
+        [PropId::StartTime, PropId::EndTime]
+            .iter()
+            .any(|&id| b.is_prop(id))
+    })
+}
+
 /// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
-    use crate::vocab::PropId::*;
     let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
     (portable || cfg!(exact_audio))
         && node
@@ -276,16 +302,20 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
             .map(|id| plan.handler(id).event)
             // The host checks support for each event separately from the audio element.
             .all(|event| event == EventKind::Error || player_event(event) || buffer_event(event))
-        && node_bindings(plan, node).all(|b| {
-            b.kind != BindingKind::Prop
-                || match crate::vocab::PropId::from_wire(b.id) {
-                    Some(
-                        SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel
-                        | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
-                    ) => true,
-                    Some(Controls) => !requests_playback_controls(plan, &b),
-                    _ => false,
-                }
-        })
+        && node_bindings(plan, node).all(|b| audio_takes(plan, &b))
+}
+
+/// Whether a player takes this binding. `preload` is a hint that HTML lets a player ignore.
+pub fn audio_takes(plan: &Plan, b: &BindingsRow) -> bool {
+    use crate::vocab::PropId::*;
+    b.kind != BindingKind::Prop
+        || match crate::vocab::PropId::from_wire(b.id) {
+            Some(
+                SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume | PlaybackRate
+                | CurrentTime | StartTime | EndTime | Id | TestId | AccessibilityLabel | MediaTitle
+                | MediaArtist | MediaAlbum | MediaArtwork | Preload,
+            ) => true,
+            Some(Controls) => !requests_playback_controls(plan, b),
+            _ => false,
+        }
 }

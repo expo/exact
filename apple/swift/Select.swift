@@ -3,6 +3,8 @@ import UIKit
 /// UIKit owns the pop-up indicator and menu transition. The scene owns the selection.
 final class SceneSelect: UIButton {
   weak var host: SessionView?
+  /// The page that shows the options, while it is on the navigation stack.
+  weak var choices: UIViewController?
   fileprivate var faceDirection: UIUserInterfaceLayoutDirection?
 
   func removeOptions() {
@@ -14,14 +16,22 @@ final class SceneSelect: UIButton {
     faceDirection = nil
     setTitle(nil, for: .normal)
     accessibilityValue = nil
+    removeTarget(self, action: nil, for: .primaryActionTriggered)
+    retireChoices(self)
   }
 }
 
-extension Snapshot {
-  fileprivate typealias SelectOption = (
-    label: String, line: String?, name: String?, value: String, disabled: Bool, group: UInt32?
-  )
+typealias SelectOption = (
+  label: String, line: String?, name: String?, value: String, disabled: Bool, group: UInt32?
+)
 
+private func pushesChoices(_: some UIView, _: UIButton, _: UInt32) -> Bool { false }
+private func showChoices(
+  _: some UIButton, _: inout UIButton.Configuration, _: [SelectOption], _: Int?
+) {}
+private func retireChoices(_: some UIButton) {}
+
+extension Snapshot {
   /// The options in their order, each with the group that holds it.
   fileprivate func selectOptions(_ id: UInt32) -> [SelectOption] {
     guard linksOptionGroups() else { return children(id).map { selectOption($0) } }
@@ -87,7 +97,7 @@ extension SessionView {
     guard let snapshot, let select = views[id] as? SceneSelect, let node = snapshot.node(id) else {
       return
     }
-    select.isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
+    select.isEnabled = node.flags & SceneFlag.disabled == 0
     if let pick = selectPicks[id], select.menu === pick.menu { return }
     let options = snapshot.selectOptions(id)
     let chosen: Int?
@@ -99,7 +109,8 @@ extension SessionView {
       chosen = options.firstIndex { !$0.disabled }
     }
     let generation = node.generation
-    let actions = options.enumerated().map { index, option in
+    let pushes = pushesChoices(self, select, id)
+    let actions = (pushes ? [] : options).enumerated().map { index, option in
       UIAction(
         title: option.label, subtitle: option.line, attributes: option.disabled ? .disabled : [],
         state: index == chosen ? .on : .off
@@ -122,7 +133,9 @@ extension SessionView {
           self.selectPicks[id]?.ready = true
           self.take()
         }
-        if !self.deliverSelectValue(id, option.value, completion: finish) {
+        if self.snapshot?.inert(id) != false
+          || !self.deliverSelectValue(id, option.value, completion: finish)
+        {
           DispatchQueue.main.async { finish(false) }
         }
       }
@@ -160,6 +173,8 @@ extension SessionView {
         return result
       }
     }
+    select.removeTarget(select, action: nil, for: .primaryActionTriggered)
+    if pushes { showChoices(select, &face, options, chosen) }
     // UIKit can retain the previous title and indicator positions across configuration updates.
     var handler: UIButton.ConfigurationUpdateHandler?
     if select.faceDirection != direction
@@ -171,20 +186,22 @@ extension SessionView {
       select.faceDirection = direction
     }
     // UIKit requires a valid action while automatic selection is on.
-    if chosen == nil {
+    if chosen == nil || pushes {
       select.changesSelectionAsPrimaryAction = false
       select.setTitle(face.title, for: .normal)
     }
     select.configuration = face
     select.showsMenuAsPrimaryAction = !actions.isEmpty
     select.menu = actions.isEmpty ? nil : UIMenu(children: snapshot.sections(actions, options))
-    select.changesSelectionAsPrimaryAction = chosen != nil
+    select.changesSelectionAsPrimaryAction = chosen != nil && !pushes
     // The button keeps copies of the actions, without their labels.
     for (action, option) in zip(select.menu?.options ?? [], options) {
       if let name = option.name { action.accessibilityLabel = name }
     }
-    // Without a name UIKit gives the title.
-    select.accessibilityValue = chosen.flatMap { options[$0].name }
+    // Without a name UIKit gives the title of a pop-up button.
+    select.accessibilityValue = chosen.flatMap {
+      options[$0].name ?? (pushes ? options[$0].label : nil)
+    }
     select.titleLabel?.textAlignment = position
     if let handler {
       select.configurationUpdateHandler = handler

@@ -630,6 +630,10 @@ pub(super) fn archive_command(
             "-secrets",
         ),
         (
+            account.is_some_and(|a| a.archive.conditional_pan),
+            "-conditional-pan",
+        ),
+        (
             account.is_some_and(|a| a.archive.slider_limits),
             "-slider-limits",
         ),
@@ -693,6 +697,7 @@ pub(super) fn archive_command(
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
+            (account.archive.conditional_pan, "exact_layout_pan"),
             (account.archive.slider_limits, "exact_slider_limits"),
             (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),

@@ -84,7 +84,7 @@ final class ExitMotionTest {
     }
 
     private static void same(Object expected, Object actual, String why) {
-        if (!expected.equals(actual)) throw new AssertionError(why + ": expected " + expected + ", got " + actual);
+        if (!java.util.Objects.equals(expected, actual)) throw new AssertionError(why + ": expected " + expected + ", got " + actual);
     }
 
     private static int find(Canvas canvas, int color) {
@@ -248,17 +248,255 @@ final class ExitMotionTest {
         trial.gone(300, "in a dialog");
     }
 
+    private void turn(int id, float x, float degrees) {
+        var turn = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        turn.putInt(0x45585446).put((byte) 3).putInt(0).putInt(1).putInt(id);
+        turn.putFloat(x).putFloat(0).putFloat(0).putFloat(0).putFloat(0).putFloat(degrees).flip();
+        scene.getTransforms$main().applyTail(turn, scene);
+    }
+
     private static void startsTurnedAsItWas() {
         var trial = new ExitMotionTest();
-        var turn = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
-        turn.putInt(0x45585446).put((byte) 3).putInt(0).putInt(1).putInt(3);
-        turn.putFloat(8).putFloat(0).putFloat(0).putFloat(0).putFloat(0).putFloat(45).flip();
-        trial.scene.getTransforms$main().applyTail(turn, trial.scene);
+        trial.turn(3, 8, 45);
         trial.remove(2, new int[]{4}, 3);
         var picture = pictures(trial.at(0)).get(0);
         same(List.of(8f, 45f), List.of(picture.x, picture.rotation), "where the page had turned it");
         same(false, picture.recorded.ops.stream().anyMatch(op -> op.op.equals("rotate")), "turned once");
         trial.gone(300, "a turned element");
+    }
+
+    /** A page with fields, which are views above the canvas. */
+    private static final class Fields {
+        final ExitMotionTest trial;
+        final FieldScrollLayout page = new FieldScrollLayout(new Context());
+        final ExactFieldHost host;
+
+        Fields() { this(1); }
+
+        Fields(float density) {
+            trial = new ExitMotionTest(density);
+            page.addView(trial.canvas);
+            host = new ExactFieldHost(new Context(), "test", page, trial.scene, trial.canvas, () -> true, null,
+                (i, r, g, v, s, done) -> {}, (i, r, g, v, s, done) -> {}, (i, r, g, focus) -> Unit.INSTANCE, () -> false);
+            trial.canvas.setFieldHost$main(host);
+        }
+
+        void field(int id, int parent, float x, float y) {
+            trial.node(id, parent, x, y, 100, 20).setKind(KIND_FIELD);
+            trial.scene.getEditableIds().add(id);
+            var edit = new GrowingEditText(new Context());
+            page.addView(edit);
+            host.bindings.put(id, host.new FieldBinding(id, edit, null));
+        }
+
+        /** What the page draws over its fields, or null while nothing is there. */
+        Canvas over(int later) {
+            trial.at(later);
+            var layers = page.getOverlay().drawables;
+            if (layers.isEmpty()) return null;
+            same(1, layers.size(), "one layer");
+            var draw = new Canvas();
+            layers.get(0).draw(draw);
+            return draw.drawn.keySet().iterator().next().recorded;
+        }
+    }
+
+    private static List<Float> corners(Canvas canvas, String clip) {
+        return canvas.ops.stream().filter(op -> op.op.equals(clip)).flatMap(op -> op.corners.stream()).toList();
+    }
+
+    private static List<Float> box(float left, float top, float right, float bottom) {
+        return List.of(left, top, right, top, right, bottom, left, bottom);
+    }
+
+    /** The red box of the panel goes across field 5 beside it, and under field 6 that the page draws later. */
+    private static void passesOverTheFieldsBeforeIt() {
+        for (float x : new float[]{20, 120}) {
+            float y = 30;
+            var fields = new Fields();
+            var trial = fields.trial;
+            fields.field(5, 2, 40, 10);
+            fields.field(6, 1, 60, 40);
+            trial.scene.getNodes().get(1).setChildren(new int[]{2, 6});
+            same(null, fields.over(0), "nothing leaves");
+            trial.scene.getNodes().get(2).setX(x);
+            trial.remove(2, new int[]{4, 5}, 3);
+            for (int later : new int[]{0, 100}) {
+                var over = fields.over(later);
+                var page = trial.at(later);
+                var picture = pictures(page).get(0);
+                same(List.of(picture), pictures(over), "the departing pixels are over the field");
+                same(box(x + 40, y + 10, x + 140, y + 30), corners(over, "clipPath"), "in the box of the field alone");
+                same(box(40, 10, 140, 30), corners(page, "clipOutPath"), "and the canvas draws the rest");
+                float left = 0, top = 0;
+                for (var op : over.ops.subList(0, over.drawn.get(picture))) if (op.op.equals("translate")) {
+                    left += op.l;
+                    top += op.t;
+                }
+                same(List.of(x + 10 - 32, y + 10 - 32), List.of(left, top), "in one place on both");
+            }
+            same(null, fields.over(300), "the exit is over");
+            trial.gone(300, "over a field");
+        }
+
+        var cancelled = new Fields();
+        cancelled.field(5, 2, 40, 10);
+        cancelled.trial.remove(2, new int[]{4, 5}, 3);
+        same(true, cancelled.over(100) != null, "plays");
+        cancelled.trial.scene.getExits$main().clear();
+        same(0, cancelled.page.getOverlay().drawables.size(), "the field is free at once");
+
+        var later = new Fields();
+        later.field(6, 1, 60, 40);
+        later.trial.scene.getNodes().get(1).setChildren(new int[]{2, 6});
+        later.trial.remove(2, new int[]{4}, 3);
+        same(null, later.over(100), "under a field that the page draws later");
+        same(List.of(), corners(later.trial.at(100), "clipOutPath"), "whole on the canvas");
+        later.trial.gone(300, "under a field");
+    }
+
+    /** The panel is turned by a quarter around (120, 80), so its left edge is at the top. */
+    private static void turnsWithItsBoxOverAField() {
+        var fields = new Fields();
+        fields.field(6, 1, 60, 40);
+        fields.trial.scene.getNodes().get(1).setChildren(new int[]{6, 2});
+        fields.trial.turn(2, 0, 90);
+        fields.trial.remove(2, new int[]{4}, 3);
+        var over = fields.over(100);
+        same(box(60, 40, 160, 60), corners(over, "clipPath"), "the field is upright");
+        same(true, over.ops.stream().anyMatch(op -> op.op.equals("rotate") && op.l == 90), "the exit is turned");
+        var inPanel = corners(fields.trial.at(100), "clipOutPath").stream().map(Math::round).toList();
+        same(List.of(60, 110, 60, 10, 80, 10, 80, 110), inPanel, "the same place in the panel");
+        same(null, fields.over(300), "the exit is over");
+    }
+
+    private static void clipsBeforeTurning() {
+        var fields = new Fields();
+        var trial = fields.trial;
+        fields.field(6, 1, 60, 40);
+        var root = trial.scene.getNodes().get(1);
+        root.setChildren(new int[]{6, 2});
+        root.setClipEnabled(true);
+        root.setClipW(95);
+        root.setClipH(100);
+        trial.turn(2, 0, 45);
+        trial.remove(2, new int[]{4}, 3);
+        var over = fields.over(100);
+        same(null, fields.over(300), "the exit is over");
+        var clips = over.ops.stream().filter(op -> op.op.equals("clipRect") || op.op.equals("rotate")).toList();
+        same(2, clips.size(), "one clip and one turn");
+        same(List.of("clipRect", 95f, "rotate", 45f),
+                List.of(clips.get(0).op, clips.get(0).r, clips.get(1).op, clips.get(1).l),
+                "the ancestor cuts in its own axes");
+    }
+
+    private static void bothHalvesStartOnTheSamePixel() {
+        var fields = new Fields(2.75f);
+        var trial = fields.trial;
+        fields.field(5, 2, 40, 10);
+        trial.scene.getNodes().get(2).setY(30.25f);
+        trial.scene.getNodes().get(3).setLayoutSample$main(new double[]{10, 10.25, 50, 20});
+        trial.turn(3, 0.25f, 0);
+        trial.remove(2, new int[]{4, 5}, 3);
+        var page = trial.at(0);
+        var over = fields.over(0);
+        var picture = pictures(page).get(0);
+        var below = stands(page, page.drawn.get(picture));
+        var above = stands(over, over.drawn.get(picture));
+        same(null, fields.over(300), "the exit is over");
+        same(below, above, "the exit lines up across the field");
+    }
+
+    private SceneNode list() {
+        var list = scene.getNodes().get(2);
+        list.setKind(KIND_SCROLL);
+        list.setFlags(FLAG_SCROLLS);
+        list.setContentHeight(400);
+        list.setScrollY(5);
+        return list;
+    }
+
+    /** A list cuts and scrolls what leaves it, also over a field behind the list. */
+    private static void staysInItsListOverAField() {
+        var fields = new Fields();
+        fields.field(6, 1, 60, 40);
+        fields.trial.scene.getNodes().get(1).setChildren(new int[]{6, 2});
+        var list = fields.trial.list();
+        list.setClipEnabled(true);
+        list.setClipX(2);
+        list.setClipPastX$main(8);
+        list.setClipPastY$main(4);
+        fields.trial.remove(2, new int[]{4}, 3);
+        var over = fields.over(0);
+        same(box(60, 40, 160, 60), corners(over, "clipPath"), "the field");
+        same(List.of("clipRect -8.0 -4.0 208.0 104.0"), clips(over).stream().filter(clip -> clip.startsWith("clipRect")).toList(), "the list");
+        same(box(40, 15, 140, 35), corners(fields.trial.at(0), "clipOutPath"), "in the content of the list");
+        same(null, fields.over(300), "the exit is over");
+    }
+
+    /** Where the canvas stands after `count` operations, without scales and turns. */
+    private static List<Float> stands(Canvas canvas, int count) {
+        var outer = new java.util.ArrayDeque<List<Float>>();
+        var at = List.of(0f, 0f);
+        for (var op : canvas.ops.subList(0, count)) {
+            if (op.op.startsWith("save")) outer.push(at);
+            else if (op.op.equals("restore")) while (outer.size() >= op.alpha) at = outer.pop();
+            else if (op.op.equals("translate")) at = List.of(at.get(0) + op.l, at.get(1) + op.t);
+        }
+        return at;
+    }
+
+    /** The canvas draws the fields of a list itself, so what the page draws later still covers an exit over them. */
+    private static void passesOverTheFieldsOfItsList() {
+        for (boolean fromRow : new boolean[]{true, false}) {
+            var fields = new Fields();
+            var trial = fields.trial;
+            var list = trial.list();
+            // The red box leaves a row of the list, or a panel that the page draws after the list.
+            trial.node(7, fromRow ? 2 : 1, fromRow ? 10 : 30, fromRow ? 0 : 25, 180, 60).setChildren(new int[]{3});
+            trial.scene.getNodes().get(3).setParentId(7);
+            fields.field(5, 2, 40, 10);
+            list.setChildren(fromRow ? new int[]{5, 7} : new int[]{5});
+            trial.scene.getNodes().get(1).setChildren(fromRow ? new int[]{2} : new int[]{2, 7});
+            var edit = fields.host.bindings.get(5).getView();
+            fields.page.assignPort(edit, 2);
+            edit.setPortX(40);
+            edit.setPortY(10);
+            trial.remove(7, new int[0], 3);
+            same(null, fields.over(0), "nothing over the page");
+            var page = trial.at(0);
+            int drawn = page.drawn.get(pictures(page).get(0));
+            int field = -1;
+            for (int i = 0; i < page.ops.size(); i++) {
+                var op = page.ops.get(i);
+                if (op.op.equals("translate") && op.l == 40 && op.t == 10) field = i;
+            }
+            same(true, field >= 0 && field < drawn, "the exit is drawn after the field");
+            same(List.of(30f + 10 - 32, 25f + 10 - 32), stands(page, drawn), "where it was");
+            same(fromRow ? box(60, 35, 160, 55) : List.of(), corners(page, "clipPath"), "again in the box of the field");
+            same(fromRow ? box(30, 10, 130, 30) : List.of(), corners(page, "clipOutPath"), "and not there before");
+            trial.gone(300, "over a field of a list");
+        }
+    }
+
+    /** An exit that ends on one canvas takes its layer with it while another canvas still plays one. */
+    private static void clearsEachCanvas() {
+        var main = new Fields();
+        main.field(5, 2, 40, 10);
+        var trial = main.trial;
+        var sheet = trial.canvas(1);
+        var page = new FieldScrollLayout(new Context());
+        page.addView(sheet);
+        sheet.setFieldHost$main(main.host);
+        trial.scene.getExits$main().setSheet(node -> node.getId() == 3 ? sheet : null);
+        trial.remove(2, new int[]{4, 5}, 3);
+        trial.remove(2, new int[]{5}, 4);
+        trial.at(0);
+        sheet.draw(new Canvas());
+        same(List.of(1, 1), List.of(main.page.getOverlay().drawables.size(), page.getOverlay().drawables.size()), "a layer on each");
+        trial.returns(3);
+        same(List.of(1, 0), List.of(main.page.getOverlay().drawables.size(), page.getOverlay().drawables.size()), "one is over");
+        trial.scene.getExits$main().clear();
     }
 
     /** A frame that ends in its list of exits, and says that there are so many of them. */
@@ -281,6 +519,12 @@ final class ExitMotionTest {
         new ExitMotionTest().breaks(-1, 0, 0, "a count below zero");
         new ExitMotionTest().breaks(1 << 20, 0, 0, "more exits than the frame can hold");
         new ExitMotionTest().breaks(2, 9, 1, "a second exit that ends too early");
+    }
+
+    private void returns(int id) {
+        node(id, 2, 10, 10, 50, 20);
+        scene.applyDelta(java.util.Arrays.copyOf(ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(3).putInt(0).put((byte) 0).putInt(1).putInt(1).array(), 13 + 8 + 7 * 4));
     }
 
     private static void goesAtOnce() {
@@ -315,9 +559,7 @@ final class ExitMotionTest {
 
         trial = new ExitMotionTest();
         trial.remove(2, new int[]{4}, 3);
-        trial.node(3, 2, 10, 10, 50, 20);
-        trial.scene.applyDelta(java.util.Arrays.copyOf(ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
-            .putLong(3).putInt(0).put((byte) 0).putInt(1).putInt(1).array(), 13 + 8 + 7 * 4));
+        trial.returns(3);
         trial.gone(100, "the element is back");
     }
 
@@ -330,6 +572,13 @@ final class ExitMotionTest {
         drawsAScrollerAnew();
         isDrawnByItsDialog();
         startsTurnedAsItWas();
+        passesOverTheFieldsBeforeIt();
+        turnsWithItsBoxOverAField();
+        clipsBeforeTurning();
+        bothHalvesStartOnTheSamePixel();
+        staysInItsListOverAField();
+        passesOverTheFieldsOfItsList();
+        clearsEachCanvas();
         refusesABrokenFrame();
         goesAtOnce();
         SystemClock.setUptimeMillisForTest(1000);

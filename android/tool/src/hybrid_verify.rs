@@ -12,11 +12,15 @@
 
 pub(crate) mod assets;
 pub(crate) mod delivery;
+mod identity;
 pub(crate) mod jni;
 mod manifest;
 pub(crate) mod native;
 pub(crate) mod sounds;
 mod version;
+pub use identity::{check_secret_owner, SECRET_OWNER};
+pub(crate) use identity::{hybrid_package, normalize_package};
+
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
 use crate::native_views::{self, library, protocol};
@@ -30,7 +34,8 @@ use exact_module_schema::{local, GrantSpec, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, rtl_locale, rtl_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, PLAYBACK_PERMISSIONS,
+    TV_BANNER, WINDOW_EXTENSIONS,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -400,15 +405,6 @@ impl HybridTools for ApkTools<'_, Option<&Path>> {
     }
 }
 
-/// Normalize a Contract `app.id` into an Android package name (matching `android/hybrid/build.sh`).
-pub(crate) fn normalize_package(raw: &str) -> Result<String> {
-    let folded = raw.trim().replace('-', "_");
-    let allowed = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_');
-    reject_if!(!folded.contains('.') || !folded.bytes().all(allowed) =>
-        "invalid Android package identifier {raw:?}");
-    Ok(folded)
-}
-
 pub(crate) fn build_package() -> Result<String> {
     let raw = std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
     normalize_package(&raw)
@@ -460,34 +456,6 @@ pub(crate) fn with_rtl(manifest: &str) -> String {
         r#"<application android:supportsRtl="true""#,
         1,
     )
-}
-
-pub const SECRET_OWNER: &str = "exact:secrets needs an app identity, because Android keeps each secret under the app's package. Put `{ \"app\": { \"id\": \"com.example.app\", \"name\": \"Example\" } }` in app.json beside app.contract, with an id and a name of your own.";
-
-/// The default package would let a second app replace the first and its secrets.
-pub fn check_secret_owner(json: Option<&serde_json::Value>) -> Result<()> {
-    let id = json.and_then(|value| {
-        value
-            .pointer("/host/android/applicationId")
-            .or_else(|| value.pointer("/app/id"))
-            .or_else(|| value.get("id"))
-            .and_then(serde_json::Value::as_str)
-    });
-    if id.is_some_and(|id| !id.trim().is_empty()) {
-        Ok(())
-    } else {
-        Err(SECRET_OWNER.into())
-    }
-}
-
-pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
-    if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
-        Ok(id.to_owned())
-    } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
-        normalize_package(id)
-    } else {
-        Ok("org.exact.app".to_owned())
-    }
 }
 
 /// A package override changes only the package, leaving the declared world intact.
@@ -1441,6 +1409,11 @@ pub(crate) fn verify_hybrid_with(
         sounds::check(&decoded_plan, &entries, tools)?;
     }
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
+    let tree = television_tree(
+        &tree,
+        &badge,
+        expected.manifest.as_ref().map(|m| m.television()),
+    )?;
     let service = dex_classes.contains("exact.android.PlaybackService");
     let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);
     let playback = background(match &expected.manifest {

@@ -29,7 +29,13 @@ fn check_editor(plan: &Plan, key: &str, files: &[&str]) {
             .unwrap();
         assert_eq!(
             report.missing.contains_key(key),
-            !matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit),
+            match host {
+                AdmissionHost::AppKit | AdmissionHost::UIKit => false,
+                AdmissionHost::AndroidCanvas => {
+                    !["command.setSelectionRange", "command.selectText"].contains(&key)
+                }
+                _ => true,
+            },
             "{:?}",
             report.missing
         );

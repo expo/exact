@@ -411,10 +411,30 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "exact-canonical-text",
  "exact-gpu-device",
  "exact-painted",
  "exact-scene",
+ "exact-vector",
+]
+
+[[package]]
+name = "exact-canonical-apple"
+version = "0.1.0"
+dependencies = [
+ "exact-canonical",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
+ "exact-painted",
+ "exact-scene",
+ "exact-vector",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-quartz-core",
 ]
 
 [[package]]
@@ -423,6 +443,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-canonical",
+ "exact-canonical-apple",
  "exact-canonical-text",
  "exact-core-engine",
  "exact-core-layout",
@@ -436,6 +457,7 @@ dependencies = [
  "exact-painted",
  "exact-plan",
  "exact-scene",
+ "exact-vector",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -687,6 +709,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "serde",
  "serde_json",
 ]

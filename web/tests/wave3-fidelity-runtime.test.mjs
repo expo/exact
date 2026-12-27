@@ -74,7 +74,9 @@ function instantiateReveal(scrollBehavior = 'auto') {
     dataset: { k: `n1[[2,"${i}:0"]]` },
     scrollIntoView: ({ behavior }) => scroll(i * 50, behavior),
   }));
-  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n');
+  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n')
+    // The page windows no list.
+    .replace(/\/\*windows\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}windows\*\//, '$1');
   const seek = new Function('focusById', `${source}\nreturn seek;`)((id, key, run) => run(node));
   return (behavior, offset) => {
     node.scrollTop = 0;

@@ -201,6 +201,7 @@ selection_flags! {
             || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
+        canonical: false from config.canonical,
         gestures: false,
         tier2_stress_lab: false,
         literal_colours: true from true,
@@ -271,6 +272,7 @@ selection_flags! {
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
         invokers: true,
+        layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
@@ -278,8 +280,9 @@ selection_flags! {
         slider_text: true from exact_core_plan::own_spinbutton(plan)
             || exact_core_plan::needs_slider_text(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
-        suggestions: false,
+        suggestions: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
+        select_push: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
@@ -507,7 +510,7 @@ selection_flags! {
         link_titles: true from selection::appkit::titled_links(plan),
         drag_links: true from selection::drag_links(plan),
         file_drops: true [shown] from plan.bindings.iter()
-            .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")),
+            .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
@@ -589,7 +592,8 @@ selection_flags! {
         document: false from config.document.is_some(),
         workspace_activation: false,
         styled_measure: true,
-        tier2: false from selection::needs_tier2_text(plan),
+        tier2: false from config.canonical || selection::needs_tier2_text(plan),
+        canonical: false => "macosIsCanonical" from config.canonical,
     }
 }
 
@@ -857,10 +861,11 @@ pub(crate) fn select_with_modules(
         None if s.transport => "transport",
         None => "session",
     };
+    // The canonical renderer reads the rows of vectors and of native looks in every app.
     let catalogue = scene_catalogue(
-        s.vectors,
+        s.vectors || s.canonical,
         s.scene_admission,
-        s.native_hints,
+        s.native_hints || s.canonical,
         s.typography,
         images,
     );
@@ -907,6 +912,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.canonical
         && release
         && s.scroll
         && !s.no_std

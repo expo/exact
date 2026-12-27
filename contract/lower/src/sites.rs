@@ -215,7 +215,7 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
-    /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
+    /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
     pub apple_atoms: Option<Span>,
     /// First `input` with decorations, which iOS paints on a `textarea` alone.
     pub input_decorations: Option<Span>,
@@ -235,7 +235,11 @@ pub struct Sites {
     pub slider_marks: Option<Span>,
     /// First `list` on a text field.
     pub field_suggestions: Option<Span>,
-    /// First `list` on a date, time or colour picker.
+    /// First date picker with a list.
+    pub date_suggestions: Option<Span>,
+    /// First date picker that limits selection to listed days.
+    pub list_only: Option<Span>,
+    /// First `list` on a time, date and time or colour picker.
     pub picker_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,
@@ -296,6 +300,11 @@ pub struct Sites {
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
+    /// The instance whose action wrote each `showModal` and `close`, keyed as `commands`. Another
+    /// component's action can contain the call.
+    pub dialog_commands: std::collections::BTreeMap<(exact_plan::ActionsId, usize), u32>,
+    /// The instance of the called action whose body is lowered.
+    pub(crate) callee: Option<u32>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
 }

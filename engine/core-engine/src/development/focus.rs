@@ -197,7 +197,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let style = session.style_reader();
             self.window.resolved_host_commands.retain(|command| {
                 match command {
-                    HostCommand::Focus(node) => {
+                    // A test has no selection, so only the focus moves.
+                    HostCommand::Focus(node) | HostCommand::SelectText(node) => {
                         if let Some(row) = reader.resolve(*node).and_then(|id| reader.get(id)) {
                             requests.push(Some(mount(&row, &style)));
                         }

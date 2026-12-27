@@ -403,10 +403,11 @@ func checkSearchClear() {
   }
   scene.allowed = false
   delta(11)
-  precondition(!scope.isEnabled, "inert action")
+  precondition(scope.isEnabled && !scope.isUserInteractionEnabled, "inert action")
+  precondition(!scope.accessibilityActivate(), "VoiceOver activated a covered action")
   scene.allowed = true
   delta(11)
-  precondition(scope.isEnabled, "re-enabled action")
+  precondition(scope.isEnabled && scope.isUserInteractionEnabled, "uncovered action")
   for all in [true, false] {
     field.text = ""
     field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))

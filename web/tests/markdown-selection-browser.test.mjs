@@ -693,11 +693,12 @@ component App:
     // Swapping the heading and paragraph needs one more newline.
     expect(await page.getByRole('menuitem',{name:'Move block down'}).isDisabled()).toBe(true);
     await page.keyboard.press('Escape');
-    // Nothing outside a modal dialog can have the focus, and the handle is outside.
     await page.getByRole('button',{name:'Box'}).click();
     await page.getByLabel('Boxed').click();
-    await page.keyboard.press('Tab');
-    expect(await focused()).toBe('Title');
+    for(const name of ['Move block','Title']){
+      await page.keyboard.press('Tab');
+      expect(await focused()).toBe(name);
+    }
     await page.getByRole('button',{name:'Close'}).click();
     await page.setViewportSize({width:540,height:640});
     expect(await limited.evaluate(n=>getComputedStyle(n).paddingLeft)).toBe('42px');

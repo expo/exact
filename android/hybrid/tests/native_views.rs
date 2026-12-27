@@ -912,7 +912,13 @@ class ExactFieldHost {
 open class AudioActivity : android.app.Activity()
 class ExactDialogHost
 typealias LabelPaint = android.text.TextPaint
-class CanvasPrimitives { fun leading(node: SceneNode, paint: LabelPaint) = 0f }
+internal val SceneNode.isRound get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
+class CanvasPrimitives {
+    val themeState = this
+    fun surfaceArgb(dark: Boolean) = if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+    fun leading(node: SceneNode, paint: LabelPaint) = 0f
+    var clipContent: (android.graphics.Canvas, SceneNode, Float, Float) -> Unit = { _, _, _, _ -> }
+}
 class OwnerGate { fun post(block: Runnable) = false }
 internal enum class DrainOutcome { IDLE, WITHHELD, DELTA }
 class Tier2Host {
@@ -952,6 +958,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
     internal fun oldPageTakes(event: android.view.MotionEvent) = false
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
+    val primitives = CanvasPrimitives()
+    var isDarkMode = false
+    fun becomeGround() {}
     var passThroughUnclaimedTouches = false
     internal var videoPaint: VideoPaint? = null
     internal var filmShows: ((Int) -> Boolean)? = null

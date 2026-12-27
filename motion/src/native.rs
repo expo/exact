@@ -1,7 +1,7 @@
 //! A transition as the numbers a native presenter reads once: no CSS text and
 //! no curve that a platform animation cannot play.
 
-use crate::{Easing, TimingFunction, Transition};
+use crate::{Easing, TimingFunction, Transition, TransitionProperty};
 
 /// One declaration for a native animation, in seconds.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -65,4 +65,38 @@ impl Transition {
         };
         Some(t)
     }
+}
+
+/// Decode a native curve. A spring uses its physical parameters in place of a duration.
+pub fn transition(
+    property: TransitionProperty,
+    curve: i32,
+    duration: f64,
+    delay: f64,
+    parameters: [f64; 4],
+) -> Option<Transition> {
+    use crate::{Easing, SpringConfig};
+    let timing = match curve {
+        0 => TimingFunction::Easing(Easing::Linear),
+        1 => TimingFunction::Easing(Easing::Ease),
+        2 => TimingFunction::Easing(Easing::EaseIn),
+        3 => TimingFunction::Easing(Easing::EaseOut),
+        4 => TimingFunction::Easing(Easing::EaseInOut),
+        5 => TimingFunction::Spring(SpringConfig {
+            stiffness: parameters[0],
+            damping: parameters[1],
+            mass: parameters[2],
+        }),
+        6 => {
+            let [x1, y1, x2, y2] = parameters;
+            TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 })
+        }
+        _ => return None,
+    };
+    Some(Transition {
+        property,
+        duration: if curve == 5 { 0.0 } else { duration },
+        delay,
+        timing,
+    })
 }
