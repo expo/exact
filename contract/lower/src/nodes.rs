@@ -132,7 +132,7 @@ impl Lowerer<'_> {
         }
         let attrs = unmarked.as_ref().unwrap_or(attrs);
         // A `delete=` that nothing expanded does nothing (`lower-delete-row`).
-        let kept = swipe_rows::stray(attrs);
+        let kept = swipe_rows::stray(tag, attrs);
         let attrs = kept.as_ref().unwrap_or(attrs);
         // The props the tag's package declares, written on the tag, are the
         // module's; nothing below sees them, so a class's rows of the same

@@ -685,6 +685,8 @@ names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeCon
 swipe on a grouped row runs the action. Set `disabled=true` beside `delete=`
 to disable deletion while keeping the row available. If the action needs
 confirmation, open an alert in the handler (`contract vocab confirm`).
+On a `list` with `bind=selected`, `delete=ask` runs the action for the
+selected rows: on macOS Edit > Delete and the two Delete keys send it.
 In tests, `tap "item-Milk-delete"` presses the generated button. Its test
 identifier is the row's `testId` followed by `-delete`.
 

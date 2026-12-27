@@ -829,6 +829,19 @@ fn a_focused_list_answers_the_keys_of_a_table() {
 }
 
 #[test]
+#[ignore = "deletes the selected rows of a list by key and by menu in an offscreen AppKit window"]
+fn a_focused_list_answers_the_delete_command() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Delete",
+            include_str!("list-delete.contract"),
+            include_str!("ListDeleteWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "swipes cards in a scrolling page to their Delete in an offscreen AppKit window"]
 fn cards_swipe_to_delete_on_appkit() {
     exercise_list_fixture(

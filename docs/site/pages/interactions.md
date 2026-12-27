@@ -970,9 +970,33 @@ On macOS the list selects as a system table does. A click on a row gives the lis
 | Up, Down | Selects the next row, or the first or last one if you add Option |
 | Shift-Up, Shift-Down | Grows or shrinks the selection |
 | Command-A, Edit > Select All | Selects every row |
+| Delete, Forward Delete, Edit > Delete | Runs the `delete` action of the list |
 | Home, End, Page Up, Page Down | Scrolls and selects nothing |
 
-Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
+Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys, the four keys that scroll and the two Delete keys before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
+
+To offer Edit > Delete and its two keys, give the list a `delete` action. It runs once for the whole selection, and it reads the keys from the state:
+
+```contract
+component Notes:
+  state notes: string[100] = ["A", "B", "C"]
+  state selected: string[100] = []
+  action ask:
+    showModal("confirm")
+  action remove:
+    notes = notes.filter(note => !selected.includes(note))
+  view:
+    column:
+      list virtualized=true bind=selected delete=ask height=200 estimated-item-height=48:
+        for note in notes key=note:
+          button note height=48
+      dialog id="confirm" role="alertdialog" aria-label="Delete the selected notes?":
+        text "This cannot be undone."
+        button "Delete" press=remove destructive=true commandfor="confirm" command="close"
+        button "Cancel" commandfor="confirm" command="close"
+```
+
+The list keeps the focus, so a second Delete works when the action selects another row. Without a selection the menu item is disabled. Edit > Delete is in the menu only if a list of the app has `delete`. iOS accepts `delete` on a list and has no command that runs it. A `delete` on a row stays the swipe of that one row.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 

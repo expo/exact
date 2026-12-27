@@ -990,6 +990,8 @@ impl Links {
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
                 .or_else(|| metadata(authored && key == "handlers.event.pointercancel"))
+                // A list with `bind`, which the other hosts refuse, has it.
+                .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 // A range tells the start and the end of a press. The walk refuses other elements.
                 .or_else(|| metadata(host == AdmissionHost::Gtk && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointerup" | "handlers.event.pointercancel")))

@@ -336,6 +336,11 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         writeln!(swift, "let macBoundListMask: UInt32 = {BOUNDLIST}").unwrap();
         writeln!(swift, "let macBoundRowMask: UInt32 = {SELECTIONMODE}").unwrap();
     }
+    swift_sources!(swift; selected.list_delete => [r#"@MainActor func addMacListDelete(to menu: NSMenu) {
+  menu.addItem(
+    withTitle: macMenuTitle("Delete"), action: #selector(NSText.delete(_:)), keyEquivalent: "")
+}
+"#] else "@MainActor @inline(__always) func addMacListDelete(to _: NSMenu) {}\n");
     swift_sources!(swift; selected.retain_focus => [r#"func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   var node: UInt32? = id
   while let at = node {
