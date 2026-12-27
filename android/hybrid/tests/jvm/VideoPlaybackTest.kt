@@ -99,6 +99,14 @@ internal object VideoPlaybackTest {
             check(calls == expected) { "$label: expected <$expected>, got <$calls>" }
         }
 
+        /** The player went to [ms], and Play takes it from the end back to the start. */
+        fun replays(ms: Int, label: String) {
+            player.finishSeek(ms)
+            told("", "$label, before the player is back")
+            player.finishSeek(0)
+            told("start", label)
+        }
+
         fun hear() {
             host.reports = heard.reports
         }
@@ -336,6 +344,8 @@ internal object VideoPlaybackTest {
         clip.row(PAUSED or TICKS)
         heard.expect("timeupdate 60.0, ended", "the end")
         clip.row(PLAYING or TICKS)
+        // Android can report the end that the player reached before it went back.
+        clip.player.complete()
         clip.player.finishSeek(0)
         heard.expect("play, timeupdate 0.0", "Play after the end")
 
@@ -660,7 +670,8 @@ internal object VideoPlaybackTest {
             clip.told("seek $millis closest", "seek after completion")
             clip.row(PLAYING, position = target)
             val replay = millis >= clip.player.duration
-            clip.told(if (replay) "seek 0 start" else "start", "Play after seeking to $target")
+            clip.told(if (replay) "seek 0" else "start", "Play after seeking to $target")
+            if (replay) clip.replays(60_000, "Play after seeking to $target") else clip.player.finishSeek(millis)
         }
         fun playOffScreen(target: Float, expected: String) {
             clip.player.complete()
@@ -677,11 +688,13 @@ internal object VideoPlaybackTest {
         unplayed.player.prepare()
         unplayed.told("volume 1.0,1.0 seek 60000 closest", "paused at its end from the start")
         unplayed.row(PLAYING, position = 60f)
-        unplayed.told("seek 0 start", "the first Play")
+        unplayed.told("seek 0", "the first Play")
+        unplayed.replays(60_000, "the first Play")
         unplayed.row(PAUSED)
         unplayed.row(PAUSED, position = 60f)
         unplayed.row(PLAYING, position = 60f)
-        unplayed.told("pause seek 60000 closest seek 0 start", "Play after a bound time at the end")
+        unplayed.told("pause seek 60000 closest seek 0", "Play after a bound time at the end")
+        unplayed.replays(60_000, "Play after a bound time at the end")
         unplayed.row(PAUSED, position = 60f)
         unplayed.player.take()
         unplayed.leaveAndReturn(offScreen = {
@@ -752,7 +765,8 @@ internal object VideoPlaybackTest {
         clip.row(PAUSED or TICKS)
         clip.seek(60_000)
         clip.row(PLAYING or TICKS)
-        clip.told("pause seek 60000 closest seek 0 start", "Play at the end that a move reached")
+        clip.told("pause seek 60000 closest seek 0", "Play at the end that a move reached")
+        clip.replays(4_000, "Play at the end that a move reached")
         clip.seek(60_000)
         clip.told("seek 60000 closest", "a playing video ends")
         clip.host.onDestroy()
@@ -778,7 +792,8 @@ internal object VideoPlaybackTest {
         clip.leaveAndReturn()
         clip.player.prepare()
         clip.row(PLAYING)
-        clip.told("volume 1.0,1.0 seek 60000 closest seek 0 start", "Play at the end after a return")
+        clip.told("volume 1.0,1.0 seek 60000 closest seek 0", "Play at the end after a return")
+        clip.replays(60_000, "Play at the end after a return")
         clip.row(PLAYING, file = "next.mp4", seek = 6_000)
         MediaPlayer.latest.prepare()
         check(MediaPlayer.latest.take() == "volume 1.0,1.0 seek 6000 closest start") { "with another source" }
@@ -826,6 +841,7 @@ internal object VideoPlaybackTest {
 
         val clip = Clip()
         clip.player.prepare()
+        clip.player.finishSeek(0)
         clip.row(PLAYING or CONTROLS)
         clip.player.take()
         val controls = ExactVideoControls.latest
@@ -842,17 +858,63 @@ internal object VideoPlaybackTest {
         clip.host.onPause()
         clip.row(PLAYING or CONTROLS)
         clip.host.onResume()
+        clip.player.finishSeek(4_000)
         clip.told("seek 4000 start", "an authored Play while the app is in the background")
         clip.player.complete()
         clip.host.onPause()
         controls.onTogglePlayPause()
         clip.host.onResume()
-        clip.told("seek 0 start", "a tap on Play that arrives after the app pauses")
+        clip.told("seek 0", "a tap on Play that arrives after the app pauses")
+        clip.player.finishSeek(0)
+        clip.told("start", "a tap on Play that arrives after the app pauses")
         clip.player.complete()
         controls.onSeekTo(4_000)
         controls.onSeekTo(60_000)
         controls.onTogglePlayPause()
-        clip.told("seek 4000 seek 60000 seek 0 start", "scrub back to the end before Play")
+        clip.player.finishSeek(4_000)
+        clip.told("seek 4000 seek 60000 seek 0", "scrub back to the end before Play")
+        clip.player.finishSeek(0)
+        clip.told("start", "scrub back to the end before Play")
+        replayFromThePausedEnd()
+    }
+
+    /** A person can drag the bar of a video that never ended to its end. */
+    private fun replayFromThePausedEnd() {
+        val clip = heardClip(CONTROLS)
+        val controls = ExactVideoControls.latest
+        fun drag(to: Int) {
+            controls.onTogglePlayPause()
+            controls.onSeekTo(to)
+            clip.player.finishSeek(to)
+        }
+        clip.player.finishSeek(0)
+        clip.row(CONTROLS or TICKS, rate = 2f)
+        clip.player.take()
+        drag(30_000)
+        controls.onTogglePlayPause()
+        clip.told("pause seek 30000 start", "Play in the middle")
+        drag(60_000)
+        check(controls.readCompleted()) { "the bar at the end offers no replay" }
+        clip.heard.expect(
+            "durationchange 60.0, play, pause, timeupdate 30.0, play, pause, timeupdate 60.0", "a drag to the end",
+        )
+        controls.onTogglePlayPause()
+        controls.onTogglePlayPause()
+        controls.onTogglePlayPause()
+        clip.told("pause seek 60000 seek 0", "Play, Pause and Play before the player is back")
+        check(controls.readPlaying() == true) { "the bar offers Play during the way back" }
+        clip.player.finishSeek(0)
+        clip.told("start", "a replay")
+        clip.heard.strike(clip.player, 250)
+        clip.heard.expect("play, pause, play, timeupdate 0.0, timeupdate 0.25", "a replay goes on from zero")
+        drag(60_000)
+        controls.onTogglePlayPause()
+        controls.onTogglePlayPause()
+        clip.player.finishSeek(0)
+        clip.told("pause seek 60000 seek 0", "Pause during the way back")
+        controls.onTogglePlayPause()
+        clip.told("start", "Play at the start")
+        clip.host.onDestroy()
     }
 
     private fun eventsFromTheControls() {
@@ -900,7 +962,7 @@ internal class ExactVideoControls(
     val onToggleMute: () -> Unit,
     val readPlaying: () -> Boolean?,
     readMuted: () -> Boolean,
-    readCompleted: () -> Boolean,
+    val readCompleted: () -> Boolean,
     readPositionMs: () -> Int,
     readDurationMs: () -> Int,
 ) : VideoTouch {
