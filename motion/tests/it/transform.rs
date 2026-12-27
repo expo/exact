@@ -186,6 +186,25 @@ fn a_transition_with_steps_waits_for_its_next_step() {
 }
 
 #[test]
+fn a_waiting_transition_needs_no_frames_of_the_keyframes_below_it() {
+    let (mut engine, mut track) = stage("transform 1s linear 2s", "none");
+    let endless = Animation {
+        easing: Easing::Linear,
+        iterations: f64::INFINITY,
+        ..awning("to{transform:skewX(48deg)}")
+    };
+    engine
+        .set_animations(1, &Animations(vec![endless]))
+        .unwrap();
+    track.observe(&mut engine, 1, list("skewX(60deg)"));
+    near(show(&mut engine, &mut track, 5.0), "none");
+    assert_eq!(track.next_change(&engine, 1), Some(7.0));
+    // The keyframes show again once the transition is over.
+    show(&mut engine, &mut track, 8.0);
+    assert_eq!(track.next_change(&engine, 1), Some(8.0));
+}
+
+#[test]
 fn keyframes_of_a_list_alone_keep_the_clock_running() {
     let (mut engine, mut track) = stage("none", "skewX(8deg)");
     let sway = |easing, iterations| {

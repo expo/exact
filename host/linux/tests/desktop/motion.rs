@@ -819,6 +819,20 @@ fn seeded_player_ticks_only_while_a_box_moves_in_a_shown_window() {
     let stage = Stage::open(&source, "spinner", 0, false);
     until(&stage, || !stage.player.ticks());
     assert!(!stage.player.idle());
+    let list =
+        r#"transform=(open ? "skewX(40deg)" : "none"), transition="transform 600s steps(2)""#;
+    let keyframes = r#"animation="sway 600s steps(2) infinite""#;
+    for (motion, presses) in [(keyframes, 0), (list, 1)] {
+        let source = AWNING.replace("MOTION", motion);
+        let mut stage = Stage::open(&source, "card", presses, false);
+        if presses == 1 {
+            assert!(stage.player.idle());
+            stage.next();
+            assert!(stage.player.ticks());
+        }
+        until(&stage, || !stage.player.ticks());
+        assert!(!stage.player.idle(), "{motion}");
+    }
 }
 
 #[gtk4::test]

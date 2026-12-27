@@ -1,8 +1,9 @@
 //! What a host that moves or fades boxes itself reads from one mounted node.
 use exact_core_plan::{
-    lists, node_bindings, paint::PaintInputs, presentation, vocab::StyleId, BindingKey, Session,
+    lists, node_bindings, paint::PaintInputs, presentation, vocab::NodeType, vocab::StyleId,
+    BindingKey, Session,
 };
-use exact_plan::{NodesId, Plan};
+use exact_plan::{NodesId, NodesRow, Plan};
 
 /// The transform a box is styled with, and the text of its `transition`, `animation` and
 /// `-exact-exit-animation`.
@@ -23,8 +24,8 @@ pub struct MotionStyle {
     pub exit: Option<String>,
 }
 
-/// Whether an app declares any of them. Its nodes are read only then.
-pub(super) fn declared(uses: &exact_core_plan::Counts) -> bool {
+/// Whether an app declares any of them on a box. Its nodes are read only then.
+pub(super) fn declared(plan: &Plan, uses: &exact_core_plan::Counts) -> bool {
     let named = |key: &String| {
         let style = key.strip_prefix("style.").unwrap_or_default();
         let known = [
@@ -33,11 +34,20 @@ pub(super) fn declared(uses: &exact_core_plan::Counts) -> bool {
             "exit_animation",
             "rotate",
             "rotate_axis",
-            "transform",
         ];
         known.contains(&style) || style.starts_with("scale") || style.starts_with("translate")
     };
-    uses.keys().any(named)
+    uses.keys().any(named) || uses.contains_key("style.transform") && lists_a_box(plan)
+}
+
+/// A shape in an `svg` draws its own `transform`.
+fn lists_a_box(plan: &Plan) -> bool {
+    let shape = |node: &NodesRow| {
+        let kind = NodeType::from_wire(node.node_type);
+        kind.is_some_and(|k| k == NodeType::SvgGroup || k.is_svg_shape())
+    };
+    let mut boxes = plan.nodes.iter().filter(|node| !shape(node));
+    boxes.any(|node| node_bindings(plan, &node).any(|b| b.is_style(StyleId::Transform)))
 }
 
 /// Whether a declaration can give its nodes another opacity later.
@@ -73,18 +83,23 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     let turn = paint.and_then(|p| p.rotation).map(|r| r.transform());
     let origin = paint.and_then(|p| p.scale_origin).unwrap_or_default();
     let ([ox, oy], [ow, oh]) = (origin.length, origin.percent);
+    // No product draws the list.
+    #[cfg(exact_core_product)]
+    let list = None;
+    #[cfg(not(exact_core_product))]
+    let list = paint
+        .and_then(|p| p.transform_list)
+        .or_else(|| {
+            let mut own = node_bindings(plan, &declaration);
+            own.any(|b| b.is_style(StyleId::Transform))
+                .then_some("none")
+        })
+        .map(Into::into);
     let style = MotionStyle {
         scale: paint.and_then(|p| p.scale).unwrap_or([1.; 2]),
         translate: [x, y, across, down],
         degrees: turn.and_then(presentation::planar_degrees).unwrap_or(0.),
-        list: paint
-            .and_then(|p| p.transform_list)
-            .or_else(|| {
-                let mut own = node_bindings(plan, &declaration);
-                own.any(|b| b.is_style(StyleId::Transform))
-                    .then_some("none")
-            })
-            .map(Into::into),
+        list,
         origin: [ox, oy, ow, oh],
         transition: text(StyleId::Transition),
         animation: text(StyleId::Animation),

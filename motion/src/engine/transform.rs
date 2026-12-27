@@ -129,7 +129,10 @@ impl TransformTrack {
     /// engine's own values.
     pub fn next_change(&self, engine: &Engine, node: u64) -> Option<f64> {
         let now = engine.sample_time();
-        let own = self.running.as_ref().map(|r| r.next_change(now).max(now));
+        // A transition covers the animations until it ends.
+        if let Some(curve) = &self.running {
+            return Some(curve.next_change(now).max(now));
+        }
         let plays = engine.animation_plays(node).iter();
         let plays = plays
             .filter(|p| p.hold.is_none() && p.animation.keyframes.transforms().next().is_some())
@@ -142,6 +145,6 @@ impl TransformTrack {
                     .next_transform_change(p.local(now), &self.target)?;
                 Some((p.start + next).max(now))
             });
-        plays.chain(own).reduce(f64::min)
+        plays.reduce(f64::min)
     }
 }
