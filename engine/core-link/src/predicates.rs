@@ -203,6 +203,11 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
     })
 }
 
+/// Whether the app needs the device's time or place while it runs.
+pub fn plan_uses_android_wall_clock(p: &Plan) -> bool {
+    exact_origin_state::time::reads_wall_clock(p) || exact_core_plan::shows_time(p)
+}
+
 pub fn plan_uses_android_progress(p: &Plan) -> bool {
     p.nodes.iter().any(|n| {
         n.node_type == NodeType::Control as u8
@@ -371,6 +376,10 @@ pub(crate) fn follows_accent(p: &Plan) -> bool {
 
 pub fn plan_uses_head(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Head as u8)
+}
+
+pub fn plan_uses_status_bar_style(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| b.is_prop(PropId::StatusBarStyle))
 }
 
 pub fn plan_uses_hit_slop(p: &Plan) -> bool {

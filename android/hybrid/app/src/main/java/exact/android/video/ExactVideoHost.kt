@@ -3,7 +3,6 @@ package exact.android
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
-import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
@@ -11,11 +10,9 @@ import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -95,6 +92,16 @@ internal class ExactVideoHost(
         var heightPx: Int = -1
         var radiusPx: Float = -1f
         var alpha: Float = 1f
+        /** A stretched list draws the video, so its view behind the canvas stays out of sight. */
+        var recorded = false
+        var inRow = false
+            set(value) {
+                if (field == value) return
+                field = value
+                applyAlpha()
+                // The bar has the opacity of the view.
+                if (EXACT_VIDEO_CONTROLS_ENABLED) controls?.syncGeometry(view, clipRect)
+            }
         var scale: Float = 1f
         var scaleY: Float = 1f
         var rotation: Float = 0f
@@ -102,6 +109,14 @@ internal class ExactVideoHost(
         var surfaceReady: Boolean = false
         /** Its small window was closed, so it has no player until the person comes back. */
         var closed: Boolean = false
+        /** The player has drawn a frame. */
+        var framed: Boolean = false
+        /** The video has played or was moved, which ends HTML's poster. */
+        var begun: Boolean = false
+
+        fun applyAlpha() {
+            view.alpha = if (inRow) 0f else alpha
+        }
     }
 
     private val specs = HashMap<Int, VideoSpec>(4)
@@ -123,13 +138,18 @@ internal class ExactVideoHost(
     private var hardwareLayerInstalled = false
 
     init {
+        canvasView.videoPaint = VideoPaint(::drawInRow, ::endFrame, if (VIDEO_ALPHA) ::drawStacked else null)
+        // The bar of the controls lies above the canvas. A world under the canvas keeps a video beside it in sight.
         canvasView.edges.behind += { scroller ->
-            bindings.keys.any { (!VIDEO_ALPHA || specs[it]?.stacked != true) && scene.isWithin(it, scroller) }
+            bindings.values.any {
+                (it.controls != null || canvasView.passThroughUnclaimedTouches && !it.spec.stacked) &&
+                    scene.isWithin(it.nodeId, scroller)
+            }
         }
         if (EXACT_VIDEO_CONTROLS_ENABLED) {
             scene.videoControls = { id -> bindings[id]?.controls }
         }
-        if (VIDEO_ALPHA) canvasView.stackedVideo = ::drawStacked
+        if (VIDEO_POSTER) canvasView.filmShows = { id -> bindings[id]?.run { framed && begun } == true }
     }
 
     fun clear() {
@@ -295,10 +315,18 @@ internal class ExactVideoHost(
         savedPositions.at(nodeId)?.move(ms)
     }
 
+    private fun leavePoster(binding: VideoBinding) {
+        if (VIDEO_POSTER && !binding.begun) {
+            binding.begun = true
+            canvasView.invalidate()
+        }
+    }
+
     private fun seek(binding: VideoBinding, mp: MediaPlayer, ms: Int) {
         binding.completed = !binding.started && atEnd(ms, mp.duration)
         if (PLAYER_REPORTS) reports?.moves(binding.nodeId, ms)
         mp.seekTo(ms.toLong(), MediaPlayer.SEEK_CLOSEST)
+        leavePoster(binding)
     }
 
     private fun rebuildAncestors() {
@@ -596,6 +624,31 @@ internal class ExactVideoHost(
         return specs[node.id]?.stacked == true
     }
 
+    private var hasStretchedVideo = false
+
+    /** The caller clips the recording and restores its save count. */
+    private fun drawInRow(node: SceneNode, canvas: Canvas, wPx: Float, hPx: Float) {
+        val binding = bindings[node.id] ?: return
+        val view = binding.view
+        val opacity = node.opacity * (canvasView.gestureTransform(node.id)?.opacity ?: 1f)
+        if (view.width == 0 || view.height == 0 || opacity <= 0f) return
+        hasStretchedVideo = true
+        binding.recorded = true
+        if (opacity < 0.999f) canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (opacity * 255f).roundToInt())
+        view.draw(canvas)
+    }
+
+    /** A preview can skip the video altogether on the frame after a stretch. */
+    private fun endFrame() {
+        if (!hasStretchedVideo) return
+        hasStretchedVideo = false
+        for (binding in bindings.values) {
+            binding.inRow = binding.recorded
+            if (binding.recorded) hasStretchedVideo = true
+            binding.recorded = false
+        }
+    }
+
     private fun releaseHardwareLayerIfHeld() {
         if (hardwareLayerInstalled) {
             hardwareLayerInstalled = false
@@ -640,6 +693,7 @@ internal class ExactVideoHost(
 
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                 binding.surfaceReady = false
+                if (VIDEO_POSTER) binding.framed = false
                 val liveSpec = specs[id]
                 val liveNode = scene.nodes[id]
                 val retain = !destroyed &&
@@ -661,7 +715,13 @@ internal class ExactVideoHost(
                 return true
             }
 
-            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                // Before the player is ready, this is a late frame of the last file.
+                if (VIDEO_POSTER && binding.prepared && !binding.framed) {
+                    binding.framed = true
+                    canvasView.postInvalidateOnAnimation()
+                }
+            }
         }
         // Insert behind canvasView so canvas overlays render above the playing video.
         val canvasIndex = rootLayout.indexOfChild(canvasView).coerceAtLeast(0)
@@ -717,30 +777,15 @@ internal class ExactVideoHost(
             binding.view.clipBounds = null
         }
 
-        // Only apply a uniform ViewOutlineProvider when all four corners share the same radius;
-        // asymmetric corners are clipped accurately by ExactCanvasView's PorterDuff.Mode.CLEAR path.
-        val uniformCorner = abs(node.radiusTL - node.radiusTR) < 0.01f &&
-            abs(node.radiusTR - node.radiusBR) < 0.01f &&
-            abs(node.radiusBR - node.radiusBL) < 0.01f
-        val radiusPx = if (uniformCorner) node.radiusTL * density else 0f
+        val radiusPx = node.videoRadius(density)
         if (binding.radiusPx != radiusPx) {
             binding.radiusPx = radiusPx
-            if (radiusPx > 0.5f) {
-                binding.view.outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) {
-                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
-                    }
-                }
-                binding.view.clipToOutline = true
-            } else {
-                binding.view.clipToOutline = false
-                binding.view.outlineProvider = ViewOutlineProvider.BACKGROUND
-            }
+            binding.view.applyVideoOutline(radiusPx)
         }
 
         if (binding.alpha != projection.alpha) {
             binding.alpha = projection.alpha
-            binding.view.alpha = projection.alpha
+            binding.applyAlpha()
         }
         if (binding.scale != projection.scale || binding.scaleY != projection.scaleY) {
             binding.scale = projection.scale
@@ -800,6 +845,7 @@ internal class ExactVideoHost(
             binding.completed = binding.ended && atEnd(clamped, dur)
             if (PLAYER_REPORTS) reports?.moves(binding.nodeId, clamped)
             mp.seekTo(clamped)
+            leavePoster(binding)
         }
     }
 
@@ -865,6 +911,7 @@ internal class ExactVideoHost(
         mp.start()
         binding.started = true
         binding.ended = false
+        leavePoster(binding)
         if (PLAYER_REPORTS) reportState(binding.nodeId)
         applyRate(binding, mp)
         if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
@@ -1145,6 +1192,7 @@ internal class ExactVideoHost(
                     if (plan.seekToMs != null) {
                         if (PLAYER_REPORTS) reports?.moves(binding.nodeId, plan.seekToMs, back = true)
                         player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+                        if (plan.seekToMs > 0) leavePoster(binding)
                     }
                     if (plan.shouldStart) {
                         start(binding, player)
@@ -1203,6 +1251,11 @@ internal class ExactVideoHost(
         binding.hasAppliedPlayback = false
         binding.appliedRate = 1f
         binding.started = false
+        if (VIDEO_POSTER) {
+            binding.framed = false
+            binding.begun = false
+            canvasView.invalidate()
+        }
         if (VIDEO_ALPHA && binding.spec.stacked) {
             // The view keeps the last frame of this player, and the next file can have another size.
             binding.videoHeight = 0
@@ -1385,73 +1438,6 @@ internal class ExactVideoHost(
             val sourceKind = if (bundled) "bundled" else "remote"
             val kind = err.javaClass.simpleName.ifEmpty { "Throwable" }
             return "video setup failed node=$nodeId source=$sourceKind error=$kind"
-        }
-
-        fun computeVideoAncestors(scene: SceneState, videoIds: Set<Int>): HashSet<Int> {
-            val next = HashSet<Int>(videoIds.size.coerceAtLeast(4) * 4)
-            for (vid in videoIds) {
-                var cur = scene.nodes[vid]?.parentId ?: 0
-                var depth = 0
-                while (cur != 0 && depth < MAX_SCENE_DEPTH) {
-                    if (!next.add(cur)) break
-                    cur = scene.nodes[cur]?.parentId ?: 0
-                    depth++
-                }
-            }
-            return next
-        }
-
-        /**
-         * Collect video nodes in canvas paint order while pruning any subtree that neither is
-         * a video nor appears in `ancestors`. Returns the number of scene nodes visited.
-         */
-        fun collectVideoPaintOrder(
-            scene: SceneState,
-            videoIds: Set<Int>,
-            ancestors: Set<Int>,
-            out: MutableList<Int>,
-            hiddenReorderRowId: Int = 0,
-        ): Int {
-            if (videoIds.isEmpty()) return 0
-            var stackIds = IntArray(64)
-            var stackDepths = IntArray(64)
-            var sp = 0
-            fun push(id: Int, depth: Int) {
-                if (sp == stackIds.size) {
-                    stackIds = stackIds.copyOf(stackIds.size * 2)
-                    stackDepths = stackDepths.copyOf(stackDepths.size * 2)
-                }
-                stackIds[sp] = id
-                stackDepths[sp] = depth
-                sp++
-            }
-            for (i in scene.roots.size - 1 downTo 0) {
-                val rootId = scene.roots[i]
-                if (!videoIds.contains(rootId) && !ancestors.contains(rootId)) continue
-                push(rootId, 0)
-            }
-            var visited = 0
-            while (sp > 0) {
-                sp--
-                val id = stackIds[sp]
-                val depth = stackDepths[sp]
-                if (depth >= MAX_SCENE_DEPTH) continue
-                val node = scene.nodes[id] ?: continue
-                visited++
-                if (node.isCovered || node.isDialogRoot || node.opacity <= 0f || (hiddenReorderRowId != 0 && id == hiddenReorderRowId)) continue
-                if (node.kind == KIND_VIDEO && videoIds.contains(id)) {
-                    out.add(id)
-                }
-                if (ancestors.contains(id) && node.children.isNotEmpty() && depth + 1 < MAX_SCENE_DEPTH) {
-                    val children = node.children
-                    for (i in children.size - 1 downTo 0) {
-                        val cid = children[i]
-                        if (!videoIds.contains(cid) && !ancestors.contains(cid)) continue
-                        push(cid, depth + 1)
-                    }
-                }
-            }
-            return visited
         }
 
         fun projectVideoGeometry(

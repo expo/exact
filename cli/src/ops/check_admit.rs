@@ -194,6 +194,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.compositionstart" => exact_core_link::COMPOSITION_START_REPAIR,
         "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
         "handlers.event.toggle" => "Remove `toggle` here. On a row with swipe actions, only iOS, Android and macOS report it. For a popover, change your state in the action that shows or hides it.",
+        "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag.",
         "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",
@@ -203,7 +204,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
-        "command.openFind" => "Remove `openFind` from this entry. Only macOS opens the system's Find bar in an `iframe`.",
+        "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS and macOS can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
@@ -547,6 +548,20 @@ pub(super) fn host_finding(
         }
     }
     diag
+}
+
+/// The warning about a translated app whose session never hears the person's languages. `app` names
+/// the kind of app. A language picker still works there.
+pub(super) fn untold_languages(ctx: &AdmissionContext<'_>, app: &str) -> Option<Diagnostic> {
+    let plan = ctx.plan;
+    if plan.locale.is_none() || plan.locales.len() < 2 || plan.chooses_locale() {
+        return None;
+    }
+    let message = format!("{app} does not read the person's languages, so it starts in the same language for everyone. An action that calls `setLocale` works there: add a language picker, or keep one table in strings/. On Linux, an app with a collection starts in the person's language.");
+    let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual("strings");
+    let tables = refusal_ranges(ctx, Some("table.locales"), &BTreeSet::new());
+    warning.range = tables.into_iter().next();
+    Some(warning)
 }
 
 pub(super) fn refusal_ranges(

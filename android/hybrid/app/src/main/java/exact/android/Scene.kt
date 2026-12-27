@@ -308,6 +308,7 @@ class SceneState : MotionOwner() {
         if (FIELD_DECORATIONS) node.removeDecorations()
         if (ELEMENT_ACTIONS) forgetElementActions(node)
         if (SHORTCUTS) forgetShortcuts(node)
+        if (SCROLL_ZOOM) node.forgetZoom()
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -761,6 +762,7 @@ class SceneState : MotionOwner() {
                 node.contentHeight = buf.float
                 node.quietLo = buf.float
                 node.quietHi = buf.float
+                if (SCROLL_ZOOM) readZoom(node, buf)
             }
 
             var childrenChanged = isNew

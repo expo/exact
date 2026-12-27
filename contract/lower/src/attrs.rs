@@ -501,7 +501,7 @@ impl Lowerer<'_> {
         crate::var_tokens::carried(&mut self.cx, a)?;
         let placed;
         let a = if a.name == "-exact-menu" {
-            placed = crate::menus::menu_placement(tag, a)?;
+            placed = crate::menus::menu_placement(tag, a, self.cx.shortcut_platform)?;
             &placed
         } else {
             a
@@ -916,6 +916,11 @@ impl Lowerer<'_> {
                 if prop == PropId::ScrollClipMargin {
                     if let Some(sites) = &mut self.sites {
                         sites.scroll_clip_margin.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::MaxZoom {
+                    if let Some(sites) = &mut self.sites {
+                        sites.max_zoom.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::NeutralValue {

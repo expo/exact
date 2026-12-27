@@ -889,7 +889,7 @@ internal class CanvasAccessibility(
         }
         if (ACCESS_SETS) scene.describeAccessSet(info, node)
         if (INLINE_ATOMS && !node.isDisabled && !node.isPointerNone) node.describeAtoms(info)
-        if (TEXT_SELECTION && node.isSelectable) scene.describeSelection(info, node)
+        if (TEXT_SELECTION && scene.selectable(node)) scene.describeSelection(info, node)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
             when (expandCollapseActionOf(node)) {
@@ -909,6 +909,7 @@ internal class CanvasAccessibility(
             }
         }
         if (PULL_REFRESH) scene.offerRefresh(info, node)
+        if (SCROLL_ZOOM) scene.offerZoom(info, node)
         if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
@@ -1032,7 +1033,8 @@ internal class CanvasAccessibility(
             }
         }
         if (PULL_REFRESH && scene.refreshByAction(view, node, action)) return true
-        if (TEXT_SELECTION && node.isSelectable && scene.selectByAction(view, node, action, arguments)) return true
+        if (TEXT_SELECTION && scene.selectable(node) && scene.selectByAction(view, node, action, arguments)) return true
+        if (SCROLL_ZOOM && scene.zoomByAction(view, node, action)) return true
         if (ELEMENT_ACTIONS) {
             val button = scene.elementActionButton(node, action, view)
             if (button != null) {

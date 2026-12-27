@@ -104,7 +104,7 @@ impl<
             let flags = self.snapshot.item(node).map_or(0, |item| item.node.flags);
             let meta = self.companion.node(node);
             flags & flag::DISABLED == 0
-                && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0
+                && (flags & (flag::FOCUSABLE | flag::EDITABLE) != 0 || self.text_action(node))
                 && self.inside(node, dialog)
                 && self.displayed(node)
                 && !self.companion.authored_inert(&self.snapshot, node)

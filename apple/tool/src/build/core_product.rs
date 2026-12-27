@@ -250,6 +250,7 @@ impl Selected {
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
+        self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
@@ -275,6 +276,14 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
             reject_if!(!per_app => message.into());
             self.config.sounds = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.reader = true;
+            self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
+            self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
+                || reader::opens_at_a_place(plan);
+            self.config.document_commands = exact_core_plan::document_commands_required(plan);
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
@@ -310,6 +319,7 @@ impl Selected {
             && !(standalone && self.config.list_selection)
             && !screen
             && !self.config.sounds
+            && !self.config.reader
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::text_language(plan))

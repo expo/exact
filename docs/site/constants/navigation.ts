@@ -346,7 +346,7 @@ export const sections: NavSection[] = [
         route: 'accessibility',
         path: '/docs/learn/accessibility',
         source: 'site/pages/accessibility.md',
-        description: 'Name controls, give a button a separate value, group rows and announce results for readers who use VoiceOver, TalkBack or Orca.',
+        description: 'Name controls, give buttons a separate value, observe VoiceOver focus within a group on iOS and announce results to screen readers.'
       },
       {
         route: 'iosHaptics',
@@ -394,7 +394,7 @@ export const sections: NavSection[] = [
         route: 'platformMacos',
         path: '/docs/platforms/macos',
         source: 'site/pages/platforms/macos.md',
-        description: 'Run a native macOS app while you edit, then build it, sign it and notarize it for sharing.',
+        description: 'Run a native macOS app, add commands to the menu bar, then build, sign and notarize the app for sharing.',
       },
       {
         route: 'platformLinux',
