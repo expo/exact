@@ -623,6 +623,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     s.written(P::TEXT_ALIGN)
                         || s.written(P::LINE_CLAMP)
                         || s.written(P::WHITE_SPACE)
+                        || s.text_fit().is_some()
                 });
             let had_text_face = numbers
                 .held(pid)

@@ -59,6 +59,10 @@ pub struct Extended {
     /// Native decoration propagated through ancestors, kept beside the authored wire row.
     #[cfg(exact_typography)]
     pub decoration: u8,
+    /// How far the title of a native button may shrink, in binary32 bits. The host shrinks it, so
+    /// no box shows the change.
+    #[cfg(exact_text_fit)]
+    pub(super) fit: u32,
     /// Snap type in bits 0–2, stop in bit 3 and alignment in bits 4–7.
     pub snap: u8,
     /// Keep scroll presence and indicator policy in their wire bits. This leaves
@@ -85,6 +89,10 @@ impl Extended {
     pub(crate) fn has_extra(&self) -> bool {
         #[cfg(exact_typography)]
         if self.decoration != 0 {
+            return true;
+        }
+        #[cfg(exact_text_fit)]
+        if self.fit != 0 {
             return true;
         }
         self.snap != 0
@@ -322,6 +330,8 @@ impl LayoutRow {
             interactive: style.interactive(),
             #[cfg(exact_typography)]
             decoration: style.effective_decoration(),
+            #[cfg(exact_text_fit)]
+            fit: style.text_fit().map_or(0, f32::to_bits),
             snap: style.snap(),
             edge_flags: self.edge_flags(style) | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM,
         };

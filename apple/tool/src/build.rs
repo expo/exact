@@ -466,6 +466,10 @@ fn build_at(
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
         sources.swift(
+            enabled(exact_core_plan::shrinking_titles),
+            "glass/ButtonFit",
+        );
+        sources.swift(
             enabled(exact_core_link::plan_uses_prominent_glass),
             "glass/ButtonInk",
         );

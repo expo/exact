@@ -510,6 +510,7 @@ selection_flags! {
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
+        shrinking_titles: true from exact_core_plan::shrinking_titles(plan),
         button_accent: true derived(base.button_face && uses_button(plan, "push-accent")),
         button_tint: true derived(base.button_face
             && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent"))

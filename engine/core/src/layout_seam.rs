@@ -433,7 +433,7 @@ const _: () = {
         132
     } else {
         120
-    };
+    } + if cfg!(exact_text_fit) { 4 } else { 0 };
     assert!(core::mem::size_of::<Extended>() <= extended);
 };
 /// A box before its first style: what a mount is given.

@@ -236,6 +236,8 @@ A text that is still too large at the limit is cut off there. The `text` element
 
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
+The title of a native button can shrink on iOS and macOS, and in part on the web: see [Buttons](controls.md#buttons).
+
 For a web app, choose a `font-size` that fits a text that wraps. `exact check web` names the first such text with a `line-clamp`, a `height` or a `max-height`.
 
 ### Fit a corner to the box around it

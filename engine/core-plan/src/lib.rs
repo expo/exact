@@ -184,9 +184,9 @@ pub use sites::{
     keyboard_dismissal, mount_parents, names_shortcut, needs_clips, needs_date_picker,
     needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
     own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look, pressed_row,
-    pressed_rows, range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles,
-    snap_changes, unkept_date_step, vertical_input, BindingKey, Site, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
+    pressed_rows, range_input, range_inputs, scroll_drags, shrinking_titles, shrinks_one_line,
+    sizing_titles, snap_changes, unkept_date_step, vertical_input, BindingKey, Site,
+    DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,

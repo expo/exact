@@ -151,6 +151,58 @@ pub fn needs_button_face(p: &Plan, active_style: impl Fn(&BindingsRow) -> bool) 
     )
 }
 
+/// Whether the title of a native button can shrink to its box.
+pub fn shrinking_titles(p: &Plan) -> bool {
+    let shrinks = |node: &NodesRow| {
+        node_bindings(p, node).any(|b| b.is_style(StyleId::Fit) && !never_shrinks(p, &b))
+    };
+    let buttons: Vec<_> = p.nodes.iter().map(|node| button(p, &node)).collect();
+    let own = |(node, native): (NodesRow, &bool)| *native && shrinks(&node);
+    p.nodes.iter().zip(&buttons).any(own)
+        || buttons.contains(&true)
+            && any_button_child(
+                &crate::Mounts::new(p, &mut Default::default()),
+                |owner, child, _| buttons[owner] && shrinks(child),
+            )
+}
+
+/// Whether each title of this native button, or of the one around this text, is one line that
+/// UIKit and AppKit can shrink. Neither shrinks a title over a subtitle.
+#[cfg(exact_text_fit)]
+pub(crate) fn shrinks_title(p: &Plan, id: NodesId) -> bool {
+    let owner = if button(p, &p.node(id)) {
+        id
+    } else {
+        match enclosing(p, id) {
+            Some(at) if button(p, &p.node(at)) => at,
+            _ => return false,
+        }
+    };
+    // `None` where the node leaves the lines to the button.
+    let one_line = |node: &NodesRow| {
+        let spaces = node_bindings(p, node).filter(|b| b.is_style(StyleId::WhiteSpace));
+        spaces.last().map(|b| {
+            crate::style_selection::unthemed_literal(p, &b)
+                .is_some_and(|v| v.as_str() == Some("nowrap"))
+        })
+    };
+    let node = p.node(owner);
+    let own = one_line(&node);
+    let stacks = node_bindings(p, &node).any(|b| {
+        written_style(&b) == Some(StyleId::FlexDirection) && b.direct_text(p) != Some("row")
+    });
+    let mut titles = 0;
+    let mut cache = Default::default();
+    let refused = any_button_child(&crate::Mounts::new(p, &mut cache), |at, child, _| {
+        if at != owner.0 as usize || child.node_type != NodeType::Text as u8 {
+            return false;
+        }
+        titles += 1;
+        one_line(child).or(own) != Some(true) || stacks && titles > 1
+    });
+    titles > 0 && !refused
+}
+
 /// Which native buttons qualify for pre-captured `ButtonMetrics` (LLP 1258.004).
 pub fn button_metrics_eligible_nodes(p: &Plan) -> Vec<bool> {
     crate::Mounts::new(p, &mut Default::default()).button_metrics_eligible_nodes(true)
