@@ -158,6 +158,7 @@ class DialogAutofocusTest {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(1)
         tail.put(kind.toByte()).put(1).put(closedby.toByte()).put(open.toByte()).put(GRABBER_AUTO.toByte()).putInt(0)
+        tail.put(0) // no backdrop
         for (words in listOf("", detents, "")) tail.putInt(words.length).put(words.toByteArray())
         tail.putInt(if (action == null) 0 else 1)
         if (action != null) tail.putInt(14).putInt(1).put(0).put(1).putInt(action.length).put(action.toByteArray()).putInt(0)

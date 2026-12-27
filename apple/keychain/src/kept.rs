@@ -8,8 +8,8 @@
 //! which this crate restates because an app without sign-in cannot link that one (P9).
 
 use crate::{
-    identity, keep_readable, open_lease_directory, open_lease_file, write_item, Item, SecOps,
-    DUPLICATE_ITEM, INTERACTION_NOT_ALLOWED, ITEM_NOT_FOUND, MISSING_ENTITLEMENT,
+    identity, keep_readable, open_lease_directory, open_lease_file, unlocked, write_item, Item,
+    SecOps, INTERACTION_NOT_ALLOWED, ITEM_NOT_FOUND, MISSING_ENTITLEMENT,
 };
 use std::fmt;
 use std::fs::{self, File, TryLockError};
@@ -83,7 +83,7 @@ impl<S: SecOps> KeptStore<S> {
             ops,
             marks: format!("{service}/lease"),
             service,
-            lease: directory.join(format!(".{app_id}.{SERVICE}.lease")),
+            lease: directory.join(format!(".{app_id}.{SERVICE}.kept.lease")),
             wait: WAIT,
         })
     }
@@ -148,23 +148,8 @@ impl<S: SecOps> KeptStore<S> {
         }
     }
 
-    /// Fails with the status that keeps the Keychain closed, `INTERACTION_NOT_ALLOWED` before
-    /// first unlock. Then the mark cannot be read, and cannot be added when it is missing. The
-    /// first call that needs it adds it, and it stays for the later ones.
     fn unlocked(&self) -> Result<(), i32> {
-        let mark = self.mark_item();
-        let read = match self.ops.copy(mark) {
-            Err(ITEM_NOT_FOUND) => match self.ops.add(mark, b"1") {
-                Err(DUPLICATE_ITEM) => self.ops.copy(mark).map(drop),
-                added => added,
-            },
-            read => read.map(drop),
-        };
-        // An item that is there and reads absent is behind a lock.
-        read.map_err(|status| match status {
-            ITEM_NOT_FOUND => INTERACTION_NOT_ALLOWED,
-            status => status,
-        })
+        unlocked(&self.ops, self.mark_item())
     }
 
     /// What a refusal of the lease's files means: before first unlock when data protection

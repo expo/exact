@@ -66,6 +66,7 @@ final class WindowBarsTest {
                 }
             });
         }
+        DialogBackdropTest.run();
         System.out.println("WindowBarsTest passed");
     }
 }

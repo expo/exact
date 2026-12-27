@@ -429,7 +429,7 @@ fn seeded_each_icloud_grant_pins_its_container() {
     for (grant, supported, instead) in [
         (
             "device.cloudkit",
-            &[Target::Ios][..],
+            &[Target::Ios, Target::Macos][..],
             "CloudKit Web Services",
         ),
         (

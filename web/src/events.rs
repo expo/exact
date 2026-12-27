@@ -459,6 +459,11 @@ pub(crate) fn parameters(
         };
         return Ok((String::new(), capture));
     }
+    let last = plan.action(h.action).params.iter().last();
+    if count == 1 && last.is_some_and(|p| plan.is_text_range(plan.param(p).ty)) {
+        let value = crate::text_ranges::PAYLOAD;
+        return Ok((format!("const p{authored}={value};"), String::new()));
+    }
     let offsets = count > 0 && plan.reads_mouse_offsets(h);
     let record = match h.event {
         EventKind::Press => "MouseEvent",
@@ -649,6 +654,17 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
         .iter()
         .any(|h| h.event == EventKind::Selectionchange)
         && plan.nodes.iter().any(|node| source_selection(plan, &node))
+}
+
+/// Whether a text that reports its selection can draw tables.
+pub(crate) fn selects_tables(plan: &Plan) -> bool {
+    let selection = EventKind::Selectionchange;
+    plan.handlers.iter().any(|h| h.event == selection)
+        && plan.nodes.iter().any(|node| {
+            handles(plan, &node, selection)
+                && (node.bindings.iter())
+                    .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-tables"))
+        })
 }
 
 /// Whether the plan has a `select multiple`. One on another route counts: a page can open that
@@ -852,6 +868,8 @@ pub(crate) fn runtime_for_plan(
             source_selection: selects_source(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
+            tables: selects_tables(plan),
+            ranges: crate::text_ranges::commits(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             primary: plan.names_primary(),
@@ -1197,17 +1215,21 @@ fn runtime_for(
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
-        removal.push_str(&select_template(
+        let selection = select_template(
             include_str!("selection.js"),
             "source",
             hooks.source_selection,
-        ));
+        );
+        removal.push_str(&select_template(&selection, "range", hooks.ranges));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
-    removal.push_if(
-        selects || hooks.character,
-        include_str!("reader-selection.js"),
-    );
+    if selects || hooks.character {
+        removal.push_str(&select_template(
+            include_str!("reader-selection.js"),
+            "tables",
+            hooks.tables,
+        ));
+    }
     out.push_if(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
