@@ -147,7 +147,9 @@ internal object VideoPlaybackTest {
         // The picture takes the end of a fade at once, here and behind the canvas.
         clip.canvas.samples = mapOf(1 to GestureController.TransformState().apply { opacityOverride = 0.2f })
         val row = Canvas()
-        clip.canvas.videoInRow!!(clip.scene.nodes.getValue(1), row, 100f, 100f)
+        val paint = clip.canvas.videoPaint!!
+        paint.inRow(clip.scene.nodes.getValue(1), row, 100f, 100f)
+        paint.endFrame()
         check(row.ops.map { it.op } == listOf("saveLayerAlpha", "drawTextureLayer") && row.ops[0].alpha == 128) {
             "the video as it shows at rest: ${row.ops}"
         }
@@ -156,11 +158,13 @@ internal object VideoPlaybackTest {
         clip.scene.nodes.getValue(1).opacity = 0.75f
         clip.host.sync()
         check(behind.alpha == 0f) { "a stretched video shows behind the canvas too" }
-        clip.canvas.videoInRow!!(clip.scene.nodes.getValue(1), null, 100f, 100f)
+        // The next frame can skip the node, as an incoming preview does.
+        clip.canvas.edges.finish()
+        paint.endFrame()
         check(behind.alpha == 0.75f) { "after the stretch the video shows at ${behind.alpha}" }
         clip.leaveAndReturn {
             val left = Canvas()
-            clip.canvas.videoInRow!!(clip.scene.nodes.getValue(1), left, 100f, 100f)
+            paint.inRow(clip.scene.nodes.getValue(1), left, 100f, 100f)
             check(left.ops.isEmpty()) { "a video off screen draws" }
         }
 
@@ -169,9 +173,11 @@ internal object VideoPlaybackTest {
         if (ExactVideoControls.ENABLED) {
             check(list(PAUSED or CONTROLS).canvas.edges.behind.single()(2)) { "the bar above the canvas cannot stretch" }
             val pulled = list(PAUSED)
-            pulled.canvas.videoInRow!!(pulled.scene.nodes.getValue(1), Canvas(), 100f, 100f)
+            val video = pulled.canvas.videoPaint!!
+            video.inRow(pulled.scene.nodes.getValue(1), Canvas(), 100f, 100f)
+            video.endFrame()
             pulled.row(PAUSED or CONTROLS)
-            pulled.canvas.videoInRow!!(pulled.scene.nodes.getValue(1), null, 100f, 100f)
+            video.endFrame()
             check(ExactVideoControls.latest.alpha == 1f) { "a bar that comes during a pull stays unseen" }
         }
     }
@@ -187,7 +193,7 @@ internal object VideoPlaybackTest {
         check(!clip.canvas.edges.behind.single()(2)) { "the list of a stacked video stays still" }
         fun saved(): Int {
             val page = Canvas()
-            check(clip.canvas.stackedVideo!!(clip.scene.nodes.getValue(1), page, 100f, 100f)) { "no stacked video" }
+            check(clip.canvas.videoPaint!!.stacked!!(clip.scene.nodes.getValue(1), page, 100f, 100f)) { "no stacked video" }
             return page.ops.count { it.op == "saveLayer" }
         }
         fun load() {
@@ -207,7 +213,7 @@ internal object VideoPlaybackTest {
         load()
         clip.row(PLAYING)
         check(clip.layout.getChildAt(0) is TextureView && clip.layout.childCount == 2) { "the holder stays behind an ordinary video" }
-        check(!clip.canvas.stackedVideo!!(clip.scene.nodes.getValue(1), Canvas(), 100f, 100f)) { "an ordinary video is drawn" }
+        check(!clip.canvas.videoPaint!!.stacked!!(clip.scene.nodes.getValue(1), Canvas(), 100f, 100f)) { "an ordinary video is drawn" }
         clip.row(PLAYING or STACKED)
         clip.host.onDestroy()
         check(clip.layout.childCount == 1) { "the holder outlives its video" }

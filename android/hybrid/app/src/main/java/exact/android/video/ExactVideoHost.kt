@@ -96,6 +96,7 @@ internal class ExactVideoHost(
         var radiusPx: Float = -1f
         var alpha: Float = 1f
         /** A stretched list draws the video, so its view behind the canvas stays out of sight. */
+        var recorded = false
         var inRow = false
             set(value) {
                 if (field == value) return
@@ -136,7 +137,7 @@ internal class ExactVideoHost(
     private var hardwareLayerInstalled = false
 
     init {
-        canvasView.videoInRow = ::drawInRow
+        canvasView.videoPaint = VideoPaint(::drawInRow, ::endFrame, if (VIDEO_ALPHA) ::drawStacked else null)
         // The bar of the controls lies above the canvas. A world under the canvas keeps a video beside it in sight.
         canvasView.edges.behind += { scroller ->
             bindings.values.any {
@@ -147,7 +148,6 @@ internal class ExactVideoHost(
         if (EXACT_VIDEO_CONTROLS_ENABLED) {
             scene.videoControls = { id -> bindings[id]?.controls }
         }
-        if (VIDEO_ALPHA) canvasView.stackedVideo = ::drawStacked
     }
 
     fun clear() {
@@ -614,15 +614,29 @@ internal class ExactVideoHost(
         return specs[node.id]?.stacked == true
     }
 
-    /** Draws a video in its scroller's recording, with the opacity of its view behind the canvas. */
-    private fun drawInRow(node: SceneNode, canvas: Canvas?, wPx: Float, hPx: Float) {
+    private var hasStretchedVideo = false
+
+    /** The caller clips the recording and restores its save count. */
+    private fun drawInRow(node: SceneNode, canvas: Canvas, wPx: Float, hPx: Float) {
         val binding = bindings[node.id] ?: return
         val view = binding.view
-        binding.inRow = canvas != null
-        if (canvas == null || view.width == 0 || view.height == 0) return
         val opacity = node.opacity * (canvasView.gestureTransform(node.id)?.opacity ?: 1f)
+        if (view.width == 0 || view.height == 0 || opacity <= 0f) return
+        hasStretchedVideo = true
+        binding.recorded = true
         if (opacity < 0.999f) canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (opacity * 255f).roundToInt())
         view.draw(canvas)
+    }
+
+    /** A preview can skip the video altogether on the frame after a stretch. */
+    private fun endFrame() {
+        if (!hasStretchedVideo) return
+        hasStretchedVideo = false
+        for (binding in bindings.values) {
+            binding.inRow = binding.recorded
+            if (binding.recorded) hasStretchedVideo = true
+            binding.recorded = false
+        }
     }
 
     private fun releaseHardwareLayerIfHeld() {

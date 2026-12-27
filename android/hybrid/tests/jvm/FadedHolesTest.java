@@ -109,12 +109,12 @@ final class FadedHolesTest {
         canvas.setVideoAncestorCheck(id -> id == 1);
         canvas.setVideoVisibleCheck$main(id -> true);
         canvas.setVideoPreLayerPunch((c, node, w, h, d, vh, hidden, transform, punch) -> punch.invoke(c, list, 400f, 700f));
-        canvas.setStackedVideo$main((node, c, w, h) -> {
+        canvas.setVideoPaint$main(new VideoPaint((node, c, w, h) -> Unit.INSTANCE, () -> Unit.INSTANCE, (node, c, w, h) -> {
             var paint = new android.graphics.Paint();
             paint.setColor(0xff123456);
             if (c != null) c.drawRect(0f, 0f, w, h, paint);
             return node == list;
-        });
+        }));
         var draw = new android.graphics.Canvas();
         canvas.draw(draw);
         var seen = new ArrayList<String>();
@@ -156,12 +156,14 @@ final class FadedHolesTest {
             canvas.setNativeViewAncestorCheck$main(id -> false);
         }
         var inRow = new ArrayList<Canvas>();
-        int[] rested = {0};
-        canvas.setVideoInRow$main((node, target, w, h) -> {
-            if (target != null) inRow.add(target);
-            else rested[0]++;
+        int[] frames = {0};
+        if (kind == KIND_VIDEO) canvas.setVideoPaint$main(new VideoPaint((node, target, w, h) -> {
+            inRow.add(target);
             return Unit.INSTANCE;
-        });
+        }, () -> {
+            frames[0]++;
+            return Unit.INSTANCE;
+        }, null));
         if (still) canvas.getEdges$main().setBehind(List.of(id -> id == 3));
         test.drag();
         test.context.edgeStretched = stretched;
@@ -173,7 +175,7 @@ final class FadedHolesTest {
         SdkLevel.at(31, () -> canvas.draw(frame.get(0)));
         test.expect(inRow.equals(kind == KIND_VIDEO && stretched && !still ? List.of(frame.get(1)) : List.of()),
                 "the video is drawn in the stretched rows alone");
-        test.expect(rested[0] > 0 == (kind == KIND_VIDEO && !(stretched && !still)), "a video at rest shows behind the canvas");
+        if (kind == KIND_VIDEO) test.expect(frames[0] == 1, "finish the video frame even when no row stretches");
         return frame.stream().map(c -> c.ops.stream().filter(op -> op.isClear).count()).toList();
     }
 

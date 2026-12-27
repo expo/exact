@@ -90,17 +90,10 @@ class ExactCanvasView(
         if (hardwareLayerRefs > 0 && --hardwareLayerRefs == 0) setLayerType(LAYER_TYPE_NONE, null)
     }
     internal var videoVisibleCheck: ((Int) -> Boolean)? = null
-    /** Draws a stacked video, and without a canvas only says whether the node is one. */
-    internal var stackedVideo: ((SceneNode, Canvas?, Float, Float) -> Boolean)? = null
-
-    /**
-     * Draws any other video in the recording of a stretched list. The canvas cuts it and restores the save count.
-     * Without a canvas the video shows behind this one again.
-     */
-    internal var videoInRow: ((SceneNode, Canvas?, Float, Float) -> Unit)? = null
+    internal var videoPaint: VideoPaint? = null
 
     private fun isStackedVideo(node: SceneNode) =
-        VIDEO_ALPHA && node.kind == KIND_VIDEO && stackedVideo?.invoke(node, null, 0f, 0f) == true
+        VIDEO_ALPHA && node.kind == KIND_VIDEO && videoPaint?.stacked?.invoke(node, null, 0f, 0f) == true
 
     internal var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     internal var videoSpecAncestorCheck: ((Int) -> Boolean)? = null
@@ -614,6 +607,7 @@ class ExactCanvasView(
                 drawNodeBody(rec, row, row.width * density, row.height * density, childrenCanCache = false, childCacheDepth = 1)
             }
         } finally {
+            if (EXACT_VIDEO_ENABLED) videoPaint?.endFrame?.invoke()
             if (looks) endLooks()
             drawPbFrame = null
         }
@@ -834,16 +828,13 @@ class ExactCanvasView(
             if (s >= 0) canvas.restoreToCount(s)
             return
         }
-        if (EXACT_VIDEO_ENABLED && node.kind == KIND_VIDEO) {
-            if (edges.recording) {
-                val save = canvas.save()
-                // The `object-fit` of a TextureView can reach past its box.
-                canvas.clipPath(primitives.roundPath(node, wPx, hPx))
-                videoInRow?.invoke(node, canvas, wPx, hPx)
-                canvas.restoreToCount(save)
-                return
-            }
-            videoInRow?.invoke(node, null, wPx, hPx)
+        if (EXACT_VIDEO_ENABLED && node.kind == KIND_VIDEO && edges.recording) {
+            val save = canvas.save()
+            // The `object-fit` of a TextureView can reach past its box.
+            canvas.clipPath(primitives.roundPath(node, wPx, hPx))
+            videoPaint?.inRow?.invoke(node, canvas, wPx, hPx)
+            canvas.restoreToCount(save)
+            return
         }
         if (videoVisibleCheck?.invoke(node.id) == true || (WEB_FRAMES && scene.frames?.visible(node.id) == true)) {
             primitives.punchClearShape(canvas, node, wPx, hPx)
@@ -898,7 +889,7 @@ class ExactCanvasView(
         if (stacked) {
             val save = canvas.save()
             if (hasRadius) canvas.clipPath(primitives.roundPath(node, wPx, hPx))
-            stackedVideo?.invoke(node, canvas, wPx, hPx)
+            videoPaint?.stacked?.invoke(node, canvas, wPx, hPx)
             canvas.restoreToCount(save)
         } else if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
             val spin = !node.isAxValued && android.animation.ValueAnimator.areAnimatorsEnabled()
