@@ -222,7 +222,7 @@ Run the executable in a built app with these flags to press, type and resize wit
 
 | Flag | What it does |
 | --- | --- |
-| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
+| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` of every mounted screen, also of one that a pushed screen or another tab hides, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
 | `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
 | `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
 | `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. A `CADisplayLink` that a module takes from its view never fires, so step its animation from a timer in such a run. |
