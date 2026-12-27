@@ -47,6 +47,8 @@ exact close
 
 A session keeps the app it compiled at its first `open`. After you edit the source or change a setting, run `exact close` and open it again.
 
+To drive the files of one platform without its host, open with `--target`, as in `exact open / --target macos`. [Run the tests as another platform](testing.md#run-the-tests-as-another-platform) lists the platforms and what the option decides.
+
 ## Test and verify
 
 Write tests in `app.test.contract` and run them with `exact test`. `exact verify` walks the app's screens, URLs and requests on its own. See [Test and verify an app](testing.md).
@@ -84,7 +86,7 @@ This server runs on your machine. To search these guides, use the docs site's ow
 
 ## Declare tools in your app
 
-A `tool` describes one of the root component's actions to an agent. A site built with `exact --static-web build` can offer its `reads` and `writes` tools to the assistant of a browser that supports WebMCP. You can also [export the descriptions](#export-the-tool-list).
+A `tool` describes one of the root component's actions to an agent. A site built with `exact --static-web build` can offer its tools to the assistant of a browser that supports WebMCP. Before a `destroys` tool runs, the page asks the person to approve the call. You can also [export the descriptions](#export-the-tool-list).
 
 `exact check web` checks the declarations. `exact check` refuses them for iOS, macOS, Android, Linux and Windows (`table.tools`). In an app for those hosts, leave out the `tool` lines with their clauses and the `intents` entry in `app.json`.
 
@@ -123,7 +125,7 @@ component App:
 
 Give each tool a title under `intents.tools` in `app.json`. Here is the complete file for the shopping list.
 
-```json
+```json app.json
 {
   "name": "Shopping",
   "app": { "id": "com.example.shopping", "name": "Shopping" },
@@ -138,13 +140,24 @@ Give each tool a title under `intents.tools` in `app.json`. Here is the complete
           "quantity": { "title": "Quantity", "type": "integer" }
         }
       },
-      "clearList": { "title": "Clear List" }
+      "clearList": {
+        "title": "Clear List",
+        "doors": ["apple", "web"],
+        "confirm": { "message": "Remove every item from the list?" }
+      }
     }
   }
 }
 ```
 
-The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`. A `destroys` tool can use only `["apple"]`. A tool with no entry has no doors.
+The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`, and to `["apple"]` for `destroys`. A tool with no entry has no doors.
+
+To offer a `destroys` tool on the web, set `doors` to `["web"]` or `["apple", "web"]` and add `confirm`, as `clearList` does above. The `android` door refuses these tools.
+
+- `confirm.message` is required. Write what the tool deletes.
+- `confirm.cancel` labels the button that declines the call. It defaults to "Cancel".
+
+If the tool is available and the arguments are valid, the page shows an alert with the message, the call's arguments and two buttons. The action runs only after the person presses the button labeled with the tool's `title`. If the person refuses, or the page cannot ask, the action does not run.
 
 A site built with `exact --static-web build` offers its `web` tools to the browser's assistant through [WebMCP](https://webmachinelearning.github.io/webmcp/). Chrome has it behind `chrome://flags/#enable-webmcp-testing`. A call runs the action as a press does and answers an object with its `outcome`, the `value` of `returns` and a `message`. An argument of the wrong type is refused and changes nothing. A page over plain `http` has no tools, except on `localhost`.
 
@@ -159,8 +172,8 @@ exact-agent-mcp manifest /path/to/my-app --projection webmcp
 | Projection | What it prints |
 | --- | --- |
 | `manifest` | Everything the app declares. This is the default. |
-| `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. It leaves out `destroys` tools. |
-| `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description, schemas and hints, as the site registers it. |
+| `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. A `destroys` tool with that door is included with its `confirm` object. |
+| `webmcp` | The same tools as a list. Each entry has a `tool` field with the name, description, schemas and hints the site registers with [WebMCP](https://webmachinelearning.github.io/webmcp/). For a `destroys` tool, `confirm` sits beside `tool`. |
 | `apple` | The tools with the `apple` door. |
 | `android` | The tools with the `android` door. It leaves out `destroys` tools. |
 | `mcp` | The five tools and three resources of an [operations server](#serve-operations-from-a-rust-program), and counts of what the app declares. |

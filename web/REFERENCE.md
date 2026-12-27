@@ -478,12 +478,24 @@ splits only if it sends data or a request reads the route. A guard is asked
 before its page's view loads, so the browser requests no view that a guard
 refuses. The file of that view stays public. The first page of a tab loads
 when the tab first shows. A list that shows every tab at once needs all of
-them at the start. Shells with cookie sign-in, a drawing, a world, a height
-drag, a tool for the browser's assistant or no qualifying views keep one script. So do shells whose `outlet` has
-a guard that waits for a resource. So does an app whose own module or
-installed provider has code that can start a worker, run Wasm or `eval`, or
-load a script. An app with a live Markdown reader splits in that case too,
-because its page has the same policy without the split.
+them at the start.
+
+A client shell with cookie or browser sign-in can split too. If a guard
+refuses the open page after the login changes, that page closes at once. The
+page that the guard names fills in when its view arrives. Without
+`client_shell`, an app with sign-in never splits. If the build refuses it with
+`Publish without split regions`, set `client_shell` to `true`.
+
+Shells with a drawing, a world, a height drag, a tool for the browser's
+assistant or no qualifying views keep one script. So do shells whose `outlet`
+has a guard that waits for a resource, including one that reads
+`exactAccount()`. To split a shell with an account guard, draw each view under
+a direct comparison such as `if top(nav).name == "item":` instead of `outlet`.
+
+An app also keeps one script if its own module or installed provider has code
+that can start a worker, run Wasm or `eval`, or load a script. An app with a
+live Markdown reader splits in that case too, because its page has the same
+policy without the split.
 
 A shell that keeps one script loads it from the file `assets/session.<hash>.js`,
 named by its contents. Let browsers keep it for a year with
@@ -905,9 +917,10 @@ only while the login holds and checks again afterward. If the directory
 cannot open, the handle reports storage unavailable.
 
 The publisher refuses account endpoints off the account origin, `{secret:…}`
-headers, snapshots, split regions, fragments, embedding, `keep`,
-`event_streams` and a source that declares `Exact-Login`. Pages without
-account operations carry none of this runtime.
+headers, snapshots, fragments, embedding, `keep`, `event_streams` and a source
+that declares `Exact-Login`. It also refuses split regions, which
+[`client_shell`](#loading-client-routes) avoids. Pages without account
+operations carry none of this runtime.
 
 All cookie sessions use Web Locks and BroadcastChannel to coordinate the
 account POSTs. The session GET establishes an in-memory `Exact-Login` value.

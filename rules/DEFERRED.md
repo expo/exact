@@ -351,8 +351,8 @@ than the beta still needs that reason answered.
 - **What an event was meant for and what sent it** (LLP 1190 C10,
   LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
   `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
-  `MouseEvent`, and `MouseEvent.pointerType`, on the web, Android and Linux.
-  On the web it also covers `target`, `isPrimary`, the contact size, the
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
+  On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`. The other hosts refuse a
   read at check.
 
