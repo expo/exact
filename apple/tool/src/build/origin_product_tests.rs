@@ -115,8 +115,9 @@ fn origin_archive_matches_the_swift_readers() {
         };
         let native = press_detail || context_events || access_focus || apple_backdrop;
         let catalogue = if native { "rust-native" } else { "rust" };
-        let mut command = |list_selection, images| {
+        let mut command = |list_selection, images, box_edges| {
             selected.list_selection = list_selection;
+            selected.box_edges = box_edges;
             hooks.images = images;
             let (_, args) = origin_product::command(
                 out.path(),
@@ -127,11 +128,16 @@ fn origin_archive_matches_the_swift_readers() {
             .unwrap();
             args
         };
-        let args = command(false, false);
-        assert_eq!(args, command(false, true));
+        let args = command(false, false, false);
+        assert_eq!(args, command(false, true, false));
+        let extended = command(false, false, true);
+        for flag in ["exact_box_edges", "-box-edges"] {
+            assert!(!args.iter().any(|arg| arg.contains(flag)));
+            assert!(extended.iter().any(|arg| arg.contains(flag)));
+        }
         if native {
             let mut directory = |images| {
-                let args = command(true, images);
+                let args = command(true, images, false);
                 assert_eq!(
                     args.iter().any(|arg| arg.contains("exact_canvas_images")),
                     images

@@ -100,8 +100,7 @@ pub mod dev_host;
 pub(crate) mod images;
 pub mod module_pack;
 pub use images::{
-    emit_box_edges, image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents,
-    EDGE_BANDS,
+    emit_edges, image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents,
 };
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
@@ -924,9 +923,6 @@ fn build_at(
             );
             registry += &format!("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {prefix}snapshot_suggestion(scene.raw, id, $0) }} }}\n");
         }
-        if own.config.box_edges {
-            emit_box_edges(companion, hooks.image_edges, &mut header, &mut registry);
-        }
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
         }
@@ -1008,17 +1004,6 @@ fn build_at(
         hooks.image_acceptance =
             images && development && matches!(app, "apple-images" | "apple-image-mount");
         sources.swift(hooks.image_acceptance, "tool/tests/images/ProductChecks");
-        if account_images {
-            header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
-            registry += core_product::CORE_IMAGE_SHIMS;
-            registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
-        }
-        if companion {
-            let (image_header, image_swift) =
-                images::image_api(flags.scene_admission, own.config.modal_panels)?;
-            header += &image_header;
-            registry += &image_swift;
-        }
         sources.swift(
             images || media || app_upload || app_download || hooks.drag_files,
             "image-pipeline/ExactAppFiles",
@@ -1246,6 +1231,13 @@ fn build_at(
             own.packages.launches(),
         )?;
         hooks.select_image_readers(&plan, reloadable);
+        hooks.link_images(
+            &own.config,
+            flags.scene_admission,
+            account_images,
+            &mut header,
+            &mut registry,
+        )?;
         keyboard_host = hooks.keyboard_host();
         sources.swift(
             keyboard_host && enabled(selection::keyboard_drag),

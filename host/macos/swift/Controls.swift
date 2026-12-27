@@ -18,7 +18,8 @@ extension NSControl {
   }
 }
 
-private func boxEdgeContent(_ view: some NSView) -> NSView { view }
+private func applyBoxEdges(_: some NSView, _: UInt32) {}
+private func boxEdgeFace(_ view: some NSView) -> NSView { view }
 
 final class MacBoxContent: SceneIdentifiedView {
   weak var owner: SceneBoxView?
@@ -29,6 +30,7 @@ final class MacBoxContent: SceneIdentifiedView {
 class SceneBoxView: SceneLayerNode {
   var backgroundTransition = MacBackground()
   var paint: ExactScenePaint?
+  var paintSurface: NSView { boxEdgeFace(self as NSView) }
   var hasAuthoredPaint: Bool { paint != nil }
 
   private var hasLayerExtras: Bool {
@@ -137,6 +139,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    applyBoxEdges(self, 0)
     // The old view's resize rule must not move or stretch the next row.
     autoresizingMask = []
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
@@ -216,7 +219,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func updateLayer() {
-    guard !macosIsCanonical, let layer = boxEdgeContent(self as NSView).layer else { return }
+    guard !macosIsCanonical, let layer = paintSurface.layer else { return }
     let dark = macViewIsDark(self)
     let scale = macRasterScale(
       self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
@@ -328,10 +331,14 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func applyClip(_ clip: ExactSceneClipRect?) {
-    guard clip != nil || clipMaskLayer != nil || childContainer != nil, let layer else { return }
+    guard clip != nil || clipMaskLayer != nil || childContainer != nil else { return }
+    let face = paintSurface
+    guard let layer = face.layer else { return }
     var masked: NSView = self
-    // Only a border needs the mask off the box. A glass group has a container already.
-    if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
+    // Keep the clip inside an extension and off a painted border.
+    if face !== self, let childContainer {
+      masked = childContainer
+    } else if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
       if childContainer == nil { addSubview(makeContent()) }
       masked = makeContent()
     } else if let content = childContainer, content.superview === self {

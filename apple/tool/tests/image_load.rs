@@ -1032,7 +1032,7 @@ struct ImageLoadMain {
         check(chart.frame == box && chart.convert(content.bounds, from: content) == chart.bounds, "chart moved")
         check(mirror.frame == CGRect(x: -safe.left, y: 0, width: box.width + safe.left + safe.right,
           height: box.height), "chart bands \(mirror.frame)")
-        check(mirror.contentView === content && content.subviews == [bar], "chart duplicated")
+        check(mirror.contentView === content.superview && content.subviews == [bar], "chart duplicated")
         check(chart.hitTest(CGPoint(x: 89 + inset, y: 10), with: nil) === bar, "lost bar")
         check(mirror.hitTest(CGPoint(x: safe.left - 1, y: 10), with: nil) == nil, "mirror took a hit")
         check(!mirror.isAccessibilityElement && !content.isAccessibilityElement &&

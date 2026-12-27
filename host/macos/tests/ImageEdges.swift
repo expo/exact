@@ -1,12 +1,3 @@
-final class SceneBoxView: SceneIdentifiedView {
-  var childContainer: NSView?
-  func makeContent() -> NSView {
-    let content = NSView(frame: bounds)
-    childContainer = content
-    return content
-  }
-}
-
 private final class CardResponse: URLProtocol {
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -919,31 +910,6 @@ MainActor.assumeIsolated {
   let root = NSView(frame: frame)
   window.contentView = root
   let rect = NSMakeRect(20, 110, 310, 200)
-  let chart = SceneBoxView(frame: rect)
-  applyBoxEdges(chart, 10)
-  root.addSubview(chart)
-  let mirror = chart.subviews.first as! NSBackgroundExtensionView
-  let content = chart.childContainer!
-  let bar = NSButton(frame: NSMakeRect(0, 0, 90, 20))
-  bar.setAccessibilityElement(true)
-  content.addSubview(bar)
-  for inset: CGFloat in [40, 15, 0] {
-    bar.title = "\(Int(inset)) days"
-    bar.setFrameSize(NSSize(width: 90 + inset, height: 20))
-    root.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: 0)
-    applyBoxEdges(chart, 10)
-    root.layoutSubtreeIfNeeded()
-    precondition(
-      chart.frame == rect && chart.convert(content.bounds, from: content) == chart.bounds)
-    precondition(mirror.frame == NSMakeRect(-inset, 0, rect.width + inset, rect.height))
-    precondition(mirror.contentView === content && content.subviews == [bar])
-    precondition(!mirror.isAccessibilityElement() && !content.isAccessibilityElement())
-    precondition(bar.isAccessibilityElement() && bar.hitTest(NSPoint(x: 89 + inset, y: 8)) === bar)
-    precondition(boxEdgeContent(chart) === content)
-  }
-  applyBoxEdges(chart, 0)
-  precondition(mirror.superview == nil && bar.superview === chart && chart.childContainer == nil)
-  chart.removeFromSuperview()
   let view = SceneImageView(nodeId: 1, frame: rect)
   root.addSubview(view)
   let bitmap = view.layer!.sublayers!.first!

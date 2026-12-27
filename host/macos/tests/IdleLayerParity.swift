@@ -146,7 +146,16 @@ struct MacKeyGroups {
 func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func focusMacList(_ row: SceneControlView) {}
 func forwardBoxWheelToScrollOwner(_ view: NSView, _ event: NSEvent) -> Bool { false }
-func removeAppMaterialFromBox(_ view: SceneBoxView) {}
+func isAppBackdropSubview(_ view: NSView) -> Bool {
+  if #available(macOS 26, *) { return view is NSGlassEffectContainerView }
+  return false
+}
+func removeAppMaterialFromBox(_ view: SceneBoxView) {
+  if let group = view.subviews.first, isAppBackdropSubview(group) {
+    group.removeFromSuperview()
+    view.childContainer = nil
+  }
+}
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
@@ -588,6 +597,59 @@ private func checkGlyphHits(_ host: SessionView, _ wire: String) {
   precondition(row.hitTest(text) === overlay, "label intercepted its own control's press")
 }
 
+@available(macOS 26, *)
+@MainActor private func checkChart(_ root: NSView) {
+  let rect = NSMakeRect(20, 110, 310, 100)
+  let chart = SceneBoxView(nodeId: 7, frame: rect)
+  applyBoxEdges(chart, 10)
+  root.addSubview(chart)
+  let mirror = chart.subviews.first as! NSBackgroundExtensionView
+  let content = chart.childContainer!
+  let bar = NSButton(frame: NSMakeRect(0, 0, 90, 20))
+  bar.setAccessibilityElement(true)
+  content.addSubview(bar)
+  for inset: CGFloat in [40, 15, 0] {
+    bar.title = "\(Int(inset)) days"
+    bar.setFrameSize(NSSize(width: 90 + inset, height: 20))
+    root.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: 0)
+    applyBoxEdges(chart, 10)
+    root.layoutSubtreeIfNeeded()
+    precondition(
+      chart.frame == rect && chart.convert(content.bounds, from: content) == chart.bounds)
+    precondition(mirror.frame == NSMakeRect(-inset, 0, rect.width + inset, rect.height))
+    precondition(mirror.contentView === content.superview && content.subviews == [bar])
+    precondition(!mirror.isAccessibilityElement() && !content.isAccessibilityElement())
+    precondition(bar.isAccessibilityElement() && bar.hitTest(NSPoint(x: 89 + inset, y: 8)) === bar)
+    precondition(boxEdgeFace(chart as NSView) === content.superview)
+  }
+  chart.applyClip(ExactSceneClipRect(width: 310, height: 100))
+  let clipped =
+    chart.layer?.masksToBounds == false && chart.layer?.mask == nil
+    && content.layer?.mask != nil
+  chart.applyClip(nil)
+  precondition(content.layer?.mask == nil)
+  applyBoxEdges(chart, 0)
+  precondition(mirror.superview == nil && bar.superview === chart && chart.childContainer == nil)
+  precondition(!chart.translatesAutoresizingMaskIntoConstraints)
+  bar.removeFromSuperview()
+  let group = NSGlassEffectContainerView(frame: chart.bounds)
+  let cards = chart.makeContent()
+  cards.translatesAutoresizingMaskIntoConstraints = true
+  group.contentView = cards
+  chart.addSubview(group)
+  chart.translatesAutoresizingMaskIntoConstraints = true
+  applyBoxEdges(chart, 10)
+  let second = chart.subviews.compactMap { $0 as? NSBackgroundExtensionView }.first!
+  precondition(cards.isDescendant(of: group) && group.isDescendant(of: second), "group escaped")
+  chart.resetForRecycle(newId: 8)
+  let reset = second.superview == nil && chart.childContainer == nil
+  applyBoxEdges(chart, 0)
+  let sizing = chart.translatesAutoresizingMaskIntoConstraints
+  chart.removeFromSuperview()
+  precondition(
+    clipped && reset && sizing, "inner clip \(clipped), reuse \(reset), sizing \(sizing)")
+}
+
 @MainActor
 private func checkIdleLayerParity() {
   _ = NSApplication.shared
@@ -602,6 +664,7 @@ private func checkIdleLayerParity() {
   let host = SessionView(frame: rect)
   host.wantsLayer = true
   window.contentView = host
+  if #available(macOS 26, *) { checkChart(host) }
 
   let panel = SceneBoxView(nodeId: 1, frame: rect)
   panel.isFocusableNode = true

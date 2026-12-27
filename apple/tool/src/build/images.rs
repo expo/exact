@@ -38,12 +38,21 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
     selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
 }
 
-pub const EDGE_BANDS: &str = include_str!("../../../image-pipeline/EdgeBands.swift");
-pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
-
-pub fn emit_box_edges(companion: bool, image_edges: bool, header: &mut String, swift: &mut String) {
-    if !image_edges {
-        *swift += EDGE_BANDS;
+pub fn emit_edges(
+    boxes: bool,
+    images: bool,
+    companion: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
+    if boxes || images {
+        *swift += include_str!("../../../image-pipeline/EdgeBands.swift");
+    }
+    if images {
+        *swift += include_str!("../../../image-pipeline/ImageEdges.swift");
+    }
+    if !boxes {
+        return;
     }
     let prefix = if companion { "exact_images_" } else { "exact_" };
     *header += &format!("uint32_t {prefix}snapshot_box_edges(const void *, uint32_t);\n");
@@ -83,6 +92,34 @@ pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
 }
 
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_images(
+        &self,
+        config: &CoreArchivePlan,
+        admission: bool,
+        account_images: bool,
+        header: &mut String,
+        registry: &mut String,
+    ) -> Result<()> {
+        if account_images {
+            *header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
+            *registry += core_product::CORE_IMAGE_SHIMS;
+            *registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
+        }
+        if self.image_companion {
+            let (image_header, image_swift) = image_api(admission, config.modal_panels)?;
+            *header += &image_header;
+            *registry += &image_swift;
+        }
+        emit_edges(
+            config.box_edges,
+            self.image_edges,
+            self.image_companion,
+            header,
+            registry,
+        );
+        Ok(())
+    }
+
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         self.image_data = self.images && (reloadable || uses_image_data(plan));
         self.image_cache_only =

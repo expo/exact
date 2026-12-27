@@ -125,6 +125,7 @@ final class Snapshot {
   var clips: [UInt32: ExactSceneClipRect] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
   #if APPEARANCE
+    var gradient: ExactSceneLinearGradient?
     var materials: [UInt32: ExactSceneMaterial] = [:]
     var effects: [UInt32: ExactSceneEffect] = [:]
     var transform: ExactSceneTransform?
@@ -138,6 +139,7 @@ final class Snapshot {
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     #if APPEARANCE
+      case .lineargradient: return gradient as? T
       case .material: return materials[id] as? T
       case .effect: return effects[id] as? T
       case .transform: return transform as? T
@@ -310,6 +312,8 @@ fn only_the_pressed_glass_gets_room_outside_the_scroll_clip() {
         &[
             &root().join("apple/swift/Style.swift"),
             &root().join("apple/glass/GlassHost.swift"),
+            &root().join("apple/image-pipeline/EdgeBands.swift"),
+            &root().join("apple/image-pipeline/BoxEdges.swift"),
             &harness,
         ],
         &bin,

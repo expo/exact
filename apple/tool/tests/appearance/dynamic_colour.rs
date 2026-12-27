@@ -36,7 +36,7 @@ extension Snapshot {
   // Mirrors MotionHost.resetRecycled(id, view:on:) clearing layer.backgroundColor.
   view.layer.backgroundColor = nil
 }
-@MainActor func refreshGradient(_ view: UIView) {}
+@MainActor func refreshGradient(_ view: some UIView) {}
 @MainActor func routeScopeRoot(_ host: SessionView, _ visit: UInt32) -> UIView? { nil }
 extension SessionView {
   var entryByNode: [UInt32: (node: UInt32, visit: UInt32)] { [:] }
@@ -649,4 +649,107 @@ fn dynamic_scene_box_paints_directly_under_colour_scopes_with_w1_seeds() {
             ),
         "unexpected failure in seeded ColourScopes.swift: {scopes_failure}"
     );
+}
+
+#[test]
+#[ignore = "runs the UIKit paint and row reuse paths on the simulator"]
+fn extended_box_keeps_its_paint_children_and_clip_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let harness = tmp.path().join("Harness.swift");
+    let bin = tmp.path().join("chart");
+    let chart = r#"
+@main @MainActor
+struct Chart {
+  static func main() {
+    guard #available(iOS 26, *) else { return }
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let owner = UIViewController()
+    let host = SessionView(frame: window.bounds)
+    owner.view = host
+    window.rootViewController = owner
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let scene = host.snapshot!
+    var node = ExactSceneNode()
+    node.node = 7
+    node.width = 150
+    node.height = 40
+    scene.nodes[7] = node
+    let box = SceneBox(frame: .zero)
+    box.tag = 7
+    host.views[7] = box
+    host.addSubview(box)
+    let bar = UIButton(frame: box.bounds)
+    box.addSubview(bar)
+    applyBoxEdges(box, 10)
+    let content = boxEdgeContent(box)
+    var failures: [String] = []
+    func check(_ ok: Bool, _ name: String) {
+      if !ok { failures.append(name) }
+    }
+    check(content !== box && content.subviews == [bar], "existing bar")
+    bar.removeFromSuperview()
+    let target = boxEdgeContent(box)
+    check(target.tag == 7, "parent id for child ordering")
+    var clip = ExactSceneClipRect()
+    clip.width = node.width
+    clip.height = node.height
+    scene.clips[7] = clip
+    var gradient = ExactSceneLinearGradient()
+    gradient.node = 7
+    scene.gradient = gradient
+    host.style(7)
+    check(!box.layer.masksToBounds && box.layer.mask == nil && target.layer.masksToBounds, "clip")
+    // A new box receives its style before the first frame.
+    box.frame = node.frame
+    refreshGradient(box as UIView)
+    window.layoutIfNeeded()
+    let fill = NativeGradient.current(box)?.layer
+    check(fill?.superlayer === target.superview?.layer && fill?.frame == box.bounds, "gradient")
+    var paint = ExactScenePaint()
+    paint.top = 2
+    paint.background_light = 0xffff_ffff
+    scene.paints[7] = paint
+    host.style(7)
+    check(host.layers[7]?.superlayer === target.superview?.layer && host.independentPaint(7) == nil, "border")
+    scene.paints[7] = nil
+    scene.gradient = nil
+    host.style(7)
+    check(host.poolRemovedView(7, box), "pool")
+    let plain = host.takePooledView(SceneBox.self)
+    check(plain === box && box.subviews.isEmpty, "pooled mirror")
+    applyBoxEdges(box, 8)
+    let paired = host.detachRecycledViews([(7, 9)])
+    host.adoptRecycledViews(paired)
+    check(box.subviews.isEmpty && box.tag == 9, "paired mirror")
+    if !failures.isEmpty {
+      print("Failed", failures)
+      exit(2)
+    }
+    print("Chart passed")
+  }
+}
+"#;
+    fs::write(&harness, [BOX_HOST, COLOUR_SCOPE_HOST, chart].concat()).unwrap();
+    let apple = root().join("apple");
+    compile_scene_with_defines(
+        &[
+            &apple.join("swift/Style.swift"),
+            &apple.join("swift/ColourScopes.swift"),
+            &apple.join("swift/RowRecycle.swift"),
+            &apple.join("gradient/NativeGradient.swift"),
+            &apple.join("gradient/UIKitGradient.swift"),
+            &apple.join("shadow/GroupOpacity.swift"),
+            &apple.join("image-pipeline/EdgeBands.swift"),
+            &apple.join("image-pipeline/BoxEdges.swift"),
+            &harness,
+        ],
+        &bin,
+        false,
+        true,
+        &["COLOUR_SCOPES"],
+    );
+    let sim = Simulator::named("extended-box").unwrap();
+    let out = simctl(&["spawn", &sim.id, bin.to_str().unwrap()]).unwrap();
+    assert!(out.contains("Chart passed"));
 }

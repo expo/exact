@@ -209,6 +209,7 @@ impl SwiftHooks {
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance
+            || own.config.box_edges
             || selection::group_opacity(plan)
             || (self.alpha_shadow && selection::emits_paint(plan));
         self.spring_links = shared || selection::spring_links(plan);
