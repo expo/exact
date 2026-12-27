@@ -618,7 +618,7 @@ impl CoreSession {
     /// Give a session its design's modes before anything is mounted.
     #[cfg(exact_theme_modes)]
     pub fn link_modes(&mut self, modes: crate::layout_seam::Modes) {
-        self.layout.modes = Box::new(modes);
+        self.layout.modes.modes = modes;
     }
     #[cfg(exact_theme_modes)]
     pub fn modes(&self) -> &crate::layout_seam::Modes {

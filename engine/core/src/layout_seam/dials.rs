@@ -38,7 +38,7 @@ impl LayoutSeam {
     }
     fn mark_dial(&mut self, slot: u32, j: &mut TxnJournal) -> Result<(), CoreFault> {
         let page = (slot / u64::BITS) as usize;
-        let marks = &mut self.dials.get_or_insert_default().marks;
+        let marks = &mut self.modes.readers.marks;
         if marks.len() <= page {
             marks.try_reserve(page + 1 - marks.len())?;
             marks.resize(page + 1, 0);
@@ -49,8 +49,8 @@ impl LayoutSeam {
     }
     /// A mark and its undo are the one step.
     pub(crate) fn toggle_dial(&mut self, slot: u32) {
-        let marks = self.dials.as_mut().map(|dials| &mut dials.marks);
-        if let Some(word) = marks.and_then(|m| m.get_mut((slot / u64::BITS) as usize)) {
+        let marks = &mut self.modes.readers.marks;
+        if let Some(word) = marks.get_mut((slot / u64::BITS) as usize) {
             *word ^= 1 << (slot % u64::BITS);
         }
     }
@@ -61,9 +61,8 @@ impl LayoutSeam {
         Ok(())
     }
     fn dial_readers(&self) -> Vec<SlotId> {
-        let marks = self.dials.as_deref().map_or(&[][..], |dials| &dials.marks);
         let mut readers = Vec::new();
-        for (page, &word) in marks.iter().enumerate() {
+        for (page, &word) in self.modes.readers.marks.iter().enumerate() {
             let mut marked = word;
             while marked != 0 {
                 let slot = page as u32 * u64::BITS + marked.trailing_zeros();
@@ -83,9 +82,7 @@ impl LayoutSeam {
 impl CoreSession {
     /// Link the declarations whose paint can read a dial, including repeated mounts.
     pub fn link_dial_paint(&mut self, paint: Option<DialPaint>) {
-        if paint.is_some() || self.layout.dials.is_some() {
-            self.layout.dials.get_or_insert_default().paint = paint;
-        }
+        self.layout.modes.readers.paint = paint;
     }
 }
 
@@ -95,8 +92,7 @@ impl Turn<'_> {
         id: SlotId,
         declaration: Option<u32>,
     ) -> Result<(), CoreFault> {
-        let dials = self.session.layout.dials.as_deref();
-        let Some(paint) = dials.and_then(|dials| dials.paint.as_ref()) else {
+        let Some(paint) = &self.session.layout.modes.readers.paint else {
             return Ok(());
         };
         let reads = paint(id.slot, declaration).is_some();
@@ -125,7 +121,7 @@ impl Turn<'_> {
         self.stage(|s| {
             let journal = &mut s.scratch.journal;
             let layout = &mut s.layout;
-            journal.before_modes(core::mem::replace(&mut layout.modes, Box::new(modes)))?;
+            journal.before_modes(core::mem::replace(&mut layout.modes.modes, modes))?;
             layout.clear_mount_memo();
             let readers = layout.dial_readers();
             for &id in &readers {
@@ -140,10 +136,7 @@ impl Turn<'_> {
                     continue;
                 }
                 let mode = row.style.get().mode;
-                let linked = layout
-                    .dials
-                    .as_deref()
-                    .and_then(|dials| dials.paint.as_ref());
+                let linked = layout.modes.readers.paint.as_ref();
                 let row = layout.parent(id)?.and_then(|p| s.keyed.get(p)?.row(id));
                 let declared = row.and_then(|row| row.declaration());
                 let Some(declaration) = linked.and_then(|paint| paint(id.slot, declared)) else {

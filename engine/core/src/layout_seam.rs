@@ -445,6 +445,21 @@ pub(crate) struct Unstyled {
 }
 /// The styles the seam keeps for the next box styled alike.
 const KEPT: usize = 32;
+/// The modes in force and the boxes that a step of a dial visits, behind one pointer.
+#[cfg(exact_theme_modes)]
+#[derive(Default)]
+pub(crate) struct ShownModes {
+    pub(crate) modes: Modes,
+    #[cfg(exact_dials)]
+    readers: dials::Readers,
+}
+#[cfg(exact_theme_modes)]
+impl core::ops::Deref for ShownModes {
+    type Target = Modes;
+    fn deref(&self) -> &Modes {
+        &self.modes
+    }
+}
 #[derive(Default)]
 pub struct LayoutSeam {
     #[cfg(exact_markdown_runs)]
@@ -469,9 +484,7 @@ pub struct LayoutSeam {
     pub(crate) named: Option<Box<named::Held>>,
     insets: Option<Box<insets::Insets>>,
     #[cfg(exact_theme_modes)]
-    pub(crate) modes: Box<Modes>,
-    #[cfg(exact_dials)]
-    dials: Option<Box<dials::Readers>>,
+    pub(crate) modes: Box<ShownModes>,
     needs_flush: bool,
     has_mount_memo: bool,
     /// `CoreSession::set_native_button_sizing`, for a layout driver that is installed later.
@@ -955,11 +968,11 @@ impl LayoutSeam {
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
-        if modes == *self.modes {
+        if modes == self.modes.modes {
             return Ok(());
         }
         let roots_only = modes.inks == self.modes.inks && modes.bits == self.modes.bits;
-        j.before_modes(core::mem::replace(&mut self.modes, Box::new(modes)))?;
+        j.before_modes(core::mem::replace(&mut self.modes.modes, modes))?;
         self.clear_mount_memo();
         let boxes: Vec<_> = (self.rows.iter())
             .filter(|(_, row)| !roots_only || row.parent.is_none())

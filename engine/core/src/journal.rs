@@ -266,11 +266,8 @@ impl TxnJournal {
         self.push(Undo::FontViewport(old))
     }
     #[cfg(exact_theme_modes)]
-    pub(crate) fn before_modes(
-        &mut self,
-        old: Box<crate::layout_seam::Modes>,
-    ) -> Result<(), CoreFault> {
-        self.push(Undo::Modes(old))
+    pub(crate) fn before_modes(&mut self, old: crate::layout_seam::Modes) -> Result<(), CoreFault> {
+        self.push(Undo::Modes(Box::new(old)))
     }
     /// Before the box in `slot` is marked as a reader of a dial or unmarked.
     #[cfg(exact_dials)]
@@ -422,7 +419,7 @@ impl TxnJournal {
                 Undo::Insets(old) => session.layout.restore_insets(old),
                 Undo::FontViewport(old) => session.layout.restore_font_viewport(old),
                 #[cfg(exact_theme_modes)]
-                Undo::Modes(old) => session.layout.modes = old,
+                Undo::Modes(old) => session.layout.modes.modes = *old,
                 Undo::LayoutEnv(old) => session.layout.restore_layout_env(*old),
                 Undo::InsetReader(id, before, after) => {
                     session.layout.restore_inset_reader(id, before, after)
