@@ -8,6 +8,8 @@ mod pickers;
 mod captions;
 #[path = "composition.rs"]
 mod composition;
+#[path = "dialogs.rs"]
+mod dialogs;
 #[cfg(feature = "commands")]
 #[path = "dials.rs"]
 mod dials;
@@ -750,12 +752,21 @@ fn replies_with<const MOTION: bool>(
     actions: impl IntoIterator<Item = Action>,
     options: Options,
 ) -> Vec<Frame> {
+    replies_showing::<MOTION>(host, actions, options, api::Images::default())
+}
+
+fn replies_showing<const MOTION: bool>(
+    host: Host<(), impl Http>,
+    actions: impl IntoIterator<Item = Action>,
+    options: Options,
+    images: api::Images,
+) -> Vec<Frame> {
     worker_frames(options, actions, |channels| {
         drive::<MOTION, _>(
             host,
             Interactions::default(),
             HashMap::new(),
-            api::Images::default(),
+            images,
             16.,
             Instant::now(),
             channels,

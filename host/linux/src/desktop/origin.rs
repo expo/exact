@@ -306,6 +306,18 @@ struct Edit {
     changed: Option<String>,
 }
 
+/// What to show once the action of the same input has run.
+#[cfg(feature = "context-menus")]
+struct Asked {
+    /// The menu to open or close.
+    menu: Option<Binding>,
+    /// The node that has the action, and the first turn that can run it.
+    action: Option<(u32, u64)>,
+    /// The text under the pointer, if no menu is named for it. It hears whether it can open a
+    /// menu of its own.
+    text: Option<(u32, futures_channel::oneshot::Sender<bool>)>,
+}
+
 #[derive(Default)]
 pub(super) struct Display {
     identity: Option<ShownIdentity>,
@@ -322,10 +334,8 @@ pub(super) struct Display {
     companion: TerminalCompanion,
     nav: Navigation,
     menus: exact_core_engine::terminal_menus::Menus,
-    /// A menu to open or close once the action of the same input has run. The action
-    /// is the node that has it and the first turn that can run it.
     #[cfg(feature = "context-menus")]
-    asked: Option<(Binding, Option<(u32, u64)>)>,
+    asked: Option<Asked>,
     /// `None` when the plan places no status item.
     #[cfg(feature = "tray")]
     placed: Option<crate::host::status::Placed>,
@@ -726,15 +736,23 @@ impl Display {
                 });
             }
             #[cfg(feature = "context-menus")]
-            if let Some((menu, action)) = self.asked.take() {
+            if let Some(Asked { menu, action, text }) = self.asked.take() {
                 let ran = action.is_none_or(|(node, from)| accepted(engine, node, from));
-                let covered = |n| self.nav.covered(&self.scene, n);
-                let next = self
-                    .companion
-                    .rebind(&self.scene, &menu, &self.menus.stack, covered);
-                let same = |next: &Binding| (next.opener, next.root) == (menu.opener, menu.root);
                 let shows = ran && !engine.take_prevented();
-                if let Some(menu) = next.filter(|next| shows && same(next)) {
+                if let Some((node, text)) = text {
+                    let reached = self.scene.item(node).is_some()
+                        && !self.nav.covered(&self.scene, node)
+                        && !self.nav.inert(&self.scene, &self.companion, node)
+                        && !self.companion.behind_dialog(&self.scene, node);
+                    let _ = text.send(shows && reached);
+                }
+                let next = menu.filter(|_| shows).and_then(|menu| {
+                    let covered = |n| self.nav.covered(&self.scene, n);
+                    let open = &self.menus.stack;
+                    let next = self.companion.rebind(&self.scene, &menu, open, covered);
+                    next.filter(|next| next.same_menu(&menu))
+                });
+                if let Some(menu) = next {
                     if menu.anchor.is_some() {
                         self.menus.dismiss(0);
                     }
@@ -950,7 +968,7 @@ impl Display {
                 return Ok(());
             }
             #[cfg(feature = "context-menus")]
-            Action::Context(t, anchor) => {
+            Action::Context(t, anchor, text) => {
                 let (action, owner) = self.companion.context_owners(&self.scene, t.node);
                 let _ = engine.take_prevented();
                 let menu = owner.and_then(|node| {
@@ -958,7 +976,11 @@ impl Display {
                     self.companion
                         .context_binding(&self.scene, node, anchor, covered)
                 });
-                self.asked = menu.map(|m| (m, action.map(|n| (n, engine.next_turn_index()))));
+                self.asked = Some(Asked {
+                    menu,
+                    action: action.map(|n| (n, engine.next_turn_index())),
+                    text: text.filter(|_| owner.is_none()).map(|text| (t.node, text)),
+                });
                 let Some(node) = action else { return Ok(()) };
                 let generation = self.scene.item(node).ok_or("Missing element")?;
                 let generation = generation.node.generation;
@@ -984,7 +1006,11 @@ impl Display {
                 let _ = engine.take_prevented();
                 let acts = self.companion.nodes[&t.node].has_press;
                 let turn = acts.then(|| (t.node, engine.next_turn_index()));
-                self.asked = menu.map(|m| (m, turn));
+                self.asked = Some(Asked {
+                    menu,
+                    action: turn,
+                    text: None,
+                });
                 if !acts {
                     return Ok(());
                 }
