@@ -564,10 +564,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 return self.hold_replies(op);
             }
             Op::TestPointerMount(node) => {
-                let engine = self.engine.read_engine();
-                return Ok(match engine.pointer_mount(node) {
-                    Ok(None) => engine
-                        .test_scroll_horizontal(node)
+                return Ok(match self.engine.read_engine().pointer_mount(node) {
+                    Ok(None) => self
+                        .drag_axis(node)
                         .map_or(Answer::TestPointerMount(None), |horizontal| {
                             Answer::TestScrollPort { horizontal }
                         }),

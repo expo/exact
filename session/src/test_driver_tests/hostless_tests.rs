@@ -606,21 +606,102 @@ fn plain_drags_scroll_the_named_port_and_deliver_its_actions() {
     );
 }
 
+const TILE: &str = "  column width=200 height=300 flex-shrink=0";
+
+fn dragged(view: &str, by: &str) -> serde_json::Value {
+    let actions = "  state top = 0\n  action moved(x: number, y: number):\n    top = y\n  action panned(x: number, y: number):\n    hot = true\n";
+    let test = format!("test \"drag\":\n  tap \"port\" drag {by}\n  expect state top == 60\n");
+    let outcome = run_fixture(&app(["", actions, view]), &test);
+    outcome.result["tests"][0].clone()
+}
+
+fn port(attributes: &str) -> String {
+    format!("scroll width=200 height=80 scroll=moved {attributes} testId=\"port\":")
+}
+
+fn inside(parent: &str, view: &str) -> String {
+    format!("{parent}:\n  {}", view.replace('\n', "\n  "))
+}
+
+fn needs_host(view: &str, by: &str) {
+    let test = dragged(view, by);
+    let said = test["unknown"].as_str().unwrap_or_default();
+    assert!(said.contains("needs a host"), "{by}\n{view}\n{test:#}");
+}
+
 #[test]
 fn a_drag_that_does_more_or_less_than_scroll_needs_a_host() {
-    let tile = "  column width=200 height=300 flex-shrink=0";
-    let boxes = [
-        "scroll width=200 height=80 refresh=flip testId=\"port\":",
-        "scroll width=200 height=80 scrolldragstart=flip testId=\"port\":",
-        "scroll width=200 height=80 scroll-snap-type=\"y mandatory\" testId=\"port\":",
-        "scroll width=200 height=80 overflow=\"hidden\" testId=\"port\":",
-        "scroll width=200 height=80 overflow=\"clip\" testId=\"port\":",
-        "scroll width=200 height=80 pointer-events=\"none\" testId=\"port\":",
-        "scroll width=200 height=80 touch-action=\"none\" testId=\"port\":",
-    ];
-    for port in boxes {
-        let source = app(["", "", &format!("{port}\n{tile}")]);
-        let said = unknown(&source, "test \"pull\":\n  tap \"port\" drag 0 60\n");
-        assert!(said.contains("needs a host"), "{port}: {said}");
+    for attributes in [
+        "refresh=flip",
+        "scrolldragstart=flip",
+        "scrolldragend=flip",
+        "scrollsnapchange=flip",
+        "scroll-snap-type=\"y mandatory\"",
+        "overflow=\"hidden\"",
+        "overflow=\"clip\"",
+        "overflow=\"visible\"",
+        "overflow-y=\"visible\"",
+        "pointer-events=\"none\"",
+        "touch-action=\"none\"",
+        "pan=panned",
+        "keyboardDismissMode=\"on-drag\"",
+    ] {
+        needs_host(&format!("{}\n{TILE}", port(attributes)), "0 -60");
+    }
+    let across = port("overflow-x=\"auto\" gesture=\"swipe(left)\" swipeleft=flip");
+    needs_host(
+        &format!("{across}\n  column width=400 height=50 flex-shrink=0"),
+        "-60 0",
+    );
+    let plain = format!("{}\n{TILE}", port(""));
+    for by in [
+        "0 0",
+        "0 -60 from 10 10",
+        "0 -60 press 10",
+        "0 -60 over 10",
+        "0 -60 hold 10",
+    ] {
+        needs_host(&plain, by);
+    }
+}
+
+#[test]
+fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
+    let plain = format!("{}\n{TILE}", port(""));
+    for child in ["touch-action=\"none\"", "pan=panned", "pointermove=flip"] {
+        needs_host(&format!("{plain} {child}"), "0 -60");
+    }
+    let nested = "  scroll width=200 height=80:\n    column width=200 height=300 flex-shrink=0";
+    needs_host(&format!("{}\n{nested}\n{TILE}", port("")), "0 -60");
+    for parent in ["column pan=panned", "column pointerdown=flip"] {
+        needs_host(&inside(parent, &plain), "0 -60");
+    }
+    let cover = |style: &str| {
+        let boxes =
+            format!("{plain}\nbox position=\"absolute\" top=0 left=0 width=200 height=80{style}");
+        inside("box width=200 height=80 position=\"relative\"", &boxes)
+    };
+    needs_host(&cover(""), "0 -60");
+
+    // These do not hold the finger, as in a browser.
+    let strip = "  scroll width=200 height=80 overflow-x=\"auto\" overflow-y=\"hidden\":\n    row:\n      column width=400 height=50 flex-shrink=0";
+    for view in [
+        cover(" pointer-events=\"none\""),
+        inside("column touch-action=\"none\"", &plain),
+        format!("{}\n{strip}\n{TILE}", port("")),
+        format!("{plain} gesture=\"swipe(left)\" swipeleft=flip"),
+        format!(
+            "{}\n  button \"Act\" press=flip width=200 height=80\n{TILE}",
+            port("")
+        ),
+        format!(
+            "{}\n{TILE}",
+            port("overflow-x=\"hidden\" overflow-y=\"visible\"")
+        ),
+    ] {
+        let test = dragged(&view, "0 -60");
+        let ran =
+            test.get("unknown").is_none() && test["failures"].as_array().is_some_and(Vec::is_empty);
+        assert!(ran, "{view}\n{test:#}");
     }
 }
