@@ -388,8 +388,8 @@ fn declaration(app: &Path, file: &str, name: &str) -> Option<String> {
         .states
         .iter()
         .find(|state| state.name == name)?;
-    let file = sources.path(binding.span);
-    let relative = file.strip_prefix(app).ok()?;
+    let file = sources.path(binding.span).canonicalize().ok()?;
+    let relative = file.strip_prefix(app.canonicalize().ok()?).ok()?;
     Some(format!("{}:{}", relative.display(), binding.span.line))
 }
 
