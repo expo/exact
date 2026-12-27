@@ -58,7 +58,14 @@ pub(super) fn sources(
     for &(name, text) in linked(level) {
         // The view with points extends the one with markers, which is final in an app without points.
         let extended = level == Level::Points && name == "MapLayers.kt";
-        files.push((name, if extended { text.replacen(CLOSED, OPEN, 1).into() } else { text.into() }));
+        files.push((
+            name,
+            if extended {
+                text.replacen(CLOSED, OPEN, 1).into()
+            } else {
+                text.into()
+            },
+        ));
     }
     Ok(files)
 }
@@ -72,8 +79,11 @@ pub(super) fn points(plan: &exact_plan::Plan, config: &serde_json::Value) -> Res
         return Ok(());
     }
     let props = plan.nodes.iter().flat_map(|node| node.bindings.iter());
-    let props = props.map(|id| plan.binding(id)).filter(|b| b.is_prop(exact_schema::PropId::NativeViewProps));
-    for code in props.flat_map(|b| exact_plan::bytecode::instructions(plan.code(b.expr)).flatten()) {
+    let props = props
+        .map(|id| plan.binding(id))
+        .filter(|b| b.is_prop(exact_schema::PropId::NativeViewProps));
+    for code in props.flat_map(|b| exact_plan::bytecode::instructions(plan.code(b.expr)).flatten())
+    {
         if code.op != exact_plan::Opcode::Str {
             continue;
         }
