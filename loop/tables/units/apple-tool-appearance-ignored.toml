@@ -1,7 +1,4 @@
-check = """
-cargo test -p exact-apple-tool --test appearance -- --ignored --nocapture &&
-cargo test -p exact-apple-tool --lib -- --ignored --nocapture --exact build::prebuilt_reader_tests::hit::scene_content_hit_testing_on_routes_and_sheets
-"""
+check = "cargo test -p exact-apple-tool --test appearance -- --ignored --nocapture"
 
 exclusive = ["simulator"]
 

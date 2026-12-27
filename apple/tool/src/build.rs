@@ -1468,3 +1468,7 @@ mod origin_product_tests;
 
 #[cfg(test)]
 mod prebuilt_reader_tests;
+
+#[cfg(test)]
+#[path = "../tests/appearance/hit.rs"]
+mod hit;

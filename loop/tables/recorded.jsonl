@@ -1816,4 +1816,4 @@
 {"command":"cargo test -p exact-linux --features web-writes,socket-streams --lib -- reads:: event_streams::","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-windows-app --features sockets --test streams","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-sort","seconds":0.212,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-apple-tool --test appearance -- --ignored --nocapture &&\ncargo test -p exact-apple-tool --lib -- --ignored --nocapture --exact build::prebuilt_reader_tests::hit::scene_content_hit_testing_on_routes_and_sheets\n","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-apple-tool --lib -- --ignored --nocapture --exact build::hit::scene_content_hit_testing_on_routes_and_sheets","seconds":64.83,"build_seconds":12.62}
