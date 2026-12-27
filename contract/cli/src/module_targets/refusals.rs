@@ -19,7 +19,7 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 13] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 14] = [
     AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::button_role,
@@ -49,6 +49,12 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 13] = [
         used: exact_core_plan::button_value,
         site: |sites| sites.button_value,
         message: "has no value for a button. Remove `-exact-accessibility-value` and put the value into `aria-label`",
+    },
+    AppleOnly {
+        hosts: APPLE,
+        used: exact_core_plan::slider_limits,
+        site: |sites| sites.slider_limits,
+        message: "allows selection across the whole slider. Remove `-exact-enabled-min` and `-exact-enabled-max`",
     },
     AppleOnly {
         hosts: APPLE,

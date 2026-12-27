@@ -15,6 +15,7 @@ ChildOrderStubKt.class
 CompositionStubKt.class
 ContextPressStubKt.class
 DeliveryStubKt.class
+DescriptionStubKt.class
 DialPaintsKt.class
 DialPaintsStubKt.class
 DisclosureStubKt.class
@@ -94,6 +95,7 @@ SliderStubKt.class
 SnapChangesStubKt.class
 SoundsStubKt.class
 SpinbuttonStubKt.class
+StateWordsStubKt.class
 StatusBarStubKt.class
 SwipeRowsStubKt.class
 TapPositionsStubKt.class

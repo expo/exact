@@ -1,6 +1,7 @@
 //! Current-time mutation continuations and waiting heads are selected by a send that needs them.
 use super::data::Delivered;
 use super::*;
+use exact_core::SmallSort;
 use exact_core_data::{Capability, Due};
 
 fn book<const DATA: bool, const SELECT: u32>(
@@ -136,7 +137,7 @@ pub(super) fn deliver<const DATA: bool, const SELECT: u32>(
         match result {
             Ok(more) if !more.is_empty() => {
                 writes.extend(more);
-                writes.sort_unstable();
+                writes.small_sort();
                 writes.dedup();
             }
             Ok(_) => (),

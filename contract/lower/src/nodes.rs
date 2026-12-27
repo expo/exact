@@ -534,7 +534,7 @@ impl Lowerer<'_> {
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
         search::check_scopes(tag, self.in_header, expanded)?;
-        controls::check_neutral_value(kind, expanded)?;
+        controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;
         crate::overflow::check_clip_margin(tag, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;

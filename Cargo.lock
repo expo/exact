@@ -2060,9 +2060,22 @@ dependencies = [
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "exact-canonical-text",
  "exact-gpu-device",
+ "exact-layout",
  "exact-painted",
  "exact-scene",
+]
+
+[[package]]
+name = "exact-canonical-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-text",
+ "exact-text-tables",
+ "harfrust",
+ "skrifa",
 ]
 
 [[package]]
@@ -2158,6 +2171,7 @@ dependencies = [
  "tempfile",
  "toml",
  "url",
+ "wat",
  "zlib-rs",
 ]
 
@@ -2475,6 +2489,7 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-route",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -3034,6 +3049,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -3057,6 +3073,7 @@ name = "exact-layout"
 version = "0.1.0"
 dependencies = [
  "exact-layout-unit",
+ "exact-sort",
  "hashbrown 0.17.2",
  "libm",
  "serde_json",
@@ -3109,6 +3126,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-grid",
  "exact-layout-unit",
+ "exact-sort",
  "libm",
 ]
 
@@ -3117,6 +3135,7 @@ name = "exact-layout-grid"
 version = "0.1.0"
 dependencies = [
  "exact-layout",
+ "exact-sort",
 ]
 
 [[package]]
@@ -3240,6 +3259,8 @@ dependencies = [
  "qrcodegen",
  "ring",
  "rustix",
+ "rustls",
+ "rustls-platform-verifier",
  "scraper",
  "serde_json",
  "sha2 0.10.9",
@@ -3306,6 +3327,7 @@ dependencies = [
  "exact-plan",
  "exact-route",
  "exact-schema",
+ "exact-sort",
  "toml",
 ]
 
@@ -3313,6 +3335,7 @@ dependencies = [
 name = "exact-location"
 version = "0.1.0"
 dependencies = [
+ "exact-sort",
  "serde",
 ]
 
@@ -3843,6 +3866,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
+ "exact-sort",
  "form_urlencoded",
  "serde",
  "serde_json",
@@ -3898,6 +3922,7 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -3915,6 +3940,7 @@ dependencies = [
  "exact-plan",
  "exact-scene-images",
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -3924,6 +3950,7 @@ name = "exact-scene-images"
 version = "0.1.0"
 dependencies = [
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -4195,6 +4222,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "exact-sort"
+version = "0.1.0"
 
 [[package]]
 name = "exact-static-web"
@@ -4756,6 +4787,7 @@ dependencies = [
 name = "exact-windows-app"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "exact-core-plan",
  "exact-grants",
@@ -4772,6 +4804,7 @@ dependencies = [
  "exact-windows-editor",
  "image",
  "png",
+ "ring",
  "rustls",
  "serde_json",
  "sha2 0.10.9",
@@ -5016,6 +5049,15 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "font-types"
+version = "0.12.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -5590,6 +5632,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c7ed2f2edad8a14c8186b847909a41fbb9c3eafa44f88bd891114ed5019da09"
 dependencies = [
  "hashbrown 0.16.1",
+]
+
+[[package]]
+name = "harfrust"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts",
+ "smallvec",
 ]
 
 [[package]]
@@ -7978,6 +8032,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "read-fonts"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
+dependencies = [
+ "bytemuck",
+ "font-types",
+ "once_cell",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8555,6 +8620,16 @@ name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+
+[[package]]
+name = "skrifa"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
+dependencies = [
+ "bytemuck",
+ "read-fonts",
+]
 
 [[package]]
 name = "slab"

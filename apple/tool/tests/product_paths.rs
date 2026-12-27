@@ -811,7 +811,11 @@ impl Checkout {
 
     fn command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
-        command.current_dir(&self.path);
+        // Cargo adds this test binary's build directories to the loader path.
+        // The second checkout must resolve libraries from its own build.
+        command
+            .current_dir(&self.path)
+            .env_remove("DYLD_FALLBACK_LIBRARY_PATH");
         // A surviving build child holds the lease if its test process is interrupted.
         let fd = self.lock.as_raw_fd();
         unsafe {

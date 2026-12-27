@@ -1,4 +1,5 @@
 //! Lookup by the committed test identifier, with duplicate names in mount order.
+use crate::SmallSort;
 use crate::{
     directory::Directory,
     scene_delta::{ReaderProjection, TextNode},
@@ -570,7 +571,7 @@ impl NodeNumbers {
                     by_number.push((number, id));
                 }
                 self.reused = (!rebound.is_empty()).then(|| {
-                    by_number.sort_unstable_by_key(|e| e.0);
+                    by_number.small_sort_by_key(|e| e.0);
                     Arc::new(ReusedNumbers {
                         rebound: NumberIndex::from_sorted(&rebound),
                         by_number: NumberIndex::from_sorted(&by_number),
@@ -723,7 +724,7 @@ impl PublishedRows {
             }
         }
         rows.extend(self.reused.iter().map(|(k, &i)| (k, i as usize)));
-        rows.sort_unstable();
+        rows.small_sort();
         rows
     }
     /// Forget a row no longer published.
