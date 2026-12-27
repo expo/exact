@@ -7,7 +7,8 @@
 //! platform's own.
 
 use crate::LowerError;
-use contract_syntax::{Attr, Expr, Node, Span};
+use contract_syntax::inline::settled;
+use contract_syntax::{Attr, Expr, Node, Span, UnOp};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn has(attrs: &[Attr], name: &str) -> bool {
@@ -347,17 +348,39 @@ pub(crate) fn interest(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>,
     Ok(first)
 }
 
-fn indicator_condition(expr: &Expr) -> Option<(&str, bool)> {
-    let (name, negated) = match expr {
-        Expr::Unary(contract_syntax::UnOp::Not, inner, _) => (inner.as_ref(), true),
-        other => (other, false),
-    };
-    match name {
-        Expr::Ident(name, _) => Some((name, negated)),
-        // Inlining a component can substitute a literal for its boolean prop.
-        Expr::Bool(value, _) => Some((if *value { "true" } else { "false" }, negated)),
-        _ => None,
+/// The boolean that `expr` names, and whether an odd number of `!` negates it. Inlining a
+/// component can wrap its prop in a type or put a negated argument under another `!`.
+fn indicator_condition(mut expr: &Expr) -> Option<(&str, bool)> {
+    let mut negated = false;
+    loop {
+        match expr {
+            Expr::Ident(name, _) => return Some((name, negated)),
+            Expr::Typed(inner, ..) => expr = inner,
+            Expr::Unary(UnOp::Not, inner, _) => {
+                negated = !negated;
+                expr = inner;
+            }
+            _ => return None,
+        }
     }
+}
+
+/// Whether a branch that can show holds a node that takes the button's symbol slot.
+fn shows_symbol(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Element { tag, .. } if tag == "image" || tag == "progress" => true,
+        Node::When {
+            cond,
+            then,
+            otherwise,
+            ..
+        } => match settled(cond) {
+            Some(true) => shows_symbol(then),
+            Some(false) => shows_symbol(otherwise),
+            None => shows_symbol(then) || shows_symbol(otherwise),
+        },
+        node => node.child_lists().any(shows_symbol),
+    })
 }
 
 pub(super) const INDICATOR: &str = "-exact-menu-indicator";
@@ -405,9 +428,13 @@ impl crate::Lowerer<'_> {
         {
             return Err(refuse("needs a native button whose popovertarget opens a popover with role=\"menu\". Omit the indicator on other buttons."));
         }
-        if literal(attrs, "flex-direction") == Some("column") {
+        let direction = attrs.iter().rev().find(|a| a.name == "flex-direction");
+        if direction
+            .and_then(|a| crate::controls::literals(&a.value))
+            .is_some_and(|arms| arms.contains(&"column"))
+        {
             return Err(refuse(
-                r#"needs a horizontal button. Remove flex-direction="column"."#,
+                r#"needs a horizontal button. Remove "column" from its flex-direction."#,
             ));
         }
         let visible = |e: &Expr| match e {
@@ -418,7 +445,13 @@ impl crate::Lowerer<'_> {
             )),
         };
         let (condition, yes, no) = match &a.value {
-            Expr::Ternary(cond, t, f, _) => (Some(cond.as_ref()), visible(t)?, visible(f)?),
+            Expr::Ternary(cond, t, f, _) => {
+                let (yes, no) = (visible(t)?, visible(f)?);
+                match settled(cond) {
+                    Some(first) => (None, if first { yes } else { no }, false),
+                    None => (Some(cond.as_ref()), yes, no),
+                }
+            }
             value => (None, visible(value)?, false),
         };
         if let Some(cond) = condition {
@@ -444,9 +477,7 @@ impl crate::Lowerer<'_> {
         };
         let mut face = children.to_vec();
         let check = |nodes: &[Node]| {
-            if Node::walk(nodes).any(
-                |n| matches!(n, Node::Element { tag, .. } if tag == "image" || tag == "progress"),
-            ) {
+            if shows_symbol(nodes) {
                 Err(refuse(
                     "uses the button's symbol. Show only text when the indicator is visible.",
                 ))

@@ -263,6 +263,8 @@ fn hidden_and_automatic_keep_the_default_plan() {
 fn indicator_needs_a_horizontal_menu_button() {
     for attr in [
         r#"flex-direction="column""#,
+        r#"flex-direction=(compact ? "column" : "row")"#,
+        r#"flex-direction=(compact ? "row" : "column")"#,
         r#"appearance="none""#,
         r#"contextPopover="choices""#,
         r#"commandfor="choices" command="show-popover""#,
@@ -297,4 +299,72 @@ fn indicator_with_reserved_titles() {
         e.contains("-exact-sizing-titles") && e.contains("-exact-menu-indicator"),
         "{e}"
     );
+}
+
+#[test]
+fn indicator_follows_boolean_props() {
+    use crate::exact_runner::{Kernel, Runner};
+    use exact_kernel_style::PropId;
+    const ARROW: &str = "symbol:sf/chevron.down";
+    const STACK: &str = "symbol:sf/square.stack";
+    let source = r#"type Viewport = {
+  width: number,
+}
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  derive compact = viewport.width < 500
+  view:
+    column:
+      Defaulted(label="narrow", shown=compact)
+      Defaulted(label="wide", shown=!compact)
+      Defaulted(label="omitted")
+      Defaulted(label="off", shown=false)
+      Pair(label="on-text", shown=true, iconic=false)
+      Pair(label="off-icon", shown=false, iconic=true)
+      Pair(label="off-text", shown=false, iconic=false)
+      column id="choices" popover="auto" role="menu":
+        button "Toggle"
+component Defaulted(label: string, shown: bool = true):
+  view:
+    button testId=label aria-label="Group" popovertarget="choices" -exact-menu-indicator=(!shown ? "hidden" : "visible"):
+      if shown:
+        text "Group"
+      else:
+        image "symbol:sf/square.stack"
+component Pair(label: string, shown: bool, iconic: bool):
+  view:
+    button testId=label aria-label="Group" popovertarget="choices" -exact-menu-indicator=(shown ? "visible" : "hidden"):
+      if !iconic:
+        text "Group"
+      else:
+        image "symbol:sf/square.stack"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut r = Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+    for (width, narrow, wide) in [(800.0, STACK, ARROW), (320.0, ARROW, STACK)] {
+        r.set_viewport(width, 600.0).unwrap();
+        for (name, images) in [
+            ("narrow", &[narrow][..]),
+            ("wide", &[wide]),
+            ("omitted", &[ARROW]),
+            ("off", &[STACK]),
+            ("on-text", &[ARROW]),
+            ("off-icon", &[STACK]),
+            ("off-text", &[]),
+        ] {
+            let k = r.kernel();
+            let shown: Vec<_> = (k.node(k.find_by_test_id(name)[0]).unwrap().children())
+                .into_iter()
+                .filter_map(|id| k.node(id).unwrap().props.str(PropId::ImageSource))
+                .collect();
+            assert_eq!(shown, images, "{width} {name}");
+        }
+    }
+    let both = source.replace(
+        "iconic=false)\n      Pair(label=\"off-icon",
+        "iconic=true)\n      Pair(label=\"off-icon",
+    );
+    assert_ne!(both, source);
+    let e = contract::compile(&both).unwrap_err().to_string();
+    assert!(e.contains("Show only text"), "{e}");
 }
