@@ -498,7 +498,7 @@ impl HostPackManifest {
                 id: id.into(),
                 flavor: "development".into(),
                 engine: engine.into(),
-                style_column: "web".into(),
+                style_column: "ios".into(),
                 bundle_dir: format!("apple/{id}/Hello.app"),
                 executable_name: "Hello".into(),
                 executable_sha256: "0".repeat(64),

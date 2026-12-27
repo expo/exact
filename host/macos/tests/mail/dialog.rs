@@ -184,7 +184,10 @@ fn press_look() {
             worker,
             "PressLook",
             include_str!("press-look.contract"),
-            include_str!("PressLook.swift"),
+            concat!(
+                include_str!("PressRecorder.swift"),
+                include_str!("PressLook.swift")
+            ),
         );
     }
 }

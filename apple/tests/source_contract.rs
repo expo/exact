@@ -36,6 +36,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "press",
     "reader",
     "reveal",
+    "scroll",
     "search",
     "title",
 ];

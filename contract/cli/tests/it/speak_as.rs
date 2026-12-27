@@ -12,6 +12,17 @@ const SPELLING: &str = r#"component App:
 
 /// The web, iOS and macOS take `source`. Any other host names `line` and the remedy.
 pub(super) fn check_hosts(source: &str, line: u32, remedy: &str) {
+    let hosts = (&["web", "ios", "macos"][..], "iOS, macOS or web entry");
+    check_hosts_of(hosts, source, line, remedy);
+}
+
+/// The hosts take `source`. Any other names `line`, the remedy and the entries that could use it.
+pub(super) fn check_hosts_of(
+    (hosts, entries): (&[&str], &str),
+    source: &str,
+    line: u32,
+    remedy: &str,
+) {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     let mut session = contract::CompileSession::new();
@@ -20,7 +31,7 @@ pub(super) fn check_hosts(source: &str, line: u32, remedy: &str) {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "web" | "ios" | "macos") {
+        if hosts.contains(&host) {
             built.unwrap();
             saved.unwrap();
             checked.unwrap();
@@ -29,10 +40,7 @@ pub(super) fn check_hosts(source: &str, line: u32, remedy: &str) {
         let refusal = &checked.err().unwrap()[0];
         assert_eq!(refusal.span.line, line);
         assert!(refusal.message.contains(remedy), "{refusal}");
-        assert!(
-            refusal.message.contains("iOS, macOS or web entry"),
-            "{refusal}"
-        );
+        assert!(refusal.message.contains(entries), "{refusal}");
         assert_eq!(saved.unwrap_err()[0].message, refusal.message);
         assert_eq!(built.unwrap_err()[0].message, refusal.message);
     }

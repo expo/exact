@@ -138,6 +138,24 @@ A native button without a width is as wide as its title. In a narrower one, the 
 
 A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android, Linux and Windows. For one line on iOS too, write `line-clamp=1` or `white-space="nowrap"`. A `height` of your own stays as it is and can cut the title off. For a title that wraps on every host, use `appearance="none"`.
 
+On iOS and macOS, `text-fit` lets a title of one line shrink before it ends with an ellipsis. The button needs a `buttonStyle` or `appearance="auto"`, and a literal `white-space="nowrap"`:
+
+```contract
+component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column padding=16:
+      button "Japanese dictionary" press=show buttonStyle="bordered" width=150 white-space="nowrap" text-fit="shrink 75%"
+```
+
+The title takes the largest size that fits, down to 75% of its font size. It returns to full size when the button widens. The button’s height and the size of a symbol beside the title stay the same.
+
+Two texts in a row share one title. You can set `white-space="nowrap"` and `text-fit` on the button or on the first `text`. If the first text can be blank, set both on the button so the remaining text can shrink too. A symbol above or below the title also works when an `if` or `match` chooses the title. On iOS and macOS, `exact check` refuses a shrinking title with a subtitle. On Android, Linux and Windows, put a `text` with `text-fit` in a `button appearance="none"`.
+
+In a browser that supports `text-fit`, a title without a symbol shrinks too. Past the limit it runs over the edge of the button, and the button loses a little height as the title shrinks. A title beside a symbol keeps its size.
+
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
 A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
@@ -278,7 +296,7 @@ test "an amount is read as one sum or refused":
 
 ### Offer suggestions under a field
 
-On the web and iOS, a text field can offer suggestions while a person types. The field takes any other text too:
+On the web, iOS and macOS, a text or search field can offer suggestions while a person types. The field takes any other text too:
 
 ```contract
 component App:
@@ -295,9 +313,9 @@ component App:
 
 The options can come from state or a `resource` through a `for`. Give an `option` a `value` when the field should hold something else than its text. A field with `type="password"` takes no `list`.
 
-On iOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and tap the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. The browser chooses how to show suggestions on the web.
+On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and choose the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. On macOS, Escape dismisses the list and keeps the draft. Disabled options remain visible and cannot be chosen. The browser chooses how to show suggestions on the web.
 
-On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Only the web offers suggestions in these pickers. Hosts other than the web and iOS refuse `list` on a text field. Show a `button` for each suggestion below the field there.
+On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Only the web offers suggestions in these pickers. Android, Linux and Windows refuse `list` on a text field. Show a `button` for each suggestion below the field there.
 
 ## Edit a record field
 
@@ -746,7 +764,7 @@ component App:
 
 On iOS and Android, use `input` to preview each new value and `change` to save it on release. On iOS, lifting outside the slider track or stepper button still commits a changed value. If the system cancels a drag or a hold, the control returns to its starting value and sends no `change`. If the preview has changed, one last `input` carries the starting value.
 
-On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. Tab reaches the slider, and the arrow keys, Page Up, Page Down, Home and End move it. Each key sends `input` and `change`.
+On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. Tab reaches the slider, and the arrow keys, Page Up, Page Down, Home and End move it. Each key sends `input` and `change`. [`::slider-track`, `::slider-fill` and `::slider-thumb`](styles.md#parts) colour its parts and set the height of the track and the width of the thumb, which is then round. A part without a style keeps the Material look, and a disabled slider keeps only the colour of its track.
 
 ```contract
 component App:

@@ -5,7 +5,7 @@ use super::*;
 fn range_usage(span: Span) -> R<Vec<Expr>> {
     Err(SyntaxError {
         id: "syntax-commit-text-range",
-        message: "Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range."
+        message: "Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range. To include surrounding text, give both `start=` and `end=`."
             .into(),
         span,
     })
@@ -175,12 +175,14 @@ impl Parser<'_> {
         })
     }
 
-    /// The values of `commitTextRange(range=…, replacement=…)`, in that order.
+    /// Keep the two original arguments first, followed by both offsets or neither.
     pub(super) fn range_args(&self, args: Vec<Expr>, span: Span) -> R<Vec<Expr>> {
-        let mut values = [None, None];
+        let mut values = [None, None, None, None];
         for arg in args {
             let at = match &arg {
-                Expr::NamedArg(name, ..) => ["range", "replacement"].iter().position(|n| n == name),
+                Expr::NamedArg(name, ..) => ["range", "replacement", "start", "end"]
+                    .iter()
+                    .position(|n| n == name),
                 _ => None,
             };
             match (at, arg) {
@@ -191,7 +193,10 @@ impl Parser<'_> {
             }
         }
         match values {
-            [Some(range), Some(replacement)] => Ok(vec![range, replacement]),
+            [Some(range), Some(replacement), None, None] => Ok(vec![range, replacement]),
+            [Some(range), Some(replacement), Some(start), Some(end)] => {
+                Ok(vec![range, replacement, start, end])
+            }
             _ => range_usage(span),
         }
     }

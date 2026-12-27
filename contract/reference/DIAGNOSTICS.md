@@ -377,7 +377,7 @@ component App:
 ```
 
 ```text
-7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range.
+7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range. To include surrounding text, give both `start=` and `end=`.
 ```
 
 ### `syntax-continuation-indent`
@@ -9698,6 +9698,18 @@ component App:
 6:7 [lower-virtualized-list-slot] `virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`
 ```
 
+### `lower-visible-ellipsis`
+
+```contract
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+```
+
+```text
+3:46 warning [lower-visible-ellipsis] With visible overflow, the web lets the line run past the box even when a native label shows an ellipsis. For `text-overflow="ellipsis"`, add overflow="hidden" to this element.
+```
+
 ### `lower-visible-keys`
 
 ```contract
@@ -9796,6 +9808,10 @@ usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o
 ```text
 `…` in `keyframes …` must be a literal or a function of literals: keyframes are constant
 ```
+
+### `contract-manifest`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-match-arms`
 

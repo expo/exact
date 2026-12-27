@@ -191,7 +191,7 @@ The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows
 
 ### Press a button with a game controller
 
-On the web, iOS, iPadOS and macOS, `aria-keyshortcuts` can also name the buttons of a game controller:
+On the web, iOS, iPadOS, macOS and Linux, `aria-keyshortcuts` can also name the buttons of a game controller:
 
 ```contract
 component Card:
@@ -214,8 +214,9 @@ A controller button presses the page's button once, when it goes down. It does n
 - A name takes no modifier. If the value is computed, write each name in full in the source.
 - On iOS and macOS, a small controller without sticks or triggers works with the buttons that it has. A controller in its keyboard mode sends keys, so name those keys.
 - On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser reports a controller after its first press on the page, and only a controller with the standard layout works.
+- On Linux, no shortcut works while a dialog is open, so a controller cannot press a button in the dialog. The face buttons of Sony and Nintendo controllers go by their place, so `GamepadA` is the lowest one. The app reads the controller from `/dev/input`, which a sandbox can close to it.
 - A world in a `canvas` hears the controller as well.
-- `exact check` refuses these names for Android, Linux, Windows and terminal apps when they stand in the attribute itself. A computed value does nothing there. Put the button in a file [for one platform](contract.md#use-another-file-on-one-platform).
+- `exact check` refuses these names for Android, Windows and terminal apps when they stand in the attribute itself. A computed value does nothing there. Put the button in a file [for one platform](contract.md#use-another-file-on-one-platform).
 - `formatShortcut` gives `""` for a controller button. An app cannot read the sticks or learn that a controller was connected.
 
 ### Type into a canvas
@@ -791,6 +792,7 @@ component Chapters:
 ```
 
 - Every host except Windows sends `scroll` and `scrollend`. Windows refuses both. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- `scroll` runs each time the position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
@@ -880,6 +882,36 @@ component Photos:
 - If the list leaves the page during the drag, no `scrolldragend` runs.
 
 A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
+
+### Follow until a person scrolls
+
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On iOS and Android, `scrolldragstart` can, because only a finger sends it:
+
+```contract
+component Transcript:
+  state line = 0
+  state following = true
+  action jump(to: number):
+    scrollIntoView("lines", to, block="center")
+  action show(next: number):
+    line = next
+    if following:
+      jump(next)
+  action grabbed:
+    following = false
+  action follow:
+    following = true
+    jump(line)
+  view:
+    column height=400:
+      button "Next line" press=show(line + 1)
+      button "Follow" press=follow disabled=following
+      list id="lines" virtualized=true flex=1 min-height=0 scrolldragstart=grabbed:
+        for n in range(200) key=n:
+          text `Line ${n}` font-weight=(n == line ? 700 : 400)
+```
+
+The web and macOS have no such event. There, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
 
 ### How a reveal ended
 
@@ -1653,12 +1685,12 @@ component App:
 
 `exact check` refuses such an item, and a `dragend` action that takes a `DragEvent`, on the other hosts. There, add `text` for a copy that other apps can also take, or offer a Move button.
 
-On macOS, a target with `dropAccept="x-exact/file"` receives regular files from Finder, without a drag source in the app:
+On macOS, use `dropAccept` to receive regular files from Finder. Give the target the same file types as the Open button. Each file must match at least one entry. For example, `text/csv,.csv` takes a file with the CSV media type or a name ending in `.csv` in any case. A CSV and an EPUB together leave the target alone.
 
 ```contract
 component App:
   state over = false
-  state status = "Drop files here"
+  state status = "Drop CSV files here"
   action hover:
     over = true
   action leave:
@@ -1666,10 +1698,15 @@ component App:
   action receive(e: DragEvent):
     over = false
     status = (e.files.length == 1 ? "Received 1 file" : `Received ${e.files.length} files`)
+  action failed(reason: string):
+    over = false
+    status = "Could not import the files. Try again."
   view:
-    column padding=24 dropAccept="x-exact/file" dragover=hover dragleave=leave drop=receive:
+    column padding=24 dropAccept="text/csv,.csv" dragover=hover dragleave=leave drop=receive error=failed:
       text (over ? "Release to import" : status)
 ```
+
+Use `files`, `*/*` or `x-exact/file` to take any regular file. To import into a row, pass its key to the action with `drop=receive(deck.id)` and declare `action receive(id: string, e: DragEvent)`. Scrolling during the copy keeps the original row as long as it stays mounted and accepts the drop. The [file input](contract-grammar.md#records-and-lists) and the drop target can share the same `error` action.
 
 [Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
@@ -1693,7 +1730,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. The other hosts refuse lists and take one type of your app.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On iOS, Android and Linux, name one type of your app.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 

@@ -1,5 +1,8 @@
 //! A field of text while a person edits it, and what the input method learns of it.
 use super::*;
+use crate::shaped::spoken;
+use exact_schema::Language;
+use gtk4::{TextBuffer, TextTag};
 
 pub(super) fn field_state(field: &impl IsA<gtk4::Accessible>, c: &Control) -> bool {
     use gtk4::AccessibleInvalidState as Invalid;
@@ -56,6 +59,95 @@ pub(super) fn field_hints(
         }
     }
     (purpose, hints)
+}
+
+/// Give the text of an entry the glyphs of a label in the same language.
+pub(super) fn speak_entry(field: &Entry, language: Language) {
+    let attrs = spoken(language).map(|attr| {
+        let attrs = pango::AttrList::new();
+        attrs.insert(attr);
+        attrs
+    });
+    if field.attributes() != attrs {
+        field.set_attributes(&attrs.unwrap_or_default());
+    }
+}
+
+/// The tag that holds the language of a text area. A buffer without a language has none.
+const LANGUAGE_TAG: &str = "exact-language";
+
+/// Give the text of a text area the glyphs of a label in the same language. A `GtkTextView` tells
+/// assistive technology the language of a tag and does not shape in it, so the tag also names the
+/// fonts that Pango chooses for the language.
+pub(super) fn speak_area(view: &TextView, language: Language) {
+    let buffer = view.buffer();
+    let tags = buffer.tag_table();
+    let held = tags.lookup(LANGUAGE_TAG);
+    if language == Language::default() {
+        if let Some(tag) = held {
+            tags.remove(&tag);
+        }
+        return;
+    }
+    let tag = held.unwrap_or_else(|| {
+        let tag = TextTag::new(Some(LANGUAGE_TAG));
+        tags.add(&tag);
+        // The font of a Markdown style goes over this one.
+        tag.set_priority(0);
+        tag
+    });
+    if tag.language().as_deref() != Some(language.tag()) {
+        tag.set_language(Some(language.tag()));
+    }
+    // The view's own context keeps the previous font until the next frame.
+    let fonts = fonts_of(&view.create_pango_context(), language);
+    if tag.family().as_deref() != Some(&*fonts) {
+        tag.set_family(Some(&fonts));
+    }
+    keep_language(&buffer);
+}
+
+/// The widget's own font, then those that draw the letters of the language. A family such as `Sans`
+/// stands for a list of fonts that would come before them, so the first is the font it resolves to.
+fn fonts_of(context: &pango::Context, language: Language) -> String {
+    // Font configurations name the regions of written Chinese, not its scripts.
+    let subtag = |name| {
+        language
+            .tag()
+            .split('-')
+            .any(|part| part.eq_ignore_ascii_case(name))
+    };
+    let language = pango::Language::from_string(match language.tag() {
+        _ if subtag("Hans") => "zh-cn",
+        _ if subtag("Hant") => "zh-tw",
+        tag => tag,
+    });
+    let own = context.font_description().unwrap_or_default();
+    let name = |font: pango::Font| font.describe().family().map(|name| name.to_string());
+    let mut families: Vec<_> = context.load_font(&own).and_then(name).into_iter().collect();
+    if let Some(fonts) = context.load_fontset(&own, &language) {
+        for letter in language.sample_string().chars() {
+            let family = name(fonts.font(letter.into()));
+            families.extend(family.filter(|name| !families.contains(name)));
+        }
+    }
+    families.join(",")
+}
+
+/// Put the language on text that does not have it yet. Typed text does not take the tag before it.
+pub(in crate::desktop) fn keep_language(buffer: &TextBuffer) {
+    let Some(tag) = buffer.tag_table().lookup(LANGUAGE_TAG) else {
+        return;
+    };
+    let mut at = buffer.start_iter();
+    while !at.is_end() {
+        let mut end = at;
+        end.forward_to_tag_toggle(Some(&tag));
+        if !at.has_tag(&tag) {
+            buffer.apply_tag(&tag, &at, &end);
+        }
+        at = end;
+    }
 }
 
 pub(in crate::desktop) fn editor(w: &Widget) -> Option<TextView> {

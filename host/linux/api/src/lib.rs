@@ -164,6 +164,9 @@ pub enum Provider {
     Origin,
     #[cfg(feature = "script")]
     OriginScript,
+    /// As `OriginScript`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    OriginScriptHttp,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
@@ -244,8 +247,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, READER,
-    READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    clock, context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, CLOCK,
+    CLOCK_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -561,6 +564,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
     streams::admit(app, presenter)?;
+    if cfg!(not(feature = "wall-clock")) && clock(app, p) {
+        return Err(CLOCK_REPAIR.into());
+    }
     if exact_core_plan::native_tables::plan_uses_transfers(p) {
         #[cfg(not(feature = "transfers"))]
         return Err("Linux transfers need a transfer presenter".into());
@@ -1222,6 +1228,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
+                        | AccessibilityDetails
                         | Interestfor
                         | AccessibilityHeadingLevel
                         | SemanticTag
@@ -1348,7 +1355,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if !DATA || !presenter.is_facts() {
             return Err("wrong Linux facts presenter".into());
         }
-        return delivery::standalone(p, installed.as_ref(), presenter != Provider::Facts);
+        #[cfg(not(feature = "wall-clock"))]
+        let timed = false;
+        // A window that reports its focus has a presenter of its own.
+        let page = presenter != Provider::Facts;
+        return delivery::standalone(p, installed.as_ref(), timed, page);
     }
     #[cfg(feature = "queries")]
     if let Some(Payload::Queries(receipt)) = &app.payload {

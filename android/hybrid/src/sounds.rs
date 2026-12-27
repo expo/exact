@@ -19,8 +19,8 @@ pub struct Turn {
 pub struct Sounds(Voices);
 
 impl Sounds {
-    /// Empties the engine's queue. `shift` turns the session's milliseconds, which stand still
-    /// while the app is paused, into those of `CLOCK_MONOTONIC`. Without it the app is in the
+    /// Empties the engine's queue. `shift` turns the session's milliseconds, which count
+    /// from the launch, into those of `CLOCK_MONOTONIC`. Without it the app is in the
     /// background, and its voices end. `ended` says that Android ended them since the last take.
     pub fn take<const D: bool, const E: bool, const R: bool, const S: u32>(
         &mut self,
@@ -43,8 +43,7 @@ impl Sounds {
 
 impl crate::Session {
     /// Takes what the last turns asked for. `monotonic` is the time of `CLOCK_MONOTONIC` in
-    /// milliseconds, or `None` in the background. A pause moves the session's clock against it, so
-    /// each take compares the two.
+    /// milliseconds, or `None` in the background.
     pub fn take_sounds(&mut self, monotonic: Option<f64>, ended: bool) -> Turn {
         let shift = monotonic.map(|now| now - self.deadline.clock.now_ms());
         self.sounds.take(&mut self.engine, shift, ended)

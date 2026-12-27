@@ -56,8 +56,9 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
     let sockets = api::sockets(&app.streams);
     let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
+    let clock = api::clock(app, plan).then_some((api::CLOCK, api::CLOCK_REPAIR));
     let parts = tray.into_iter().chain(reader).chain(surface);
-    parts.chain(streams).chain(sockets).collect()
+    parts.chain(streams).chain(sockets).chain(clock).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -104,7 +105,11 @@ pub(super) fn collection(
         ));
     }
     let root = map.compiled_app_root();
-    contract::Manifest::read(root)?.native_streams(plan.plan(), false, false)?;
+    let manifest = contract::Manifest::read(root)?;
+    let streams = match plan.account_partition() {
+        Some(_) => manifest.stream_rows(plan.plan(), dev)?,
+        None => manifest.native_streams(plan.plan(), false, false)?,
+    };
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
@@ -141,7 +146,7 @@ pub(super) fn collection(
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?.auth()?.ok_or(
+    let auth = manifest.auth()?.ok_or(
         "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
     )?;
     let kept = contract::kept_secret_names(root);
@@ -167,7 +172,7 @@ pub(super) fn collection(
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
-    api::account::prepare(root, bytes, config, dev, module)
+    api::account::prepare(root, bytes, config, dev, module, &streams)
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -304,7 +309,8 @@ fn described(
         if package.is_some() {
             return Err("Linux module calls cannot be combined with a Rust query worker".into());
         }
-        return Ok((providers::describe(root, plan, dev)?, None));
+        let app = providers::describe(map, plan, dev, release.is_some())?;
+        return Ok((app, None));
     }
     if let Some(package) = package {
         if root.join("logic").exists() {
@@ -418,7 +424,7 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
     use api::Provider::*;
     can_prelaunch(provider)
         || matches!(provider.base(), Account | Providers | Documents)
-        || matches!(provider, OriginCommands | OriginScript)
+        || matches!(provider, OriginCommands | OriginScript | OriginScriptHttp)
         || (provider == Origin && extended_origin)
 }
 
@@ -606,13 +612,22 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     packages.join(", ")
 }
 
-/// A photo's place stays empty without a decoder, so the app can go without one.
-fn recommends(images: &api::Images) -> &'static str {
+/// What the app can go without: a photo's place stays empty without a decoder, and a search of
+/// the network is `unavailable` without Avahi.
+fn recommends(images: &api::Images, plan: &exact_plan::Plan) -> String {
+    use exact_module_schema::local::{local_network, provider_interface};
+    let mut packages = Vec::new();
     if images.photos() {
-        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
-    } else {
-        ""
+        packages.extend(["heif-gdk-pixbuf", "libheif-plugin-libde265"]);
     }
+    let mut modules = plan.modules.iter();
+    if modules.any(|m| provider_interface(plan.str(m.package)) == local_network::PACKAGE_ID) {
+        packages.push("avahi-daemon");
+    }
+    if packages.is_empty() {
+        return String::new();
+    }
+    format!("Recommends: {}\n", packages.join(", "))
 }
 
 fn debian(
@@ -664,7 +679,7 @@ fn debian(
     } else {
         Default::default()
     };
-    let recommended = recommends(&app.images);
+    let recommended = recommends(&app.images, plan);
     fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
