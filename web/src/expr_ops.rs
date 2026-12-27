@@ -196,7 +196,7 @@ pub(super) fn lower_ops(
         let state = || {
             slots(plan)
                 .binary_search(&id)
-                .map_err(|_| "unreached state")
+                .map_err(|_| crate::bindings::missing::why(plan, id, code))
         };
         let unlowered = || format!("resource {:?} lowering", i.op);
         let frame = scope.frame(i.args[0]);
@@ -326,7 +326,7 @@ pub(super) fn lower_ops(
                         locals.len(),
                         callbacks.last().map(|c| c.0),
                     ) {
-                        let selected = printer::load_slot(plan, scope, slot, false)?;
+                        let selected = printer::load_slot(plan, scope, code, slot, false)?;
                         let mut count = printer::membership_count(&source.js, &selected.js, budget);
                         if counted {
                             *traps = true;
@@ -384,7 +384,9 @@ pub(super) fn lower_ops(
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => {
                     Some(entry("nav".into(), false))
                 }
-                Opcode::LoadSlot => Some(printer::load_slot(plan, scope, id, format_numbers)?),
+                Opcode::LoadSlot => {
+                    Some(printer::load_slot(plan, scope, code, id, format_numbers)?)
+                }
                 Opcode::LoadDerive
                     if scope.visit.is_some() && plan.derives[id as usize].owner.is_some() =>
                 {

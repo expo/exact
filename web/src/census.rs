@@ -564,6 +564,12 @@ impl Census {
                     .or_else(|| node.and_then(|n| crate::provenance::range(map, n, app).ok()))
                     .or_else(|| {
                         use crate::resource::sources::{arguments, resource};
+                        if matches!(kind, "plan" | "region") {
+                            let missing = crate::bindings::missing::range(plan, map, app, &d.message);
+                            if missing.is_some() {
+                                return missing;
+                            }
+                        }
                         let name = match (kind, *action) {
                             ("plan", _) => {
                                 let refused = |row: &&exact_plan::ResourcesRow| {
