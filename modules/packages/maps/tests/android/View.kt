@@ -51,6 +51,7 @@ object Window {
     val frames = mutableListOf<Runnable>()
     /** Tasks that other threads leave for the main thread. */
     val posted = ArrayDeque<Runnable>()
+    val later = mutableListOf<Runnable>()
     var held = false
     val parent = object : ViewParent {
         override fun requestDisallowInterceptTouchEvent(disallow: Boolean) { held = disallow }
@@ -102,6 +103,7 @@ open class View(val context: Context) {
     fun setPadding(left: Int, top: Int, right: Int, bottom: Int) { sides = left + right }
     fun post(task: Runnable) = true.also { synchronized(Window.posted) { Window.posted.add(task) } }
     fun postOnAnimation(task: Runnable) { Window.frames.add(task) }
+    fun postDelayed(task: Runnable, delay: Long) = Window.later.add(task)
     fun getLocationInWindow(at: IntArray) { at[0] = x; at[1] = y }
     fun measure(width: Int, height: Int) {
         val exact = MeasureSpec.EXACTLY

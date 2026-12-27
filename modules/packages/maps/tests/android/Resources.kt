@@ -5,16 +5,17 @@ import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
 import java.io.InputStream
 
-class Configuration(@JvmField var uiMode: Int) {
-    companion object {
-        const val UI_MODE_NIGHT_MASK = 48
-        const val UI_MODE_NIGHT_YES = 32
-    }
-}
-
 class Resources {
     val displayMetrics = DisplayMetrics()
-    val configuration = Configuration(16)
+    val configuration = Configuration()
+}
+
+class Configuration(@JvmField val uiMode: Int = mode) {
+    companion object {
+        const val UI_MODE_NIGHT_MASK = 0x30
+        const val UI_MODE_NIGHT_YES = 0x20
+        var mode = 0x11
+    }
 }
 
 /** The files of an app. The bytes of a picture are its width and height. */

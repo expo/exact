@@ -1106,6 +1106,10 @@ All six targets refuse the listener operations.
 
 ### `@exact/location`
 
+Works on iOS, Android and the web. `exact check` refuses the package for
+macOS, Linux and Windows with `contract-module-target-unsupported`. For the position
+on a Mac, write [a module of your own](AUTHORING.md).
+
 Add `"@exact/location"` to `packages` and `"geolocation"` to `grants`
 in `app.json`. Explain the request for each platform you ship.
 
@@ -1295,7 +1299,9 @@ the polygon. Use positive widths in logical pixels and `#rrggbb` or
 polygons first. Markers sit above both and send their ID to `markerpress`.
 Invalid data on first use prevents the map from opening. Once the map is
 open, an invalid center or child sends a message to `unavailable` and
-leaves the last valid map in place.
+leaves the last valid map in place. On Android, `unavailable` also says once
+that the style did not load, and the map appears by itself when the network
+returns. On a device without OpenGL ES 3 it says so, and no map appears.
 
 #### Many places from one file
 
