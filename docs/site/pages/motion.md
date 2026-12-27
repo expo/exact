@@ -689,7 +689,7 @@ To let the distance follow the width of the element, write it as a percentage: w
 
 Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
 
-On iOS, Android and the web, a released `pan(...)` returns the element to its `translate`. To leave it where the finger let go, add the `dx` and `dy` of the [`PanEvent`](#tell-one-pan-from-another) to that position in `panrelease`.
+On iOS, Android, Linux and the web, a released `pan(...)` returns the element to its `translate`. To leave it where the finger let go, add the `dx` and `dy` of the [`PanEvent`](#tell-one-pan-from-another) to that position in `panrelease`.
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
 
@@ -755,7 +755,7 @@ The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can sup
 
 On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS runs a mouse drag with `swipe(...)` or `pan(...)` and calls `swipeleft`, `swiperight` or `panrelease`. It sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
 
-Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
+Linux accepts six literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, `detents(translate, ..., scroll=handoff)`, and a `pan(x)` with a `pan(y)`, alone or beside a `photo-transform(...)`, a `pinch(...)` and a `tap(taps=2)`.
 
 ### Tell one pan from another
 
@@ -791,7 +791,7 @@ simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exc
 
 A one-finger drag then runs `panrelease` before `transformrelease`. A pinch runs only `transformrelease`, even if it ends at the original scale.
 
-A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it only with `long-press(...); pan; sequence(0, 1)`. On macOS a mouse drag reports the winning pan and its travel. Windows refuses the record.
+A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it with `long-press(...); pan; sequence(0, 1)` and with a `pan(x)` beside a `pan(y)`, as in both examples. On macOS a mouse drag reports the winning pan and its travel. Windows refuses the record.
 
 ## Drag handles
 

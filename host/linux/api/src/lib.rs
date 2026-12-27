@@ -408,6 +408,7 @@ pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Gesture {
     Drag,
+    /// Recognizers that need every contact.
     Photo,
 }
 
@@ -418,12 +419,45 @@ pub fn gesture_spec(dataset: &str) -> Option<(Gesture, String)> {
     values.is_empty().then_some((gesture_kind(&spec)?, spec))
 }
 
+/// Whether a pan along each axis shares every drag of the element, alone or beside the
+/// recognizers of a zoomable photo. The relations decide between them as on every host.
+fn pages_and_dismisses(clauses: &[exact_motion::gesture::GestureClause]) -> bool {
+    use exact_motion::gesture::{
+        GestureClause::{Program, Recognizer},
+        GestureProgram::TransformPair,
+        GestureSpec::{Pan, Pinch, Tap},
+        PanAxes,
+        ScrollPolicy::{BlockScroll, DirectionalLock},
+    };
+    let along = |axis: PanAxes| {
+        let pan = |c: &&_| matches!(c, Recognizer { spec: Pan { axes, .. }, scroll: DirectionalLock } if *axes == axis);
+        clauses.iter().filter(pan).count()
+    };
+    let beside = |c: &&_| match c {
+        Program(TransformPair(pair)) => pair.scroll == BlockScroll,
+        Recognizer { spec, .. } => matches!(
+            spec,
+            Pinch { .. }
+                | Tap {
+                    required_taps: 2,
+                    ..
+                }
+        ),
+        _ => false,
+    };
+    (along(PanAxes::Horizontal), along(PanAxes::Vertical)) == (1, 1)
+        && clauses.iter().filter(beside).count() + 2 == clauses.len()
+}
+
 fn gesture_kind(text: &str) -> Option<Gesture> {
     use exact_motion::gesture::{
         parse_gesture_dsl, DslRelation, GestureClause, GestureProgram, GestureSpec, InputChannel,
         ReleaseRule, ScrollPolicy, SequenceMode,
     };
     let dsl = parse_gesture_dsl(text).ok()?;
+    if pages_and_dismisses(&dsl.clauses) {
+        return Some(Gesture::Photo);
+    }
     if dsl.relations == [DslRelation::Simultaneous(0, 1)] {
         return matches!(dsl.clauses.as_slice(), [
             GestureClause::Program(GestureProgram::TransformPair(pair)),

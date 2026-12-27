@@ -966,11 +966,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         && !host.stale()
                         && receipt.accepts(*t, *frame) =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{LongPress, PanRelease};
-                    if *frame != receipt.id && !matches!(kind, PanRelease { .. }) {
+                    use exact_motion::gesture::GestureCommitKind::{
+                        LongPress, PanRelease, TransformRelease,
+                    };
+                    let second = matches!(kind, PanRelease { .. } | TransformRelease { .. });
+                    if *frame != receipt.id && !second {
                         continue;
                     }
-                    if *kind == LongPress {
+                    // A pan can follow the hold, and a photo's transform its pan. The first
+                    // action stages a frame that the second must outlive.
+                    if matches!(kind, LongPress | PanRelease { .. }) {
                         hold = Some((*t, *frame));
                     }
                     changed = true;

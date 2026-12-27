@@ -1289,6 +1289,57 @@ component Inbox:
     }
 }
 
+#[test]
+fn seeded_a_photo_hears_its_transform_after_the_frame_of_its_pan() {
+    use exact_motion::gesture::GestureCommitKind::{PanRelease, TransformRelease};
+    let plan = contract::compile(
+        r#"component Viewer:
+  state said = ""
+  action turn(vx: number, vy: number, e: PanEvent):
+    said = `${said}pan ${e.clause}, `
+  action place(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    said = `${said}photo ${x}, `
+  view:
+    column testId="photo" panrelease=turn transformrelease=place:
+      gesture="pan(x, pointers=1..2); pan(y, pointers=1..2); photo-transform; pinch(min-delta=0); simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exclusive(3, 1)"
+      text said
+"#,
+    )
+    .unwrap();
+    let host: Host = Host::boot(plan, "/", (), (), (320, 96)).unwrap();
+    let photo = target(&host, "photo");
+    let pan = PanRelease {
+        vx: 0.,
+        vy: 0.,
+        dx: 40.,
+        dy: 0.,
+        clause: 0,
+    };
+    let transform = |x| TransformRelease {
+        x,
+        y: 0.,
+        scale: 1.,
+        vx: 0.,
+        vy: 0.,
+        vscale: 0.,
+    };
+    let actions = [
+        Action::Presented(1),
+        Action::Gesture(photo, 1, pan),
+        Action::Gesture(photo, 1, transform(40.)),
+        Action::Presented(2),
+        Action::Presented(3),
+        // Without its pan, a transform of an earlier frame is stale.
+        Action::Gesture(photo, 1, transform(80.)),
+        Action::Presented(4),
+        Action::End,
+    ];
+    let frames = replies_with::<true>(host, actions, Options::default());
+    let last = frames.last().unwrap();
+    let said = |c: &Control| c.title.contains("pan 0, photo 40,") && !c.title.contains("80");
+    assert!(last.controls.iter().any(said));
+}
+
 #[cfg(feature = "commands")]
 #[test]
 fn seeded_interactive_motion_preserves_a_range_until_release() {

@@ -1,5 +1,6 @@
 //! A real pointer on a gesture and a button, one inside the other.
 use super::*;
+use exact_motion::gesture::GestureCommitKind::PanRelease;
 
 const SOURCE: &str = r#"component App
   state n = 0
@@ -32,13 +33,17 @@ const SOURCE: &str = r#"component App
           text "Around"
       column width=240 height=60 gesture="swipe(both, knee=40, commit=110, cancel-press=knee)" swipeleft=act swiperight=act
         button "x" press=act appearance="none" padding=0 margin-left=85 width=30 height=60
+      column width=240 height=60 gesture="pan(x, slop=12, cross-slop=30); pan(y, slop=30, cross-slop=12)" panrelease=pan
+        text "Two pans"
+      column width=240 height=60 gesture="pan(x, slop=12, cross-slop=30, pointers=1..2); pan(y, slop=30, cross-slop=12, pointers=1..2); photo-transform(min-scale=1, max-scale=4); pinch(min-delta=0); simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exclusive(3, 1)" panrelease=pan transformrelease=place
+        text "Two pans and a photo"
 "#;
 
 #[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_a_gesture_inside_a_button_takes_its_press() {
     let host: Host =
-        Host::boot(contract::compile(SOURCE).unwrap(), "/", (), (), (240, 480)).unwrap();
+        Host::boot(contract::compile(SOURCE).unwrap(), "/", (), (), (240, 600)).unwrap();
     let mut frames = replies_with::<true>(host, [Action::End], Options::default());
     let frame = frames.swap_remove(0);
     let receipt = Rc::new(Cell::new(frame.receipt));
@@ -73,13 +78,13 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
     let (dx, dy) = window.surface_transform();
     let origin = (dx as i32 + bounds.x() as i32, dy as i32 + bounds.y() as i32);
     let held = Cell::new(false);
-    // Each step moves the pointer along the row and then waits.
-    let act = |row: i32, steps: &[(i32, &str)]| {
+    // Each step moves the pointer from where it went down and then waits.
+    let drag_to = |row: i32, steps: &[(i32, i32, &str)]| {
         let mut run = std::process::Command::new("xdotool");
         run.args(["search", "--onlyvisible", "--name", &title]);
-        let y = (origin.1 + row * 60 + 40).to_string();
-        for (i, (x, wait)) in steps.iter().enumerate() {
+        for (i, (x, y, wait)) in steps.iter().enumerate() {
             let x = (origin.0 + 100 + x).to_string();
+            let y = (origin.1 + row * 60 + 40 + y).to_string();
             run.args(["mousemove", "--window", "%1", &x, &y]);
             if i == 0 {
                 run.args(["mousedown", "1"]);
@@ -103,6 +108,7 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
         rx.try_iter()
             .map(|action| match action {
                 Action::Press(_) | Action::Click(..) => "press".into(),
+                Action::Gesture(_, _, PanRelease { clause, .. }) => format!("pan {clause}"),
                 Action::Gesture(_, _, kind) => {
                     let kind = format!("{kind:?}");
                     kind.split(' ').next().unwrap().to_owned()
@@ -110,6 +116,10 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
                 _ => "other".into(),
             })
             .collect::<Vec<_>>()
+    };
+    let act = |row: i32, steps: &[(i32, &str)]| {
+        let steps: Vec<_> = steps.iter().map(|&(x, wait)| (x, 0, wait)).collect();
+        drag_to(row, &steps)
     };
     let tap = [(0, "0.05")];
     let drag = [(0, "0.05"), (12, "0.05"), (30, "0.05"), (70, "0.05")];
@@ -164,6 +174,23 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
             act(7, &[(0, "0.05"), (12, "0.05"), (38, "0.05")]),
             ["press"]
         );
+    }
+    // The first direction keeps the drag, whatever direction the pointer takes next.
+    let rest = [(40, -120, "0.05"), (40, -190, "0.05")];
+    for (row, transform) in [(8, None), (9, Some("TransformRelease"))] {
+        for (turn, pan) in [((44, -10), "pan 0"), ((0, -44), "pan 1")] {
+            let mut steps = vec![(0, 0, "0.05"), (0, -10, "0.05"), (turn.0, turn.1, "0.05")];
+            steps.extend(rest);
+            let expected: Vec<_> = Some(pan).into_iter().chain(transform).collect();
+            assert_eq!(drag_to(row, &steps), expected, "row {row}: {turn:?}");
+            // The photo stays where the drag left it until a frame places it.
+            let mut gestures = frame.controls.iter().filter(|c| c.meta.has_gesture);
+            let c = gestures.nth(row as usize).unwrap();
+            let widget = &mounted[&c.target].widget;
+            let parent = widget.parent().and_downcast::<Fixed>().unwrap();
+            parent.move_(widget, c.rect.x.into(), c.rect.y.into());
+            composition::wait_for_editor_frame(&window);
+        }
     }
     // Place the scaled photo’s top edge at the pointer. In local coordinates
     // GTK can round the starting point just above the photo.
