@@ -191,9 +191,9 @@ pub(super) fn expand_prepared(
     flags: (bool, Expansion),
     compiled: Option<&BTreeSet<String>>,
     sites: Option<&KeepSite<'_>>,
-    app_root: bool,
+    root: Root<'_>,
 ) -> (Expanded, Vec<SyntaxError>) {
-    let expand = |unshared: &_| expand_once(file, flags, compiled, sites, app_root, unshared);
+    let expand = |unshared: &_| expand_once(file, flags, compiled, sites, root, unshared);
     let (mut shared, shared_errors, misplaced) = expand(&BTreeSet::new());
     let misplaced = misplaced.unwrap_or_default();
     if misplaced.is_empty() || file.vnext().is_some_and(|v| v.share_all_calls) {

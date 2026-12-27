@@ -290,7 +290,9 @@ impl Session {
         Self::open_window(engine, viewport, insets, inputs, url, saved_nav)
     }
 
-    /// Drain the owner for changed subscriptions and report any refusal.
+    /// Run the tasks that the change makes due, drain the owner for changed subscriptions and
+    /// report any refusal. The host's timer stops before the page is hidden and starts after it
+    /// is shown, so a task left to that timer would miss a change or see two as none.
     #[cfg(any(exact_page, not(exact_core_product)))]
     pub fn set_window_visibility(
         &mut self,
@@ -299,7 +301,11 @@ impl Session {
         loader_now_ms: u64,
     ) -> bool {
         match self.engine.set_window_visibility(focused, hidden) {
-            Ok(true) => self.pump_loader(loader_now_ms),
+            Ok(true) => {
+                self.pump_loader(loader_now_ms);
+                #[cfg(any(exact_clock, not(exact_core_product)))]
+                self.run_due(loader_now_ms);
+            }
             Ok(false) => return false,
             Err(error) => self.error = format!("window visibility refused: {error:?}"),
         }

@@ -4,6 +4,11 @@ import android.app.Activity
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+class SurfaceGlyphs(fonts: ExactFontRegistry)
+class ExactFontRegistry
+class Primitives { val measurer = Measurer() }
+class Measurer { val fonts = ExactFontRegistry() }
+
 abstract class KeyCanvas(context: android.content.Context) : android.view.View(context) {
     var paint: (android.graphics.Canvas) -> Unit = {}
     override fun draw(canvas: android.graphics.Canvas) = paint(canvas)
@@ -27,6 +32,7 @@ class ExactCanvasView : SurfaceCanvas(android.content.Context()) {
         heard.add(event.actionMasked)
         draggingScroll = event.actionMasked == 2 && event.x >= 80f
     }
+    val primitives = Primitives()
 }
 
 class Hit(val topId: Int, val scrollId: Int) {
@@ -37,8 +43,8 @@ open class MotionOwner
 fun isCanvasTargetLive(scene: Scene, id: Int, generation: Int) = !scene.covered
 
 fun Scene.tapPositions(path: LongArray, root: Int, x: Float, y: Float, transform: (Int) -> Unit): LongArray {
-    check(path.single() == 4L)
-    return longArrayOf(4, (x - 10.0).toBits(), (y - 15.0).toBits())
+    check(path.single() in 4L..5L)
+    return longArrayOf(path.single(), (x - 10.0).toBits(), (y - 15.0).toBits())
 }
 
 class Access {

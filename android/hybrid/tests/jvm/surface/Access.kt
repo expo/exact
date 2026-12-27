@@ -4,19 +4,17 @@ class AccessibilityManager {
     fun interface AccessibilityStateChangeListener {
         fun onAccessibilityStateChanged(enabled: Boolean)
     }
-    var listener: AccessibilityStateChangeListener? = null
+    val listeners = mutableListOf<AccessibilityStateChangeListener>()
     var isEnabled = false
         set(value) {
             field = value
-            listener?.onAccessibilityStateChanged(value)
+            for (listener in listeners) listener.onAccessibilityStateChanged(value)
         }
     fun addAccessibilityStateChangeListener(next: AccessibilityStateChangeListener) {
-        check(listener == null)
-        listener = next
+        listeners += next
     }
     fun removeAccessibilityStateChangeListener(last: AccessibilityStateChangeListener) {
-        check(listener === last)
-        listener = null
+        check(listeners.remove(last))
     }
 }
 

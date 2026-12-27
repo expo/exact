@@ -42,17 +42,16 @@ object SurfaceTouchTest {
                 override fun onRecord(json: String) {}
             }
             val row = ShownSurface(TERMINAL, scene.nodes.getValue(TERMINAL).generation, "terminal", byteArrayOf(), pans)
-            surface = ExactAppSurface(ExactActivity(), "terminal", listener) {}
-            canvas.surface = CanvasSurface(row, TextureView(canvas.context), canvas, listener).also {
-                it.input = SurfaceInput(canvas, row, surface)
-                canvas.setOnTouchListener(it.input)
-            }
-            scene.shownSurface = row
+            surface = ExactAppSurface(ExactActivity(), "terminal", listener, {}, Unit)
+            val view = CanvasSurface(row, TextureView(canvas.context), canvas, listener)
+            view.input = SurfaceInput(canvas, row, surface)
+            canvas.changeSurface(view, true)
+            scene.shownSurfaces = listOf(row)
         }
 
         fun touch(action: Int, y: Int) {
             val event = MotionEvent.obtain(1L, 1L, action, 40f, y.toFloat(), 0)
-            if (canvas.surface?.input?.onTouch(canvas, event) != true) canvas.onTouchEvent(event)
+            if (!canvas.surfaces.single().input.touch(event)) canvas.onTouchEvent(event)
             event.recycle()
         }
 
