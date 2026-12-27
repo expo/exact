@@ -231,10 +231,12 @@ open class PullRefreshHost : SelectHost() {
     internal val refreshBrush by lazy(LazyThreadSafetyMode.NONE, ::RefreshBrush)
 }
 
-internal val SceneNode.hearsRefresh
+private val SceneNode.hearsRefresh
     get() = isScrollable && !isDisabled && flags and (FLAG_REFRESH or FLAG_REFRESHING) == FLAG_REFRESH
 
 private fun SceneState.indicatorOf(node: SceneNode) = indicators[node.id]?.takeIf { it.generation == node.generation }
+
+internal fun SceneState.canPull(node: SceneNode) = node.hearsRefresh && indicatorOf(node)?.waiting != true
 
 private fun SceneState.indicate(node: SceneNode) =
     indicatorOf(node) ?: RefreshIndicator(node.generation).also { indicators[node.id] = it }
@@ -252,7 +254,7 @@ internal fun SceneState.beginPull(
         val node = hit.scrollerAt(index, this, ExactCanvasView.SCROLL_AXIS_Y) ?: continue
         if (node.scrollY > scrollStart(node, false)) return lock
         if (node.flags and FLAG_REFRESH == 0) continue
-        if (!node.hearsRefresh || indicatorOf(node)?.waiting == true) return lock
+        if (!canPull(node)) return lock
         indicate(node).begin()
         // A sideways scroller can have taken a drag that no other scroller wants.
         return if (lock.axis == ExactCanvasView.SCROLL_AXIS_Y) lock
@@ -351,11 +353,11 @@ internal fun SceneState.drawRefresh(view: ExactCanvasView, canvas: Canvas, node:
 }
 
 internal fun SceneState.offerRefresh(info: AccessibilityNodeInfo, node: SceneNode) {
-    if (node.hearsRefresh && indicatorOf(node)?.waiting != true) info.addAction(AccessibilityAction(AX_REFRESH, "Refresh"))
+    if (canPull(node)) info.addAction(AccessibilityAction(AX_REFRESH, "Refresh"))
 }
 
 internal fun SceneState.refreshByAction(canvas: ExactCanvasView, node: SceneNode, action: Int): Boolean {
-    if (action != AX_REFRESH || !node.hearsRefresh || indicatorOf(node)?.waiting == true) return false
+    if (action != AX_REFRESH || !canPull(node)) return false
     ask(canvas, node, indicate(node))
     return true
 }
