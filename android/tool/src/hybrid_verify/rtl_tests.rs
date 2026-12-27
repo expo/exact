@@ -71,7 +71,11 @@ fn an_apk_supports_right_to_left_layouts_exactly_with_the_language() {
             &[
                 ("AndroidManifest.xml", b"manifest", 0),
                 ("resources.arsc", b"res", 0),
-                ("classes.dex", &minimal_dex("Lexact/android/WallClockNative;"), 0),
+                (
+                    "classes.dex",
+                    &minimal_dex("Lexact/android/WallClockNative;"),
+                    0,
+                ),
                 ("assets/app.plan", &localized(languages).1.encode(), 0),
                 ("lib/arm64-v8a/libexact_android.so", &elf(PAGE), 0),
             ],

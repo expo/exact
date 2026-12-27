@@ -1373,6 +1373,10 @@ fn right_to_left_support_has_one_owner() {
         let digest = component_tree(&tree).0;
         assert_eq!(digest.is_some(), digests, "{idx}");
         let packaged = fs::read(out.join("component-digest")).ok();
-        assert_eq!(packaged.as_deref(), digest.as_ref().map(|d| &d[..]), "{idx}");
+        assert_eq!(
+            packaged.as_deref(),
+            digest.as_ref().map(|d| &d[..]),
+            "{idx}"
+        );
     }
 }
