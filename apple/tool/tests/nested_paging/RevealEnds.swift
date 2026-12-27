@@ -263,5 +263,48 @@ final class RevealScene: UIResponder, UIWindowSceneDelegate {
     run(0.2)
     host.busy = false
     expect(["9 removed at [0, 0]"], "a target that never was, once the host can answer")
+
+    // The page overflows only sideways. Its insets must not move it vertically.
+    reset()
+    outer.contentSize = CGSize(width: 240, height: 300)
+    outer.contentInset = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
+    outer.contentOffset = .zero
+    inner.frame = CGRect(x: 40, y: 0, width: 200, height: 300)
+    host.snapshot?.nodes[2]?.frame = inner.frame
+    let startBoth: UInt32 = 16
+    host.revealElement([(startBoth, 3)])
+    require(
+      outer.contentOffset == CGPoint(x: 40, y: 0) && inner.contentOffset.y == 900,
+      "the page should scroll only sideways")
+
+    // The last row cannot reach the top. Keep both axes where the reader left them.
+    outer.contentSize = outer.bounds.size
+    outer.contentInset = UIEdgeInsets(top: 0, left: 20, bottom: 34, right: 0)
+    let reading = CGPoint(x: -8, y: 0)
+    outer.contentOffset = reading
+    inner.frame.origin.x = 0
+    host.snapshot?.nodes[2]?.frame = inner.frame
+    host.snapshot?.nodes[3]?.frame.origin.y = 1160
+    var destination: CGPoint?
+    host.revealElement([(startBoth, 3)]) { if $0 == 1 { destination = $1 } }
+    require(destination == reading, "the reveal predicted a move on a page that fits")
+    host.revealElement([(startBoth, 3)])
+    require(
+      outer.contentOffset == reading && inner.contentOffset.y == 900,
+      "the page exposed its left or bottom inset")
+
+    // A direct reveal can use the top inset only if the reader can scroll the page.
+    outer.contentInset.top = 62
+    for (scrolling, interaction, y) in [
+      (false, true, CGFloat(0)), (true, false, 0), (true, true, -62),
+    ] {
+      outer.isScrollEnabled = scrolling
+      outer.isUserInteractionEnabled = interaction
+      outer.contentOffset = .zero
+      host.revealElement([(instant, 4)])
+      require(
+        outer.contentOffset.y == y,
+        "direct reveal with scrolling \(scrolling), interaction \(interaction)")
+    }
   }
 }

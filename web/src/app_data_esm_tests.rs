@@ -157,6 +157,49 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
     assert!(why.contains("app.ts") && why.contains("number"), "{why}");
 }
 
+/// The page's own door takes the text that a plan has for bytes.
+#[test]
+fn a_page_passes_bytes_to_an_app_module_as_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let source = "import {echo} from 'local/one'
+export async function lookup(): Promise<string> {
+    const data = await echo({data: new Uint8Array([0, 254, 255, 7])});
+    return `${data instanceof Uint8Array} ${data.join('-')}`;
+}
+";
+    std::fs::create_dir_all(root.join("modules/one/web")).unwrap();
+    for (name, text) in [
+        ("app.json", r#"{"app":{"id":"example.echo","name":"Echo"},"packages":["local/one"]}"#),
+        ("modules/one/module.contract", "module:\n  async echo(data: bytes) -> bytes\n"),
+        ("modules/one/web/index.mjs", "export async function echo(){}"),
+        ("app.ts", source),
+        ("app.contract", "component App:\n  resource result = lookup() as shape string else empty()\n  view:\n    text \"Demo\"\n"),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (_, module) = prepare(
+        &root,
+        &root.join("app.ts"),
+        source.into(),
+        &["lookup".into()],
+        &plan,
+        &mut |p| p.canonicalize(),
+        None,
+    )
+    .unwrap();
+    let text = std::str::from_utf8(&module.assets[&module.asset_path]).unwrap();
+    let check = r#"
+const app = bind(async (id, op, args) => {
+    if (id + op + JSON.stringify(args) !== 'local/oneecho{"data":"AP7/Bw=="}') throw Error(JSON.stringify(args));
+    return args.data;
+});
+if (await app.lookup() !== "true 0-254-255-7") throw Error(await app.lookup());
+"#;
+    crate::tests::run_js(&format!("{text}\n{check}"));
+}
+
 #[test]
 fn a_standard_package_import_calls_the_module_the_page_loads() {
     let tmp = tempfile::tempdir().unwrap();
