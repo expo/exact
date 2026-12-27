@@ -39,7 +39,7 @@ internal class AccessSet(
     val role: String,
 )
 
-open class AccessSetNode : DecoratedNode() {
+open class AccessSetNode : DescribedNode() {
     internal var accessSet: AccessSet? = null
 }
 

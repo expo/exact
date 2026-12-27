@@ -215,11 +215,14 @@ pub(crate) fn encode_destination(
     let (mut path, mut buf) = (String::with_capacity(row.pattern.len() + 16), [0u8; 24]);
     let n = push_encoded_path(row, d, &mut path, &mut buf)?;
     let query = if d.params.len() > n {
-        d.params
-            .iter()
-            .filter(|(k, _)| !parts(row.pattern).any(|p| p.strip_prefix(':') == Some(k.as_str())))
-            .map(|(k, v)| (k.clone(), v.as_str(&mut buf).to_owned()))
-            .collect()
+        exact_sort::small_map(
+            d.params
+                .iter()
+                .filter(|(k, _)| {
+                    !parts(row.pattern).any(|p| p.strip_prefix(':') == Some(k.as_str()))
+                })
+                .map(|(k, v)| (k.clone(), v.as_str(&mut buf).to_owned())),
+        )
     } else {
         BTreeMap::new()
     };
@@ -387,10 +390,11 @@ pub(crate) fn decode_destination(
     decode_destination_cow(
         table,
         path,
-        query
-            .into_iter()
-            .map(|(k, v)| (Cow::Owned(k), Cow::Owned(v)))
-            .collect(),
+        exact_sort::small_map(
+            query
+                .into_iter()
+                .map(|(k, v)| (Cow::Owned(k), Cow::Owned(v))),
+        ),
     )
 }
 
@@ -410,10 +414,11 @@ pub(crate) fn join_query(path: &str, query: BTreeMap<String, String>) -> String 
     result
 }
 fn own_pairs(pairs: Pairs<'_>) -> BTreeMap<String, String> {
-    pairs
-        .into_iter()
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect()
+    exact_sort::small_map(
+        pairs
+            .into_iter()
+            .map(|(k, v)| (k.into_owned(), v.into_owned())),
+    )
 }
 /// Decode every pair, including external parameters that a redirect forwards.
 pub fn split_query(url: &str) -> Result<(String, BTreeMap<String, String>), Refusal> {

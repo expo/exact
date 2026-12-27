@@ -83,8 +83,14 @@ fn packed(root: &Path, app: App, plan: Plan) -> (Plan, Standard) {
 #[cfg(windows)]
 pub fn painted(source: &str, dpi: u32) -> Display<Standard> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
-    let app = describe(&root, false).unwrap();
-    let (plan, page) = packed(&root, app, contract::compile(source).unwrap());
+    painted_in(&root, contract::compile(source).unwrap(), dpi)
+}
+
+/// As [`painted`], for a plan whose files are in `root`.
+#[cfg(windows)]
+pub fn painted_in(root: &Path, plan: Plan, dpi: u32) -> Display<Standard> {
+    let app = describe(root, false).unwrap();
+    let (plan, page) = packed(root, app, plan);
     let program = Program::admit_with(plan, "/", &page).unwrap();
     let program = program.with_directwrite();
     let size = (SIZE.0 * dpi / 96, SIZE.1 * dpi / 96);

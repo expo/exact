@@ -1,5 +1,5 @@
 //! One GPU of this machine, and a page drawn on it into bytes.
-use exact_canonical::{CANONICAL_WGSL, Quad, Renderer, vertex_layout};
+use exact_canonical::{CANONICAL_WGSL, Item, Renderer, vertex_layout};
 use exact_gpu_device::*;
 
 #[path = "../../../../gpu/measurements/readback.rs"]
@@ -58,12 +58,13 @@ impl Screen {
         Self {
             device,
             renderer: Renderer::new(key, Format::Rgba8Unorm, 1),
-            next: 1,
+            // Above the few handles that the renderer takes.
+            next: 64,
         }
     }
 
     /// The page's pixels, as rows of red, green, blue and alpha.
-    pub fn draw(&mut self, width: u32, height: u32, page: [u8; 3], quads: &[Quad]) -> Vec<u8> {
+    pub fn draw(&mut self, width: u32, height: u32, page: [u8; 3], items: &[Item]) -> Vec<u8> {
         let (texture, view) = (Handle::new(self.next, 1), Handle::new(self.next, 1));
         let size = Size { width, height };
         let mut frame = Frame {
@@ -88,7 +89,7 @@ impl Screen {
             readback::run(&mut self.device, id, frame)
         };
         submit(&frame);
-        frame = self.renderer.draw(view, size, page, quads);
+        frame = self.renderer.draw(view, size, page, items).unwrap();
         frame
             .commands
             .push(Command::ReadTexture { texture, into: 1 });

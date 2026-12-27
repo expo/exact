@@ -905,13 +905,7 @@ class ExactFieldHost {
         val drawInPort get() = port != 0
         var viewportClip: android.graphics.Rect? = null
     }
-    // FieldScrollLayout.kt also places the fields of a prompt.
-    class FieldBinding(val view: ExactEditText) {
-        var leftPx = 0
-        var topPx = 0
-        var widthPx = 0
-        var heightPx = 0
-    }
+    class FieldBinding
     val scene = SceneState()
 }
 // ShortcutsStub.kt names them.
@@ -1029,6 +1023,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PullRefreshStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollZoomStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SwipeRowsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
@@ -1044,6 +1039,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/controls/AccessSets.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Spinbutton.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/ButtonValue.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/StateWords.kt"))
+            .arg(root.join("app/src/main/java/exact/android/DescriptionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
@@ -1073,6 +1070,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ScrollDragsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TileReorderStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SnapChangesStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SwipeRowsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusPairsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ShortcutsStub.kt"))
@@ -1115,6 +1113,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             "graphics/Matrix",
             "widget/CompoundButton",
             "widget/CheckBox",
+            "widget/RadioButton",
             "widget/Switch",
         ]
         .map(|name| root.join(format!("tests/jvm/stubs/android/{name}.java")))

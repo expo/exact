@@ -167,6 +167,8 @@ pub(super) fn open(
         ("svg", nodes::SVG)
     } else if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
+    } else if let Some(why) = nodes::undrawn(plan, &authored) {
+        return Err(needs(why).into());
     } else {
         nodes::element(kind, node.props).map_err(needs)?
     };
@@ -313,12 +315,10 @@ pub(super) fn open(
         )
     };
     page.autofocus |= node.props.bool(PropId::Autofocus) == Some(true);
-    page.paired_paint |= node
-        .style
-        .mask
-        .iter()
-        .any(|id| styles::paired_value(node.style.get(id)));
-    if *live && !page.paired_paint && crate::bindings::styles::has_live_shadow(plan, site) {
+    for id in node.style.mask.iter() {
+        page.sides |= styles::row_sides(node.style, id, node.style.written.has(id));
+    }
+    if *live && !page.sides.pair && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }
     if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
@@ -368,7 +368,7 @@ pub(super) fn open(
         attrs.push_str(&format!(" {}{mark}\"", crate::motion::LAYOUT_MARK));
     }
     if let Some((name, paint)) = census.pointer.marker(site.0) {
-        page.paired_paint |= paint.paired;
+        page.sides |= paint.sides;
         page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }

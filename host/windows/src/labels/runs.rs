@@ -31,14 +31,24 @@ pub struct Runs {
     pub spans: Vec<Span>,
 }
 
+/// The system's font for a generic family, by its place in the plan's first stacks (LLP 1019 D1).
+pub(crate) fn generic(stack: u16) -> windows::core::PCWSTR {
+    match stack {
+        3 | 4 => w!("Georgia"),
+        5 | 6 => w!("Consolas"),
+        _ => w!("Segoe UI"),
+    }
+}
+
 impl Face {
-    /// The generic families in the plan's order (LLP 1019 D1).
     pub fn family(&self) -> windows::core::PCWSTR {
-        match self.family {
-            3 | 4 => w!("Georgia"),
-            5 | 6 => w!("Consolas"),
-            _ => w!("Segoe UI"),
-        }
+        generic(self.family)
+    }
+
+    /// What picks the font of a run.
+    #[cfg(feature = "forms")]
+    fn picks(&self) -> (u16, u16, bool, f32) {
+        (self.family, self.weight, self.italic, self.size)
     }
 
     pub fn slant(&self) -> DWRITE_FONT_STYLE {
@@ -214,14 +224,28 @@ impl Runs {
         shown.all(|s| s.ink.is_none() && s.face == base)
     }
 
-    pub fn apply(
-        &self,
-        factory: &IDWriteFactory,
-        layout: &IDWriteTextLayout,
-        base: &Face,
-    ) -> Result<()> {
-        for span in self.spans.iter().filter(|s| s.range.length != 0) {
-            unsafe { span.face.apply(factory, layout, base, span.range)? };
+    pub fn apply(&self, measure: &Measurer, layout: &IDWriteTextLayout, base: &Face) -> Result<()> {
+        for Span { range, face, .. } in self.spans.iter().filter(|s| s.range.length != 0) {
+            #[cfg(feature = "forms")]
+            if let Some(list) = measure.list(face)? {
+                let start = range.startPosition as usize;
+                let text = &self.chars[start..start + range.length as usize];
+                let packed = Face {
+                    family: face.family,
+                    weight: face.weight,
+                    italic: face.italic,
+                    ..*base
+                };
+                unsafe {
+                    if face.picks() != base.picks() {
+                        list.set(layout, *range)?;
+                    }
+                    list.share(layout, text, range.startPosition)?;
+                    face.apply(&measure.factory, layout, &packed, *range)?;
+                }
+                continue;
+            }
+            unsafe { face.apply(&measure.factory, layout, base, *range)? };
         }
         Ok(())
     }

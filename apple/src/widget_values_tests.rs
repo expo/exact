@@ -53,3 +53,32 @@ component App:
     assert_eq!(read(&mut session, "wide"), Err(-1));
     assert_eq!(read(&mut session, "cleared"), Ok(String::new()));
 }
+
+#[test]
+fn rows_are_json_with_one_for_each_id() {
+    let source = r#"type City = { id: string, title: string, description: string?, within: string? }
+component App:
+  state emptyCities: City[] = []
+  derive cities = [
+    City(id="oslo", title="Oslo", description=some("Now 4°"), within=some("no")),
+    City(id="a\u0000b", title="Invalid", description=none, within=none),
+    City(id="", title="Nowhere", description=none, within=none),
+    City(id="oslo", title="Oslo again", description=none, within=none),
+    City(id="rome", title="\"Roma\"", description=none, within=none),
+  ]
+  view:
+    text `${cities.length} ${emptyCities.length}`
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&plan, 909, 390., 700., 17., Box::new(Measured)).unwrap();
+    assert!(session.open("/"), "{}", session.error);
+    let rows = read(&mut session, "cities").unwrap();
+    let rows: serde_json::Value = serde_json::from_str(&rows).unwrap();
+    let expected = serde_json::json!([
+        {"id": "oslo", "title": "Oslo", "description": "Now 4°", "within": "no"},
+        {"id": "rome", "title": "\"Roma\""}
+    ]);
+    assert_eq!(rows, expected);
+    assert_eq!(read(&mut session, "emptyCities"), Ok("[]".into()));
+}
