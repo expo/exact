@@ -1210,6 +1210,7 @@ output = '''
         "reason": {"type": "string"},
         "labels": {"type": "integer"},
         "accessibility_size": {"type": "boolean"},
+        "disclosure": {"enum": ["automatic", "authored", "none"]},
         "incompatible": {
           "type": "object", "additionalProperties": false,
           "required": ["child", "file", "line", "col"],

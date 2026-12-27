@@ -114,7 +114,9 @@ public class View {
     private boolean accessibilityHeading;
     public boolean isAccessibilityHeading() { return accessibilityHeading; }
     public void setAccessibilityHeading(boolean value) { accessibilityHeading = value; }
-    public void setMinimumHeight(int value) {}
+    private int minimumHeight;
+    public int getMinimumHeight() { return minimumHeight; }
+    public void setMinimumHeight(int value) { minimumHeight = value; }
     public int getWidth() { return width; }
     public int getHeight() { return height; }
     public void setPositionForTest(int x, int y) {

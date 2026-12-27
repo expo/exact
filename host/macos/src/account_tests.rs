@@ -301,7 +301,7 @@ fn seeded_macos_grants_require_external_signing_before_staging() {
             release,
             ..Default::default()
         };
-        super::record_signing_plan(&mut result, root, &options, &mut blockers).unwrap();
+        super::record_signing_plan(&mut result, root, &options, false, &mut blockers).unwrap();
         assert!(blockers.is_empty());
         result
     };
@@ -396,6 +396,29 @@ component App:
                 "{why}"
             );
         }
+    }
+}
+
+#[test]
+fn a_plan_names_the_signing_that_an_account_app_refuses() {
+    let app = super::root().join("apps/notes/release");
+    for identity in [None, Some("test".to_owned())] {
+        let options = super::MacosBuildOptions {
+            release: true,
+            signing_identity: identity.clone(),
+            ..Default::default()
+        };
+        let mut blockers = Vec::new();
+        super::record_signing_plan(
+            &mut serde_json::json!({}),
+            &app,
+            &options,
+            false,
+            &mut blockers,
+        )
+        .unwrap();
+        assert_eq!(blockers.len(), usize::from(identity.is_some()));
+        assert!(blockers.iter().all(|why| why.contains("--unsigned")));
     }
 }
 

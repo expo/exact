@@ -383,6 +383,8 @@ extension SessionView {
     }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
+    // A checkbox or a switch has a new value to send, and no press.
+    if let view = views[id], scriptMacToggleControl(view) { return true }
     func done() -> Bool {
       postMacDoubleClick(self, id, node.generation, mouse)
       return true

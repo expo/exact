@@ -183,7 +183,7 @@ pub(crate) fn picture_event(event: EventKind) -> bool {
 }
 
 /// Whether the app floats a video itself or hears of it.
-#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+#[cfg(not(exact_core_no_std))]
 pub fn drives_picture(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| picture_event(h.event))
         || crate::any_command(plan, |name, _| {

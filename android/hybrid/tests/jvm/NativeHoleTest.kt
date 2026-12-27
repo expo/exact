@@ -127,6 +127,9 @@ internal object NativeHoleTest {
             val edge = ((scroller.y + scroller.height) * DENSITY).roundToInt()
             val shown = with(viewport.layoutParams as FrameLayout.LayoutParams) { topMargin + height }
             check(shown == edge) { "the view ends at $shown, the list at $edge" }
+            val (bounds, ops) = hole()
+            val clip = ops.single { it.op == "clipRect" }
+            check(abs(bounds[1] + clip.b - shown) < 0.01f) { "the hole must stop at the last visible pixel" }
         }
         scroller.height = 300f
 

@@ -136,7 +136,10 @@ fn run() -> Result<()> {
             flag("material_backdrop", host::needs_material_backdrop(&plan));
             flag("gestures", host::needs_gestures(&plan));
             flag("bound_shapes", exact_vector::lower::binds_shapes(&plan));
-            flag("bound_dashes", exact_vector::has_live_dashes(&plan));
+            flag(
+                "bound_dashes",
+                exact_vector::has_live_dashes(&plan, exact_vector::Catalogue::Android),
+            );
             flag("bound_outlines", exact_vector::lower::binds_outlines(&plan));
             flag(
                 "tap_positions",

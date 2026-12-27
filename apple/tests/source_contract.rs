@@ -34,6 +34,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "page",
     "panes",
     "press",
+    "reader",
     "reveal",
     "search",
     "title",
@@ -974,4 +975,12 @@ precondition(!supportsWindowRestoration(UIViewController()))
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[test]
+fn page_focus_does_not_infer_a_bar_button_from_screen_coordinates() {
+    let focus = include_str!("../accessibility/AccessFocus.swift");
+    let chrome = include_str!("../swift/Chrome.swift");
+    assert!(!focus.contains("projectedBarItems"));
+    assert!(!chrome.contains("element.accessibilityFrame"));
 }

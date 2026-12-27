@@ -423,24 +423,6 @@ pub struct MacosBuildOptions {
     pub signing_identity: Option<String>,
 }
 
-impl MacosBuildOptions {
-    fn config(&self, app_dir: &Path) -> Result<MacosAppConfig, String> {
-        let mut config = MacosAppConfig::load(app_dir)?;
-        if let Some(id) = &self.bundle_id_override {
-            config.bundle_id.clone_from(id);
-            config.validate()?;
-        }
-        config.check_containers(app_dir)?;
-        if let Some(version) = &self.version_override {
-            config.version.clone_from(version);
-        }
-        if let Some(number) = &self.build_number_override {
-            config.build_number.clone_from(number);
-        }
-        Ok(config)
-    }
-}
-
 /// Output record of a completed macOS `.app` build.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MacosProduct {
