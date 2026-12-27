@@ -125,8 +125,6 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
-    snap_spacing: bool,
-    #[cfg(exact_native)]
     pub reorder: bool,
     #[cfg(exact_native)]
     pub refresh: bool,
