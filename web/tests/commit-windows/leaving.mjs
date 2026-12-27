@@ -3,6 +3,20 @@ import {expect} from 'bun:test';
 const fixtures = ['leaving', 'leaving-large', 'leaving-viewport'];
 const lost = ['draftNode', 'focus', 'pane', 'paneNode', 'popover', 'scroll', 'selection'];
 
+// A sound of half a minute, so that no player reaches its end.
+function silence() {
+  const rate = 8000, bytes = rate * 30, wav = Buffer.alloc(44 + bytes, 128);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + bytes, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  for (const [at, value] of [[20, 1], [22, 1], [32, 1], [34, 8]]) wav.writeUInt16LE(value, at);
+  for (const at of [24, 28]) wav.writeUInt32LE(rate, at);
+  wav.write('data', 36);
+  wav.writeUInt32LE(bytes, 40);
+  return wav;
+}
+
 /// A pane with a draft leaves in a turn whose last write throws. The refusal keeps the pane, and
 /// later turns still remove it and bring it back.
 export function leaving(add, {draft, recover, settled, developmentVerdict, modes}) {
@@ -117,7 +131,7 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
     from: 'gone.size?undefined:', to: '', failures: ['entered'],
   });
   // A control leaves in a turn that a later step refuses. It holds what no row describes.
-  const controls = (name, fixture, ids, fault, go) => add(name, fixture, async (page, url, mode) => {
+  const controls = (name, fixture, ids, fault, go, turns = 1) => add(name, fixture, async (page, url, mode) => {
     await page.goto(url);
     await page.waitForFunction(() => !!probe.by('leave')?.onclick);
     const after = [], extra = {};
@@ -128,10 +142,15 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
       else await control.fill('typed');
       await control.focus();
       await page.evaluate(id => { globalThis.control = probe.by(id); }, id);
-      await page.evaluate(fault);
-      if (go) await go(page);
-      else developmentVerdict(mode, await page.evaluate(() => probe.press('leave')), 'CommitRefused');
-      expect(await page.evaluate(() => probe.faults.splice(0))).toEqual(['step']);
+      if (go) {
+        await page.evaluate(fault);
+        await go(page);
+      } else {
+        // All turns run before the next frame.
+        const verdict = await page.evaluate(`${fault}; probe.press('leave');`.repeat(turns));
+        developmentVerdict(mode, verdict, 'CommitRefused');
+      }
+      expect(await page.evaluate(() => probe.faults.splice(0))).toEqual(Array(turns).fill('step'));
       // A list draws its rows again in the next frame.
       await settled(page);
       after.push(await page.evaluate(id => ({
@@ -165,6 +184,8 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
   const fields = ['last-3', 'first-0', 'inner-1', 'part-0'];
   controls('a refused patch keeps the field in a row of a windowed list', 'leaving-window', fields, write);
   controls('a refused patch keeps the field in a row beside list regions', 'leaving-window-viewport', fields, write);
+  controls('two refused patches in one frame keep the field in a row', 'leaving-window', ['last-3', 'first-0'],
+    write, undefined, 2);
   controls('a refused patch keeps a select and its focus', 'leaving-route', ['choice'], write);
   controls('a refused Back keeps a select and its focus', 'leaving-route', ['second'], step('document', 'title', 'set'), async page => {
     await page.evaluate(() => history.back());
@@ -176,6 +197,21 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
   controls('a refused player keeps the pane that leaves', 'leaving-media', ['draft'],
     // The walk reads the player too, so the step fails from its last write on.
     `probe.onCountWrite(() => ${step('HTMLMediaElement.prototype', 'paused', 'get')})`);
+  add('a refused title keeps a player that leaves playing', 'leaving-media', async (page, url, mode) => {
+    await page.route('**/none.mp4', route => route.fulfill({contentType: 'audio/wav', body: silence()}));
+    await page.goto(url);
+    await page.waitForFunction(() => !!probe.by('leave')?.onclick);
+    await page.evaluate(() => (globalThis.player = probe.by('player')).play());
+    const state = () => page.evaluate(() => ({node: probe.by('player') === player, paused: player.paused}));
+    const before = await state();
+    expect(before).toEqual({node: true, paused: false});
+    await page.evaluate(step('document', 'title', 'set'));
+    developmentVerdict(mode, await page.evaluate(() => probe.press('leave')), 'CommitRefused');
+    expect(await page.evaluate(() => probe.faults)).toEqual(['step']);
+    const after = await state();
+    await page.evaluate(() => probe.press('leave'));
+    return {before, after, extra: {left: await page.evaluate(() => !player.isConnected && !probe.by('player'))}};
+  });
   controls('a refused column keeps the pane that leaves', 'leaving-pane', ['draft'],
     step('CSSStyleDeclaration.prototype', 'setProperty'));
 }

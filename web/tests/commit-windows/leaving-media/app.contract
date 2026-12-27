@@ -8,12 +8,14 @@ component App:
     open = true
   view:
     column:
+      head title=`Count ${count}`
       button "Leave" press=leave testId="leave"
       button "Enter" press=enter testId="enter"
       if open:
         column testId="pane":
           input aria-label="Draft" testId="draft"
-          video src="/none.mp4" muted=true testId="player"
       column inert=!open:
+        if open:
+          video src="/none.mp4" muted=true testId="player"
         video src="/none.mp4" muted=true testId="stays"
       text `${count}` testId="count"

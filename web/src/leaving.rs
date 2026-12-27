@@ -38,11 +38,11 @@ pub(crate) struct Held {
     pub routed: bool,
 }
 
-pub(crate) fn held(plan: &Plan) -> Held {
+pub(crate) fn held(plan: &Plan, media: bool) -> Held {
     use NodeType::*;
     let changing = changing_arms(plan);
     let mut held = Held {
-        steps: crate::head::enabled(plan) || crate::routes::split::selected(plan),
+        steps: media || crate::head::enabled(plan) || crate::routes::split::selected(plan),
         routed: plan.router.is_some(),
         ..Held::default()
     };

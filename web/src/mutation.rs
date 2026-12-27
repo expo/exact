@@ -122,7 +122,10 @@ pub(crate) fn script(
     crate::bindings::select_graph(cap_plan);
     crate::bindings::share_graph(cap_plan, plan);
     // A split's page and route files share one patcher, so any route can need it.
-    plan.facts.leaving.set(crate::leaving::held(cap_plan));
+    let media = plan.facts.media.enabled();
+    plan.facts
+        .leaving
+        .set(crate::leaving::held(cap_plan, media));
     let instances = selection::instances(cap_plan, authored);
     let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
     let flat = selection::flat(plan, census, cold);

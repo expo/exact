@@ -47,7 +47,7 @@ function windowRows(node,row){
     /*either-port{*/if(port!==node)observer.observe(rail);/*}else{*//*document-port{*/observer.observe(rail);/*}else{*//*}document-port*//*}either-port*/
     /*pins{*//*either-pins{*/if(row.windowPins){node._windowPins=true;/*}else{*//*}either-pins*/node.addEventListener('focusout',queue,{signal});document.addEventListener('selectionchange',queue,{signal});/*either-pins{*/}/*}else{*//*}either-pins*//*}else{*//*}pins*/
   }
-  /*held-rows{*/state.refused=null;if(gone&&state.row&&!gone.lists?.has(state))(gone.lists??=new Map()).set(state,state.row);state.row=row;/*}else{*//*}held-rows*/
+  /*held-rows{*/if(gone&&state.row&&!gone.lists?.has(state))(gone.lists??=new Map()).set(state,state.refused||state.row);state.refused=null;state.row=row;/*}else{*//*}held-rows*/
   /*widgets{*/if(state.widget){
     state.rail._windowSize=rows.length;
     if(state.widget==='grid'&&!Object.hasOwn(row.attrs,'aria-rowcount')&&node.getAttribute('aria-rowcount')!==String(rows.length))
