@@ -207,5 +207,9 @@ export const readSaid = async (): Promise<{ words: string }> => {
   fail fetch "https://api.test/said"
   expect text "said" == "TypeError, SyntaxError"
 "#;
-    only_the_wrong_lines_fail(&READER.replace("readSaid(way)", "readSaid()"), module, suite);
+    only_the_wrong_lines_fail(
+        &READER.replace("readSaid(way)", "readSaid()"),
+        module,
+        suite,
+    );
 }
