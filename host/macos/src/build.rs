@@ -477,10 +477,11 @@ impl PresentedApp {
                 write("font-stacks.json", &json)?;
             }
         }
+        let manifest = contract::Manifest::read(app)?;
         copy_dir_recursive(&app.join("assets"), &dir.join("assets"))?;
+        manifest.omit_assets(app, "macos", &dir, &self.plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
-        let manifest = contract::Manifest::read(app)?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;

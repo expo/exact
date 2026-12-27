@@ -821,7 +821,7 @@ pub(crate) fn verify_hybrid_with(
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
 
     let mut listed = match (&expected.manifest, &options.app_dir) {
-        (Some(manifest), Some(app)) => manifest.assets(app)?,
+        (Some(manifest), Some(app)) => manifest.assets(app, "android")?,
         _ => Default::default(),
     };
     let mut entries = HashMap::with_capacity(dir.count);

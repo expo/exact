@@ -1285,8 +1285,10 @@ fn check_report(
             refuse(r.message, r.key, r.guidance, sites);
         }
         findings.append(&mut in_app_module);
-        if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_files(app_dir, host))
-        {
+        if let Some(Err(why)) = map.admitted_manifest().map(|(m, _)| {
+            m.check_files(app_dir, host)
+                .and_then(|()| m.check_assets(app_dir, host, &plan))
+        }) {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
         // Another command that runs this check has no such argument.

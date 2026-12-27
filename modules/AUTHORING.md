@@ -1396,6 +1396,21 @@ The web, iOS, macOS and Android builds package every file in the list, of any
 type, except names that start with a dot. `exact check` refuses a path that
 does not exist. The Linux and Windows desktop builds do not package the list.
 
+To package a file for one platform only, list it in `assets` under that
+platform's `host` key instead: `web`, `ios`, `macos` or `android`.
+
+```json
+{
+  "app": {"name": "Words", "id": "org.example.words"},
+  "packages": ["local/speaker"],
+  "host": {"web": {"assets": ["assets/words"]}}
+}
+```
+
+The iOS, macOS and Android apps then leave the file out unless they list it
+too. `exact check` and `exact build` refuse such an app when its Contract source
+names the file.
+
 Read `assets/words/en.wav` on each platform like this:
 
 | Host | Address |

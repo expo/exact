@@ -1338,7 +1338,7 @@ fn build_at(
         images::refresh_assets(
             &bundle,
             app_dir,
-            &map,
+            (&plan, &map),
             images
                 || canvas
                 || media

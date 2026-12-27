@@ -770,6 +770,7 @@ pub(super) fn stamp_with<'a>(
     )?;
     if app.join("assets").is_dir() {
         resident::copy(&app.join("assets"), &bundle.join("assets"))?;
+        manifest.omit_assets(app, "ios", &bundle, &plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&bundle, &map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
