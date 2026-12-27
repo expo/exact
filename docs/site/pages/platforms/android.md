@@ -97,7 +97,7 @@ A native view, such as a module's widget or a map, erases text, images and borde
 - A `rotate` that turns outside the display plane or moves an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.
 - `copyText` unless clipboard write access is granted in `app.json`.
-- `user-select="text"` on a container, in a `button` or on a `text` with a `contextmenu`. Put it on each `text`, which can hold links and styled runs. A long press then selects a word, and the reader can drag the handles, choose **Copy** or **Select all**, and scroll meanwhile. A tap still opens a link. With TalkBack, the reader selects by character or word and copies. A paragraph with a run that is hidden from TalkBack offers it no selection.
+- `user-select="text"` inside a `button`. Put selectable text outside the button. A paragraph with a run hidden from TalkBack offers TalkBack no selection.
 - An SVG shape with a `transition` of another value than `stroke-dashoffset`, or with a spring. A new outline, color or dash list shows at once. Bind a changing `stroke-width`, `stroke-opacity`, `stroke-dasharray` or `stroke-dashoffset` on each shape, not on its `g`.
 - A `for` loop inside an `svg`. Draw the items as one `path` whose `d` a `fn` computes, or put the loop around the `svg`.
 

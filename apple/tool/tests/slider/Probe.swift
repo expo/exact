@@ -203,6 +203,58 @@ struct Probe {
       }
     }
 
+    snap.valueText = ""
+    let ranges: [(Float, Float, Float, Float, Float)] = [
+      (1, 1.3, 0.1, 1.2, 1.3),
+      (0.6, 0.9, 0.1, 0.8, 0.9),
+      (-0.1, 0.137, 0.001, 0.136, 0.137),
+      (-1, 0.3, 0.1, 0.2, 0.3),
+      (2, 9, 2, 6, 8),
+    ]
+    var failed = false
+    for (low, high, step, previous, last) in ranges {
+      snap.form = ExactSceneFormControl(
+        node: 7, flags: 4, value: previous, min: low, max: high, step: step)
+      host.syncSliderFace(7)
+      let start = host.events.count
+      slider.accessibilityIncrement()
+      let incremented = slider.accessibilityValue!
+      host.syncSliderFace(7)
+      fire(.touchDown)
+      slider.value = high
+      fire(.valueChanged)
+      fire(.touchUpInside)
+      let dragged = slider.accessibilityValue!
+      snap.form.value = last
+      host.syncSliderFace(7)
+      slider.accessibilityIncrement()
+      if incremented != String(last) || dragged != String(last)
+        || slider.accessibilityValue != String(last)
+        || host.events[start...] != [.controlinput, .controlchange, .controlinput, .controlchange]
+        || host.values[start...] != [last, last, last, last]
+      {
+        print(
+          "\(low)...\(high) by \(step), increment \(incremented), drag \(dragged), sent \(host.values[start...])"
+        )
+        failed = true
+      }
+    }
+    if failed { exit(45) }
+
+    snap.form = ExactSceneFormControl(
+      node: 7, flags: 4, value: Float(0.2).nextUp, min: -1, max: 0.3, step: 0.1)
+    host.syncSliderFace(7)
+    let start = host.events.count
+    fire(.touchDown)
+    for position: Float in [0.21, 0.3, 0.2] {
+      slider.value = position
+      fire(.valueChanged)
+    }
+    fire(.touchUpInside)
+    guard host.events[start...] == [.controlinput, .controlinput],
+      host.values[start...] == [0.3, 0.2]
+    else { exit(46) }
+
     // Use integer hundredths for scene replies, independent of the slider's Float arithmetic.
     for low in [0, -100] {
       for step in [10, 1, 25, 30] {
@@ -217,7 +269,7 @@ struct Probe {
           slider.value = reply == stops.last ? 1 : reply
           fire(.valueChanged)
           host.syncSliderFace(7)
-          precondition(slider.accessibilityValue == String(slider.value))
+          precondition(slider.accessibilityValue == String(reply) && host.values.last == reply)
           // The reply can arrive during tracking, with no further revision on release.
           snap.form.value = reply
           snap.valueText = "Level \(reply)"

@@ -965,6 +965,50 @@ fn multi_window_protocol() {
     }
 }
 
+#[test]
+#[ignore = "moves the focus through toolbars and grids in a real AppKit window"]
+fn group_keys_on_appkit() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "GroupKeys",
+            include_str!("group_keys.contract"),
+            include_str!("GroupKeysWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "moves the focus into a toolbar without Keyboard Navigation in a real AppKit window"]
+fn a_tabindex_makes_a_group_a_stop_without_keyboard_navigation() {
+    let contract = r#"component App:
+  state said = ""
+  action say(word: string):
+    said = word
+  view:
+    column width=300 height=200:
+      button "Before" testId="before" tabindex=0 press=say("before")
+      row role="toolbar" aria-label="Plain":
+        button "One" testId="one" press=say("one")
+      row role="toolbar" aria-label="Asked":
+        button "Two" testId="two" tabindex=-1 press=say("two")
+        button "Three" testId="three" tabindex=0 press=say("three")
+      row role="toolbar" aria-label="Check":
+        input type="checkbox" checked=false aria-label="Check" testId="check"
+        button "More" tabindex=0 press=say("more")
+      row role="toolbar" aria-label="Switch":
+        input type="checkbox" switch checked=false aria-label="Switch" testId="toggle"
+        button "Other" tabindex=0 press=say("other")
+      button "After" testId="after" tabindex=0 press=say("after")
+"#;
+    exercise_list_fixture(
+        false,
+        "GroupRanks",
+        contract,
+        include_str!("GroupRanksWindow.swift"),
+    );
+}
+
 pub(super) fn exercise_list_fixture(
     worker: bool,
     case: &str,
@@ -1009,7 +1053,7 @@ pub(super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
     });
-    if matches!(case, "Tab" | "PressAtoms") {
+    if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
     if case == "Protocol" {

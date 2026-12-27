@@ -696,6 +696,17 @@ pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 /// The clipboard writes' options that only some hosts take. The compiler records their presence.
 pub const CLIPBOARD_OPTIONS: [&str; 2] = [clipboard::SENSITIVE, clipboard::EXPIRES_IN];
 
+/// Whether only some hosts take this option of a package's calls, so that target admission needs
+/// its presence even when the app computes the value.
+pub fn records_presence(package: &str, option: &str) -> bool {
+    match package {
+        clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
+        media::PACKAGE_ID => media::VIDEO_OPTIONS.contains(&option),
+        NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
+        _ => false,
+    }
+}
+
 /// Whether a call that built this substitute passes an option whose presence the compiler records.
 pub fn passes(substitute: &str, option: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(substitute)
@@ -849,10 +860,9 @@ pub fn reads_level(package: &str, declared: &str) -> bool {
 /// Whether the target's host links a provider for this call of a standard package.
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
-        (media::PACKAGE_ID, media::VIDEO, name) => {
-            target == "ios" && media::VIDEO_CALLS.contains(&name)
-        }
-        (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
+        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
+        (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
+        | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
             matches!(target, "ios" | "android")
         }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
@@ -1118,8 +1128,10 @@ pub fn recording_schema(
 ) -> Result<ModuleSchema, String> {
     let mut allowed: Vec<(&str, &[&str])> =
         vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
-    if target == Target::Ios {
-        allowed.push((media::VIDEO, media::VIDEO_CALLS));
+    match target {
+        Target::Ios => allowed.push((media::VIDEO, media::VIDEO_CALLS)),
+        Target::Android => allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO])),
+        _ => {}
     }
     if matches!(target, Target::Ios | Target::Android) {
         allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));

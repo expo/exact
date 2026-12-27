@@ -347,6 +347,12 @@ than the beta still needs that reason answered.
   iOS providers that read or remove a file input’s temporary copy, including
   read-only access for the duration of one async operation.
 
+- **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
+  2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
+  Android app, with the camera, size, frame rate and length that an app
+  chooses. A preview, muting on Android, and the options on other hosts
+  remain outside this waiver.
+
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
   The owner waiver of 2026-12-23 covers simulator development with
