@@ -116,10 +116,11 @@ impl Lowerer<'_> {
         self.note_lists(&lists);
     }
 
-    /// Record the first `transform`, which only the web draws: the list with a
-    /// function that has no row, or else the first list.
+    /// Record a `transform` that only the web draws: the first of the app with
+    /// a function that has no row, or else its first list.
     pub(crate) fn note_lists(&mut self, lists: &[(String, Span)]) {
-        let Some(sites) = self.sites.as_mut().filter(|s| s.transform.is_none()) else {
+        let named = |found: &Option<(Span, Option<String>)>| matches!(found, Some((_, Some(_))));
+        let Some(sites) = self.sites.as_mut().filter(|s| !named(&s.transform)) else {
             return;
         };
         let odd = lists.iter().find_map(|(text, span)| {
@@ -127,7 +128,8 @@ impl Lowerer<'_> {
             let name = names.find(|n| n.starts_with("skew") || *n == "matrix")?;
             Some((*span, Some(name.to_owned())))
         });
-        sites.transform = odd.or_else(|| lists.first().map(|(_, span)| (*span, None)));
+        let first = lists.first().map(|(_, span)| (*span, None));
+        sites.transform = odd.or(sites.transform.take()).or(first);
     }
 }
 

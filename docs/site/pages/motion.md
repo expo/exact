@@ -217,7 +217,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-A keyframe also takes a `transform` list. Give each stop the same functions in the same order, or `none`. Every host that plays `keyframes` also plays a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when nothing else transforms the boxes that play it: no `transform`, `translate`, `rotate` or `scale` of their own, no `gesture`, no drag from another element and no other animation that sets different ones. The web alone plays the others. This awning hangs from its top edge and settles with a shear:
+A keyframe also takes a `transform` list. Give each stop the same functions in the same order, or `none`. Every host that plays `keyframes` also plays a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when nothing else transforms the boxes that play it: no `transform`, `translate`, `rotate` or `scale` of their own, no `gesture` and no other animation that sets different ones. The app must also not use `reorderdrop`, `reorderFor`, `transformDragFor` or a state block that scales a named child, because each can move any box. A computed `animation`, such as a template with a duration, can name any keyframes, so an app with one keeps the list too. The web alone plays the others. This awning hangs from its top edge and settles with a shear:
 
 ```contract
 keyframes awningSway:

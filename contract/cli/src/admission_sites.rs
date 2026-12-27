@@ -719,8 +719,8 @@ fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
-/// The first `transform` list of the plan's keyframes and then of its boxes, as its first
-/// function that has no property of its own.
+/// Whether the plan has a `transform` list, and the first function in one that has no property
+/// of its own.
 fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static str>> {
     use exact_core_plan::{node_bindings, BindingKey};
     let odd = |list: &TransformList| {
@@ -732,18 +732,26 @@ fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static s
             _ => None,
         })
     };
-    if let Some(rule) = rules.iter().find(|rule| rule.transforms().next().is_some()) {
-        return Some(rule.transforms().find_map(odd));
-    }
     // The hosts draw a list on an SVG element.
     let boxes = plan.nodes.iter().filter(|node| {
         NodeType::from_wire(node.node_type).is_some_and(|ty| ty.svg_tag().is_none())
     });
-    let mut lists = boxes.flat_map(|node| node_bindings(plan, &node).collect::<Vec<_>>());
-    let list = lists.find(|b| b.is_style(StyleId::Transform))?;
-    let ops = exact_plan::bytecode::instructions_of(plan.read_code_at(list.expr).0);
-    let mut texts = ops.flatten().filter(|op| op.op == Opcode::Str);
-    Some(texts.find_map(|op| odd(&TransformList::parse(plan.str(StrId(op.args[0] as u32)))?)))
+    let bindings = boxes.flat_map(|node| node_bindings(plan, &node).collect::<Vec<_>>());
+    let in_box = bindings
+        .filter(|b| b.is_style(StyleId::Transform))
+        .map(|b| {
+            let ops = exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0);
+            let mut texts = ops.flatten().filter(|op| op.op == Opcode::Str);
+            texts.find_map(|op| odd(&TransformList::parse(plan.str(StrId(op.args[0] as u32)))?))
+        });
+    let mut lists = rules
+        .iter()
+        .flat_map(Keyframes::transforms)
+        .map(odd)
+        .chain(in_box)
+        .peekable();
+    lists.peek()?;
+    Some(lists.flatten().next())
 }
 
 fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Option<CompileError> {
