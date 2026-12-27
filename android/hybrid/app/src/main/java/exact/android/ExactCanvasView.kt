@@ -173,7 +173,8 @@ class ExactCanvasView(
             BOUND_DASHES && vectors.moves || SWIPE_ROWS && swipes?.rowCloses == true
     private var lastGesturesVersion: Int = -1
     internal inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
-    internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling() || scene.selectionScrolls
+    internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling() ||
+        TEXT_SELECTION && scene.selectionScrolls
 
     // Give the ripple its own display list so its frames can reuse the recorded scene.
     private val rippleLayer = object : View(context) {
