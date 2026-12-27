@@ -295,7 +295,7 @@ component App:
 
 The options can come from state or a `resource` through a `for`. Give an `option` a `value` when the field should hold something else than its text. A field with `type="password"` takes no `list`.
 
-On iOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and tap the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. The browser chooses how to show suggestions on the web.
+On iOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and tap the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. An iOS app with a `canvas` that `data/` draws offers no suggestions. The browser chooses how to show suggestions on the web.
 
 On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Only the web offers suggestions in these pickers. Hosts other than the web and iOS refuse `list` on a text field. Show a `button` for each suggestion below the field there.
 
