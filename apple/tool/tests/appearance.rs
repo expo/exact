@@ -233,6 +233,7 @@ typealias SceneScrollBase = ChainScroll
 typealias SceneContentBase = UIView
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func bindLinkDestination(_: SessionView, _: UIView) {}
+@MainActor func routePage(_ page: UIViewController?) -> UIViewController? { page }
 @MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
     if policy & 4 != 0 {
         return LayoutPan { [weak host] sample in
@@ -451,6 +452,7 @@ typealias PlatformLabel = UILabel
             dir.join("HitProbe.h").display().to_string(),
             dir.join("Scene.swift").display().to_string(),
             source("swift/App.swift"),
+            source("accessibility/NavigationAccessibility.swift"),
             source("swift/NoTestIdentifiers.swift"),
             source("swift/ScrollTouch.swift"),
             source("scroll/ChainScroll.swift"),

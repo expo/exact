@@ -64,7 +64,8 @@ const OWN_BUILD_ONLY: [(&str, &str); 20] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 9] = [
+const STAND_INS: [&str; 10] = [
+    "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
     "apple/fonts/FaceOptionsStub.swift",
     "apple/image-pipeline/SymbolVariantStub.swift",
@@ -308,22 +309,34 @@ fn each_control_alone_links_the_input_that_it_sends() {
     }
 }
 
-/// A file that the build adds to every app belongs in the list whose lines are limited.
+/// Hello and Notes both use the flat list. An alert links the accessibility tree instead.
 #[test]
 fn unrelated_apps_share_only_the_files_that_every_app_links() {
-    let link = |app| {
-        let own = BuildAction::LinkOwn(Own::Core);
-        let options = Options::release(false);
-        let own = Linked::of(own, options, &root().join(app), &Included::new()).unwrap();
-        let files = own
+    let link = |app: &str| {
+        let source = root().join(format!("apps/{app}/app.contract"));
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        let flag = |name| linked.names.contains(&format!("-D {name}"));
+        for (file, selected) in [
+            ("accessibility/FlatAccessibility", !flag("ACCESSIBILITY")),
+            ("accessibility/NavigationAccessibility", flag("NAVIGATION")),
+            ("appearance/SessionAppearance", flag("APPEARANCE")),
+            ("scroll/ScrollExtents", flag("SCROLL")),
+        ] {
+            let path = format!("apple/{file}.swift");
+            assert_eq!(linked.names.contains(&path), selected, "{app} {file}");
+        }
+        linked
             .names
             .into_iter()
-            .filter(|name| name.ends_with(".swift"));
-        files.collect::<BTreeSet<_>>()
+            .filter(|name| name.ends_with(".swift"))
+            .collect::<BTreeSet<_>>()
     };
-    let shared = &link("apps/hello/app.contract") & &link("apps/notes/app.contract");
-    let every = crate::ratchets::LINKED.map(|file| format!("apple/{file}"));
-    assert_eq!(shared, BTreeSet::from(every));
+    let shared = &link("hello") & &link("notes");
+    let mut every = BTreeSet::from(crate::ratchets::LINKED.map(|file| format!("apple/{file}")));
+    assert_eq!(&shared & &link("apple-alerts"), every);
+    every.insert("apple/accessibility/FlatAccessibility.swift".to_owned());
+    assert_eq!(shared, every);
 }
 
 #[test]

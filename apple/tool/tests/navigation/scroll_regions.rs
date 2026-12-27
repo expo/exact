@@ -19,15 +19,11 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         .split_once("\n\n    func fitViewport(")
         .unwrap();
 
-    let extents = &applier_src[applier_src.find("    func preGrowScrollExtents").unwrap()..];
-    let (extents, after_extents) = extents
-        .split_once("\n  #endif\n  private func childPositions<")
-        .unwrap();
-    let refit = &after_extents[after_extents
+    let extents = include_str!("../../../scroll/ScrollExtents.swift");
+    let dismissal = &applier_src[applier_src
         .find("\n@MainActor func applyKeyboardDismissal(")
         .unwrap()..];
-    let refit_end = refit.find("\n#endif\n").unwrap();
-    let refit = &refit[..refit_end + "\n#endif\n".len()];
+    let (dismissal, _) = dismissal.split_once("\n\n").unwrap();
 
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])
@@ -48,7 +44,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
                        fold: &str,
                        viewport: &str,
                        ext: &str,
-                       rf: &str,
                        margin_cb: &str|
      -> (bool, String) {
         let dir = tempfile::tempdir().unwrap();
@@ -62,7 +57,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         fs::write(
             &ext_path,
             format!(
-                "import UIKit\nclass ScreenController: UIViewController {{\n  func fitViewport(_: SessionView, cover _: Bool) {{}}\n  #if VIEWPORT\n{margin_cb}\n  #endif\n}}\nextension SessionView {{\n  #if SCROLL\n{ext}\n  #endif\n}}\n{rf}"
+                "import UIKit\nclass ScreenController: UIViewController {{\n  func fitViewport(_: SessionView, cover _: Bool) {{}}\n  #if VIEWPORT\n{margin_cb}\n  #endif\n}}\n{ext}\n{dismissal}"
             ),
         )
         .unwrap();
@@ -165,13 +160,12 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             fold_src.as_str(),
             viewport,
             extent,
-            refit,
             margin_method,
             false,
             failure,
         )
     };
-    let variants: [(&str, &str, &str, &str, &str, &str, bool, &str); 13] = [
+    let variants: [(&str, &str, &str, &str, &str, bool, &str); 13] = [
         border(
             "origin",
             viewport_src.as_str(),
@@ -203,7 +197,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &viewport_src,
             extents,
-            refit,
             margin_method,
             true,
             "SCROLL_WIDTH_AND_REGIONS_OK",
@@ -213,7 +206,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &seed_fold,
             &viewport_src,
             extents,
-            refit,
             margin_method,
             false,
             "controller document margins lost",
@@ -223,7 +215,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &seed_unread,
             &viewport_src,
             extents,
-            refit,
             margin_method,
             false,
             "safe-area-only session sampled document regions",
@@ -233,7 +224,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &viewport_src,
             extents,
-            refit,
             &seed_app_margin,
             false,
             "viewLayoutMarginsDidChange did not schedule layout",
@@ -243,7 +233,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &viewport_src,
             &seed_fractional_clipped,
-            refit,
             margin_method,
             false,
             "clipped fractional width exceeded port",
@@ -253,7 +242,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &viewport_src,
             &seed_authored_margin,
-            refit,
             margin_method,
             false,
             "authored D5.1 margins lost horizontal travel",
@@ -263,7 +251,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             &fold_src,
             &seed_late_plain,
             extents,
-            refit,
             margin_method,
             false,
             "late plain side inset gained sideways travel",
@@ -274,13 +261,13 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     std::thread::scope(|scope| {
         let handles: Vec<_> = variants
             .iter()
-            .map(|&(name, fold, vp, ext, rf, mcb, expect_ok, needle)| {
+            .map(|&(name, fold, vp, ext, mcb, expect_ok, needle)| {
                 scope.spawn(move || {
                     (
                         name,
                         expect_ok,
                         needle,
-                        run_variant(name, fold, vp, ext, rf, mcb),
+                        run_variant(name, fold, vp, ext, mcb),
                     )
                 })
             })
