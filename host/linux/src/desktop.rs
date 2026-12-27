@@ -427,7 +427,7 @@ impl WindowState {
         } else {
             controls
         };
-        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some());
+        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
         while let Some(mut c) = controls.next() {
@@ -743,6 +743,7 @@ impl WindowState {
             &self.editors,
             aim,
             frame.edit,
+            &self.input,
         ));
         if let Some(update) = &self.reorder {
             update(mounts, order, frame.receipt);
@@ -1371,6 +1372,19 @@ async fn session(
             window.close();
             continue;
         }
+        #[cfg(feature = "commands")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    ranges: Some(ask), ..
+                })),
+                _,
+            )) => {
+                ask.answer(&state.widgets);
+                continue;
+            }
+            event => event,
+        };
         #[cfg(feature = "surfaces")]
         let event = match event {
             Either::Right((Some(Ok(Frame { drawn, .. })), _)) if !drawn.is_empty() => {

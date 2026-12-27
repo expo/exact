@@ -2716,6 +2716,21 @@
             "clientId": { "type": "string", "minLength": 1 },
             "scopes": { "$ref": "#/properties/auth/oneOf/1/properties/scopes" },
             "secret": { "$ref": "#/properties/auth/oneOf/1/properties/secret" },
+            "tokenRequest": {
+              "description": "How the service's token requests and answers differ from RFC 6749.",
+              "type": "object",
+              "properties": {
+                "format": { "enum": ["form", "json"] },
+                "headers": {
+                  "description": "Public header values. They ship with the app.",
+                  "type": "object",
+                  "additionalProperties": { "type": "string", "minLength": 1 }
+                },
+                "usernameField": { "type": "string", "minLength": 1 },
+                "subjectField": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            },
             "web": { "$ref": "#/$defs/webCookieSession" }
           },
           "additionalProperties": false

@@ -145,6 +145,9 @@ pub(super) struct Frame {
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
     pub epoch: u64,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "commands")]
+    pub ranges: Option<native::ranges::Ask>,
     #[cfg(feature = "tray")]
     pub status: Vec<tray::Item>,
     /// Such a frame carries nothing else.
@@ -665,6 +668,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         && exact_core_plan::focus_looks(surface.engine.plan()),
                     #[cfg(feature = "commands")]
                     epoch,
+                    #[cfg(feature = "commands")]
+                    ranges: None,
                     #[cfg(feature = "tray")]
                     status,
                     #[cfg(feature = "tray")]
@@ -1058,6 +1063,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                #[cfg(feature = "commands")]
+                Action::Selected(..) => {}
                 #[cfg(feature = "commands")]
                 Action::Choose(t, frame, _) => {
                     changed = true;
