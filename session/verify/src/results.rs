@@ -222,7 +222,9 @@ impl Checks {
             .push("late, duplicate, and newer-first delivery through the one-shot door".into());
         let mut detail = format!("{} late schedules, {} duplicate deliveries, {} newer-first pairs and {} retired-capability deliveries", self.late, self.duplicates, self.pairs, self.retired);
         if calls || self.app.ran() {
-            let reply = if calls {
+            let reply = if ctx.native.is_some() {
+                "app.ts with a fresh native model"
+            } else if calls {
                 "the kept carrier reply"
             } else {
                 "a refusal, because the walk runs no native code"

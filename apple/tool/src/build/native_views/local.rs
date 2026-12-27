@@ -399,8 +399,13 @@ fn resolve_packages(
             library.swift(&module)
         } else {
             let mut bindings = String::new();
-            if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
-                bindings.push_str("typealias MapSurface = MapCamera\n");
+            if id == local::MAPS_PROVIDER {
+                let level = local::maps::Level::of(plan);
+                if level == local::maps::Level::Camera {
+                    bindings.push_str("typealias MapSurface = MapCamera\n");
+                } else if !level.has_points() {
+                    bindings.push_str("typealias MapSurface = MapLayers\n");
+                }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
             for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {

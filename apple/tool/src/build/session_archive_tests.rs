@@ -181,6 +181,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             access_options: false,
             access_focus: false,
             press_detail: mask & 2048 != 0,
+            apple_backdrop: false,
+            modal_panels: false,
             popover_side: false,
             popover_anchor: false,
             background_layers: false,
@@ -359,8 +361,10 @@ fn resident_rust_flags_match_the_uikit_host() {
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert!(flags.contains("exact_apple_markdown"));
+            assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
             assert!(flags.contains("exact_popover_anchor"));
+            assert!(flags.contains("exact_popovers"));
             assert!(flags.contains("exact_advisory"));
             assert!(flags.contains("exact_access_focus"));
             assert_eq!(flags.contains("exact_ios_development"), development);
@@ -571,6 +575,36 @@ fn markdown_labels_select_native_run_records_and_the_reader() {
                 "session",
             );
             assert!(args.iter().any(|arg| arg.contains("exact_apple_markdown")));
+        }
+    }
+}
+
+#[test]
+fn only_a_dialog_with_popover_selects_modal_state() {
+    use crate::build::{core_product::Selected, swift_link, BuildAction};
+    let app = crate::root().join("apps/hello");
+    for (tag, selected) in [("column", false), ("dialog", true)] {
+        let source = format!("component App:\n  view:\n    {tag} popover=\"manual\" id=\"panel\":\n      text \"Review\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut sources = Vec::new();
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ModalPanels.swift")),
+            selected,
+            "{tag}"
+        );
+        for flag in ["exact_popovers", "-modal-panels"] {
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                selected,
+                "{tag} {flag}"
+            );
         }
     }
 }

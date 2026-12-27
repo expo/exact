@@ -737,6 +737,7 @@ pub(crate) mod dialogs {
         session: &mut ShownSession,
         nodes: *const u32,
         count: usize,
+        snapshot: *const c_void,
     ) {
         let loaded = session
             .engine()
@@ -746,6 +747,9 @@ pub(crate) mod dialogs {
         } else {
             slice::from_raw_parts(nodes, count)
         };
+        loaded
+            .engine
+            .report_modal_panels(exact_apple_session::modal_panels(snapshot));
         loaded.engine.set_presented_dialogs(open);
     }
 

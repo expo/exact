@@ -896,7 +896,7 @@ final class SlidingPagesTest {
         trial.canvas.setVideoPaint$main(new VideoPaint((node, canvas, w, h) -> Unit.INSTANCE, () -> Unit.INSTANCE, (node, canvas, w, h) -> {
             if (canvas != null) canvas.translate(123, 0);
             return true;
-        }));
+        }, id -> null));
         trial.page(3, GREEN);
         trial.view(3, KIND_VIDEO);
         trial.change(new int[0], 2, 3);

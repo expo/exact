@@ -171,7 +171,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. Android and the web draw the points of a GeoJSON file in clusters. iOS and macOS refuse them for now. The owner released `map-user` on the web for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. The owner released clustered GeoJSON points on all four hosts. The owner released `map-user` on the web for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
 - **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -404,8 +404,8 @@ than the beta still needs that reason answered.
   reusable style, so a scheme change preserves the open draft.
 
 - **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
-  releases `::backdrop` on Android, with its blur, and the color on Linux.
-  iOS, macOS and Windows still refuse the part.
+  releases `::backdrop` with blur on painted iOS panels, macOS panel previews
+  and Android, and the color on Linux. Windows still refuses the part.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner

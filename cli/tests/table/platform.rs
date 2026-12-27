@@ -129,9 +129,14 @@ column opacity=(shown ? 1 : 0.5) transition=(page.platform == "ios" ? "opacity 4
         let out = run_app(&format!("exact check {host}"), &moving);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    // A transition that Android would have to take is refused, and so is a value no host reads.
-    let both = moving.replace("== \"ios\"", "== \"ios\" || shown");
-    let out = run_app("exact check android", &both);
+    // A transition that Android would have to compute is refused, and so is a value no host reads.
+    let computed = moving
+        .replace(
+            "state shown = false\n",
+            "state shown = false\n  state time = 400\n",
+        )
+        .replace(": \"none\"):", ": `opacity ${time}ms`):");
+    let out = run_app("exact check android", &computed);
     assert!(finding(&out, motion).is_some(), "{:?}", out.findings);
     let faulty = moving.replace("400ms", "400mm");
     let places = HOSTS.map(|host| {
