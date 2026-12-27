@@ -1007,6 +1007,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `truncationchange` yet. Always offer the full text.".into()
                 } else if handler.event == EventKind::Scrollsnapchange {
                     "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
+                } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {
+                    format!("Windows does not deliver `{}` yet. Put buttons beside it that run the same action.", handler.event.name())
                 } else {
                     format!("Windows does not deliver the event {:?} yet.", handler.event)
                 },

@@ -55,7 +55,7 @@ extension SessionView: UIDropInteractionDelegate {
     _ interaction: UIDropInteraction, _ session: UIDropSession, _ item: LocalLinkTransfer,
     _ scene: Snapshot, drops: Bool = false
   ) -> DropPath {
-    if session.localDragSession != nil,
+    if localItem(session) != nil,
       let path = tabDropPath(self, item, session, scene, drops: drops)
     {
       return path

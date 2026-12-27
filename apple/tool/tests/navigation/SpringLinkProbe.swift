@@ -443,6 +443,12 @@ final class RepeatingProvider: NSItemProvider, @unchecked Sendable {
   precondition(!FileManager.default.fileExists(atPath: partial.directory.path))
 }
 
+func namedLinkFiles(_ paths: [String], _ names: [String], _ resources: URL?) -> [LinkPhoto]? {
+  guard let resources else { return nil }
+  let storage = ExactAppFiles(home: resources.path, mac: nil)
+  return LinkPhoto.collection(paths, names, resources, storage)
+}
+
 @main
 enum Probe {
   @MainActor static func checkReceivingViewport(_ host: SessionView, _ window: UIWindow) {
@@ -828,6 +834,47 @@ enum Probe {
     precondition(album("assets%2F..%2Fother.jpg\n", "X\n") == nil)
     precondition(album("assets%2Fescape.jpg\n", "X\n") == nil)
     precondition(album("", "") == nil)
+    do {
+      let temp = folder.appendingPathComponent("tmp")
+      try! FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+      let downloaded = temp.appendingPathComponent("a81f.pdf")
+      try! firstBytes.write(to: downloaded)
+      let data = folder.appendingPathComponent("Library/Application Support/data")
+      let mail = data.appendingPathComponent("mail")
+      let sibling = data.appendingPathComponent("mailbox")
+      for dir in [mail, sibling] {
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try! firstBytes.write(to: dir.appendingPathComponent("a.pdf"))
+      }
+      let path = "app:/data/mail/a.pdf\n"
+      let name = "Report.pdf\n"
+      precondition(album(path, name) == nil)
+      try! JSONEncoder().encode(["app:/data/mail"]).write(
+        to: folder.appendingPathComponent("ExactDragReads.json"))
+      precondition(album(path, name)?.files == true)
+      try! FileManager.default.createSymbolicLink(
+        at: mail.appendingPathComponent("alias"), withDestinationURL: sibling)
+      for other in ["mailbox", "mail/../mailbox", "mail/alias"] {
+        precondition(album("app:/data/\(other)/a.pdf\n", name) == nil)
+      }
+      let fileItems = album("app:/tmp/a81f.pdf\n", "Report.pdf\n")!.dragItems()
+      try! FileManager.default.removeItem(at: downloaded)
+      let local = HeldDrop()
+      local.items = fileItems
+      precondition(FileDrop.transfer(local) != nil)
+      let provider = fileItems[0].itemProvider
+      precondition(provider.suggestedName == "Report.pdf")
+      var received: Data?
+      provider.loadFileRepresentation(forTypeIdentifier: UTType.pdf.identifier) { url, _ in
+        let data = url.flatMap { try? Data(contentsOf: $0) }
+        DispatchQueue.main.async { received = data }
+      }
+      let deadline = Date(timeIntervalSinceNow: 5)
+      while received == nil && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      precondition(received == firstBytes)
+    }
     let fileOffer = album(pair, titles)!
     precondition(fileOffer.files && fileOffer.photos.map(\.name) == ["山.jpg", "A%.png"])
     @MainActor func missing(_ title: String, _ body: String) -> LinkOffer? {
