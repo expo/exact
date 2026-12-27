@@ -2,6 +2,10 @@ import ShelfKit
 import SwiftUI
 import WidgetKit
 
+#if canImport(ExactModules) || canImport(ExactAppModules) || canImport(LocalShelf) || canImport(CatalogKit)
+  #error("The widget can import an app-only module")
+#endif
+
 @main struct ShelfWidgets: WidgetBundle {
   var body: some Widget {
     LastBook()

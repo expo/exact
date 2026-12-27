@@ -7,5 +7,5 @@
       "widgetBundle": { "folder": "ios/Widgets", "product": "ShelfKit" }
     }
   },
-  "packages": ["local/shelf"]
+  "packages": ["local/shelf", "local/catalog"]
 }

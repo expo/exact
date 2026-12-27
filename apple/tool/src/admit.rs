@@ -913,14 +913,12 @@ pub fn check_ios_plan(
         match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
         {
             Ok(mut packages) => {
-                if let Some(name) = build::widgets::own::product(&manifest) {
-                    if let Err(message) = packages.check_widget_product(name) {
-                        refusals.push(app_error(
-                            Some("widgetBundle.product".into()),
-                            message,
-                            None,
-                        ));
-                    }
+                if let Err(message) = packages.check_widget_product(&manifest) {
+                    refusals.push(app_error(
+                        Some("widgetBundle.product".into()),
+                        message,
+                        None,
+                    ));
                 }
                 if let Err(message) = packages.select_share_claim(plan, &manifest.json, is_origin) {
                     refusals.push(app_error(Some("share_target.claim".into()), message, None));

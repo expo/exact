@@ -685,8 +685,11 @@ enum Composition<'a> {
 }
 
 impl Packages {
-    pub(crate) fn check_widget_product(&self, name: &str) -> Result<(), String> {
-        self.graph.widget(name).map(drop)
+    pub(crate) fn check_widget_product(&self, manifest: &contract::Manifest) -> Result<(), String> {
+        if let Some(name) = crate::build::widgets::own::product(manifest) {
+            self.graph.widget(name)?;
+        }
+        Ok(())
     }
 
     pub(in crate::build) fn attach_widget_product(
@@ -698,10 +701,6 @@ impl Packages {
         let mut graph = self.graph.widget(name)?;
         let search = graph.build(ctx, &self.lock, args)?;
         args.extend(search);
-        for bundle in graph.bundle_names() {
-            reject_if!(ctx.resources.join(bundle).exists() =>
-                "A widget resource already has the name {}. Rename it.", bundle.to_string_lossy());
-        }
         graph.copy_bundles(ctx.resources)
     }
 

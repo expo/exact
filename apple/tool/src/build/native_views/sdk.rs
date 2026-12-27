@@ -167,6 +167,13 @@ impl Graph {
     }
 
     pub(super) fn copy_bundles(&self, bundle: &Path) -> Result<(), String> {
+        if self.extension && !self.bundles.is_empty() {
+            let existing = entries(bundle)?;
+            for name in self.bundle_names() {
+                reject_if!(existing.iter().any(|path| path.file_name().is_some_and(|file| file.eq_ignore_ascii_case(name))) =>
+                    "A widget resource already has the name {}. Rename it.", name.to_string_lossy());
+            }
+        }
         for source in self.bundles.values() {
             let target = bundle.join(source.file_name().unwrap());
             reject_if!(target.is_symlink() => "resource bundle destination is a symlink");
@@ -556,6 +563,31 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
 }
 
 #[test]
+fn widget_resources_cannot_replace_a_file_even_with_different_case() {
+    let temp = tempfile::tempdir().unwrap();
+    let extension = temp.path().join("ExactWidgets.appex");
+    fs::create_dir(&extension).unwrap();
+    fs::create_dir(temp.path().join("ShelfKit_ShelfKit.bundle")).unwrap();
+    let mut graph = Graph {
+        extension: true,
+        ..Default::default()
+    };
+    graph.resources(temp.path()).unwrap();
+    for name in ["ShelfKit_ShelfKit.bundle", "shelfkit_shelfkit.bundle"] {
+        let original = extension.join(name);
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("data"), "keep").unwrap();
+        let error = graph.copy_bundles(&extension).unwrap_err();
+        assert!(
+            error.contains("ShelfKit_ShelfKit.bundle") && error.contains("Rename"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(original.join("data")).unwrap(), "keep");
+        fs::remove_dir_all(original).unwrap();
+    }
+}
+
+#[test]
 #[ignore = "compiles an extension-unsafe Swift product for the iOS Simulator"]
 fn widget_product_cannot_call_app_only_apis() -> crate::Result<()> {
     let temp = tempfile::tempdir()?;
@@ -569,6 +601,7 @@ fn widget_product_cannot_call_app_only_apis() -> crate::Result<()> {
         ),
         package.join("Package.swift"),
     )?;
+    fs::write(sources.join("empty.txt"), "")?;
     fs::write(
         sources.join("Unsafe.swift"),
         "import UIKit\n@MainActor public func app() -> UIApplication { UIApplication.shared }",
