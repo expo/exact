@@ -60,6 +60,9 @@ impl Candidate {
                 crate::failure_view::Target::Tail(_) => {
                     "declare a named failure view under the target's `failedMore` guard"
                 }
+                crate::failure_view::Target::Mutation(_) => {
+                    "declare a named failure view under the target's `failed` guard, or show a state that its `on failed` sets"
+                }
                 _ => "declare a named failure view under the target's `failed` guard",
             })?;
         let base = replay(&self.path, false)?;

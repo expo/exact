@@ -296,6 +296,7 @@ pub(super) fn ios_dynamic_recipe(
     flags.extend(cfgs([
         (true, SELECTS),
         (true, DYNAMIC),
+        (true, "exact_layout_pan"),
         (true, "exact_selection_events"),
         (true, "exact_scroll_drags"),
         (host.config.uikit.sheet_return, "exact_sheet_return"),
@@ -805,7 +806,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
-        (plan.layout_pan, "exact_layout_pan"),
+        (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.text_size_limit, "exact_text_size_limit"),

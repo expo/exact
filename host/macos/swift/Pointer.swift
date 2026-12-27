@@ -135,6 +135,23 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   fileprivate func key(_ event: NSEvent, _ active: () -> NSWindow?) -> Bool { false }
   fileprivate func animate() -> Bool { false }
 
+  fileprivate func startsPan(_ box: SceneBoxView, _ event: NSEvent) -> Bool {
+    let policy = box.pointerTarget.touch
+    guard policy & 4 != 0 else { return false }
+    guard policy >> 8 != 0 else { return true }
+    let p = event.locationInWindow
+    let b = box.convert(box.bounds, to: nil)
+    guard p.x >= b.minX, p.x <= b.maxX, p.y >= b.minY, p.y <= b.maxY else { return false }
+    let distance: CGFloat
+    switch (policy >> 6) & 3 {
+    case 0: distance = p.x - b.minX
+    case 1: distance = b.maxX - p.x
+    case 2: distance = b.maxY - p.y
+    default: distance = p.y - b.minY
+    }
+    return distance <= CGFloat(Float(bitPattern: (policy >> 8) << 7))
+  }
+
   private func listeners(_ host: SessionView, _ hit: NSView?, up: Bool = false) -> [Listener] {
     guard let box = hit as? SceneBoxView, let scene = host.snapshot else { return [] }
     return sequence(first: box, next: \.enclosingBox).compactMap { view in
@@ -157,7 +174,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       let drag = macPointerBox(hit) { box in
         let t = box.pointerTarget
         return !snapshot.inert(box.nodeId)
-          && (t.touch & 4 != 0 || (t.motion && t.down && t.up) || grip(box.nodeId))
+          && (startsPan(box, event) || (t.motion && t.down && t.up) || grip(box.nodeId))
       }
       let box =
         drag
@@ -170,6 +187,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       else { return nil }
       let c = Contact(box, node, event)
       c.canDrag = drag != nil
+      if !startsPan(box, event) { c.touch &= ~4 }
       return c
     }
     guard let box = macPointerBox(hit, { $0.pointerTarget.motion && !snapshot.inert($0.nodeId) }),
@@ -228,7 +246,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   private func pan(
     _ host: SessionView, _ c: Contact, ending: Bool = false, interrupted: Bool = false
   ) {
-    guard c.panning, live(c, host)?.pointerTarget.touch == c.touch else { return }
+    guard c.panning, (live(c, host)?.pointerTarget.touch ?? 0) & 63 == c.touch & 63 else { return }
     let p = c.last.locationInWindow
     let scale = host.pointerRoot === host ? host.pageZoom.factor : 1
     if p != c.delivered {
@@ -236,7 +254,9 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       c.delivered = p
       send(host, c.target, .pan, "\((p.x - previous.x) / scale),\((previous.y - p.y) / scale)")
     }
-    guard ending, held === c, live(c, host)?.pointerTarget.touch == c.touch else { return }
+    guard ending, held === c, (live(c, host)?.pointerTarget.touch ?? 0) & 63 == c.touch & 63 else {
+      return
+    }
     finishPan(
       host, c, interrupted ? .zero : NSPoint(x: c.velocity.x / scale, y: c.velocity.y / scale),
       interrupted)

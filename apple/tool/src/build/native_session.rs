@@ -377,6 +377,10 @@ impl Host {
             required_cfgs: [
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (
+                    exact_core_plan::presentation::conditional_pan(plan),
+                    "exact_layout_pan",
+                ),
             ]
             .into_iter()
             .filter_map(|(selected, cfg)| selected.then_some(cfg))

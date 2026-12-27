@@ -741,7 +741,10 @@ pub(super) fn archive_command(
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
-            (account.archive.conditional_pan, "exact_layout_pan"),
+            (
+                account.archive.conditional_pan || development,
+                "exact_layout_pan",
+            ),
             (account.archive.slider_limits, "exact_slider_limits"),
             (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),
