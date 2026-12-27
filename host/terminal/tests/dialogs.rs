@@ -75,7 +75,7 @@ impl App {
 
     /// Move the focus to a control with Tab.
     fn tab_to(&mut self, id: &str) {
-        for _ in 0..10 {
+        for _ in 0..20 {
             if self.0.focused() == Some(self.node(id)) {
                 return;
             }
@@ -181,6 +181,9 @@ const EDGES: &str = r#"component App:
   state log = ""
   state off = false
   state kept = false
+  state there = false
+  state sealed = false
+  state turn = 1
   action ask:
     pending = some("A")
   action finish(answer: string?):
@@ -211,6 +214,16 @@ const EDGES: &str = r#"component App:
   action refocus:
     close("held")
     focus("last")
+  action renew:
+    close("held")
+  action prepare:
+    there = true
+  action seal:
+    sealed = true
+  action remount:
+    turn = turn + 1
+  action reset:
+    log = `${log}reset;`
   view:
     column width="100%" height="100%":
       button "First" id="first"
@@ -221,6 +234,9 @@ const EDGES: &str = r#"component App:
       button "Again" id="again-open" commandfor="again" command="show-modal"
       button "Stop" id="stop" press=stop
       button "Last" id="last"
+      button "Prepare" id="prepare" press=prepare commandfor="late" command="show-modal"
+      button "Seal" id="seal" press=seal commandfor="sealed" command="show-modal"
+      button "Turn" id="turn-open" commandfor="turned" command="show-modal"
       text `${pending ?? "none"} ${log}` id="state"
       dialog id="remove" bind=pending cancel=cancel close=finish width="30ch" height="4lh" aria-label="Remove":
         button "No" id="no" commandfor="remove" command="close"
@@ -229,6 +245,7 @@ const EDGES: &str = r#"component App:
         button "Request" id="request" commandfor="held" command="request-close"
         button "Keep" id="keep" press=keep
         button "Refocus" id="refocus" press=refocus
+        button "Renew" id="renew" press=renew commandfor="held" command="show-modal"
       dialog id="again" close=reopen width="30ch" height="3lh" aria-label="Again":
         button "Top" id="top"
         button "Shut" id="shut" commandfor="again" command="close"
@@ -238,6 +255,17 @@ const EDGES: &str = r#"component App:
         button "Inner" id="inner-first"
         button "Under" id="under" press=under
         button "Done" id="done" commandfor="inner" command="close"
+      if there:
+        dialog id="late" width="30ch" height="3lh" aria-label="Late":
+          button "Late" id="late-button"
+      dialog id="sealed" inert=sealed width="30ch" height="3lh" aria-label="Sealed":
+        button "Sealed" id="sealed-button"
+      for n in [turn] key=n:
+        dialog id="turned" close=reset width="30ch" height="3lh" aria-label="Turned":
+          button "Over" id="over-open" commandfor="over" command="show-modal"
+      dialog id="over" width="30ch" height="3lh" aria-label="Over":
+        button "Remount" id="remount" press=remount commandfor="turned" command="close"
+        button "Away" id="away" commandfor="over" command="close"
 "#;
 
 #[test]
@@ -346,4 +374,63 @@ fn a_reload_keeps_the_control_that_opened_a_dialog() {
     app.is(&["held"], "keep", "none");
     app.key("Escape");
     app.is(&[], "held-open", "none");
+}
+
+#[test]
+fn a_command_opens_the_dialog_that_its_press_mounts() {
+    let mut app = App::of(EDGES);
+    app.enter("prepare");
+    app.is(&["late"], "late-button", "none");
+    app.key("Escape");
+    app.is(&[], "prepare", "none");
+}
+
+#[test]
+fn a_command_opens_no_dialog_that_its_press_makes_inert() {
+    let mut app = App::of(EDGES);
+    app.enter("seal");
+    app.is(&[], "seal", "none");
+}
+
+#[test]
+fn a_command_closes_the_dialog_that_its_press_mounts_again() {
+    let mut app = App::of(EDGES);
+    app.enter("turn-open");
+    app.enter("over-open");
+    app.enter("remount");
+    app.is(&["over"], "remount", "none reset;");
+    app.enter("away");
+    app.is(&[], "turn-open", "none reset;");
+}
+
+#[test]
+fn a_press_that_closes_a_dialog_which_its_command_opens_starts_the_focus_anew() {
+    let mut app = App::of(EDGES);
+    app.enter("held-open");
+    app.enter("renew");
+    app.is(&["held"], "request", "none");
+    app.key("Escape");
+    app.is(&[], "held-open", "none");
+}
+
+#[test]
+fn a_focus_that_moves_without_a_scene_change_is_drawn() {
+    let source = r#"component App:
+  action renew:
+    close("d")
+    showModal("d")
+  view:
+    column width="100%" height="100%":
+      button "Open" id="open" commandfor="d" command="show-modal"
+      dialog id="d" width="30ch" height="3lh" aria-label="D":
+        button "Top" id="top"
+        button "Renew" id="renew" press=renew
+"#;
+    let mut app = App::of(source);
+    app.enter("open");
+    app.tab_to("renew");
+    let drawn = app.0.generation;
+    app.0.handle_key(Key::Named("Enter")).unwrap();
+    assert_eq!(app.0.focused(), Some(app.node("top")));
+    assert_ne!(app.0.generation, drawn);
 }

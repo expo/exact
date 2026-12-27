@@ -139,6 +139,7 @@ pub(crate) fn rows(
                 if leads {
                     lead = (end, cols + width);
                 } else if lead.1 > 0
+                    && !space
                     && cols + width > limit
                     && line_end.is_none_or(|(_, (_, inked))| inked == 0)
                 {
@@ -462,6 +463,9 @@ mod tests {
         }
         assert_eq!(texts("  word", 6), ["  word"]);
         assert_eq!(texts("  wo rd", 5), ["  wo", "rd"]);
+        // A space past the edge hangs, so the piece before it still fits.
+        assert_eq!(texts("  wo ", 4), ["  wo"]);
+        assert_eq!(texts("  wo rd", 4), ["  wo", "rd"]);
         assert_eq!(texts("  wo-rd", 4), ["wo-", "rd"]);
         assert_eq!(texts("  a    )b", 3), ["a", ")b"]);
         assert_eq!(texts("  ", 1), [""]);

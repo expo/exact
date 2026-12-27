@@ -950,6 +950,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .is_some_and(|(session, slot)| !self.view.slot_disabled(&session.reader(), slot))
     }
 
+    /// The node of the dialog with this id after the turns that have run, and whether the
+    /// dialog itself is inert.
+    pub fn terminal_dialog(&self, id: &str) -> Option<(u32, bool)> {
+        let reader = self.session.as_ref()?.reader();
+        let slot = self.mounted_slots(&reader).find(|slot| {
+            reader.get(*slot).is_some_and(|row| {
+                let is =
+                    |name, value: &str| row.properties.string(name).is_some_and(|v| v == value);
+                is(StringProperty::Id, id) && is(StringProperty::SemanticTag, "dialog")
+            })
+        })?;
+        let node = (self.view.numbers.held(slot)).or_else(|| reader.number(slot))?;
+        let inert = reader.get(slot)?.properties.flag(PropId::Inert as u16);
+        Some((node, inert == Some(true)))
+    }
+
     /// Close the open dialog `modal_id` for a person and send Close. With `cancelable`, send
     /// Cancel first, and stop if its action calls `preventDefault()`, or closes the dialog or
     /// opens it again.

@@ -495,8 +495,12 @@ impl<
                 self.reconcile_focus();
             }
             let commands = std::mem::take(&mut self.pending_commands);
+            let before = (self.focus, self.caret);
             for (name, args) in commands {
                 self.execute_command(&name, &args);
+            }
+            if (self.focus, self.caret) != before {
+                self.generation = self.generation.wrapping_add(1);
             }
         }
         self.clamp_scroll_offsets();
@@ -595,12 +599,8 @@ impl<
             "focus" => {
                 if let Some(id) = args.first().and_then(Value::as_str) {
                     if let Some(node) = self.find_by_id(id).or_else(|| self.find_by_test_id(id)) {
-                        let prev = (self.focus, self.caret);
                         self.focus = Some(node);
                         self.sync_caret_to_end(node);
-                        if (self.focus, self.caret) != prev {
-                            self.generation = self.generation.wrapping_add(1);
-                        }
                     }
                 }
             }
@@ -1106,19 +1106,18 @@ impl<
     }
 
     fn command_dialog(&mut self, action: &str, id: &str) -> Result<(), String> {
-        let dialog = self.companion.nodes.iter().find(|(_, m)| {
-            m.id.as_deref() == Some(id) && m.semantic_tag.as_deref() == Some("dialog")
-        });
-        let Some((&dialog, _)) = dialog else {
+        // The press can have mounted the dialog or changed it, which the snapshot does not
+        // show yet.
+        let Some((dialog, inert)) = self.engine.terminal_dialog(id) else {
             return Ok(());
         };
         match action {
             // A dialog that is inert itself stays closed. An inert page does not stop it.
-            "show-modal" => {
-                let item = self.snapshot.item(dialog);
-                if item.is_some_and(|d| d.node.flags & exact_scene::flag::AUTHOREDINERT == 0) {
-                    self.engine.show_terminal_modal(id);
-                }
+            "show-modal" if !inert => {
+                self.engine.show_terminal_modal(id);
+                // The press can have closed the dialog, whose focus then returns first.
+                let show = ("showModal".to_owned(), vec![Value::str(id)]);
+                self.pending_commands.push(show);
             }
             "close" | "request-close" => {
                 self.dismiss(id, Some(dialog), action == "request-close")?;
