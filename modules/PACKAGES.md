@@ -106,7 +106,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
-| [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
+| [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
@@ -1291,8 +1291,9 @@ describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
 
 Keep each `id` unique within its kind. Keep it stable to edit a child in
-place. Children can stand in `if` and `for`. In a loop, the `key` is the
-`id` of a child without one:
+place. An `if`, a `for` or a `match` on an optional value can hold map
+children. In a loop, the `key` supplies a missing `id` for a marker, line or
+polygon.
 
 ```contract
 for shop in shops key=shop.id:
@@ -1336,6 +1337,85 @@ open, an invalid center or child sends a message to `unavailable` and
 leaves the last valid map in place. On Android, `unavailable` also says once
 that the style did not load, and the map appears by itself when the network
 returns. On a device without OpenGL ES 3 it says so, and no map appears.
+
+On the web, `map-user` draws a dot at a position the app supplies. The map
+never requests location access. Set `accuracy` to a radius in meters to add
+a circle and `heading` to an angle from 0 to 360 degrees clockwise from true
+north to add a cone. Omit either value when it is unknown. The dot sits
+above routes and clustered places and below markers.
+
+On iOS, macOS and Android, `exact check` refuses `map-user`. A shared map
+can show a marker there. Replace `here` with the position your app has.
+
+```contract
+use Map, MapCenter from "@exact/maps"
+type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  derive here = MapCenter(latitude=37.78, longitude=-122.42)
+  view:
+    map center=here zoom=13 width="100%" height=320:
+      if page.platform == "web":
+        map-user center=here accuracy=400 heading=90
+      else:
+        map-marker id="me" coordinate=here label="You"
+```
+
+#### Many places from one file
+
+Each marker is a view of its own, so cap a list of markers at about 200. For a
+directory of thousands of places, put them into one
+[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. On Android and
+the web, `map-points` draws all of its points without a view for each:
+
+```contract
+use Map, MapCenter, MapFilter from "@exact/maps"
+
+component App:
+  state kinds: string[] = []
+  state selected = ""
+  action open(id: string):
+    selected = id
+  action cafes:
+    kinds = ["cafe"]
+  view:
+    column:
+      map center=MapCenter(latitude=47, longitude=8) zoom=5 width="100%" height=480 pointpress=open:
+        map-points src="assets/places.geojson" cluster color="AccentColor" filter=(kinds.length == 0 ? none : some(MapFilter(property="kind", values=kinds)))
+      button "Cafés" press=cafes
+      text selected
+```
+
+- `src` is a file under `assets/` or an `https://` address. On Android, list
+  the file under `assets` in `app.json`. On the web, another origin has to
+  allow the request with
+  [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+- The file is a `FeatureCollection` of `Point` features. Each has its own
+  `id` beside its `geometry`, a text or a whole number. `exact check` reads a
+  file of the app and refuses another shape or a missing ID. The map reports
+  such a file from a server, or one that does not arrive, through
+  `unavailable`. On the web, when you change `src`, the previous points
+  stay on the map until the replacement file passes these checks. A late
+  response from a file you no longer want cannot replace them.
+- `cluster` draws near points as one circle with their number. A press on it
+  moves in until it opens and then sends `onregionchange`, as a pan does.
+- `pointpress` receives the ID of a pressed point. With more than one
+  `map-points`, use IDs that differ between the files.
+- `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
+  `light-dark()` of two of these. The points follow dark mode, and on the web
+  the page does so once the app uses a color with a dark side elsewhere. On
+  Android, `AccentColor` is the device's accent. For a color of the app, write
+  it here.
+- `filter` shows the points whose text property has one of the values. An
+  empty list shows no point, and `none` shows all. A change sends only the name
+  of the property and the values to the map, and leaves the camera alone.
+
+Assistive technology does not find these points, since they are part of the
+picture. Show the places in a list beside the map too, and let a row open the
+same card.
+
+iOS and macOS do not draw `map-points` yet, and `exact check` refuses it there.
+Show `map-marker` for the places within the bounds of `onregionchange`.
 
 ### `@exact/media`
 
