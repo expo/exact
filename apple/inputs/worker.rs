@@ -61,7 +61,7 @@ struct PublishedMeta {
     #[cfg(exact_delivery_check)]
     delivery_check: bool,
     #[cfg(feature = "clipboard-writer")]
-    clipboard: Vec<String>,
+    clipboard: Vec<(Option<String>, u32, u32)>,
     #[cfg(not(exact_host_appkit))]
     quiet: BTreeMap<u32, (f64, f64)>,
     #[cfg(any(exact_host_appkit, test))]

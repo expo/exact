@@ -85,8 +85,7 @@ impl TextPresentation {
         };
         let bit = |p: StylePropId| 1u64 << (p.0 - 1);
         let stopped = |p: StylePropId| control && written & bit(p) == 0;
-        let unauthored =
-            |p: StylePropId, bounded: bool| implied & bit(p) != 0 || (bounded && stopped(p));
+        let unauthored = |p: StylePropId| implied & bit(p) != 0 || stopped(p);
         // A label paints the resolved colour, including a grouped header's
         // default. Only a native control needs to supply its own ink.
         if stopped(P::COLOR) {
@@ -99,7 +98,7 @@ impl TextPresentation {
         if stopped(P::FONT_SIZE) || (at_body && implied & bit(P::FONT_SIZE) != 0) {
             self.presence &= !1;
         }
-        if unauthored(P::WEIGHT, true) {
+        if unauthored(P::WEIGHT) {
             self.weight = 0;
         }
         if stopped(P::WEIGHT) {
@@ -117,7 +116,7 @@ impl TextPresentation {
         let button = kind == K::ButtonBox || (kind == K::Link && self.alignment == 2);
         if written & align != 0 || (button && implied & align != 0) {
             self.presence |= 64;
-        } else if unauthored(P::TEXT_ALIGN, true) {
+        } else if unauthored(P::TEXT_ALIGN) {
             self.presence &= !64;
         }
         if stopped(P::TEXT_ALIGN) {
@@ -140,9 +139,6 @@ impl TextPresentation {
         if stopped(P::FONT_FAMILY) {
             self.face.family = 0;
             *inherits &= !(1 << 9);
-        }
-        if unauthored(P::DIRECTION, false) {
-            self.presence &= !4;
         }
     }
     pub fn size(self, fixed: i32) -> f32 {

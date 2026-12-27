@@ -370,7 +370,7 @@ fn the_build_moves_a_provider_with_its_dependencies_and_profile() {
 }
 
 #[test]
-fn a_rust_provider_answers_async_and_read_operations_only() {
+fn a_rust_provider_answers_calls_and_streams() {
     let repository = repository();
     let app = repository.0.join("apps/shop");
     let generate = |declaration: &str, target| {
@@ -398,10 +398,6 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
         (
             "  present decode(text: string) -> bool\n",
             "Change `present decode`",
-        ),
-        (
-            "  stream codes: string latest-value\n",
-            "sends streams on Android, Linux and Windows alone, so ios refuses `stream codes`",
         ),
         ("  value ready: boolean\n", "ios refuses `value ready`"),
         (
@@ -442,7 +438,13 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
     assert!(error.unwrap_err().contains(expected));
 
     let codes = "  stream codes(from: string): Codes lossless(3)\n";
-    for target in [Target::Android, Target::Linux, Target::Windows] {
+    for target in [
+        Target::Ios,
+        Target::Macos,
+        Target::Android,
+        Target::Linux,
+        Target::Windows,
+    ] {
         let api = generate(codes, target).unwrap();
         for part in [
             "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",

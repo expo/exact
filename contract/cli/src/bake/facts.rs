@@ -165,6 +165,10 @@ pub(super) fn host_fact_answer(
                 .map(Some)
                 .map_err(unavailable)
         }
+        exact_plan::PLACED_WIDGETS => {
+            use exact_core_plan::host_facts::{project, HostFacts};
+            Ok(project(plan, row, &HostFacts::default()))
+        }
         "exactActivities" => {
             require_record()?;
             let mut fields = Vec::with_capacity(ty.fields.len as usize);

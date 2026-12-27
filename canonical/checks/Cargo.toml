@@ -25,6 +25,10 @@ exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
 png = "0.18"
 
+[[example]]
+name = "scroll"
+path = "scroll/canonical.rs"
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
 exact-gpu-vulkan = { path = "../../gpu/vulkan" }
@@ -32,6 +36,10 @@ exact-gpu-vulkan = { path = "../../gpu/vulkan" }
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-metal = { path = "../../gpu/metal" }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer", "objc2-core-foundation"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)"] }

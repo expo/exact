@@ -25,7 +25,7 @@ pub struct AppleAccess {
     /// The Bonjour services that the app can search for.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub service_types: BTreeSet<String>,
-    /// The CloudKit container that the grant names. Without one it follows the iOS bundle ID.
+    /// The CloudKit container that the grant names. Without one it follows the app bundle ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icloud_container: Option<String>,
     /// The same for the iCloud Documents grant.
@@ -88,12 +88,12 @@ const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
-const RECORDING: &str = "geolocation.background-updates";
+pub(super) const RECORDING: &str = "geolocation.background-updates";
 /// The provider runs at each start of the process, before a window opens.
 pub const LAUNCH: &str = "app.launch";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
-pub(super) fn check_background_requirements(
+pub(super) fn check_provider_requirements(
     grants: &[GrantSpec],
     target: Target,
 ) -> Result<(), String> {
@@ -102,6 +102,13 @@ pub(super) fn check_background_requirements(
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
+    if target == Target::Macos && requires("fs.write") {
+        return Err(
+            "Remove `requires fs.write` from the macOS provider. To release a picked file, \
+             declare `requires fs.read`, grant `fs.read app:/tmp` and call `releasePickedFile`."
+                .into(),
+        );
+    }
     for (capability, base) in [
         (RECORDING, Some("geolocation")),
         (CALLS, Some("media.microphone")),
@@ -110,9 +117,15 @@ pub(super) fn check_background_requirements(
         if !requires(capability) {
             continue;
         }
-        if target != Target::Ios {
+        let on_android = capability == RECORDING;
+        if target != Target::Ios && !(on_android && target == Target::Android) {
+            let hosts = if on_android {
+                "requires iOS or Android"
+            } else {
+                "is iOS only"
+            };
             return Err(format!(
-                "{capability} is iOS only. Select a provider without {capability} on {}.",
+                "{capability} {hosts}. Select a provider without {capability} on {}.",
                 target.as_str()
             ));
         }
@@ -122,26 +135,25 @@ pub(super) fn check_background_requirements(
             ));
         }
     }
-    if requires(ICLOUD_DOCUMENTS) && !matches!(target, Target::Ios | Target::Macos) {
-        return Err(format!(
-            "{ICLOUD_DOCUMENTS} requires iOS or macOS. On {}, select a module without it. \
-             That module can read a file that the person picks.",
-            target.as_str()
-        ));
-    }
     for (grant, instead) in [
+        (ICLOUD_DOCUMENTS, "read a file that the person picks"),
         (
             CLOUDKIT,
             "reach the container through CloudKit Web Services",
         ),
-        (HEALTH_BACKGROUND, "read new samples when the app opens"),
     ] {
-        if requires(grant) && target != Target::Ios {
+        if requires(grant) && !matches!(target, Target::Ios | Target::Macos) {
             return Err(format!(
-                "{grant} is iOS only. On {}, select a module without it. That module can {instead}.",
+                "{grant} requires iOS or macOS. On {}, select a module without it. That module can {instead}.",
                 target.as_str()
             ));
         }
+    }
+    if requires(HEALTH_BACKGROUND) && target != Target::Ios {
+        return Err(format!(
+            "{HEALTH_BACKGROUND} is iOS only. On {}, select a module without it. That module can read new samples when the app opens.",
+            target.as_str()
+        ));
     }
     let rows: Vec<_> = capabilities(grants)
         .filter_map(|name| Some((name, row(name)?)))
@@ -479,7 +491,7 @@ pub fn apple_access(
     if required.is_empty() {
         return Ok(result);
     }
-    check_background_requirements(required, target)?;
+    check_provider_requirements(required, target)?;
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {

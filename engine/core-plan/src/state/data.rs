@@ -612,6 +612,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     pub fn take_http(&mut self) -> Vec<IssuedHttp> {
+        #[cfg(exact_live_reads)]
+        self.pause_feeds();
         self.data_mut().map_or_else(Vec::new, |d| d.take_http())
     }
 

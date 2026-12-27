@@ -415,6 +415,8 @@ fn gesture_error(value: &Expr, choice: bool) -> Option<exact_motion::gesture::Ge
 pub const FRAME_SIZING: &str = "frame-sizing";
 /// Reserved dataset key for frames that request the document's height.
 pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
+/// The boundary for cutting a replacement to its UTF-16 budget.
+pub const MAXLENGTH_BOUNDARY: &str = "-exact-maxlength-boundary";
 /// Opt into the web Markdown editor's block menu.
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
@@ -447,6 +449,11 @@ fn pan_switch(a: &Attr) -> Option<Attr> {
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
     (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
     (BLOCK_HANDLES, BLOCK_HANDLES_KEY, BLOCK_HANDLES),
+    (
+        MAXLENGTH_BOUNDARY,
+        "exact-maxlength-boundary",
+        MAXLENGTH_BOUNDARY,
+    ),
     (PAN_START, PAN_START_KEY, PAN_START),
     (
         "::slider-track height",
@@ -519,6 +526,7 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
         BLOCK_HANDLES => value == "true",
+        MAXLENGTH_BOUNDARY => value == "grapheme",
         PAN_START => value == "auto" || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
@@ -583,7 +591,7 @@ pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
         || matches!(
             name,
-            "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES | PAN_START
+            "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES | MAXLENGTH_BOUNDARY | PAN_START
         )
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
@@ -688,7 +696,49 @@ impl Lowerer<'_> {
                 Ok(()) => {}
             }
         }
+        if let (Some(sites), "dialog") = (&mut self.sites, tag) {
+            sites.backdrops.extend(crate::sites::Backdrop::of(attrs));
+        }
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+            if a.name == MAXLENGTH_BOUNDARY {
+                let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
+                let field = tag == "textarea"
+                    || tag == "input"
+                        && match attr("type") {
+                            None => true,
+                            Some(Expr::Str(ty, _)) => {
+                                let ty = ty.to_ascii_lowercase();
+                                exact_kernel_style::control::maxlength_for_type(&ty, 0).is_some()
+                                    && (ty != "email"
+                                        || matches!(
+                                            attr("multiple"),
+                                            None | Some(Expr::Bool(false, _))
+                                        ))
+                            }
+                            _ => false,
+                        };
+                if self.profile == crate::Profile::Terminal
+                    || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos"))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "Remove `-exact-maxlength-boundary` to keep the usual UTF-16 limit, or target iOS or macOS.".into(),
+                        span: a.span,
+                    });
+                } else if !field
+                    || attr("maxlength").is_none()
+                    || !matches!(&a.value, Expr::Str(s, _) if part_value(MAXLENGTH_BOUNDARY, s))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Write `-exact-maxlength-boundary="grapheme"` on a `textarea` or a single-value text `input` with a fixed type and `maxlength`."#.into(),
+                        span: a.span,
+                    });
+                } else {
+                    words.push(a);
+                }
+                continue;
+            }
             if a.name == BLOCK_HANDLES {
                 let markdown = tag == "textarea"
                     && attrs.iter().any(|a| {
@@ -755,9 +805,6 @@ impl Lowerer<'_> {
                         span: a.span,
                     });
                     continue;
-                }
-                if let Some(sites) = &mut self.sites {
-                    sites.backdrop.get_or_insert(a.span);
                 }
             }
             if crate::part_colors::key(&a.name).is_some() {

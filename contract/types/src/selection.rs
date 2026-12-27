@@ -342,6 +342,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("isComposing".into(), Ty::Bool),
         ],
     );
+    add_optional(shapes, "KeyboardEvent");
     shapes
         .map
         .insert("CompositionEvent".into(), vec![("data".into(), Ty::String)]);
@@ -404,7 +405,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     // content box, the button that changed and the buttons' bits (3 and 8
     // back, 4 and 16 forward), the pressure, the device, its id, the point
     // from the viewport (`frame()`'s space, LLP 1094 D11), and the modifiers
-    // held (a `MouseEvent`'s). `POINTER_FIELDS` come last: lowering leaves out the ones that the
+    // held (a `MouseEvent`'s). `OPTIONAL_EVENT_FIELDS` come last: lowering leaves out the ones that the
     // app does not read.
     shapes.map.insert(
         "PointerEvent".into(),
@@ -438,6 +439,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
         let pointer = shapes.map.get_mut("PointerEvent").expect("declared above");
         pointer.push((CHARACTER_FIELD.into(), range));
     }
+    add_optional(shapes, "PointerEvent");
     // What a `reorderdrop` action hears after the row's key and the key it
     // lands before, when it takes one more parameter (LLP 1094 D2): the
     // source list's `id` and the target's, SortableJS's `from` and `to`.
@@ -465,6 +467,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("offsetY".into(), Ty::Number),
         ],
     );
+    add_optional(shapes, "MouseEvent");
     // DOM's `WheelEvent`, in the order `exact_runner::WheelEvent` writes it: the point from
     // the node's content box, the deltas, `deltaMode` (0 pixels, 1 lines, 2 pages) and the
     // modifiers; a trackpad's pinch is a wheel with `ctrlKey`, as browsers deliver one.
@@ -621,27 +624,72 @@ fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
 const CHARACTER_RANGE: &str = "CharacterRange";
 const CHARACTER_FIELD: &str = "characterRange";
 const PRIMARY_FIELD: &str = "isPrimary";
-/// The fields of a pointer event that only an app that reads them has.
-pub(super) const POINTER_FIELDS: [&str; 2] = [PRIMARY_FIELD, CHARACTER_FIELD];
+/// The event fields that only an app that reads them has, in the order of each record.
+/// `getModifierState` of a lock key is one field for each name (`contract_syntax`'s parser).
+pub const OPTIONAL_EVENT_FIELDS: [&str; 18] = [
+    "PointerEvent.isPrimary",
+    "PointerEvent.characterRange",
+    "KeyboardEvent.target",
+    "KeyboardEvent.defaultPrevented",
+    r#"KeyboardEvent.getModifierState("CapsLock")"#,
+    r#"KeyboardEvent.getModifierState("NumLock")"#,
+    "MouseEvent.pointerType",
+    "MouseEvent.target",
+    "MouseEvent.defaultPrevented",
+    r#"MouseEvent.getModifierState("CapsLock")"#,
+    r#"MouseEvent.getModifierState("NumLock")"#,
+    "PointerEvent.target",
+    "PointerEvent.width",
+    "PointerEvent.height",
+    "PointerEvent.movementX",
+    "PointerEvent.movementY",
+    r#"PointerEvent.getModifierState("CapsLock")"#,
+    r#"PointerEvent.getModifierState("NumLock")"#,
+];
+
+/// Declare the optional fields of `record` after the ones it has.
+fn add_optional(shapes: &mut Shapes, record: &str) {
+    let fields = shapes.map.get_mut(record).expect("declared above");
+    for name in OPTIONAL_EVENT_FIELDS {
+        let (shape, field) = name.split_once('.').expect("a record and its field");
+        if shape != record || [PRIMARY_FIELD, CHARACTER_FIELD].contains(&field) {
+            continue;
+        }
+        let ty = match field {
+            "target" | "pointerType" => Ty::String,
+            "width" | "height" | "movementX" | "movementY" => Ty::Number,
+            _ => Ty::Bool,
+        };
+        fields.push((field.into(), ty));
+    }
+}
 
 /// The field of a pointer event that takes a measurement of the text.
 pub(super) fn is_character(shape: &str, field: &str) -> bool {
     shape == "PointerEvent" && field == CHARACTER_FIELD
 }
 
-/// The place in [`POINTER_FIELDS`] of a field of a pointer event.
-pub(super) fn pointer_field(shape: &str, field: &str) -> Option<usize> {
-    let fields = (shape == "PointerEvent").then_some(POINTER_FIELDS)?;
-    fields.iter().position(|name| *name == field)
+/// The place in [`OPTIONAL_EVENT_FIELDS`] of a field of an event.
+pub fn optional_field(shape: &str, field: &str) -> Option<usize> {
+    // Every read of a record comes here, and few are of an event.
+    if !matches!(shape, "KeyboardEvent" | "MouseEvent" | "PointerEvent") {
+        return None;
+    }
+    OPTIONAL_EVENT_FIELDS
+        .iter()
+        .position(|name| name.split_once('.') == Some((shape, field)))
 }
 
 /// Without a read the event has no such field, so the plan needs nothing new of a host.
-pub(super) fn drop_unread_pointer(shapes: &mut Shapes) {
-    let reads = shapes.reads_pointer.clone();
-    if let Some(fields) = shapes.map.get_mut("PointerEvent") {
-        fields.retain(|(name, _)| {
-            pointer_field("PointerEvent", name).is_none_or(|i| reads[i].load(Ordering::Relaxed))
-        });
+pub(super) fn drop_unread_fields(shapes: &mut Shapes) {
+    let reads = shapes.reads_optional.clone();
+    for (name, read) in OPTIONAL_EVENT_FIELDS.iter().zip(reads.iter()) {
+        let (shape, field) = name.split_once('.').expect("a record and its field");
+        if !read.load(Ordering::Relaxed) {
+            if let Some(fields) = shapes.map.get_mut(shape) {
+                fields.retain(|(name, _)| name != field);
+            }
+        }
     }
 }
 
@@ -660,7 +708,7 @@ pub(super) fn read_clock(shapes: &Shapes, shape: &str, field: &str) {
     }
 }
 
-/// Without a read the clock has no such field, as with [`drop_unread_pointer`].
+/// Without a read the clock has no such field, as with [`drop_unread_fields`].
 pub(super) fn drop_unread_clock(shapes: &mut Shapes) {
     let Some(reads) = &shapes.reads_clock else {
         return;
