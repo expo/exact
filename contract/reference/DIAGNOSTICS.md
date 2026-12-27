@@ -10119,7 +10119,7 @@ component A:
 ### `contract-source-root`
 
 ```text
-`source …` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are
+`source …` is declared outside the app's root file. Move it to `app.contract`. Every file can call it by name, without `use`
 ```
 
 ### `contract-style-literal`
@@ -10244,7 +10244,7 @@ no built-in module `…`; the built-ins are …
 ### `contract-use-cycle`
 
 ```text
-… returns to a file already being loaded
+… returns to a file already being loaded. Leave out sources and APIs: every file calls those of the app's root file by name, without `use`. Move any other shared declaration to a third file
 ```
 
 ### `contract-use-declaration`
