@@ -122,6 +122,13 @@ pub(super) fn check_background_requirements(
             ));
         }
     }
+    if requires(ICLOUD_DOCUMENTS) && !matches!(target, Target::Ios | Target::Macos) {
+        return Err(format!(
+            "{ICLOUD_DOCUMENTS} requires iOS or macOS. On {}, select a module without it. \
+             That module can read a file that the person picks.",
+            target.as_str()
+        ));
+    }
     for (grant, instead) in [
         (
             CLOUDKIT,
@@ -233,7 +240,8 @@ fn documents_container(manifest: &Value, host: &str) -> Result<Option<String>, S
         .filter(|_| host == "ios");
     let id = bundle
         .or_else(|| manifest["app"]["id"].as_str())
-        .or_else(|| manifest["id"].as_str());
+        .or_else(|| manifest["id"].as_str())
+        .filter(|id| !id.trim().is_empty());
     Ok(icloud_container(manifest, ICLOUD_DOCUMENTS)?
         .or_else(|| id.map(|id| format!("iCloud.{id}"))))
 }
@@ -521,11 +529,7 @@ pub fn apple_access(
                 continue;
             }
             ICLOUD_DOCUMENTS => {
-                result.icloud_documents = if target == Target::Macos {
-                    documents_container(&manifest, "macos")?
-                } else {
-                    icloud_container(&manifest, name)?
-                };
+                result.icloud_documents = icloud_container(&manifest, name)?;
                 continue;
             }
             LIVE_ACTIVITIES => {

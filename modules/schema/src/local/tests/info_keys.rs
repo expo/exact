@@ -88,7 +88,7 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
             "host": {(host): {"infoPlist": {"NSUbiquitousContainers": value}}}
         });
         if let Some(id) = bundle {
-            doc["host"][host]["bundleId"] = id.into();
+            doc["host"]["ios"]["bundleId"] = id.into();
         }
         let target = if host == "ios" {
             Target::Ios
@@ -119,6 +119,20 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
     }
     let error = check("ios", &[own], None, serde_json::json!("iCloud.a")).unwrap_err();
     assert!(error.contains("use an object"), "{error}");
+    let blank = serde_json::json!({
+        "app": {"id": "   "}, "grants": [own],
+        "host": {"macos": {"infoPlist": {"NSUbiquitousContainers": shows("iCloud.   ")}}}
+    });
+    assert!(info_keys(&blank, Target::Macos)
+        .unwrap_err()
+        .contains("names iCloud."));
+    check(
+        "macos",
+        &[own],
+        Some("org.example.phone"),
+        shows("iCloud.org.example.reader"),
+    )
+    .unwrap();
     check("macos", &[own], None, shows("iCloud.org.example.reader")).unwrap();
     check("macos", &[shared], None, shows("iCloud.org.example.shared")).unwrap();
     for grants in [vec![], vec![own]] {

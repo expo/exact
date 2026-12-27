@@ -4292,8 +4292,8 @@ A Swift provider that reads and writes files in an app's
 [iCloud Documents](https://developer.apple.com/documentation/foundation/filemanager/url(forubiquitycontaineridentifier:))
 container on iOS or macOS declares `requires device.icloud-documents`. The app
 grants it and can name one container. The default is `iCloud.` followed by
-the iOS bundle ID or, on the Mac, `app.id`. To share a container across two
-bundle IDs, name it explicitly.
+the bundle ID used for signing. On the Mac, `--bundle-id` overrides `app.id`.
+To share a container across two bundle IDs, name it explicitly.
 
 ```json
 {
@@ -4339,7 +4339,8 @@ Exact cannot check an outside signer's profile.
 In Swift, call `FileManager.default.url(forUbiquityContainerIdentifier:)` off
 the main thread, because it can take a while. It returns `nil` when nobody is
 signed in to iCloud. The provider downloads files and coordinates access to
-them itself. A new container requires a new native release.
+them itself. A new container requires a new native release. On other hosts,
+select a module without this requirement. It can read a file the person picks.
 
 A Swift provider that starts its own
 [Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares

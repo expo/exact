@@ -165,3 +165,77 @@ fn mac_host_packs_require_one_pinned_operation() {
         assert!(preview.result["macos_host_pack"].is_null());
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds an unsigned Mac app with a Swift provider"]
+fn macos_icloud_signing_input_matches_the_plan_with_a_bundle_id_override() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"id":"org.example.main","name":"Reader"},"packages":["local/library"],"grants":["device.icloud-documents"]}"#),
+        ("modules/library/module.contract", b"module:\n  requires device.icloud-documents\n  async read() -> string\n"),
+        ("modules/library/macos/Library.swift", br#"import ExactAppModules
+import ExactModules
+final class LibraryModule: ExactModule {
+    func read(context: CallContext, args: LocalLibrary_ReadArgs) async throws -> String { "Books" }
+}
+"#),
+        ("app.contract", br#"use read from "local/library"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    button "Read" press=start
+"#),
+    ];
+    let command = "exact build macos --unsigned --bundle-id org.example.alt";
+    let (plan, _) = run(&format!("{command} --plan"), files);
+    assert_eq!(plan.verdict, Verdict::Pass, "{:?}", plan.findings);
+    let xml = plan.result["entitlements"].as_str().unwrap();
+    assert_eq!(
+        xml.matches("<string>iCloud.org.example.alt</string>")
+            .count(),
+        2,
+        "{xml}"
+    );
+    let (build, _dir) = run(command, files);
+    assert_eq!(build.verdict, Verdict::Pass, "{:?}", build.findings);
+    let path = build.result["entitlements_path"].as_str().unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), xml);
+}
+
+#[test]
+fn macos_icloud_plist_must_match_the_overridden_bundle_id_or_a_named_grant() {
+    let command = "exact build macos --unsigned --bundle-id org.example.alt --plan";
+    for (grant, expected) in [
+        ("device.icloud-documents", Verdict::Findings),
+        (
+            "device.icloud-documents iCloud.org.example.main",
+            Verdict::Pass,
+        ),
+    ] {
+        let manifest = serde_json::json!({
+            "app": {"id": "org.example.main", "name": "Reader"},
+            "grants": [grant],
+            "host": {"macos": {"infoPlist": {"NSUbiquitousContainers": {"iCloud.org.example.main": {}}}}}
+        });
+        let (plan, _) = run(
+            command,
+            &[
+                ("app.json", manifest.to_string().as_bytes()),
+                (
+                    "app.contract",
+                    b"component App:\n  view:\n    text \"Books\"\n",
+                ),
+            ],
+        );
+        assert_eq!(plan.verdict, expected, "{plan:?}");
+        if expected == Verdict::Findings {
+            let why = &plan.findings[0].message;
+            assert!(
+                why.contains("device.icloud-documents iCloud.org.example.main"),
+                "{why}"
+            );
+        }
+    }
+}

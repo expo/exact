@@ -292,11 +292,12 @@ fn seeded_macos_grants_require_external_signing_before_staging() {
         {"from":"missing.txt", "to":"Resources/hello.txt"}
     ]);
     fs::write(&manifest, unused.to_string()).unwrap();
-    let plan = |release| {
+    let plan = |release, bundle_id_override| {
         let mut result = serde_json::json!({});
         let mut blockers = Vec::new();
         let options = super::MacosBuildOptions {
             unsigned: true,
+            bundle_id_override,
             release,
             ..Default::default()
         };
@@ -304,7 +305,7 @@ fn seeded_macos_grants_require_external_signing_before_staging() {
         assert!(blockers.is_empty());
         result
     };
-    assert!(plan(false).get("entitlements").is_none());
+    assert!(plan(false, None).get("entitlements").is_none());
     fs::write(
         &entry,
         r#"use read from "local/probe"
@@ -325,7 +326,7 @@ component App:
     );
 
     fs::write(&manifest, approved).unwrap();
-    let result = plan(false);
+    let result = plan(false, None);
     let xml = result["entitlements"].as_str().unwrap();
     assert!(xml.contains(
         "<key>com.apple.developer.applesignin</key><array><string>Default</string></array>"
@@ -364,7 +365,7 @@ component App:
         ("device.icloud-documents", "iCloud.test.probe"),
     ] {
         fs::write(&manifest, approved.replace("signin.apple", grant)).unwrap();
-        let result = plan(false);
+        let result = plan(false, None);
         let xml = result["entitlements"]
             .as_str()
             .expect("iCloud signing plan");
@@ -374,10 +375,15 @@ component App:
         ] {
             assert!(xml.contains(&format!("<key>com.apple.developer.{key}</key><array><string>{container}</string></array>")), "{xml}");
         }
+        let overridden = plan(false, Some("org.example.alt".into()));
+        assert_eq!(
+            overridden["entitlements"],
+            xml.replace("iCloud.test.probe", "iCloud.org.example.alt")
+        );
         assert!(xml.contains("<string>CloudDocuments</string>"));
         assert!(xml.contains("<string>Development</string>"));
         assert_eq!(
-            plan(true)["entitlements"],
+            plan(true, None)["entitlements"],
             xml.replace("Development", "Production")
         );
         assert_eq!(build(true, true, None), staging);
