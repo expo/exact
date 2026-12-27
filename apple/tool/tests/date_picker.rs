@@ -216,6 +216,8 @@ fn empty_day_is_unselected_until_chosen() {
         "input.target.revision = snapshot.header.revision",
         "_ = snapshot",
     );
+    let covered = file.replace("if !isUserInteractionEnabled { retire() }", "");
+    assert_ne!(file, covered);
     let retained = file.replace("superview == nil", "superview != nil");
     let stale_cancel = file
         .replace("let input = finish(request)", "finish(request) != nil")
@@ -244,6 +246,7 @@ fn empty_day_is_unselected_until_chosen() {
         (&selected, &file, &time, "Unexpected selected day"),
         (&sheet, &file, &time, "The calendar covers the page"),
         (&stale_date, &file, &time, "Stale date revision"),
+        (&date, &covered, &time, "Covered picker stayed open"),
         (&date, &retained, &time, "Removed input received cancel"),
         (&date, &stale_cancel, &time, "Stale cancel revision"),
         (&date, &stale_import, &time, "Stale import revision"),

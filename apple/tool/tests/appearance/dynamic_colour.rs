@@ -1,4 +1,4 @@
-const DYNAMIC_DIRECT_HARNESS: &str = r#"
+const COLOUR_SCOPE_HOST: &str = r#"
 struct Revision {
   struct Header { var whole: UInt8 = 0 }
   struct Replace { var from: UInt32 = 0; var node: UInt32 = 0 }
@@ -66,6 +66,45 @@ extension SessionView {
   func worked(_ name: String, _ id: UInt32) {}
 }
 
+"#;
+
+#[test]
+fn inherited_caret_colour_clears_and_follows_recycled_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let harness = tmp.path().join("Harness.swift");
+    let bin = tmp.path().join("caret");
+    fs::write(
+        &harness,
+        [
+            BOX_HOST,
+            COLOUR_SCOPE_HOST,
+            include_str!("CaretProbe.swift"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    compile_scene_with_defines(
+        &[
+            &root().join("apple/swift/Style.swift"),
+            &root().join("apple/swift/ColourScopes.swift"),
+            &root().join("apple/swift/RowRecycle.swift"),
+            &root().join("apple/accent/CaretColour.swift"),
+            &harness,
+        ],
+        &bin,
+        true,
+        true,
+        &["COLOUR_SCOPES"],
+    );
+    let run = Command::new(&bin).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+const DYNAMIC_DIRECT_HARNESS: &str = r#"
 @main
 @MainActor
 struct DynamicDirectMain {
@@ -397,7 +436,11 @@ fn dynamic_scene_box_paints_directly_under_colour_scopes_with_w1_seeds() {
     fs::write(&style_path, &style_src).unwrap();
     fs::write(&scopes_path, &scopes_src).unwrap();
     fs::write(&recycle_path, &recycle_src).unwrap();
-    fs::write(&harness_path, [BOX_HOST, DYNAMIC_DIRECT_HARNESS].concat()).unwrap();
+    fs::write(
+        &harness_path,
+        [BOX_HOST, COLOUR_SCOPE_HOST, DYNAMIC_DIRECT_HARNESS].concat(),
+    )
+    .unwrap();
     compile_scene_with_defines(
         &[
             &style_path,

@@ -638,6 +638,8 @@ fn seeded_compact_fill_matches_full_pixels_on_read_and_partial_paint() {
         width: 19,
         height: 11,
         pixels: vec![opaque(0x884422ff)],
+        #[cfg(feature = "drawn-tiles")]
+        drawn: Default::default(),
     };
     let mut full = Frame::new(19, 11, 0x884422ff);
     let bounds = full.bounds();

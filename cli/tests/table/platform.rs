@@ -904,3 +904,39 @@ fn only_android_saves_a_picture_of_a_canvas() {
         assert!(said, "{host}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn a_refused_command_shows_how_to_leave_it_out_for_the_host() {
+    let app = |edit: &str| {
+        let source = format!(
+            r#"type Page = {{ platform: string }}
+
+component App:
+  resource page = exactPage() as shape Page
+  action add:
+{edit}
+  view:
+    column:
+      input id="note" aria-label="Note"
+      button "Add" press=add
+"#
+        );
+        run_app("exact check android", &source)
+    };
+    let out = app(r#"    setRangeText("note", "Hello")"#);
+    let hint = finding(&out, "command.setRangeText").unwrap();
+    let hint = hint.expected.as_deref().unwrap();
+    let condition = r#"if page.platform != "android":"#;
+    for part in [
+        condition,
+        "resource page = exactPage() as shape Page",
+        "type Page = { platform: string }",
+    ] {
+        assert!(hint.contains(&format!("`{part}`")), "{hint}");
+    }
+    let edit = format!("    {condition}\n      setRangeText(\"note\", \"Hello\")");
+    let out = app(&edit);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = app(r#"    selectText("note")"#);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
