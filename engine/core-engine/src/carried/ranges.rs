@@ -157,7 +157,16 @@ pub(in super::super) fn form_control_row(
         Kind::Date | Kind::Time | Kind::DateTimeLocal => {
             use crate::input::controls::{bounds_row, limit};
             let set = properties.carried()?;
-            bounds_row(node, kind, |id| limit(kind, set.as_ref(), id))
+            let bounds = bounds_row(node, kind, |id| limit(kind, set.as_ref(), id));
+            #[cfg(exact_suggestions)]
+            if kind == Kind::Date
+                && matches!(set.get(PropId::ListOnly as u16), Some(Value::Bool(true)))
+            {
+                let mut row = bounds.unwrap_or_else(|| FormControl::new(node, 0, 0., 0., 0., 0.));
+                row.flags |= 1 << 5;
+                return Some(row);
+            }
+            bounds
         }
         Kind::Range | Kind::Stepper => {
             let crate::forms::FormState::Range {

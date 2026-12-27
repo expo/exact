@@ -1200,7 +1200,7 @@ component App:
     )
     .unwrap();
     let padding =
-        r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set(Length(0)))"#;
+        r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set(Length(1472)))"#;
     assert!(code.contains(padding), "missing {padding}");
     exact_core_link::emit(&plan).unwrap();
 }

@@ -2797,6 +2797,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "libc",
  "serde",
  "serde_json",

@@ -386,6 +386,14 @@ impl ComputedStyle {
         !matches!(self.overflow[0], 1 | 4) && (self.direction == Direction::Rtl) != wraps_back
     }
 
+    /// Whether both axes clip. Beside `hidden`, the other axis computes to a clipped value
+    /// (CSS Overflow 3 §3.1), and `clip` leaves it as it is.
+    pub fn clips(&self) -> bool {
+        const HIDDEN: u16 = 1;
+        const CLIP: u16 = 4;
+        matches!(self.overflow, [HIDDEN, _] | [_, HIDDEN] | [CLIP, CLIP])
+    }
+
     pub fn justify_items(&self) -> Option<u16> {
         match self.extension(StylePropId::JUSTIFY_ITEMS) {
             Some(StyleValue::Keyword(code)) => Some(code),

@@ -720,6 +720,10 @@
   {
    "property": "keyboardAccessory",
    "reason": "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."
+  },
+  {
+   "property": "listOnly",
+   "reason": "Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."
   }
  ],
  "View": {

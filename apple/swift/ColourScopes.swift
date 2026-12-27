@@ -64,9 +64,11 @@ extension SessionView {
       removed.formUnion(installedColourScopes.subtracting(authored))
     }
     installedColourScopes.subtract(removed)
-    installedColourScopes.subtract(
-      revision.removals.lazy.filter { $0.table == SceneTable.node.rawValue }
-        .map { UInt32(truncatingIfNeeded: $0.key) })
+    var barChanges = authored.union(removed)
+    for removal in revision.removals where removal.table == SceneTable.node.rawValue {
+      let id = UInt32(truncatingIfNeeded: removal.key)
+      if installedColourScopes.remove(id) != nil { barChanges.insert(id) }
+    }
     installedColourScopes.formUnion(authored)
     var appearanceChanges = mounted
     // A scope-only delta probes each changed scope row once. An affected scheme can
@@ -143,6 +145,7 @@ extension SessionView {
       if #available(iOS 17, *) { owner.updateTraitsIfNeeded() }
       refreshScopedPaint(id, layer, for: owner)
     }
+    refreshBarSchemes(self, barChanges)
     refreshScopedHatches(self, ids)
   }
 }
@@ -157,3 +160,4 @@ extension SessionView {
 ) {}
 @inline(__always) private func refreshScopedShadow<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func refreshScopedHatches<T: UIView>(_: T, _: Set<UInt32>) {}
+@inline(__always) private func refreshBarSchemes<T: UIView>(_: T, _: Set<UInt32>) {}

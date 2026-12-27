@@ -837,6 +837,13 @@
       },
       "x-ios-impact": "metadata-only"
     },
+    "renderer": {
+      "type": "string",
+      "enum": ["platform", "canonical"],
+      "default": "platform",
+      "description": "Who draws what the app does not say. `platform` is each platform's own drawing. `canonical` draws the app the same on every platform, its controls included (LLP 1172.023.007).",
+      "x-ios-impact": "native-binary"
+    },
     "orientation": {
       "type": "string",
       "description": "The Web App Manifest's default screen orientation (Screen Orientation API values). The web manifest carries it; the iPhone and Android lock to it; iPad keeps every orientation, as its multitasking requires.",
@@ -2097,9 +2104,19 @@
               "x-ios-impact": "stamp-entitlements"
             },
             "widgetBundle": {
-              "description": "Folder beside app.json with the Swift files and resources of the app's own WidgetKit extension.",
-              "type": "string",
-              "minLength": 1,
+              "description": "WidgetKit extension folder relative to app.json, optionally paired with one Swift library from a provider's ios/SDK/.",
+              "oneOf": [
+                { "type": "string", "minLength": 1 },
+                {
+                  "type": "object",
+                  "required": ["folder", "product"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "folder": { "type": "string", "minLength": 1 },
+                    "product": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                  }
+                }
+              ],
               "x-ios-impact": "native-binary"
             },
             "associatedDomains": {
