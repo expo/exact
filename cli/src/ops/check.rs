@@ -70,7 +70,7 @@ fn check_standalone(
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();
-    let prebuilt = |name| {
+    let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
     if host == "ios" && linked && !release && !standalone && uses_swift_provider(plan) {
