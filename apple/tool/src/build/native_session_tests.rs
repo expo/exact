@@ -787,3 +787,26 @@ fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
         "{error}"
     );
 }
+
+#[test]
+fn a_button_with_press_facts_needs_the_touch_sample_and_native_input() {
+    let plan = contract::compile(
+        r#"component App:
+  state source = ""
+  action save(e: MouseEvent):
+    source = e.getModifierState("CapsLock") ? e.target : e.pointerType
+  view:
+    button "Save" press=save
+"#,
+    )
+    .unwrap();
+    let host = || Host::default().button().heading();
+    let bindings = host().native_hints().emit(&plan).unwrap();
+    assert!(bindings.swift.contains("let sendsPressPointer = true"));
+    assert!(bindings.swift.contains("let sendsPressCaps = true"));
+    assert!(bindings.swift.contains("touch.location(in: control)"));
+    assert!(bindings
+        .required_sources
+        .contains(&crate::root().join("apple/swift/NativeInput.swift")));
+    assert_eq!(refusals(host(), &plan)[0].0, "native_hints");
+}

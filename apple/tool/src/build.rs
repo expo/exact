@@ -609,7 +609,6 @@ fn build_at(
         );
         hooks.select_event_fields(&plan, reloadable);
         own.config.event_facts = reloadable || plan.reads_event_facts();
-        hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));

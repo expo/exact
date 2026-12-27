@@ -81,7 +81,7 @@ final class KeyWindow: UIWindow {
     host.receiveKey(key, id, scene, focus: focus, composing: false)
   }
 
-  private func keyListener(_ responder: UIView?, in host: SessionView, scene: Snapshot) -> (
+  func keyListener(_ responder: UIView?, in host: SessionView, scene: Snapshot) -> (
     UInt32, UInt32?
   )? {
     func eligible(_ id: UInt32) -> Bool {
@@ -122,8 +122,8 @@ final class KeyWindow: UIWindow {
         host.views[id] === current || pageView(id) === current
       else { continue }
       for node in scene.keyPath(from: id) {
-        if node == boundary { break }
         if eligible(node) { return (node, id) }
+        if node == boundary { break }
       }
       break
     }

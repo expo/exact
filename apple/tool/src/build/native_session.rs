@@ -316,6 +316,7 @@ impl Host {
     /// declare, and a presenter declared without its companions. The message names each
     /// method to call and what to link with it.
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
+        self.hooks.select_event_fields(plan, false);
         let (needs, commands, flags) = self.needs(plan)?;
         let missing: Vec<_> = needs
             .into_iter()
@@ -337,7 +338,6 @@ impl Host {
         hooks.face_options = selection::face_options(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
-        hooks.select_event_fields(plan, false);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
@@ -421,7 +421,8 @@ impl Host {
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = receiver
+        let native = hooks.press_detail
+            || receiver
             || keys
             || hooks.hover
             || hooks.alerts

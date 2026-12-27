@@ -53,16 +53,18 @@ struct ExactSceneNode {
   var flags = SceneFlag.fieldKey | SceneFlag.focusable
   var kind = SceneKind.box.rawValue
 }
-struct NativeTarget { let target = ExactSceneNode() }
+struct NativeTarget { var target = ExactSceneNode() }
 final class Snapshot {
   let hasModal = false
-  func node(_: UInt32) -> ExactSceneNode? { ExactSceneNode() }
+  func node(_ id: UInt32) -> ExactSceneNode? {
+    id == 2 ? ExactSceneNode(node: id, flags: SceneFlag.focusable) : ExactSceneNode()
+  }
   func inert(_: UInt32) -> Bool { false }
   func displayNone(_: UInt32) -> Bool { false }
-  func parent(_: UInt32) -> Int64 { -1 }
+  func parent(_ id: UInt32) -> Int64 { id == 2 ? 1 : -1 }
   func nativeTarget(_ id: UInt32) -> NativeTarget? { NativeTarget() }
 }
-enum Input { case key }
+enum Input { case key, activate }
 final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var snapshot: Snapshot? = Snapshot()
@@ -184,6 +186,7 @@ struct Repeat {
     modifiers = [.alphaShift, .numericPad]
     let caps = keyboardPayload(Key(), repeated: false, composing: false)
     check(caps == "CapsLock+a\nKeyA\nfalse\nfalse", "lock keys: \(caps)")
+    checkEventFacts(front, left)
     print("KEY_REPEAT_PASSED")
   }
 }

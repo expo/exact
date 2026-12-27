@@ -10,7 +10,7 @@ final class Observe: XCTestCase {
     }
     expect("Ready")
     app.buttons["Save"].tap()
-    expect("save[touch] false false false")
+    expect("icon[touch] false false false")
     app.textFields["Search"].tap()
     app.typeKey("a", modifierFlags: [])
     expect("a query true false false")

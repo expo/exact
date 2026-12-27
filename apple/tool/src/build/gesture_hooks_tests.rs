@@ -539,7 +539,6 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
             button: true,
             ..Default::default()
         };
-        hooks.press_detail = plan.reads_mouse_record();
         hooks.select_event_fields(&plan, false);
         let mut links = String::new();
         hooks.emit(&mut links);
