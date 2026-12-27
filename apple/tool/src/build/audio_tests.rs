@@ -470,6 +470,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
     .unwrap();
     let watched = contract::compile("component App\n  state off = true\n  action halted\n    off = true\n  view\n    video \"assets/demo.mp4\" paused=off pause=halted\n").unwrap();
     let mixed = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" controls=true\n").unwrap();
+    let mixed_part = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" endTime=3.5\n").unwrap();
     for (plan, sound, picture, events) in [
         (&hello, false, false, false),
         (&audio, true, false, false),
@@ -482,6 +483,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         (&part, false, true, false),
         (&watched, false, true, false),
         (&mixed, true, true, false),
+        (&mixed_part, true, true, false),
     ] {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(plan, &serde_json::Value::Null, true)
@@ -508,7 +510,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         let playback = own.config.playback;
         let drives = playback.video_seek || playback.video_reports;
         let unlinked = core_archive_recipe("out", &archive, None).is_err();
-        let cut = std::ptr::eq(plan, &part);
+        let cut = std::ptr::eq(plan, &part) || std::ptr::eq(plan, &mixed_part);
         assert_eq!(unlinked, sound || drives || cut);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("'exact_audio'")), sound);
