@@ -329,6 +329,56 @@ internal fun punchMediaDescendants(
     canvas.restoreToCount(scSave)
 }
 
+/** Collect the videos in paint order. Return the number of nodes visited so tests can check subtree pruning. */
+internal fun collectVideoPaintOrder(
+    scene: SceneState,
+    videoIds: Set<Int>,
+    ancestors: Set<Int>,
+    out: MutableList<Int>,
+    hiddenReorderRowId: Int = 0,
+): Int {
+    if (videoIds.isEmpty()) return 0
+    var stackIds = IntArray(64)
+    var stackDepths = IntArray(64)
+    var sp = 0
+    fun push(id: Int, depth: Int) {
+        if (sp == stackIds.size) {
+            stackIds = stackIds.copyOf(stackIds.size * 2)
+            stackDepths = stackDepths.copyOf(stackDepths.size * 2)
+        }
+        stackIds[sp] = id
+        stackDepths[sp] = depth
+        sp++
+    }
+    for (i in scene.roots.size - 1 downTo 0) {
+        val rootId = scene.roots[i]
+        if (!videoIds.contains(rootId) && !ancestors.contains(rootId)) continue
+        push(rootId, 0)
+    }
+    var visited = 0
+    while (sp > 0) {
+        sp--
+        val id = stackIds[sp]
+        val depth = stackDepths[sp]
+        if (depth >= MAX_SCENE_DEPTH) continue
+        val node = scene.nodes[id] ?: continue
+        visited++
+        if (node.isCovered || node.isDialogRoot || node.opacity <= 0f || (hiddenReorderRowId != 0 && id == hiddenReorderRowId)) continue
+        if (node.kind == KIND_VIDEO && videoIds.contains(id)) {
+            out.add(id)
+        }
+        if (ancestors.contains(id) && node.children.isNotEmpty() && depth + 1 < MAX_SCENE_DEPTH) {
+            val children = node.children
+            for (i in children.size - 1 downTo 0) {
+                val cid = children[i]
+                if (!videoIds.contains(cid) && !ancestors.contains(cid)) continue
+                push(cid, depth + 1)
+            }
+        }
+    }
+    return visited
+}
+
 /**
  * Assign strictly increasing negative `View.z` values in paint order so visible video
  * `TextureView`s reorder without `removeViewAt`/`addView` detaching surfaces while

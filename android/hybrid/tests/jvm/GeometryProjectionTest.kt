@@ -671,7 +671,7 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     val ancestors = computeNativeViewAncestorsGeometry(nvScene, ids)
 
     val videoOrder = ArrayList<Int>()
-    ExactVideoHost.collectVideoPaintOrder(videoScene, ids, ancestors, videoOrder)
+    collectVideoPaintOrder(videoScene, ids, ancestors, videoOrder)
     val nvOrder = ArrayList<Int>()
     collectNativeViewPaintOrderGeometry(nvScene, ids, ancestors, nvOrder)
     requireHybridEquals(videoOrder, nvOrder, "video and native-view paint order match")
