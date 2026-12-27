@@ -295,15 +295,7 @@ impl Session {
         } else {
             initial_url
         };
-        #[allow(unused_mut)]
-        let mut session =
-            Self::open_window(engine.into(), viewport, insets, inputs, url, saved_nav)?;
-        #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
-        {
-            session.engine.read_first();
-            session.pump_loader(0);
-        }
-        Ok(session)
+        Self::open_window(engine.into(), viewport, insets, inputs, url, saved_nav)
     }
 
     /// Run the tasks that the change makes due, drain the owner for changed subscriptions and

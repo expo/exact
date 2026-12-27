@@ -587,37 +587,29 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             source_map.surface_calls(&plan),
         )
     });
-    let sidecars: Vec<_> = map_path
-        .as_deref()
-        .map(Path::new)
-        .zip(map_json.as_deref().map(str::as_bytes))
-        .into_iter()
-        .chain(
-            admission_path
-                .as_deref()
-                .zip(admission_json.as_deref().map(str::as_bytes)),
-        )
-        .collect();
-    let collection_path = output
-        .filter(|_| target == Some("android"))
-        .map(|output| Path::new(output).with_extension("collection"));
-    let types = refresh.map(|types| (Path::new(&declaration), types.as_bytes()));
-    if let (Some(output), Some(built)) = (output, built_ts.as_ref()) {
-        if let Err(error) = ts::publish_ts(Path::new(output), &bytes, &sidecars, built, types) {
-            return report(&error, json, 1);
-        }
-    } else if let Some(output) = output {
-        let publication = sidecars
+    if let Some(output) = output.map(Path::new) {
+        let ts = built_ts
+            .as_ref()
+            .map(|built| built.outputs(parent(output)))
+            .unwrap_or_default();
+        let sidecars = map_path
+            .as_deref()
+            .map(Path::new)
+            .zip(map_json.as_deref().map(str::as_bytes))
             .into_iter()
-            .chain(types)
-            .map(|(path, bytes)| (path, Some(bytes)))
-            // A build without a collection removes the one that an earlier build left.
             .chain(
-                collection_path
+                admission_path
                     .as_deref()
-                    .map(|path| (path, collection.as_deref())),
-            );
-        if let Err(error) = crate::publish_plan(Path::new(output), &bytes, publication) {
+                    .zip(admission_json.as_deref().map(str::as_bytes)),
+            )
+            .chain(refresh.map(|types| (Path::new(&declaration), types.as_bytes())))
+            .map(|(path, bytes)| (path, Some(bytes)))
+            .chain(ts.iter().map(|(path, bytes)| (path.as_path(), *bytes)));
+        let envelope = (target == Some("android")).then(|| output.with_extension("collection"));
+        let envelope = envelope
+            .as_deref()
+            .map(|path| (path, collection.as_deref()));
+        if let Err(error) = crate::publication::publish(output, Some(&bytes), sidecars, envelope) {
             return report(&error, json, 1);
         }
     } else {

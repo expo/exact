@@ -67,7 +67,11 @@ fn open(app: &AndroidApp, id: u64) -> Result<Window, String> {
         mirror: Mirror::default(),
         wakes,
     };
-    window.draw();
+    // The owner has not delivered the first read yet, even on a fast store.
+    assert!(window.session.take_delta().is_none());
+    while window.mirror.revision == 0 {
+        window.answer();
+    }
     Ok(window)
 }
 

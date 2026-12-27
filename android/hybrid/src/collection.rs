@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 /// How long a start or an end waits for the store.
 const LIMIT: Duration = Duration::from_secs(10);
-/// How long a start waits for the last window to close the store, and for the first records.
+/// How long a start waits for the last window to close the store.
 const PATIENCE: Duration = Duration::from_secs(1);
 
 /// The declaration of the app's collection, and the folder of its records.
@@ -59,8 +59,6 @@ pub(crate) struct Device {
     started: Started<Local>,
     /// The first turn that the collection has not settled.
     unsettled: u64,
-    /// The wakes of the writer until the first records are read. The window takes later ones.
-    opening: Option<mpsc::Receiver<()>>,
 }
 
 impl From<CoreEngine> for ActiveEngine {
@@ -143,22 +141,8 @@ impl ActiveEngine {
         answered
     }
 
-    /// Wait for the first records, so that the first frame shows them and its actions can write.
-    pub(crate) fn read_first(&mut self) {
-        self.settle();
-        let Self::Kept(device) = self else {
-            return;
-        };
-        let until = Instant::now() + PATIENCE;
-        if let Some(answers) = device.opening.take() {
-            while device.started.outstanding > 0
-                && (answers.recv_timeout(until.saturating_duration_since(Instant::now()))).is_ok()
-            {
-                device.started.pump();
-            }
-        }
-        // An answer can come between the last wait and the end of its channel.
-        self.take_answers();
+    pub(crate) fn awaiting_records(&self) -> bool {
+        matches!(self, Self::Kept(device) if device.started.outstanding > 0)
     }
 }
 
@@ -237,14 +221,14 @@ pub(crate) fn start(
         let make = Rc::clone(&make);
         let inner = move |plan| (make.take().expect("one engine for one start"))(plan);
         match attempt(kept, session, viewport, wake.clone(), inner) {
-            Ok((started, answers)) => {
-                let mut device = Device {
+            Ok(mut started) => {
+                // The start's receiver has closed. Rearm the writer so the first read
+                // wakes the window even if the open and its wake arrived separately.
+                started.pump();
+                return Ok(ActiveEngine::Kept(Box::new(Device {
+                    unsettled: started.engine.0.next_turn_index(),
                     started,
-                    unsettled: 0,
-                    opening: Some(answers),
-                };
-                device.settled();
-                return Ok(ActiveEngine::Kept(Box::new(device)));
+                })));
             }
             Err(why) if busy(&why) && Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(20));
@@ -267,7 +251,7 @@ fn attempt(
     viewport: Viewport,
     wake: Arc<impl Fn() + Send + Sync + 'static>,
     inner: impl FnOnce(exact_plan::Plan) -> Result<CoreEngine, String> + 'static,
-) -> Result<(Started<Local>, mpsc::Receiver<()>), StartRefused> {
+) -> Result<Started<Local>, StartRefused> {
     let plan = CollectionPlan::decode(&kept.envelope, Admission::Open)
         .map_err(|e| StartRefused::envelope(&kept.path, e))?;
     let partition = collection_partition(&plan.plan().app_id, &plan.declaration().name);
@@ -307,7 +291,7 @@ fn attempt(
     loop {
         starting = match starting.pump() {
             Progress::Waiting(next) => next,
-            Progress::Ready(started) => return Ok((started, answers)),
+            Progress::Ready(started) => return Ok(started),
             Progress::Refused(why) => return Err(why),
         };
         let left = starting

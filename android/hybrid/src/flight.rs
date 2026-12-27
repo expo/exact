@@ -318,6 +318,12 @@ impl Session {
         if self.flight.is_in_flight() {
             return None;
         }
+        // The writer wakes the owner when the first window of records is ready.
+        // Later writes can show their changes before the store answers.
+        #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+        if self.next_flight_seq == 0 && self.engine.awaiting_records() {
+            return None;
+        }
         // Deliver the accepted scene's commands with its dialog stack before
         // another revision can replace their targets.
         #[cfg(all(
