@@ -1970,7 +1970,7 @@ See [Motion and gestures](motion.md#gestures) for the gesture clauses, their def
 
 ### Start a pan at one side
 
-On the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
+On iOS, macOS, Android and the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
 
 ```contract
 component App:
@@ -1989,7 +1989,7 @@ component App:
 
 The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
 
-`exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
+Changing the band during a drag affects the next contact. On iOS, a swipe from the edge of a pushed page still gives the system Back gesture priority.
 
 ### Turn a pan off
 

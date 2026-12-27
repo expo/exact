@@ -83,6 +83,9 @@ fn a_text_app_with_a_translation_uses_the_standard_program() {
 fn a_package_round_trips() {
     let (app, plan) = hello();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
+    let header = bytes[32..].split(|&b| b == b'\n').next().unwrap();
+    let header: serde_json::Value = serde_json::from_slice(header).unwrap();
+    assert!(header["art"].get("video").is_none());
     let (read, back, _) = decode(&bytes, Runner::Plain).unwrap();
     assert_eq!((read, back.encode()), (app, plan.encode()));
 }
@@ -305,6 +308,21 @@ fn seeded_hover_press_and_links_work_inside_a_paragraph() {
         ));
         admit(&page, &App::default()).unwrap();
     }
+}
+
+#[test]
+fn decimal_binding_names_the_missing_blur_and_a_working_draft() {
+    let source = r#"component App:
+  state speed = 1.25
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed"
+"#;
+    let why = refused(&plan(source));
+    for word in ["`blur`", "`bind`", "decimal", "string", "`parseNumber`"] {
+        assert!(why.contains(word), "{why}");
+    }
+    let draft = plan(&source.replace("1.25", r#""1.25""#));
+    admit(&draft, &App::default()).unwrap();
 }
 
 #[test]

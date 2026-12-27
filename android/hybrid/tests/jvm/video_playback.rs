@@ -48,6 +48,7 @@ pub fn check(
             .arg(app.join("video/VideoGeometry.kt"))
             .arg(app.join("video/VideoPositions.kt"))
             .args(controls.then(|| app.join("video/VideoAlpha.kt")))
+            .args(controls.then(|| app.join("texture/TextureHolder.kt")))
             .arg(app.join(if controls {
                 "video/VideoPart.kt"
             } else {

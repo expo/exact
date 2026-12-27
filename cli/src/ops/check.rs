@@ -13,6 +13,10 @@ use std::path::Path;
 use super::check_admit::{self as admit, rel_display};
 #[path = "check_overlays.rs"]
 pub(super) mod overlays;
+#[path = "check_stdin.rs"]
+mod stdin;
+pub(super) use stdin::MAX_CHECK_STDIN_BYTES;
+use stdin::{check_stdin, read_bounded_stdin};
 
 const CANVAS_ROTATION: &str =
     "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
@@ -1182,11 +1186,12 @@ fn check_report(
                 );
             }
         }
-        if matches!(host, "linux" | "windows") {
+        if host == "linux" {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
-                let hint =
-                    format!("Remove `{name}` or use a video on the web, iOS, macOS or Android.");
+                let hint = format!(
+                    "Remove `{name}` or use a video on the web, iOS, macOS, Android or Windows."
+                );
                 refuse(
                     format!("The `{host}` host cannot play part of a video. {hint}"),
                     Some(key.into()),
@@ -1429,9 +1434,6 @@ fn check_report(
     (out, tools)
 }
 
-/// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
-pub(super) const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
-
 // An app can include hostless tests. Only check the selected test file
 // or a case that explicitly asks for this host.
 fn test_steps(
@@ -1469,33 +1471,6 @@ fn test_steps(
             .collect(),
     };
     (tests_only, errors)
-}
-
-fn check_stdin() -> Result<String, Outcome> {
-    // Input that is not UTF-8 or is over the bound is the caller's, as for
-    // `--overlays-stdin`: a usage refusal, never `cli.internal`.
-    read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {
-        Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_ARGUMENT_MALFORMED,
-            format!("cannot read stdin: {e}"),
-        )
-        .expected("UTF-8 text of at most 16 MiB")])
-    })
-}
-
-fn read_bounded_stdin<R: std::io::Read>(reader: R, limit: usize) -> std::io::Result<String> {
-    use std::io::Read as _;
-    let mut raw = Vec::new();
-    reader
-        .take((limit as u64).saturating_add(1))
-        .read_to_end(&mut raw)?;
-    if raw.len() > limit {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("stdin exceeds {limit} byte limit"),
-        ));
-    }
-    String::from_utf8(raw).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 #[cfg(test)]
