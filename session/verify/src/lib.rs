@@ -64,8 +64,8 @@ pub struct Options {
     /// When true, Stage 2 VM lowering validation fails closed (`Outcome::Unknown`) on any body
     /// outside the validated fragment (`LLP 1196` D5a). Real mismatches always fail closed.
     pub strict_lowering: bool,
-    /// Qualified E12 protocol doubles for native module packages (`package_id -> (version, binding)`).
-    pub modeled_protocols: BTreeMap<String, (String, exact_module_door::Binding)>,
+    /// Doubles that stand for a native package's protocol, each compared with a recorded fixture.
+    pub modeled_protocols: Vec<exact_module_doubles::QualifiedDouble>,
     /// Set by another thread to end the walk without a receipt.
     pub cancelled: Arc<AtomicBool>,
     /// A seeded failure, for the checks that must refuse it; none outside them.
@@ -92,7 +92,7 @@ impl Default for Options {
             build: None,
             offline_images: false,
             strict_lowering: false,
-            modeled_protocols: BTreeMap::new(),
+            modeled_protocols: Vec::new(),
             cancelled: Arc::default(),
             seed: None,
         }
@@ -540,14 +540,13 @@ fn walked(
     // Importing a type loads every declaration of its interface. The plan has the calls, views,
     // surfaces and events that the app and its `app.ts` use, including those the walk does not
     // reach.
-    let mut reached_packages: BTreeSet<String> = plan
-        .modules
-        .iter()
-        .map(|m| m.package)
-        .chain(plan.views.iter().map(|v| v.package))
-        .chain(plan.module_events.iter().map(|e| e.package))
-        .map(|id| package(plan.str(id)))
-        .collect();
+    let mut reached = BTreeMap::<String, BTreeSet<String>>::new();
+    let uses = (plan.modules.iter().map(|m| (m.package, m.declared)))
+        .chain(plan.views.iter().map(|v| (v.package, v.tag)))
+        .chain(plan.module_events.iter().map(|e| (e.package, e.declared)));
+    for (id, name) in uses {
+        reached.entry(package(plan.str(id))).or_default().insert(plan.str(name).to_string());
+    }
     if let Some((file, _)) = &program {
         let mut declared = BTreeSet::new();
         for m in &file.modules {
@@ -558,22 +557,23 @@ fn walked(
             if m.kind == contract_syntax::ModuleKind::Surface
                 && plan.surfaces.iter().any(|s| drawn(s.name))
             {
-                reached_packages.insert(id);
+                reached.entry(id).or_default().insert(m.declared.clone());
             } else {
                 declared.insert(id);
             }
         }
-        for id in declared.difference(&reached_packages) {
+        for id in declared.iter().filter(|id| !reached.contains_key(*id)) {
             world.push(format!(
                 "interface `{id}` declares names but has no native operation in the plan"
             ));
         }
     }
-    if !reached_packages.is_empty() || !options.modeled_protocols.is_empty() {
-        let mut pkgs = reached_packages;
-        pkgs.extend(options.modeled_protocols.keys().cloned());
+    for double in &options.modeled_protocols {
+        reached.entry(double.package_id().to_string()).or_default();
+    }
+    if !reached.is_empty() {
         let cov =
-            exact_module_doubles::ProtocolCoverage::evaluate(&pkgs, &options.modeled_protocols);
+            exact_module_doubles::ProtocolCoverage::evaluate(&reached, &options.modeled_protocols);
         world.extend(cov.receipt_lines());
         if !cov.coverage_complete {
             props.push(Claim::authored(
