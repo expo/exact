@@ -216,6 +216,79 @@ The gallery and a newly placed widget use the `default`, or the first value if y
 
 Changing the menu requires a new iOS binary. Keep `kind`, `name` and `value` stable when you reorder options or change their titles. If a saved value is missing, the component gets the current default.
 
+#### Rows of the app in Edit Widget
+
+A parameter with the type `entity` offers rows that the app computes, such as the cities of a weather app. Describe each kind of row in `intents.entities`:
+
+```json
+{
+  "intents": {
+    "entities": {
+      "country": { "title": "Country", "rows": "countryRows" },
+      "city": { "title": "City", "rows": "cityRows", "within": "country", "search": false }
+    }
+  },
+  "widgets": [
+    {
+      "kind": "forecast",
+      "families": ["systemSmall"],
+      "component": "Forecast",
+      "props": "ForecastProps",
+      "refresh": "forecasts",
+      "preview": { "cities": [] },
+      "configuration": {
+        "title": "Forecast",
+        "parameters": [
+          { "name": "country", "type": "entity", "title": "Country", "entity": "country" },
+          { "name": "city", "type": "entity", "title": "City", "entity": "city" }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- `title` names one row.
+- `rows` names a `derive`, `state` or `resource` of the root component with the type `{ id: string, title: string, description: string?, within: string? }[]`. `description` and `within` may be left out. The sheet lists the rows in this order, and its search looks in `title` and `description`.
+- `within` names another kind. A widget that offers both lists only the rows whose `within` is the `id` of the chosen row of that kind. A row without a `within` is always listed, and so are all rows until the person chooses. Put the parameter of the other kind first.
+
+The component reads the `id` of the chosen row as `string?`, which is `none` until the person chooses:
+
+```text
+type Row = { id: string, title: string, within: string? }
+type City = { id: string, country: string, name: string, degrees: number }
+type ForecastProps = { cities: City[] }
+type ForecastEntry = { date: number, props: ForecastProps }
+type Choices = { country: string?, city: string? }
+
+component App:
+  state cities: City[100] = [City(id="oslo", country="no", name="Oslo", degrees=4), City(id="rome", country="it", name="Rome", degrees=14)]
+  derive countryRows = [Row(id="it", title="Italy", within=none), Row(id="no", title="Norway", within=none)]
+  derive cityRows = cities.map(c => Row(id=c.id, title=c.name, within=some(c.country)))
+  derive forecasts = [ForecastEntry(date=0, props=ForecastProps(cities=cities))]
+  view:
+    text "Weather"
+
+component Forecast:
+  inject:
+    snapshot_configuration: Choices
+  props:
+    cities: City[]
+  derive chosen = cities.find(c => some(c.id) == snapshot_configuration.city)
+  view:
+    column gap=4:
+      match chosen:
+        some(city):
+          text city.name font-weight=600 line-clamp=1
+          text `${city.degrees}°` font-size=28
+        none:
+          text (snapshot_configuration.city == none ? "Choose a city in Edit Widget" : "Open the app to load this city")
+```
+
+The app saves up to 256 KiB per list in the App Group. The sheet is empty until the app has left the front once. It leaves out a row with an empty or NUL-containing `id`, or with the `id` of an earlier row. `"search": false` keeps the rows out of Spotlight. This is the default and the only supported setting.
+
+iOS keeps the choice. A chosen row that the list no longer has keeps its `id`, so that signing out or a failed request does not undo the choice, and the sheet then shows the `title` of its kind. A chosen row whose `within` no longer matches the other choice reads as `none`.
+
 ### Your own WidgetKit extension
 
 To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle), point `host.ios.widgetBundle` at its source folder relative to `app.json`. The [Shelf example](../../apple/tool/tests/fixtures/widget-bundle) uses these settings for two widget kinds.
