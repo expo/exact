@@ -327,7 +327,7 @@ final class SlidingPagesTest {
         return List.of(shows(draw, BLUE), shows(draw, RED));
     }
 
-    /** The picture of a page has neither its turn nor its offset, and a page without a size has no picture. */
+    /** The picture of a page has neither its turn nor its place, and a page without a size has no picture. */
     private static void goesAtOnceWhenItIsNotInPlace() {
         for (float[] at : new float[][]{{8, 0}, {0, 45}}) {
             var trial = new SlidingPagesTest();
@@ -341,6 +341,12 @@ final class SlidingPagesTest {
             same(false, trial.slides(), "moved by " + at[0] + " and turned by " + at[1]);
             trial.rests(RED, "closed");
         }
+        var lower = new SlidingPagesTest();
+        lower.open();
+        lower.rests(GREEN, "open");
+        lower.scene.getNodes().get(3).setY(48);
+        lower.close();
+        same(false, lower.slides(), "lower than the page beneath");
         for (double width : new double[]{0, 5000}) {
             var trial = new SlidingPagesTest();
             trial.open();

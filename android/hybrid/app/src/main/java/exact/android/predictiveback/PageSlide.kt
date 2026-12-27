@@ -27,6 +27,9 @@ internal class PageSlide {
         val top = scene.entries.singleOrNull { it.isBackTop } ?: return null
         if (top.nodeId !in removed) return null
         val beneath = scene.beneath(top) ?: return null
+        // Its picture is drawn where the page beneath is.
+        fun origin(page: SceneEntry) = ExactPredictiveBack.absOriginPx(scene, page.nodeId, density)
+        if (origin(top) != origin(beneath)) return null
         val node = scene.nodes[top.nodeId]?.takeIf { !it.isCovered && scene.canSlide(it, density) } ?: return null
         leaving = longArrayOf(top.visit, beneath.visit)
         return node

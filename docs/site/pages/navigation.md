@@ -359,7 +359,7 @@ A screen that opens or closes on Android slides a short way in the reading direc
 - The action replaces the screen, selects another tab or goes back more than one screen, or it sets `motion(transition="none")`.
 - One of the two screens is a sheet, a `modal` or a column of its own.
 - One of them has a text field, a video, a frame or another native view.
-- The screen that closes has a `translate`, a `rotate` or a `scale` of its own.
+- The screen that closes has a `translate`, a `rotate` or a `scale` of its own, or another place than the screen under it.
 - Animations are off in the settings of the device.
 
 On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
