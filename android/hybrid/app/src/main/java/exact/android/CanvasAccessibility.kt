@@ -883,6 +883,7 @@ internal class CanvasAccessibility(
             info.isScreenReaderFocusable = node.isPressable || sb.isNotEmpty()
         }
         if (SPINBUTTONS) node.describeSpinbutton(info)
+        if (BUTTON_VALUES) node.describeButtonValue(info)
         if (node.label.isNotEmpty()) {
             info.contentDescription = node.label
         }
@@ -908,6 +909,7 @@ internal class CanvasAccessibility(
             }
         }
         if (PULL_REFRESH) scene.offerRefresh(info, node)
+        if (SCROLL_ZOOM) scene.offerZoom(info, node)
         if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
@@ -1032,6 +1034,7 @@ internal class CanvasAccessibility(
         }
         if (PULL_REFRESH && scene.refreshByAction(view, node, action)) return true
         if (TEXT_SELECTION && node.isSelectable && scene.selectByAction(view, node, action, arguments)) return true
+        if (SCROLL_ZOOM && scene.zoomByAction(view, node, action)) return true
         if (ELEMENT_ACTIONS) {
             val button = scene.elementActionButton(node, action, view)
             if (button != null) {

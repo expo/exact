@@ -50,6 +50,23 @@ fn sent_state(n: &Node) -> (u32, bool) {
 }
 
 impl Session {
+    #[cfg(exact_native)]
+    fn placeholder(&self, id: u32) -> &str {
+        // A button uses the field's slot. Keep the delimiter to distinguish its value
+        // from a date picker's placeholder without copying the text.
+        #[cfg(exact_access_options)]
+        if let Some((_, row)) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id) {
+            if let Some((at, _)) = row.match_indices('\u{1}').nth(2) {
+                if at + 1 < row.len() {
+                    return &row[at..];
+                }
+            }
+        }
+        self.snapshot
+            .row::<FieldHints>(id)
+            .map_or("", |(_, hint)| hint)
+    }
+
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
         let across = self.engine().reports_scroll_x(id);
         let (lo, hi) = (self.quiet_interval(id)).unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
@@ -351,6 +368,11 @@ impl Session {
                 not(any(target_os = "android", exact_no_scene_colours))
             ))]
             mark_rows!(text_languages, MASK_TEXT_STYLE);
+            #[cfg(any(
+                exact_scroll_zoom,
+                not(any(target_os = "android", exact_no_scene_colours))
+            ))]
+            mark_rows!(scroll_zooms, MASK_GEOM | MASK_SCROLL);
             #[cfg(exact_native)]
             mark_rows!(effects, MASK_TEXT_STYLE);
             #[cfg(exact_native)]
@@ -484,6 +506,8 @@ impl Session {
             mark_rows!(access_actions, MASK_META_STR);
             #[cfg(exact_access_sets)]
             mark_rows!(access_sets, MASK_META_STR);
+            #[cfg(exact_access_options)]
+            mark_rows!(advisory_titles, MASK_META_STR);
             #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
             mark_rows!(shortcuts, MASK_META_STR);
             #[cfg(all(exact_native, exact_android_frames))]
@@ -564,6 +588,8 @@ impl Session {
                     Some(Table::AccessActions) => MASK_META_STR,
                     #[cfg(exact_access_sets)]
                     Some(Table::AccessSet) => MASK_META_STR,
+                    #[cfg(exact_access_options)]
+                    Some(Table::AdvisoryTitle) => MASK_META_STR,
                     #[cfg(all(
                         exact_native,
                         any(exact_android_shortcuts, not(target_os = "android"))
@@ -578,6 +604,11 @@ impl Session {
                         not(any(target_os = "android", exact_no_scene_colours))
                     ))]
                     Some(Table::TextLanguage) => MASK_TEXT_STYLE,
+                    #[cfg(any(
+                        exact_scroll_zoom,
+                        not(any(target_os = "android", exact_no_scene_colours))
+                    ))]
+                    Some(Table::ScrollZoom) => MASK_GEOM | MASK_SCROLL,
                     #[cfg(exact_native)]
                     Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
@@ -1109,6 +1140,9 @@ impl Session {
                     [0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY]
                 };
                 push_floats(&mut buf, scroll);
+                if let Some(max) = sparse::max_zoom(&self.snapshot, id) {
+                    push_f32(&mut buf, max);
+                }
             }
 
             if mask & MASK_CHILDREN != 0 {
@@ -1147,7 +1181,7 @@ impl Session {
                 let image_url = "";
                 push_str(&mut buf, &image_url);
                 #[cfg(exact_native)]
-                push_row_str(&mut buf, self.snapshot.row::<FieldHints>(id));
+                push_str(&mut buf, self.placeholder(id));
                 #[cfg(not(exact_native))]
                 push_str(&mut buf, "");
                 // Optional paint records precede the field tag (0..=7). Missing records
@@ -1335,6 +1369,8 @@ impl Session {
         self.encode_audio_tail(&mut buf, whole);
         #[cfg(exact_media_seek)]
         self.encode_seeks(&mut buf);
+        #[cfg(exact_video_picture)]
+        self.encode_picture(&mut buf);
         #[cfg(all(exact_native, exact_android_frames))]
         self.encode_frames(&mut buf, node_entries);
         #[cfg(exact_vectors)]

@@ -196,7 +196,9 @@ public final class GestureHandoffTest {
         PullRefreshTest.run();
         TileReorderTest.run();
         ExitMotionTest.run();
+        SlidingPagesTest.run();
         ScrollClipTest.run();
+        ScrollZoomTest.run();
         KeySurfaceTest.run();
         PhotoTimingTest.run();
         System.out.println("GestureHandoffTest passed");

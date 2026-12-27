@@ -253,12 +253,16 @@ pub(super) fn publish_media(
         _ => String::new(),
     };
     let flags = video_flags(set.as_ref(), &src);
+    #[cfg(any(exact_now_playing, exact_video_part))]
+    let (mut src, mut flags) = (src, flags);
     #[cfg(exact_now_playing)]
-    let (src, flags) = {
-        let mut src = src;
-        let extra = append_metadata(&mut src, set.as_ref())?;
-        (src, flags | extra)
-    };
+    {
+        flags |= append_metadata(&mut src, set.as_ref())?;
+    }
+    #[cfg(exact_video_part)]
+    if !audio {
+        flags |= append_part(&mut src, set.as_ref());
+    }
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
     crate::publication::insert(sides, media, src);
     Ok(())
@@ -281,6 +285,25 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
         }
     }
     Ok(128)
+}
+
+/// The part of its file that a video plays: `startTime` and `endTime`, each as the hexadecimal bits
+/// of a double, or empty.
+#[cfg(any(test, exact_video_part))]
+fn append_part(src: &mut String, set: &dyn Set) -> u32 {
+    let times = [PropId::StartTime, PropId::EndTime].map(|id| number(set, id));
+    if times == [None; 2] {
+        return 0;
+    }
+    for time in times {
+        src.push('\0');
+        let Some(time) = time else { continue };
+        for shift in (0..64).step_by(4).rev() {
+            let digit = (time.to_bits() >> shift) as u32 & 15;
+            src.push(char::from_digit(digit, 16).unwrap());
+        }
+    }
+    1 << 10
 }
 
 /// The volume and the speed.
@@ -1378,9 +1401,10 @@ pub(super) fn places_touch(set: &dyn Set) -> bool {
     column_text(set, PropId::AccessibilityActivationPoint).is_some()
 }
 
-/// What the accessibility of Apple's platforms reads beside the advice, which it follows:
-/// the names for Voice Control, then where a touch of VoiceOver starts. The point is a share
-/// of the width and an offset, then the same of the height. U+0001 stands before each part.
+/// What a screen reader takes beside the advice, which it follows: the names for Voice
+/// Control, where a touch of VoiceOver starts, then the value of a button. The point is a
+/// share of the width and an offset, then the same of the height. U+0001 stands before each
+/// part. A written value has its part even if it is empty, so that a host clears the last one.
 #[cfg(exact_access_options)]
 pub(super) fn access_options(
     advice: Option<String>,
@@ -1397,12 +1421,19 @@ pub(super) fn access_options(
     let labels = text(PropId::AccessibilityInputLabels)?;
     let point = text(PropId::AccessibilityActivationPoint)?;
     let point = exact_schema::activation_point::parse(&point);
-    if labels.is_empty() && point.is_none() {
+    let valued = set.is_some_and(|s| column_text(s, PropId::AccessibilityValue).is_some());
+    if labels.is_empty() && point.is_none() && !valued {
         return Ok(advice);
     }
     let mut row = advice.unwrap_or_default() + "\u{1}" + &labels;
     if let Some([x, y]) = point {
         row += &format!("\u{1}{} {} {} {}", x.0, x.1, y.0, y.1);
+    } else if valued {
+        row.push('\u{1}');
+    }
+    if valued {
+        row.push('\u{1}');
+        row += &text(PropId::AccessibilityValue)?;
     }
     Ok(Some(row))
 }

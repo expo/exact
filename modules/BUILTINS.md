@@ -172,7 +172,7 @@ component App:
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
-| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS or macOS app that can float a video, `false` elsewhere |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
@@ -359,7 +359,7 @@ release reaches the app.
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
-| `seq` | `number` | Running release on iOS and Linux. 0 for the embedded app and on Android and macOS | Web |
+| `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |
@@ -699,13 +699,13 @@ component App:
 ```
 
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
-`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch`,
-`playbackVisibilityThreshold`, `startTime` and `endTime` on `video`.
-`exact check` refuses them for iOS, macOS and Android, except that iOS and
-macOS accept `disablepictureinpicture`.
+`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
+`playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
+accept only `disablepictureinpicture`.
 
-`startTime` and `endTime` play one part of a file on the web. A character
-can keep all its moves in one file and go from one to the next:
+`startTime` and `endTime` play one part of a file on the web and in a
+standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
+A character can keep all its moves in one file and go from one to the next.
 
 ```contract
 component App:
@@ -734,6 +734,11 @@ picture that the file shows at `startTime` and ends with the last one
 before `endTime`. Without `startTime` the part starts with the file, and
 without `endTime` it ends with it. Do not add `controls`, because they
 show the whole file.
+
+Use finite times with `0 <= startTime < endTime`. The web reports
+`invalid-value` for a negative start or an end at or before the start.
+iOS and macOS keep the last valid selection (initially the whole file)
+without sending an error. They treat a nonfinite time as an omitted bound.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
