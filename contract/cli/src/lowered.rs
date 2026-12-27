@@ -167,7 +167,7 @@ fn compile_path_lowered(
     }
     let mut own = Vec::new();
     let compiled = loaded.and_then(|mut file| {
-        let hostless = cx.authored_test || capture == CaptureSites::Verification;
+        let hostless = cx.hostless || capture == CaptureSites::Verification;
         if hostless && file.collections().is_empty() {
             carry_package_calls(&mut file, sources.selected.as_deref_mut());
         }
@@ -275,7 +275,7 @@ pub(crate) fn compile_publication_in(
     let collect = warned.is_some().then_some(&mut own);
     let compiled = loaded.and_then(|(mut file, mut sources)| {
         // Preflight refuses the package calls that any other target cannot run beside a collection.
-        if cx.authored_test && matches!(target, None | Some("web")) {
+        if cx.hostless && matches!(target, None | Some("web")) {
             carry_package_calls(&mut file, sources.selected.as_deref_mut());
         }
         if let Some(snapshot) = &mut cx.diagnostic_sources {

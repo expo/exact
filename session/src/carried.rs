@@ -179,6 +179,14 @@ pub(crate) fn failed(source: &str, why: &str) -> Reply {
     Reply::Called(Err(CallFailure::new(kind, message)))
 }
 
+/// Why a session does not answer an operation of a package.
+pub(crate) fn no_host(package: &str, operation: &str) -> String {
+    // The compiler puts `local/` before an Exact package whose calls the session carries.
+    let named = package.strip_prefix("local/");
+    let package = named.filter(|name| name.starts_with('@')).unwrap_or(package);
+    format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host")
+}
+
 /// The answer to a call of a session actor that a reset has ended.
 pub(crate) fn retired(source: &str) -> Reply {
     failed(source, "[js:retired]")
@@ -901,8 +909,7 @@ fn script(
                 return provider(exact_js_ibex::LocalRequest { package, operation, ..request });
             }
             let Some(table) = &table else {
-                let (package, operation) = key;
-                let why = format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host");
+                let why = no_host(&key.0, &key.1);
                 return Err(CallFailure::new(CallFailureKind::Unavailable, why));
             };
             table.lock().local_reply(name)
@@ -965,6 +972,9 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                         return vec![];
                     }
                     table.carrier_asks += usize::from(carried.is_some());
+                }
+                if let Some(why) = state.lacks_host(&asked.source) {
+                    return vec![(capability, failed(&asked.source, &why))];
                 }
                 let Some(carrier) = carried.as_mut() else {
                     let why = "no app carrier is configured; start the session with the app's data carrier";

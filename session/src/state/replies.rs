@@ -295,6 +295,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         work.chain(calls).chain(asking).collect()
     }
 
+    /// Why the session cannot answer `source`, if a package answers it.
+    pub fn lacks_host(&self, source: &str) -> Option<String> {
+        let plan = self.engine.read_engine().plan();
+        let row = plan.module_named(source)?;
+        let (package, operation) = (plan.str(row.package), plan.str(row.declared));
+        Some(crate::carried::no_host(package, operation))
+    }
+
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {
         let target = &self.books.held[&ticket].1.target;
         let plan = self.engine.read_engine().plan();
