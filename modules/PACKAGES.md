@@ -1106,6 +1106,10 @@ All six targets refuse the listener operations.
 
 ### `@exact/location`
 
+Works on iOS, Android and the web. `exact check` refuses the package for
+macOS, Linux and Windows with `contract-module-target-unsupported`. For the position
+on a Mac, write [a module of your own](AUTHORING.md).
+
 Add `"@exact/location"` to `packages` and `"geolocation"` to `grants`
 in `app.json`. Explain the request for each platform you ship.
 
