@@ -47,6 +47,7 @@ pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_drawings;
 mod components_frames;
 mod components_inputs;
+mod components_styles;
 mod components_svg_tint;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -814,7 +815,10 @@ fn lower_body<'a>(
         l.actions.push(id);
     }
     // Bodies.
-    let scope = types.component_scope(root, root_types);
+    let mut scope = types.component_scope(root, root_types);
+    if let Some(routes) = &file.routes {
+        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
+    }
     l.sharing.root_scope = scope.clone();
     for (i, s) in root.states.iter().enumerate() {
         if ex.owners[i] == Owner::Root && !(i == 0 && file.routes.is_some()) {
@@ -1024,6 +1028,7 @@ fn lower_body<'a>(
             &prep.defs,
             &prep.site_contexts,
             &ex.body_instances,
+            &ex.owners,
         )?;
     }
     let view = l.scene_view(view);

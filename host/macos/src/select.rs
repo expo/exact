@@ -245,6 +245,7 @@ selection_flags! {
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         mac_characters: true derived(base.character_ranges),
+        event_facts: true derived(base.event_facts),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         document_commands: false from exact_core_link::reader::selected(plan)
             && exact_core_plan::document_commands_required(plan),
@@ -339,6 +340,7 @@ selection_flags! {
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
         refresh: true [input] from exact_core_link::plan_uses_refresh(plan),
+        scroll_drag_start: true [input] from handles(plan, &[Scrolldragstart]),
         selection_results: true from !plan.selection_actions().is_empty(),
         reveal_following: true from !plan.reveal_actions().is_empty(),
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
@@ -569,6 +571,16 @@ selection_flags! {
             .any(|node| exact_core_plan::text_context_menu(plan, &node)
                 && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
         character_ranges: true from plan.names_character(),
+        key_caps: true => "macKeyCaps" from plan.optional_fields("KeyboardEvent").any(|f| f == r#"getModifierState("CapsLock")"#),
+        pointer_caps: true => "macPointerCaps" from ["MouseEvent", "PointerEvent"].into_iter()
+            .any(|record| plan.optional_fields(record).any(|f| f == r#"getModifierState("CapsLock")"#)),
+        press_pointer: true => "macPressPointer" from plan.optional_fields("MouseEvent").any(|f| f == "pointerType"),
+        event_facts: true from plan.reads_event_facts()
+            || plan.optional_fields("PointerEvent").any(|name| !matches!(name, "isPrimary" | "characterRange")),
+        pointer_movement: true => "macPointerMovement" from plan.optional_fields("PointerEvent")
+            .any(|name| matches!(name, "movementX" | "movementY")),
+        pointer_target: true => "macPointerTarget" from plan.optional_fields("PointerEvent").any(|name| name == "target"),
+        key_target: true => "macKeyTarget" from plan.optional_fields("KeyboardEvent").any(|name| name == "target"),
         definitions: false from local::shows_definitions(plan),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout])
             // A field reports its own editing. Any other element is seen by the window alone.

@@ -31,6 +31,11 @@ use exact_loader::Exchange;
 use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
 #[cfg(not(exact_core_no_std))]
+mod running;
+#[cfg(not(exact_core_no_std))]
+#[doc(hidden)]
+pub use running::running_ms;
+#[cfg(not(exact_core_no_std))]
 mod text;
 #[cfg(not(exact_core_no_std))]
 pub use exact_image_api::ImageSize;
@@ -158,7 +163,7 @@ pub struct SessionState<E: Engine> {
     #[cfg(not(exact_core_no_std))]
     pub(crate) window_io: window::WindowIo,
     #[cfg(not(exact_core_no_std))]
-    clock_origin: Option<std::time::Instant>,
+    clock_origin: Option<f64>,
     uptime_at_zero: Option<f64>,
     #[cfg(any(exact_sounds, not(exact_core_product)))]
     sounds: sounds::Voices,
@@ -212,7 +217,7 @@ impl<E: Engine> SessionState<E> {
     fn new(
         engine: Option<SessionLoader<E>>,
         error: String,
-        #[cfg(not(exact_core_no_std))] clock_origin: Option<std::time::Instant>,
+        #[cfg(not(exact_core_no_std))] clock_origin: Option<f64>,
     ) -> Self {
         Self {
             engine,
@@ -241,7 +246,7 @@ impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn prepare_with_url(engine: E, open_url: Option<&str>) -> Result<Self, String> {
         #[cfg(not(exact_core_no_std))]
-        let clock_origin = cfg!(feature = "ibex-carrier").then(std::time::Instant::now);
+        let clock_origin = cfg!(feature = "ibex-carrier").then(running_ms);
         let mut engine: SessionLoader<E> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
                 engine.next_turn_index() as usize
@@ -295,15 +300,13 @@ impl<E: Engine> SessionState<E> {
     #[cfg(not(exact_core_no_std))]
     #[doc(hidden)]
     pub fn advance_live_clock(&mut self) {
-        let origin = *self
-            .clock_origin
-            .get_or_insert_with(std::time::Instant::now);
+        let origin = *self.clock_origin.get_or_insert_with(running_ms);
         if let Some(engine) = self.engine.as_mut() {
-            engine.set_now(origin.elapsed().as_millis() as u64);
+            engine.set_now((running_ms() - origin) as u64);
         }
     }
 
-    /// Apple schedules timers against uptime, which counts from the device's start. The
+    /// Apple's clock of `performanceNow()` counts from the device's start. The
     /// session's clock counts from the launch, as `performanceNow()` does on every host: from
     /// the session's creation where that was recorded, or else from the first clock lent.
     #[inline]
@@ -322,17 +325,16 @@ impl<E: Engine> SessionState<E> {
             0.
         };
         #[cfg(not(exact_core_no_std))]
-        let elapsed = self.clock_origin.map_or(elapsed, |origin| {
-            elapsed.max(origin.elapsed().as_secs_f64() * 1000.)
-        });
+        let elapsed = self
+            .clock_origin
+            .map_or(elapsed, |origin| elapsed.max(running_ms() - origin));
         Ok(sample - elapsed)
     }
 
     #[inline]
     pub fn commit_uptime_anchor(&mut self, base: f64) {
         #[cfg(not(exact_core_no_std))]
-        self.clock_origin
-            .get_or_insert_with(std::time::Instant::now);
+        self.clock_origin.get_or_insert_with(running_ms);
         self.uptime_at_zero.get_or_insert(base);
     }
 

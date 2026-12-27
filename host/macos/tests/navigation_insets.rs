@@ -250,7 +250,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         answers[1],
         &format!("enum Plain {{\n{stub}\n}}"),
         "let macosIsCanonical = false",
-        "@MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: CGPoint) {}",
+        "@MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: NSView) {}",
         &scroll,
     ];
     let tests = [

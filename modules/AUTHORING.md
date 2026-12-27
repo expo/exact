@@ -1250,8 +1250,21 @@ Declare types above `module:` and members below it. Write each member on
 one line. Only a list of arguments in parentheses can continue on the lines
 below.
 
+Name a fixed set of choices with an `enum` beside the types, and use the name
+in arguments, results and records:
+
+```text
+enum Mode = "read-only" | "write"
+
+module:
+  async open(path: string, mode: Mode) -> Mode
+```
+
+The compiler refuses a call or a `match` that names another choice. An app
+imports the name with the operation, as in `use open, Mode from "local/meter"`.
+
 A declaration describes all the members the provider must implement.
-Keep helper functions private. Import a shared record with
+Keep helper functions private. Import a shared record or enum with
 `use Reading from "local/meter"` in another declaration. Both packages
 must be listed. An import used only for its type brings in no provider.
 
@@ -1338,6 +1351,18 @@ The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
 `failure(value)`. The app can show or log the reason, so put no token or address
 in it. Any other exception gives the message `Android module operation failed`
 and no code of its own.
+
+On the web, an operation can throw an error with a `code` of 1 to 64 printable
+ASCII characters and no space, as in
+`throw Object.assign(new Error("The meter is off"), { code: "Unavailable" })`.
+When Contract calls the operation, it reads the `code` and `message` from
+`failure(value)`. If the error has no valid code, Contract reads the code
+`refused` and the same message. When `app.ts` awaits the operation, it can
+catch the original error. If it lets the rejection through without a valid
+`code`, Contract reads `error`.
+
+The app can show or log the message of any error that a web module throws, so
+put no token or address in it.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
@@ -1605,11 +1630,14 @@ call received. Releasing a pick prevents new reads, lets a running
 `withFile` finish and leaves other picks available for retry. Exact removes
 the selection directory after the last release or when the session closes.
 
-On macOS, the same calls work for Finder drops on a view with
-`dropAccept="x-exact/file"`. Pass the `path` of a file in the drop action’s
-`e.files`. `exact check macos` refuses `requires fs.write`. On iOS,
-`removeFile` requires both `requires fs.write` in the module and
-`"fs.write app:/tmp"` in `app.json`.
+On iOS and macOS, the same calls work for regular files that a view with
+`dropAccept="x-exact/file"` receives from another app, such as Files on iOS or
+Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
+
+`exact check macos` refuses `requires fs.write`. On macOS, use
+`releasePickedFile` with `requires fs.read` instead. On iOS, `removeFile`
+requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
+`app.json`.
 
 ### Keep 64-bit IDs and revisions exact
 
@@ -2033,8 +2061,9 @@ directory first. On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no enums. Only Linux and
-Windows take lists and optional values as arguments.
+`type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
+`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux and Windows take lists
+and optional values as arguments.
 
 On iOS, macOS and Android, `bytes` can also be an argument, a result, or part
 of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust
@@ -3121,11 +3150,16 @@ pans, `image` elements, UIKit glass or custom fonts. An older host pack can
 lack these features. The refusal then asks you to update the pack.
 Listing a module in `packages` alone does not link it.
 
-Run `exact build ios --plan --json` for a device or add `--sdk simulator`
-for the Simulator. If both `stampable` and `module_link` are false, check
-`native_reasons` for blockers. For a feature that `exact build ios`
-cannot link, [build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
-with `exact-apple-tool`.
+Run `exact build ios --sdk device --unsigned --plan --json` for a device or
+`exact build ios --sdk simulator --plan --json` for the Simulator. If both
+`stampable` and `module_link` are false, `native_reasons` lists what the
+prebuilt host lacks. Run `exact check ios` to check the app itself.
+
+If the app passes that check but neither prebuilt host can run it, use a CLI
+built from an Exact checkout on a Mac with Xcode. Repeat the build command
+without `--plan --json` to
+[link the whole app from source](https://exact.expo.dev/docs/platforms/ios#build-the-app).
+Leave out `--host-pack` and `--profile app-drop`. Sign the device app separately.
 
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
@@ -3439,8 +3473,9 @@ If a widget draws text, add the distance from its top to the baseline of its
 first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
 Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
 macOS. A row with `align-items="baseline"` then lines that text up with the text
-beside the widget. [The recipe](../contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
-shows how to measure it.
+beside the widget. The
+[native views recipe](https://github.com/expo/exact/blob/main/contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+shows how to measure the baseline.
 
 - The baseline must lie between 0 and the height. Otherwise the call throws an
   `IllegalArgumentException` on Android, and iOS and macOS ignore the report
@@ -4271,10 +4306,11 @@ keeps some rows ready outside the screen. They answer only if the rectangle
 reaches them. If the system asks for the selection and a rectangle at once, a
 selected row in the rectangle is in the answer twice, once from each view.
 
-On iOS, `bind` on a list needs a standalone app, so
-[build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
-to try this in Simulator. Siri also needs your entity type in the app's App
-Intents metadata, which Exact does not extract from a module yet.
+On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
+`exact dev ios` with a CLI installed from a clone of Exact. It
+[links the whole app](https://exact.expo.dev/docs/platforms/ios#link-the-whole-app-from-a-checkout).
+Siri also needs your entity type in the app's App Intents metadata, which Exact
+does not extract from a module yet.
 
 ### Show a hosted page on iOS
 

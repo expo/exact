@@ -453,7 +453,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
             .iter()
             .any(|b| presentation::rotates(&b))
         || press_haptics(plan)
-        || scroll_drag_start(plan)
+        || exact_core_plan::scroll_drags(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
@@ -925,8 +925,8 @@ pub(crate) fn smooth_row_reveal(plan: &Plan) -> bool {
     })
 }
 
-pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
-    listens(plan, EventKind::Scrolldragstart)
+pub(crate) fn scroll_drag_end(plan: &Plan) -> bool {
+    listens(plan, EventKind::Scrolldragend)
 }
 
 /// Lists read offsets for windowing and edges. Plain scrollers need reports
@@ -941,6 +941,7 @@ pub fn reports(plan: &Plan) -> bool {
                 EventKind::Scroll
                     | EventKind::Scrollend
                     | EventKind::Scrolldragstart
+                    | EventKind::Scrolldragend
                     | EventKind::Intersect
             )
         })

@@ -236,7 +236,11 @@ fn origin_qualification_refuses_what_its_archive_lacks_at_the_collection() {
         ),
         ("command", command, dialogs),
         ("guard", guard, dialogs),
-        ("sized", sized(ORIGIN), "`resize` or `intersect`."),
+        (
+            "sized",
+            sized(ORIGIN),
+            "`resize`, `intersect` or `truncationchange`.",
+        ),
     ] {
         let app = App::new(name, &text);
         let source = app.source();

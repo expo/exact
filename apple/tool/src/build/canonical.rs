@@ -4,11 +4,12 @@ use super::*;
 
 /// The switches that the scene's generator reads. The renderer reads the rows of the app's engine,
 /// so both are built with the same ones.
-const SCENE: [&str; 31] = [
+const SCENE: [&str; 33] = [
     "access_sets",
     "advisory",
     "apple_backdrop",
     "audio",
+    "background_layers",
     "box_edges",
     "canvas_field_events",
     "canvas_images",
@@ -19,6 +20,7 @@ const SCENE: [&str; 31] = [
     "hover_look",
     "interest",
     "mac_table",
+    "mac_type_select",
     "native",
     "no_scene_colours",
     "popover_side",
@@ -132,7 +134,7 @@ mod tests {
         let (_, list) = source.split_once("for cfg in [").unwrap();
         let (list, _) = list.split_once(']').unwrap();
         let mut names: Vec<String> = list.split('"').skip(1).step_by(2).map(Into::into).collect();
-        for before in ["CARGO_CFG_EXACT_", "named(\"", "_fields\", \""] {
+        for before in ["CARGO_CFG_EXACT_", "\"EXACT_", "named(\"", "_fields\", \""] {
             names.extend(source.split(before).skip(1).filter_map(|rest| {
                 let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')?;
                 Some(rest[..end].to_ascii_lowercase())
