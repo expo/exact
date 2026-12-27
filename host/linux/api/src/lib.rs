@@ -1208,6 +1208,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
+                        | AccessibilityDetails
                         | Interestfor
                         | AccessibilityHeadingLevel
                         | SemanticTag

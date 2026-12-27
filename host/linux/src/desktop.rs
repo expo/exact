@@ -1,6 +1,7 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+mod details;
 mod disclosure;
 #[cfg(feature = "documents")]
 mod documents;
@@ -204,6 +205,7 @@ struct WindowState {
     spare: Option<Widgets>,
     /// The editors in closed disclosures, with their selection and undo.
     parked: Widgets,
+    details: details::Details,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
@@ -637,6 +639,7 @@ impl WindowState {
                 }
             }
         }
+        details::relate(&mut self.details, frame.details, &self.widgets);
         let folded = frame.folded;
         // The focus in content that closes goes to the button that opens it again.
         let opener = gtk4::prelude::GtkWindowExt::focus(&self.window)
@@ -1162,6 +1165,7 @@ async fn session(
         widgets: HashMap::new(),
         spare: None,
         parked: Widgets::new(),
+        details: Default::default(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,

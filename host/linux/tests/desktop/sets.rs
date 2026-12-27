@@ -171,3 +171,92 @@ fn numbers_leave_a_widget_with_the_attribute_or_the_row() {
     assert_eq!(positioned(Ar::ListItem), Some(false));
     state.window.destroy();
 }
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_row_leads_to_the_lists_of_its_details() {
+    let plan = contract::compile(
+        r#"component App:
+  state step = 0
+  action advance:
+    step = step + 1
+  view:
+    column width=240 height=400:
+      button "Advance" testId="advance" press=advance height=20
+      list role="list" aria-label="Words" height=300:
+        for word in ["cat", "dog"] key=word:
+          column role="group" a11y-merge=true aria-details="seen read":
+            text word
+            if word == "cat" && step < 2:
+              dl id="seen" aria-label=(step == 0 ? "Seen" : "Seen again") margin=0:
+                dt:
+                  text "Seen"
+                dd margin=0:
+                  text `${step} times`
+                  text "Private" aria-hidden=true
+            if word == "cat" && step == 0:
+              dl id="read" aria-label="Read" margin=0:
+                dt:
+                  text "Read"
+                dd margin=0:
+                  text "Twice"
+            elif word == "cat" && step == 1:
+              dl id="read" aria-label="Read later" margin=0:
+                dt:
+                  text "Read"
+                dd margin=0:
+                  text "Once"
+"#,
+    )
+    .unwrap();
+    exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+    let host = Host::boot(plan, "/", (), (), (240, 400)).unwrap();
+    let advance = target(&host, "advance");
+    let mut actions = vec![Action::Presented(1)];
+    for step in 2..4 {
+        actions.extend([Action::Press(advance), Action::Presented(step)]);
+    }
+    actions.push(Action::End);
+    let frames = replies(host, actions);
+    assert_eq!(frames.len(), 3);
+    let mut state = button_window(mpsc::channel().0);
+    for (frame, lists) in
+        frames
+            .into_iter()
+            .zip([&["Seen", "Read"][..], &["Seen again", "Read later"], &[]])
+    {
+        let hidden = |name: &str| {
+            let texts = frame.controls.iter().filter(|c| c.title == name);
+            texts.map(|c| c.hidden).collect::<Vec<_>>()
+        };
+        // The row has its own name, and a reader who follows the relation reads the list.
+        assert_eq!(hidden("Seen"), vec![false; lists.len() / 2]);
+        assert_eq!(hidden("Private"), vec![true; lists.len() / 2]);
+        let mut named = HashMap::new();
+        for c in frame.controls.iter().filter(|c| c.group) {
+            named.insert(c.name.clone(), c.target);
+        }
+        state.present(frame).unwrap();
+        let widget = |name: &str| state.widgets[&named[name]].widget.clone();
+        let details = |name: &str| {
+            gtk4::test_accessible_has_relation(&widget(name), gtk4::AccessibleRelation::Details)
+        };
+        assert_eq!(details("cat"), !lists.is_empty());
+        assert!(!details("dog"), "a row without lists offers another row's");
+        if let [first, second] = lists {
+            let (first, second) = (widget(first), widget(second));
+            // SAFETY: GTK reads accessibles up to the null and returns null when they match.
+            let wrong: Option<glib::GString> = unsafe {
+                glib::translate::from_glib_full(ffi::gtk_test_accessible_check_relation(
+                    widget("cat").upcast_ref::<gtk4::Accessible>().as_ptr(),
+                    ffi::GTK_ACCESSIBLE_RELATION_DETAILS,
+                    first.as_ptr(),
+                    second.as_ptr(),
+                    std::ptr::null::<u8>(),
+                ))
+            };
+            assert_eq!(wrong, None);
+        }
+    }
+    state.window.destroy();
+}

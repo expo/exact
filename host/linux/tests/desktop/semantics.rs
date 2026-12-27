@@ -1139,6 +1139,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         widgets: HashMap::new(),
         spare: None,
         parked: Default::default(),
+        details: Default::default(),
         sources: Default::default(),
         #[cfg(feature = "providers")]
         views: Default::default(),
