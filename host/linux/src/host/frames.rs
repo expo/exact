@@ -97,7 +97,14 @@ impl Surroundings {
             reduced: self.reduced_motion,
         };
         if let Some(next) = window.news(engine.viewport_sample().preferences) {
-            engine.resize_preferences(next);
+            let told = engine.resize_preferences(next);
+            if !matches!(told, Verdict::Accepted | Verdict::Idle) {
+                let why = engine.resize_refusal();
+                let why = why.map_or(String::new(), |why| {
+                    format!(": {}. {}", why.detail, why.fix)
+                });
+                return Err(format!("the app refused the scheme or the motion{why}"));
+            }
         }
         Ok(())
     }
@@ -198,7 +205,8 @@ impl<C: Calls, H: Http> Frames<C, H> {
         Ok(frames)
     }
 
-    /// Change what surrounds the app. The session's clock stays where it is.
+    /// Change what surrounds the app. The session's clock stays where it is. When the app
+    /// refuses the scheme or the motion, it keeps the ones it has.
     pub fn surround(&mut self, around: &Surroundings) -> Result<(), String> {
         around.tell(&mut self.host.engine, self.at)?;
         self.host.set_dark(around.dark);

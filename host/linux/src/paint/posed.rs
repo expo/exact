@@ -1,6 +1,6 @@
 //! A subtree that is turned, scaled or moved by part of a pixel. It is drawn upright into a clear
 //! layer of its own, which is then sampled where the frame shows it.
-use super::{Clip, Frame, Inherited, Native, Painted, Rect};
+use super::{Clip, Frame, Inherited, Native, Painted, Rect, Target};
 use crate::frame::Grid;
 
 /// The least part of its size that a box still shows at. A box has at most this many pixels.
@@ -89,10 +89,10 @@ impl Matrix {
     }
 }
 
-/// Where a control of a posed box takes the pointer.
+/// Where a control or a scroller in a posed box takes the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Upright {
-    /// From the frame to where the control was drawn upright.
+    /// From the frame to where the posed box was drawn upright.
     back: Matrix,
     part: Rect,
 }
@@ -116,6 +116,7 @@ pub(super) struct Layer {
     back: Option<(Matrix, Matrix)>,
     controls: usize,
     scrollers: usize,
+    posed: usize,
 }
 
 /// Draw what follows into a layer, until [`close`].
@@ -133,27 +134,29 @@ pub(super) fn open(
     let shown = outer.clip(from.clip).rect.intersect(out.frame.bounds());
     let mut grid = outer;
     let mut part = Rect::default();
-    let upright = turned.inverse();
-    let mut back = upright.zip(Matrix::pixels(outer).inverse());
-    back = back.filter(|_| !shown.is_empty() && pose.scale.iter().all(|n| n.abs() >= LEAST));
-    if let Some((upright, pixels)) = &mut back {
-        let upright = upright.after(*pixels);
+    let back = turned.inverse().zip(Matrix::pixels(outer).inverse());
+    let back = back.filter(|_| !shown.is_empty() && pose.scale.iter().all(|n| n.abs() >= LEAST));
+    let back = back.and_then(|(upright, pixels)| {
+        let from = upright.after(pixels);
         let mut fine = pose.scale;
         loop {
-            grid = outer.denser(fine);
-            *pixels = Matrix::pixels(grid).after(upright);
+            let next = outer.denser(fine);
             // The blend at the edges reads one pixel further.
-            part = pixels.around(shown).inset([-2; 4]);
-            let (now, before) = (grid.scale(), outer.scale());
+            let room = Matrix::pixels(next).after(from).around(shown);
+            let room = room.inset([-2; 4]);
+            let (now, before) = (next.scale(), outer.scale());
             let sharp = now.0.max(now.1) > DENSEST.max(before.0).max(before.1);
-            if !sharp && i64::from(part.w) * i64::from(part.h) <= MOST {
-                break;
+            if !sharp && i64::from(room.w) * i64::from(room.h) <= MOST {
+                (grid, part) = (next.from_pixel((room.x, room.y)), room);
+                return Some((upright, Matrix::pixels(grid).after(from)));
+            }
+            // No grid is coarser than at the least scale.
+            if fine.iter().all(|n| n.abs() <= LEAST) {
+                return None;
             }
             fine = fine.map(|n| n / 2.);
         }
-        grid = grid.from_pixel((part.x, part.y));
-        *pixels = Matrix::pixels(grid).after(upright);
-    }
+    });
     let whole = Rect::new(0, 0, part.w, part.h);
     let seen = Matrix::pixels(grid).inverse().filter(|_| back.is_some());
     let layer = Layer {
@@ -164,6 +167,7 @@ pub(super) fn open(
         back,
         controls: out.controls.len(),
         scrollers: out.scrollers.len(),
+        posed: out.posed.len(),
     };
     native.set_grid(grid);
     from.clip = Clip::to(seen.map_or(whole, |seen| seen.around(whole)));
@@ -178,15 +182,20 @@ pub(super) fn close(layer: Layer, out: &mut Painted, native: &mut impl Native) {
         Some(_) => layer.turned.around(r).intersect(layer.clip.rect),
         None => Rect::default(),
     };
+    if let Some((back, _)) = layer.back {
+        for (_, inner) in &mut out.posed[layer.posed..] {
+            inner.back = inner.back.after(back);
+        }
+        let controls = out.controls.iter().enumerate().skip(layer.controls);
+        let controls = controls.map(|(at, c)| (Target::Control(at), c.rect.intersect(c.clip)));
+        let ports = out.scrollers.iter().enumerate().skip(layer.scrollers);
+        let ports = ports.map(|(at, s)| (Target::Scroller(at), s.port));
+        let own = |(target, part)| (target, Upright { back, part });
+        out.posed.extend(controls.chain(ports).map(own));
+    }
     for control in &mut out.controls[layer.controls..] {
-        let own = control.upright;
-        let part = own.map_or(control.rect.intersect(control.clip), |own| own.part);
         control.rect = layer.turned.around(control.rect);
         control.clip = port(control.clip);
-        control.upright = layer.back.map(|(back, _)| Upright {
-            back: own.map_or(back, |own| own.back.after(back)),
-            part,
-        });
     }
     for scroller in &mut out.scrollers[layer.scrollers..] {
         scroller.port = port(scroller.port);

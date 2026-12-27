@@ -100,8 +100,6 @@ pub struct Control {
     pub clip: Rect,
     /// Pointer input skips this control even when the keyboard can reach it.
     pub pointer_ignored: bool,
-    #[cfg(feature = "frames")]
-    upright: Option<posed::Upright>,
 }
 
 impl Control {
@@ -111,17 +109,11 @@ impl Control {
             rect,
             clip,
             pointer_ignored,
-            #[cfg(feature = "frames")]
-            upright: None,
         }
     }
 
     /// Whether pointer input at a point of the frame reaches this control.
     pub fn covers(&self, x: i32, y: i32) -> bool {
-        #[cfg(feature = "frames")]
-        if self.upright.is_some_and(|own| !own.contains(x, y)) {
-            return false;
-        }
         !self.pointer_ignored && self.rect.intersect(self.clip).contains(x, y)
     }
 }
@@ -186,6 +178,13 @@ pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f
     }
 }
 
+/// What takes input, by its index in the lists of [`Painted`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Target {
+    Control(usize),
+    Scroller(usize),
+}
+
 /// One painted frame, with what input is aimed at while it is shown.
 #[derive(Clone, Debug)]
 pub struct Painted {
@@ -197,6 +196,9 @@ pub struct Painted {
     #[cfg(feature = "toggles")]
     pub(crate) labels: Vec<Control>,
     pub scrollers: Vec<Scroller>,
+    /// What each posed box around a control or a scroller lets through of it.
+    #[cfg(feature = "frames")]
+    posed: Vec<(Target, posed::Upright)>,
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
     pub hovers: Vec<Control>,
@@ -238,6 +240,18 @@ impl Painted {
     /// This frame's input rows were verified to contain no editors.
     pub fn has_only_readonly_rows(&self) -> bool {
         self.rows.is_some()
+    }
+
+    /// Whether the posed boxes around `_target` show it at this point of the frame. In a turned
+    /// box, its rectangle holds more than what shows.
+    pub(crate) fn shows(&self, _target: Target, _x: i32, _y: i32) -> bool {
+        #[cfg(feature = "frames")]
+        for (target, upright) in &self.posed {
+            if *target == _target && !upright.contains(_x, _y) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Keep the allocation of an earlier frame's control list.
@@ -613,6 +627,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         #[cfg(feature = "toggles")]
         labels: Vec::new(),
         scrollers: Vec::new(),
+        #[cfg(feature = "frames")]
+        posed: Vec::new(),
         #[cfg(feature = "pointing")]
         hovers: Vec::new(),
         #[cfg(feature = "pointer-events")]
@@ -698,6 +714,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             #[cfg(feature = "toggles")]
             out.labels.clear();
             out.scrollers.clear();
+            #[cfg(feature = "frames")]
+            out.posed.clear();
             #[cfg(feature = "pointing")]
             out.hovers.clear();
             #[cfg(feature = "pointer-events")]

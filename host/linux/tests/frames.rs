@@ -286,11 +286,40 @@ component App
     assert_eq!(left(frames.frame()), ended);
     frames.act("toggle", &[]).unwrap();
     assert_eq!(left(frames.frame())[..2], [Some(0), Some(0)]);
+    let mut early = Frames::open_in(compile(source), (), (), SMALL, &around).unwrap();
+    assert_eq!(left(early.frame()), [Some(0), Some(0), Some(0), Some(4)]);
     around.reduced_motion = false;
     frames.surround(&around).unwrap();
     frames.act("toggle", &[]).unwrap();
     frames.advance(STEP * 25).unwrap();
     assert_eq!(left(frames.frame())[..2], [Some(20), Some(20)]);
+}
+
+#[test]
+fn seeded_refused_surroundings_are_reported_and_change_nothing() {
+    // Layout refuses to scroll a reversed column.
+    let source = r##"type Media = { prefersReducedMotion: bool }
+component App
+  resource media = exactViewport() as shape Media
+  view
+    column width=20 height=20 overflow-y="auto" flex-direction=`column${media.prefersReducedMotion ? "-reverse" : ""}`
+      box width=10 height=10 flex-shrink=0 background-color="light-dark(#ff0000, #0000ff)"
+"##;
+    let mut frames = open(source);
+    frames.frame();
+    let mut around = Surroundings {
+        dark: true,
+        reduced_motion: true,
+        ..Default::default()
+    };
+    let error = frames.surround(&around).unwrap_err();
+    assert!(error.contains("put the reversed"), "{error}");
+    frames.poll().unwrap();
+    assert_eq!(frames.frame().damage, None);
+    assert!(Frames::open_in(compile(source), (), (), SMALL, &around).is_err());
+    around.reduced_motion = false;
+    frames.surround(&around).unwrap();
+    assert_eq!(pixel(&frames.frame(), 5, 5), [255, 0, 0, 255]);
 }
 
 const COUNTER: &str = r#"component App
@@ -421,6 +450,17 @@ fn seeded_scrolled_row_is_drawn_and_pressed_where_it_shows() {
         [25, 26].map(|y| pixel(&frames.frame(), 20, y)),
         [white, red]
     );
+    // A `scroll` needs no overflow of its own.
+    let native = ROWS.replace(
+        "column width=40 height=30 overflow-y=\"auto\"",
+        "scroll width=40 height=30",
+    );
+    let mut native = open(&native);
+    native.scroll(20, 20, 40.).unwrap();
+    assert_eq!(
+        [25, 26].map(|y| pixel(&native.frame(), 20, y)),
+        [white, red]
+    );
     let mut dense = Frames::open(
         compile(ROWS),
         Size {
@@ -467,6 +507,34 @@ fn seeded_dialog_takes_every_press_until_it_closes() {
     frames.act("ask", &[]).unwrap();
     frames.press(30, 28).unwrap();
     assert_eq!(pixel(&frames.frame(), 63, 47), [0; 4]);
+}
+
+#[test]
+fn seeded_closedby_decides_which_presses_and_keys_close_a_dialog() {
+    for (rule, after_escape, after_press) in
+        [("any", 0, 0), ("closerequest", 0, 77), ("none", 77, 77)]
+    {
+        let source = ROWS.replace("id=\"sure\"", &format!("id=\"sure\" closedby=\"{rule}\""));
+        let mut frames = open(&source);
+        // How dark the page is after each way to close the dialog.
+        let mut veil = |close: fn(&mut Frames)| {
+            frames.act("ask", &[]).unwrap();
+            close(&mut frames);
+            pixel(&frames.frame(), 63, 47)[3]
+        };
+        let escape = veil(|frames| frames.key("Escape", Held::default()).unwrap());
+        assert_eq!(escape, after_escape, "Escape, {rule}");
+        assert_eq!(
+            veil(|frames| frames.press(30, 18).unwrap()),
+            77,
+            "inside, {rule}"
+        );
+        assert_eq!(
+            veil(|frames| frames.press(5, 45).unwrap()),
+            after_press,
+            "outside, {rule}"
+        );
+    }
 }
 
 /// The alpha of the first pixels of a row.
@@ -630,6 +698,43 @@ component App
 }
 
 #[test]
+fn seeded_corner_that_a_turned_box_cuts_off_takes_no_input() {
+    // Turned by 45 degrees about (32, 24), the box ends at 28.3 from there along each axis.
+    let mut port = open(
+        r##"component App
+  view
+    box width=64 height=48
+      column width=40 height=40 translate="12px 4px" rotate="45deg" overflow-y="auto"
+        box width=40 height=60 flex-shrink=0 background-color="white"
+        box width=40 height=60 flex-shrink=0 background-color="red"
+"##,
+    );
+    assert_eq!(pixel(&port.frame(), 8, 2), [0; 4]);
+    port.scroll(8, 2, 60.).unwrap();
+    assert_eq!(port.frame().damage, None);
+    port.scroll(32, 24, 60.).unwrap();
+    assert_eq!(pixel(&port.frame(), 32, 24), [0, 0, 255, 255]);
+
+    let mut cut = open(
+        r##"component App
+  state picks = 0
+  action pick
+    picks = picks + 1
+  view
+    box width=64 height=48 position="relative"
+      box position="absolute" left=12 top=4 width=40 height=40 rotate="45deg" overflow="hidden"
+        button press=pick appearance="none" width=40 height=40 background-color="white" rotate="45deg" scale=2 aria-label="Pick"
+      box position="absolute" left=0 top=0 width=picks height=1 background-color="black"
+"##,
+    );
+    assert_eq!(pixel(&cut.frame(), 8, 2), [0; 4]);
+    cut.press(8, 2).unwrap();
+    assert_eq!(cut.frame().damage, None);
+    cut.press(32, 24).unwrap();
+    assert_eq!(alphas(&cut.frame(), 0, 2), [255, 0]);
+}
+
+#[test]
 fn seeded_far_and_huge_poses_draw_what_the_frame_can_show() {
     for (pose, covered) in [
         ("translate=\"-3e9px 1e9px\"", 0),
@@ -649,6 +754,10 @@ fn seeded_far_and_huge_poses_draw_what_the_frame_can_show() {
         let shown = frames.frame().pixels.chunks(4).filter(|p| p[3] != 0);
         assert_eq!(shown.count(), covered, "{pose}");
     }
+    // Upright and at its coarsest, what this frame can show is still too large to draw.
+    let tiny = "component App\n  view\n    box width=64 height=48 background-color=\"white\" rotate=\"45deg\" scale=0.000062\n";
+    let mut frames = sized(tiny, 16384, 64, 1.).unwrap();
+    assert_eq!(frames.frame().pixels.iter().max(), Some(&0));
 }
 
 const ROUTED: &str = r#"routes nav:
@@ -728,6 +837,8 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
         ("text \"a\" transition=\"color 1s\"", "transition: color"),
         ("box transition=\"border-color 1s\"", "border-color"),
         ("box transition=\"all 1s\"", "transition: all"),
+        ("dialog id=\"d\" scale=2", "a dialog takes no"),
+        ("dialog id=\"d\" translate=\"0px 8px\"", "a dialog takes no"),
     ] {
         let source = format!("component App\n  view\n    {view}\n");
         let error = open_error(&source);
@@ -739,7 +850,7 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     for (stop, named) in [
         ("color=\"red\"", "@keyframes turn moves color"),
         (
-            "transform=\"rotate(90deg)\"",
+            "transform=\"skewX(20deg)\"",
             "@keyframes turn moves transform",
         ),
     ] {

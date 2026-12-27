@@ -152,6 +152,12 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         if kind == Control && control.and_then(|b| b.direct_text(plan)) != Some("button") {
             return Err("frames draw buttons and no other form control".into());
         }
+        let dialog = bindings()
+            .any(|b| b.is_prop(PropId::SemanticTag) && b.direct_text(plan) == Some("dialog"));
+        // The painter draws a dialog's own surface, and does not move that.
+        if dialog && bindings().any(|b| b.style_id().is_some_and(super::motion::moves)) {
+            return Err("a dialog takes no transition, animation or transform in frames. Put them on a box inside it".into());
+        }
     }
     for binding in plan.bindings.iter() {
         if binding.is_style(StyleId::OverflowY) {

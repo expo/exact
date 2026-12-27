@@ -40,6 +40,15 @@ fn steps(pose: Pose, density: (f32, f32)) -> Option<[i16; 2]> {
         .map(|(x, y)| [x, y])
 }
 
+/// Whether this style moves a box, or can.
+pub(super) fn moves(style: StyleId) -> bool {
+    use StyleId::{Animation, Rotate, Scale, Transition, Translate, TranslatePercent};
+    matches!(
+        style,
+        Translate | TranslatePercent | Scale | Rotate | Transition | Animation
+    )
+}
+
 /// Whether a frame shows this property between its two values.
 pub(super) fn plays(property: Property) -> bool {
     use Property::{BackgroundColor, Opacity, Rotate, Scale, Translate};
@@ -67,9 +76,6 @@ fn read(value: &exact_plan::Value) -> Result<Transitions, String> {
 impl Motion {
     /// Nothing for a plan in which nothing can move.
     pub fn of(plan: &Plan) -> Result<Option<Self>, String> {
-        use StyleId::{Animation, Rotate, Scale, Transition, Translate, TranslatePercent};
-        let placed = |style| matches!(style, Translate | TranslatePercent | Scale | Rotate);
-        let moves = |style| placed(style) || matches!(style, Transition | Animation);
         if !plan
             .bindings
             .iter()
@@ -79,7 +85,7 @@ impl Motion {
         }
         let mut declared = HashMap::new();
         for (declaration, node) in (0..).zip(plan.nodes.iter()) {
-            for binding in node_bindings(plan, &node).filter(|b| b.is_style(Transition)) {
+            for binding in node_bindings(plan, &node).filter(|b| b.is_style(StyleId::Transition)) {
                 let mut refused = None;
                 let closed = binding_closed_values(plan, &binding, |value| {
                     refused = read(&value).err();

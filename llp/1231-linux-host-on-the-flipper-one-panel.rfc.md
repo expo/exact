@@ -119,8 +119,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
       in the desktop window. Along a side the layer has one to two pixels
       for each of the frame, so enlarged text is drawn at its size. The
       layer holds only what the ancestors' clip can show, so a ticker longer
-      than the frame costs what its band does. A control keeps the way back
-      to where it was upright, and a press counts there.
+      than the frame costs what its band does. A control and a scroller
+      keep, for each posed box around them, the way back to where that box was
+      upright. A press or a `scroll` counts when it is inside every one.
     - Keyframes take the colour scheme of their node. A node that is not
       displayed, or is in a closed dialog, leaves the engine, so its motion
       starts afresh when it is shown, as in CSS.
@@ -128,15 +129,16 @@ These are the system interface's own rules, from its guide to writing an app (`d
       passes a compiled plan and names no target, so opening makes each box
       with a fixed `overflow-y` of `auto` or `scroll` a scroll view, as a
       build for a target does. A dialog is the painter's own: while it is
-      open, only its controls and ports take input.
+      open, only its controls and ports take input. It takes no pose, as in the desktop
+      window, because the painter draws its surface apart from it.
     - Pango measures and draws the text with the code that the desktop window
       uses. Glyphs have grey edges, because subpixel edges are wrong over a
       clear ground.
     - Opening refuses by name what a frame would leave out: lists,
-      sideways scrolling, fields, popovers, `transform`, `transform-origin`, a
-      turn about another axis, motion of any property but the five that it
-      samples, settings, native modules and sources that only a host with a
-      window answers, such as `exactPage()`.
+      sideways scrolling, fields, popovers, a `transform` that skews,
+      `transform-origin`, a turn about another axis, motion of a dialog or of
+      any property but the five that it samples, settings, native modules and
+      sources that only a host with a window answers, such as `exactPage()`.
   - A caller can stage into pixels retired by an earlier presentation. The painter resets every pixel to the display ground before drawing. Only a successful handoff releases the preceding frame's storage for reuse, so a refused frame leaves the displayed pixels and input targets intact.
   - Keys are aimed at the frame presented: a control the session has mounted and the display has not yet shown takes none (`1231/shown`).
   - Timers use the engine's deadlines: the host lends its clock, sleeps until the armed deadline, and posts the wake.
