@@ -144,6 +144,8 @@ internal object VideoPlaybackTest {
         val still = clip.canvas.edges.behind.single()
         check(!still(2)) { "a list that shows a video stays still" }
         clip.scene.nodes.getValue(1).opacity = 0.5f
+        // The picture takes the end of a fade at once, here and behind the canvas.
+        clip.canvas.samples = mapOf(1 to GestureController.TransformState().apply { opacityOverride = 0.2f })
         val row = Canvas()
         clip.canvas.videoInRow!!(clip.scene.nodes.getValue(1), row, 100f, 100f)
         check(row.ops.map { it.op } == listOf("saveLayerAlpha", "drawTextureLayer") && row.ops[0].alpha == 128) {
