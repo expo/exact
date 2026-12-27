@@ -25,7 +25,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pointsSite, pipSite, routedSite, storySite;
+let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pointsSite, positionSite, pipSite, routedSite, storySite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -432,6 +432,12 @@ export default {
   pointsSite = resolve(temp, 'points-site');
   writeFileSync(resolve(metro, 'app.contract'), readFileSync(resolve(root, 'modules/packages/maps/tests/places/points.contract')));
   buildWeb(metro, pointsSite);
+  const position = readFileSync(resolve(root, 'modules/packages/maps/tests/places/position.contract'), 'utf8');
+  writeFileSync(resolve(metro, 'app.contract'), position);
+  positionSite = resolve(temp, 'position-site');
+  buildWeb(metro, positionSite);
+  writeFileSync(resolve(metro, 'app.contract'), position.replace(/^ +map-points .*$/m, '').replace(' pointpress=say', ''));
+  buildWeb(metro, resolve(temp, 'user-site'));
 
   // Serve the routed app at its declared path and share the WebM clip across fixtures.
   let webmBytes = new Uint8Array(0);
@@ -445,8 +451,8 @@ export default {
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/points/', '/pip/', '/story/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/points/' ? pointsSite : prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/points/', '/position/', '/pip/', '/story/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/position/' ? positionSite : prefix === '/points/' ? pointsSite : prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
@@ -1102,6 +1108,8 @@ test('an unused preview adds no layers to the published camera', () => {
   const camera = asset(resolve(temp, 'camera-site'));
   const full = asset(placesSite);
   const points = asset(pointsSite);
+  const user = asset(resolve(temp, 'user-site'));
+  const both = asset(positionSite);
   expect(camera).toContain('MapRegion');
   expect(camera + full).not.toContain('mapType');
   for (const token of ['MapPolyline', 'MapMarker', 'markerpress', 'Give each overlay', 'collisionPriority', 'assets/']) {
@@ -1110,7 +1118,13 @@ test('an unused preview adds no layers to the published camera', () => {
   }
   for (const token of ['MapPoints', 'pointpress', 'point_count', 'light-dark']) {
     expect(points).toContain(token);
-    expect((camera + full).includes(token)).toBe(false);
+    expect(both).toContain(token);
+    expect(camera + full + user).not.toContain(token);
+  }
+  for (const token of ['MapUser', 'exact-people', 'exact-heading']) {
+    expect(user).toContain(token);
+    expect(both).toContain(token);
+    expect(camera + full + points).not.toContain(token);
   }
 });
 
@@ -1357,6 +1371,122 @@ test('every map reads a file of points as the shared table says', async () => {
   }
   const said = [/^unavailable,assets\/a\.geojson: /, /no file of the app/, /^unavailable,https:/, /light-dark/, /its own src/];
   for (const [index, pattern] of said.entries()) expect(read.told[index]).toMatch(pattern);
+});
+
+test('the places of a file and a position lie above the routes in that order', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/position/`, 'window.metro?.layers.length === 3');
+  const layers = () => evaluate("metro.layers.map(l => l.source.split('-')[1] + ' ' + l.type)");
+  const press = name => evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText === '${name}').click()`);
+  const places = ['LineString line', 'points circle', 'points symbol'];
+  expect(await layers()).toEqual(places);
+  await press('Locate');
+  await fixtureReady({ evaluate }, 'position', 'metro.layers.length === 6');
+  expect(await layers()).toEqual([...places, 'people fill', 'people symbol', 'people circle']);
+  // Each point of the circle is 400 m away by the haversine formula, and the marker of the other arm is gone.
+  const [area, dot] = await evaluate("metro.sources.get('exact-people').data.features");
+  expect(dot).toEqual({ type: 'Feature', properties: { heading: 90 }, geometry: { type: 'Point', coordinates: [-122.42, 37.78] } });
+  const rad = Math.PI / 180;
+  for (const [lng, lat] of area.geometry.coordinates[0]) {
+    const h = Math.sin((lat - 37.78) * rad / 2) ** 2
+      + Math.cos(lat * rad) * Math.cos(37.78 * rad) * Math.sin((lng + 122.42) * rad / 2) ** 2;
+    expect(2 * 6371008.8 * Math.asin(Math.sqrt(h))).toBeCloseTo(400, 3);
+  }
+  expect(await evaluate("metro.container.querySelectorAll('button').length")).toBe(0);
+  await press('Turn');
+  await fixtureReady({ evaluate }, 'moved position', "metro.sources.get('exact-people').data.features.length === 1");
+  expect(await evaluate("metro.sources.get('exact-people').data.features[0].properties")).toEqual({});
+  await press('Leave');
+  await fixtureReady({ evaluate }, 'no position', 'metro.layers.length === 3');
+
+  expect(await layers()).toEqual(places);
+}, 60000);
+
+test('accuracy stays finite at a pole and crosses the date line by the short arc', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/position/?poles`, 'window.metro?.layers.length === 3');
+  const [tangent, north, south, east, west, whole, errors] = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster.Map.view;
+    const props = {center: {latitude: 0, longitude: 0}, zoom: 3};
+    const view = new View({element: document.body, implementation: {styleUrl: '/style.json'}, props, events: {emit() {}}});
+    await Promise.resolve();
+    const ring = (latitude, longitude, accuracy) => {
+      view.setProps({...props, users: [{center: {latitude, longitude}, accuracy}]});
+      return view.map.sources.get('exact-people').data.features[0].geometry.coordinates[0];
+    };
+    const rings = [ring(89.9926, 0, 822.8435937285961), ring(84, 0, 900000), ring(-84, 0, 900000),
+      ring(0, 179.999, 400), ring(0, -179.999, 400), ring(0, 0, 22000000)];
+    const errors = [];
+    view.events.emit = (...args) => errors.push(args);
+    for (const wrong of [{accuracy: -1}, {heading: 361}]) {
+      view.setProps({...props, users: [{center: props.center, ...wrong}]});
+    }
+    rings.push(errors);
+    view.destroy();
+    return rings;
+  })()`);
+  expect(errors).toEqual([
+    ['unavailable', 'Set accuracy to a nonnegative distance in meters'],
+    ['unavailable', 'Set heading between 0 and 360 degrees'],
+  ]);
+  expect(whole).toEqual([[-180, -90], [180, -90], [180, 90], [-180, 90], [-180, -90]]);
+  for (const ring of [tangent, north, south, east, west]) {
+    expect(ring.flat().every(Number.isFinite)).toBe(true);
+    expect(ring.at(-1)).toEqual(ring[0]);
+  }
+  for (const [ring, pole] of [[north, 90], [south, -90]]) {
+    expect(ring).toContainEqual([-180, pole]);
+    expect(ring).toContainEqual([180, pole]);
+  }
+  for (const ring of [east, west]) {
+    const xs = ring.map(([x]) => x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(0.01);
+  }
+}, 60000);
+
+test('the last file wins over a slower one and invalid points leave the last good file in place', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/points/?replace`, 'window.metro?.layers.length === 2');
+  const result = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster.Map.view;
+    const waiting = new Map(), reads = [], errors = [];
+    const saved = window.fetch;
+    window.fetch = url => new Promise(done => {
+      reads.push(url);
+      waiting.set(url, features => done({ok: true, text: async () => JSON.stringify({type: 'FeatureCollection', features})}));
+    });
+    const point = id => ({type: 'Feature', id, geometry: {type: 'Point', coordinates: [0, 0]}});
+    const file = src => ({center: {latitude: 1, longitude: 2}, zoom: 3, points: [{src: 'https://example.com/' + src}]});
+    const view = new View({element: document.body, implementation: {styleUrl: '/style.json'}, props: file('slow'),
+      events: {emit: (name, why) => errors.push([name, why])}});
+    const finish = async (src, features) => {
+      waiting.get('https://example.com/' + src)(features);
+      await scheduler.yield();
+    };
+    const shown = () => [...view.map.sources.values()].flatMap(s => s.data.features.map(f => f.properties.id));
+    try {
+      view.setProps(file('fast'));
+      await finish('fast', [point('fast')]);
+      await finish('slow', [point('slow')]);
+      const first = shown();
+      view.setProps(file('bad'));
+      await finish('bad', [point('')]);
+      const kept = shown();
+      view.setProps(file('fast'));
+      const back = shown();
+      view.setProps(file('bad'));
+      await finish('bad', [point('fixed')]);
+      return {first, kept, back, last: shown(), reads, errors};
+    } finally {
+      view.destroy();
+      window.fetch = saved;
+    }
+  })()`);
+  expect(result.first).toEqual(['fast']);
+  expect(result.kept).toEqual(['fast']);
+  expect(result.back).toEqual(['fast']);
+  expect(result.last).toEqual(['fixed']);
+  expect(result.reads).toEqual(['slow', 'fast', 'bad', 'bad'].map(name => 'https://example.com/' + name));
+  expect(result.errors).toEqual([['unavailable', expect.stringContaining('Feature 1 needs an id')]]);
 });
 
 test('points stay through a refused update and a new grouping', async () => {
