@@ -1021,3 +1021,88 @@ fn keyframes_that_follow_a_drag_leave_the_timing_of_its_source() {
     assert!(s.observe_style(8, 0, 80., 0., 0.));
     assert!((s.sample_transform(8, 0.1).0[0] - 20.).abs() < 1e-5);
 }
+
+#[test]
+fn disabled_system_animations_end_an_authored_transition() {
+    let mut s = photo();
+    clock(&mut s, [LINEAR; 3], 0.);
+    assert!(s.observe_style(8, 0, 80., 0., 0.));
+    assert!((s.sample_transform(8, 0.1).0[0] - 20.).abs() < 1e-5);
+    s.set_still(true);
+    let (pose, active) = s.sample_transform(8, 0.12);
+    assert_eq!((pose[0], active), (80., false));
+    assert!(s.observe_style(8, 0, 0., 0., 0.2));
+    assert_eq!(s.sample_transform(8, 0.2).0[0], 0.);
+    s.set_still(false);
+    assert!(s.observe_style(8, 0, 80., 0., 0.2));
+    assert!((s.sample_transform(8, 0.3).0[0] - 20.).abs() < 1e-5);
+    // A finger keeps its hold.
+    for (phase, x, now) in [(0, 20., 0.4), (1, 40., 0.42), (1, 70., 0.44)] {
+        s.step_pointer(7, phase, x, 55., now, 100., 100., &[8]);
+    }
+    let held = s.sample_transform(8, 0.44).0[0];
+    s.set_still(true);
+    let (pose, active) = s.sample_transform(8, 0.46);
+    assert_eq!((pose[0], active), (held, true));
+}
+
+#[cfg(all(exact_native, exact_android_canvas))]
+#[test]
+fn a_gesture_box_sends_its_timings_and_its_values_once() {
+    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
+    let source = r#"keyframes fade:
+  from opacity=0.5
+  to opacity=1
+
+component App:
+  state still = STILL
+  action flip:
+    still = !still
+  view:
+    column:
+      button "Flip" press=flip
+      Badge(label="First")
+      Badge(label="Second")
+      view gesture="pan" animation="fade 1s" translate="9px 0px" transition=(still ? "none" : "translate 1s linear")
+      view gesture="pan" translate="9px 0px" scale=2 rotate="90deg" transition="translate 1s linear, scale 2s linear, rotate 3s linear"
+      view gesture="pan" translate="9px 0px"
+
+component Badge(label: string):
+  view:
+    text label
+"#;
+    let keyframes = cfg!(exact_android_keyframes);
+    for (still, first) in [("false", 8), ("true", 32 | 512)] {
+        let plan = contract::compile(&source.replace("STILL", still)).unwrap();
+        let viewport = Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        };
+        let insets = SafeAreaInsets::default();
+        let mut session = Session::boot(&plan.encode(), 1, viewport, insets, FixedMeasure).unwrap();
+        let bytes = session.take_and_acknowledge_delta().unwrap();
+        let start = bytes.windows(4).position(|w| w == b"MOTN");
+        let start = start.expect("a motion section");
+        let word = |i| u32::from_le_bytes(bytes[start + i..start + i + 4].try_into().unwrap());
+        // The box without a transition has no row.
+        assert_eq!(word(4), 2);
+        let untimed = if keyframes { 16 | 128 | 256 } else { 0 };
+        assert_eq!(word(40), first | untimed, "still: {still}");
+        // The gesture section has the translation. It must not move the box a second time.
+        assert_eq!([24, 28].map(word), [0, 0]);
+        assert!(!bytes.windows(4).any(|w| w == b"FTXE"));
+        let snapshot = session.snapshot();
+        let rows = snapshot.rows::<exact_scene::Transform>();
+        let (timed, _) = rows.values().last().unwrap();
+        assert_eq!(timed.transitions, 1 | 4 | 128);
+        let seconds = [
+            timed.translate_timing,
+            timed.scale_timing,
+            timed.rotate_timing,
+        ];
+        assert_eq!(seconds.map(|t| t.duration), [1., 2., 3.]);
+        let gestures = snapshot.rows::<exact_scene::Gesture>();
+        assert!(gestures.values().all(|(gesture, _)| gesture.tx == 9.));
+    }
+}

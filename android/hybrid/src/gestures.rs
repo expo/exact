@@ -163,11 +163,14 @@ impl HybridGestureSession {
             return false;
         }
         // `none` also ends a transition on its way to an unchanged value. A finger keeps its hold.
-        ended.into_iter().all(|property| {
-            !self.engine.is_active(node, property)
-                || (self.engine.target(node, property))
-                    .is_none_or(|value| self.engine.snap(node, property, value).is_ok())
-        })
+        ended.into_iter().all(|property| self.land(node, property))
+    }
+
+    /// End a running transition at its value. Leave a property under a finger alone.
+    fn land(&mut self, node: u64, property: Property) -> bool {
+        !self.engine.is_active(node, property)
+            || (self.engine.target(node, property))
+                .is_none_or(|value| self.engine.snap(node, property, value).is_ok())
     }
 
     /// Registers a Contract `gesture="..."` DSL on `node` and returns the primary `GestureId` (`0` on error).
@@ -412,6 +415,12 @@ impl HybridGestureSession {
         if now_s > self.engine.now() {
             let _ = self.engine.advance(now_s);
             let _ = self.engine.frame();
+        }
+        // System animations are off. That ends what already runs, except under a finger.
+        if self.engine.is_still() {
+            for &property in STYLE_PROPERTIES {
+                self.land(node, property);
+            }
         }
         // A move of the finger takes no time, so no frame seeks its followers.
         #[cfg(any(test, exact_android_drag_timelines))]

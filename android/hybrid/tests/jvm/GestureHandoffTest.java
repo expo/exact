@@ -231,7 +231,9 @@ final class Native {
         return true;
     }
 
-    static boolean active, still;
+    static boolean active, still, observedStill;
+
+    static void gestureSetStill(long handle, boolean reduced) { still = reduced; }
 
     static int gestureAdvance(long handle, double now, boolean reduced) {
         still = reduced;
@@ -251,6 +253,7 @@ final class Native {
     }
     static boolean gestureObserveStyle(long handle, long id, int prop, double x, double y, double now) {
         if (motion != null) motion.add(id + " " + prop + " " + x);
+        observedStill = still;
         Double last = targets.put(id + ":" + prop, x);
         return last == null || last != x;
     }

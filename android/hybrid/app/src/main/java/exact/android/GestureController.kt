@@ -292,6 +292,7 @@ class GestureController(
         if (h == 0L) return
 
         val now = nowSeconds()
+        Native.gestureSetStill(h, reducedMotion())
         val still = MOTION_TRANSACTION && scene.still
         val next = HashMap<Int, MotionBinding>()
         for (id in ids) {
@@ -387,9 +388,10 @@ class GestureController(
                     priorScales[binding.target]?.let { setStyle(id.toLong(), 1, null, now, it.first) }
                 }
             }
-            if (fresh || live.clocks != motion) {
-                check(Native.gestureSetClocks(h, id.toLong(), motion.clocks(), now))
-                live.clocks = motion
+            val clocks = motion.clocks()
+            if (!clocks.contentEquals(live.clocks)) {
+                check(Native.gestureSetClocks(h, id.toLong(), clocks, now))
+                live.clocks = clocks
             }
             if (syncAuthored(node, live, now, still)) ensureAnimating()
         }
@@ -491,6 +493,12 @@ class GestureController(
         for ((id, sample) in transforms) {
             if (Native.gestureSampleTransform(handle, id.toLong(), now, sampled)) active = true
             sample.readSample(sampled)
+            val photo = registrations[id]?.takeIf { it.kind == PHOTO_HANDLE }?.target ?: continue
+            // The scene applies the authored translation of a photo to the sample.
+            if (scene.transforms.hasTransform(photo)) scene.nodes[photo]?.motion?.let {
+                sample.tx -= it.tx
+                sample.ty -= it.ty
+            }
         }
         if (styles.isEmpty()) return active
         val animate = !reducedMotion()

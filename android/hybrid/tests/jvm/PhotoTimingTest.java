@@ -117,15 +117,53 @@ final class PhotoTimingTest {
         sync();
         expect(HANDLE + " " + FIRST, set(HANDLE, 0, 12), set(HANDLE, 1, 2),
                 clocks(HANDLE, SPRING, SPRING, SPRING), set(HANDLE, 0, 12), set(HANDLE, 1, 2));
+        // Another value with the same timing.
+        motion(PHOTO, 0, 40, 2, 5);
+        sync();
+        expect(set(HANDLE, 0, 40), set(HANDLE, 1, 2));
         motion(PHOTO, 0, 80, 3, -1);
         sync();
         expect(clocks(HANDLE, NONE, NONE, NONE), set(HANDLE, 0, 80), set(HANDLE, 1, 3));
+    }
+
+    /** The scene draws the photo at its authored 80, so the sample has only the rest of the way. */
+    private void offset() {
+        motion(PHOTO, 0, 80, 1, 5);
+        motion(HANDLE, 24, 0, 1, -2);
+        var tail = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN);
+        tail.putInt(0x45585446).put((byte) 0).putInt(0).putInt(1).putInt(PHOTO);
+        tail.putFloat(80).putFloat(0).putFloat(0).putFloat(0).putFloat(0);
+        scene.getTransforms$main().applyTail(tail.flip(), scene);
+        Native.style = new double[] {20, 5, 1, 0, 1, Double.NaN, 0, 0, 1};
+        sync();
+        var photo = controller.transformFor(PHOTO);
+        if (photo.getTx() != -60 || photo.getTy() != 5) {
+            throw new AssertionError("photo drawn at " + (80 + photo.getTx()) + ", " + photo.getTy());
+        }
+    }
+
+    /** Keyframes leave a value without a transition on the spring. Only the app's `none` moves it at once. */
+    private static void keyframes() {
+        for (int none : new int[] {0, 512}) {
+            double[] rows = CanvasMotionKt.clocks(new CanvasMotion(0, 0, 0, 0, 0, 1, null, null, null, 0, 0,
+                    16 | 32 | 256 | none, null, 0, 1, "fade 1s"));
+            for (int at = 0; at < 21; at += 7) {
+                if (rows[at] != (none == 0 ? -2 : -1)) throw new AssertionError("curve " + rows[at] + " for " + none);
+            }
+        }
     }
 
     /** The choice of the system reaches a hold, its release and each frame. */
     private void systemAnimations() {
         motion(PHOTO, 0, 0, 1, 5);
         pose(12, 2);
+        // The choice also reaches a value that the app writes before any touch.
+        for (boolean enabled : new boolean[] {false, true}) {
+            ValueAnimator.enabled = enabled;
+            pose(enabled ? 12 : 40, 2);
+            sync();
+            if (Native.observedStill == enabled) throw new AssertionError("the value moved with still " + enabled);
+        }
         Native.active = true;
         sync();
         touch(MotionEvent.ACTION_DOWN);
@@ -162,9 +200,13 @@ final class PhotoTimingTest {
         try {
             new PhotoTimingTest(PHOTO).ownGesture();
             new PhotoTimingTest(HANDLE).handle();
+            new PhotoTimingTest(HANDLE).offset();
+            Native.style = null;
+            keyframes();
             new PhotoTimingTest(PHOTO).systemAnimations();
         } finally {
             Native.motion = null;
+            Native.style = null;
             Native.active = Native.still = false;
             ValueAnimator.enabled = true;
             SystemClock.setUptimeMillisForTest(start);

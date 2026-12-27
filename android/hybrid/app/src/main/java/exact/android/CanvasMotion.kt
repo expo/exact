@@ -28,25 +28,26 @@ internal data class CanvasMotion(
     val empty get() = kind == 0 && policy == 0 && !hasTransform
 }
 
-private const val SCALE_NONE = 512
+/** The app chose `none` for the whole list. */
+private const val NONE = 512
 
 /**
  * How translation, scale and rotation reach the values that the app writes on an element with a gesture. The columns
  * of each row are the curve, duration, delay and four parameters. -1 is `none`, -2 the gesture's own spring.
- * Keyframes mark the values without a transition as immediate too. Those keep the spring.
  */
 internal fun CanvasMotion?.clocks(): DoubleArray {
     val rows = DoubleArray(21)
-    fun put(at: Int, timing: CanvasTiming?, none: Int) {
-        rows[at] = if (this != null && keyframes == null && immediate and none != 0) -1.0 else -2.0
+    val untimed = if (this != null && immediate and NONE != 0) -1.0 else -2.0
+    fun put(at: Int, timing: CanvasTiming?) {
+        rows[at] = untimed
         with(timing ?: return) {
             rows[at] = curve.toDouble()
             floatArrayOf(duration, delay, p1, p2, p3, p4).forEachIndexed { i, value -> rows[at + 1 + i] = value.toDouble() }
         }
     }
-    put(0, this?.translateTiming, 32)
-    put(7, this?.timing, SCALE_NONE)
-    put(14, this?.rotateTiming, 256)
+    put(0, this?.translateTiming)
+    put(7, this?.timing)
+    put(14, this?.rotateTiming)
     return rows
 }
 
@@ -120,8 +121,8 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         // Only layout timing is valid without the gesture controller.
         if (!GESTURE_TRANSFORMS) check(timed == 0 || timed == 2) { "Rebuild with the gesture controller for transitions" }
         val style = if (GESTURE_TRANSFORMS) timed else 0
-        val immediate = style and (16 or 32 or 256 or SCALE_NONE)
-        check(style and ((immediate and SCALE_NONE.inv()) shr 2) == 0 && (immediate and SCALE_NONE == 0 || style and 1 == 0))
+        val immediate = style and (16 or 32 or 256 or NONE)
+        check(style and ((immediate and NONE.inv()) shr 2) == 0 && (immediate and NONE == 0 || style and 1 == 0))
         val timing = if (style and 1 != 0) buf.readTiming() else {
             buf.skipTiming()
             null
@@ -184,8 +185,8 @@ internal data class MotionBinding(
     // A new touch supersedes an outstanding release without changing the registration.
     var contactSequence = 0L
 
-    /** The motion whose transitions the engine has. */
-    var clocks: CanvasMotion? = null
+    /** The timings that the engine has. */
+    var clocks: DoubleArray? = null
 }
 
 internal inline fun SceneNode.observeTransform(observe: (Int, Float, Float) -> Boolean): Boolean {

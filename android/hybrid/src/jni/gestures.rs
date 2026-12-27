@@ -209,6 +209,18 @@ session_jni!(Java_exact_android_Native_gestureTakeCommits(
     new_string_array(env, &flat)
 });
 
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureSetStill(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    still: JBoolean,
+) {
+    if handle != 0 {
+        (*(handle as *mut HybridGestureSession)).set_still(still != 0);
+    }
+}
+
 session_jni!(Java_exact_android_Native_gestureSetClocks(
     env, session: &mut HybridGestureSession,
     node_id: JLong,
