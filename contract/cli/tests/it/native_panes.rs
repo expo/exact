@@ -77,6 +77,9 @@ fn a_layout_that_the_system_does_not_know_names_the_nearest() {
         message.contains("Use one of automatic, split, split fit,"),
         "{message}"
     );
+    let arms = r#"(match words.at(0) { case some(word) => (word == "a" ? "split" : "stackd"), case none => "overaly" })"#;
+    let near = told(arms, TWO, Some("ios"));
+    assert_eq!(near.len(), 2, "{near:?}");
     for layout in exact_core_plan::presentation::PANE_LAYOUTS {
         assert_eq!(
             told(&format!("\"{layout}\""), TWO, Some("ios")),
@@ -137,4 +140,10 @@ fn panes_that_can_be_two_are_quiet() {
             "{panes}"
         );
     }
+    // The other panes can belong to the app's own layout.
+    let own = "if open:\n  scroll flex=1:\n    text \"A\"\n  Words()\nelse:\n  Notes()";
+    for layout in [r#"(open ? "split" : "css")"#, r#"(words.at(0) ?? "css")"#] {
+        assert_eq!(told(layout, own, Some("ios")), [], "{layout}");
+    }
+    assert_eq!(told(r#""split""#, own, Some("ios")).len(), 1);
 }

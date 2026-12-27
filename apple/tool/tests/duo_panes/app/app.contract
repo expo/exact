@@ -21,9 +21,11 @@ component App:
   state layout = "overlay horizontal"
   state rows = 3
   state glass = false
+  state look = "Canvas"
   state turns = 0
   resource words = exactGeometry("words") as shape Pane
   resource notes = exactGeometry("notes") as shape Pane
+  resource lines = exactGeometry("lines") as shape Pane
   resource page = exactGeometry("page") as shape Page
   derive over = match words.arrangement { case some(a) => a.inFront, case none => false }
   derive guide = match page.observations { case some(o) => o.barGuide, case none => none }
@@ -37,6 +39,8 @@ component App:
     turns = turns + 1
   action see:
     glass = !glass
+  action wear(next: string):
+    look = next
   action show(next: string):
     screen = next
   action arrange(next: string):
@@ -63,13 +67,20 @@ component App:
                 button "More" press=more
               text `Words ${say(words)}` font-size=11
               text `Notes ${say(notes)}` font-size=11
+              row gap=8:
+                button "System" press=wear("system")
+                button "Faded" press=wear("faded")
+                button "Round" press=wear("round")
+                text `Lines ${say(lines)}` font-size=11
             column hatch="arranged-panes" data-pane-layout=layout flex=1 min-height=0:
-              scroll id="words" aria-label="Words" flex=1 min-height=0 min-width=0 background-color=(glass ? "transparent" : "Canvas") pointer-events=(glass ? "none" : "auto"):
+              scroll id="words" aria-label="Words" flex=1 min-height=0 min-width=0 background-color=(glass ? "transparent" : look == "system" ? "-exact-background" : "Canvas") opacity=(look == "faded" ? 0.5 : 1) border-radius=(look == "round" ? 40 : 0) pointer-events=(glass ? "none" : "auto"):
                 if glass:
                   button (over ? "Strip over the player" : "Whole transcript") press=more pointer-events="auto" width="100%" height=40 background-color="Canvas"
                 else:
-                  for n in wordRows key=n:
-                    text `Word ${n}` height=40
+                  column:
+                    column id="lines":
+                      for n in wordRows key=n:
+                        text `Word ${n}` height=40
               scroll id="notes" aria-label="Notes" flex=1 min-height=0 min-width=0:
                 if glass:
                   Player()

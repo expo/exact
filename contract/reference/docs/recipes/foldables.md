@@ -37,10 +37,11 @@ a direct child is something other than a `scroll`, or the box cannot have
 exactly two panes. In those cases iOS uses your layout. On a flat display
 the difference can be hard to see.
 
-A first pane with an opaque `background-color` hides the second in an overlay.
-VoiceOver then skips the second, and it takes no touches. The same holds for a
-pane that UIKit hides because the box is too small for two. A hidden pane keeps
-its state, and its scroll position too, unless its content fits the whole box.
+A first pane with an opaque `background-color` and full `opacity` hides the
+second in an overlay. VoiceOver then skips the second, and it takes no touches.
+The same holds for a pane that UIKit hides because the box is too small for two.
+A hidden pane keeps its state, and its scroll position too, unless its content
+fits the whole box.
 
 A pane reads its place from `exactGeometry(id)`. On iOS 27.1 and later,
 `arrangement.inFront` is true when the pane overlaps its sibling from above.
@@ -99,7 +100,9 @@ display while the phone is closed or its open display is wider than high, and
 at the bottom otherwise. `chrome.verticalBarEdge` names the side, so the
 controls can change direction with it. The strip’s parent fills the whole
 page with `-exact-safe-area-ignore="container"` because UIKit measures
-from the edges of the page. Only the strip takes touches. Without a guide,
+from the edges of the page. Read the guide from the root of a route, as
+here. A plain box inside the page can have no native view to measure, and then
+its reading has no guide. Only the strip takes touches. Without a guide,
 this example places the buttons at the bottom of the safe area.
 
 **Targets** Web, iOS, Android, macOS

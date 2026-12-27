@@ -810,7 +810,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .filter(|r| r.edges != 0 || r.reads_guide)
         {
             let local = local.filter(|_| reader.edges != 0);
-            let guide = guide.filter(|_| reader.reads_guide);
+            let guide = sample.guide.filter(|_| reader.reads_guide);
             let pending = self.pending_views.as_ref().and_then(|p| p.get(&slot));
             let (stamp, edges, old, old_guide) = match pending {
                 Some(report) => (

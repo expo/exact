@@ -416,9 +416,12 @@ impl CoreLayoutDriver {
                 return Margins::Absent;
             };
             let width = i64::from(meta.size.width.raw());
-            if let Some(port) = meta.sideways().filter(|_| id != slot) {
-                let page = path.iter().rfind(|(width, _)| *width == port);
-                gaps = page.and_then(|(_, gaps)| *gaps);
+            if let Some((left, port)) = meta.sideways().filter(|_| id != slot) {
+                // A row around several pages can be as wide as one, and does not hold the others.
+                let holds = |gaps: Option<[i64; 2]>| gaps.filter(|g| g.iter().all(|&gap| gap >= 0));
+                let mut pages = path.iter().rev().filter(|(width, _)| *width == port);
+                let page = pages.find_map(|&(_, gaps)| holds(gaps));
+                gaps = page.map(|[l, r]| [l + left, r + width - left - port]);
                 path.clear();
             }
             path.push((width, gaps));

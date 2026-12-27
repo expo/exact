@@ -37,9 +37,11 @@ private func withOptional<R>(
     let fields = exact_session_next_view_geometry(session, &cursor, &id)
     guard fields != 0 else { break }
     guard host.snapshot?.node(id.node)?.generation == id.generation else { continue }
+    // A box without a view of its own still has a place in its pane.
+    let arrangement = fields & 64 == 0 ? 0 : arrangementState(host, id.node)
     let page = fields & 128 == 0 ? nil : geometryPage(host, id.node)
     guard let view = host.views[id.node] ?? page, view.window != nil else {
-      if exact_session_update_view_geometry(session, revision, id, nil, nil, nil, 0) > 0 {
+      if exact_session_update_view_geometry(session, revision, id, nil, nil, nil, arrangement) > 0 {
         changed = true
       }
       continue
@@ -48,7 +50,6 @@ private func withOptional<R>(
       fields & 1 == 0
       ? ExactLayoutRegions() : FoldHost.sampleRegions(of: view, families: fields >> 2)
     let guide = fields & 2 == 0 ? nil : readableGuideInsets(view)
-    let arrangement = fields & 64 == 0 ? 0 : arrangementState(host, id.node)
     let bar = fields & 128 == 0 ? nil : barGuideInsets(view)
     let result = withOptional(guide) { guide in
       withOptional(bar) {

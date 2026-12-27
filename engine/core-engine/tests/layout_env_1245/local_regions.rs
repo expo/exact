@@ -127,6 +127,20 @@ component App
             column width=300 flex-shrink=0
             column width=300 flex-shrink=0 class=PageMargins box-sizing="border-box"
               column height=4 testId="card"
+          scroll display="flex" flex-direction="row" height=40 overflow-x="auto" overflow-y="hidden" border="12px solid black"
+            column width="100%" flex-shrink=0
+            column width="100%" flex-shrink=0 class=PageMargins box-sizing="border-box"
+              column height=4 testId="framed"
+          scroll height=40 overflow-x="auto" overflow-y="hidden"
+            row width="100%"
+              column width="100%" flex-shrink=0
+              column width="100%" flex-shrink=0 class=PageMargins box-sizing="border-box"
+                column height=4 testId="wrapped"
+          scroll height=40 overflow-x="auto" overflow-y="hidden"
+            row width="100%"
+              column width=400 flex-shrink=0
+              column width=400 flex-shrink=0 class=PageMargins box-sizing="border-box"
+                column height=4 testId="peeking"
           column width=100 margin-left=100
             column class=PageMargins
               column height=4 testId="clear"
@@ -145,6 +159,9 @@ component App
         "card",
         "clear",
         "backwards",
+        "framed",
+        "wrapped",
+        "peeking",
     ];
     let mut engine = CoreEngine::new(&plan, 1, host(sample_at(466., 678.).viewport())).unwrap();
     engine.open("/").unwrap();
@@ -167,6 +184,9 @@ component App
         (16., 268.),
         (16., 68.),
         (16., 414.),
+        (16., 410.),
+        (16., 434.),
+        (16., 368.),
     ];
     assert_eq!(sides(&mut engine), absent);
     let report = |engine: &mut CoreEngine, width, regions| {
@@ -193,7 +213,10 @@ component App
             (10., 362.),
             (0., 300.),
             (0., 100.),
-            (10., 362.)
+            (10., 362.),
+            (8., 362.),
+            (20., 362.),
+            (0., 400.)
         ]
     );
     report(&mut engine, 678., margins(20., 84.));

@@ -15,7 +15,7 @@ final class Fold: XCTestCase {
   }
 
   @MainActor private func texts() -> String {
-    ["UIKit", "Words", "Notes"].compactMap { start in
+    ["UIKit", "Words", "Lines", "Notes"].compactMap { start in
       let found = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "\(start) "))
       return found.count > 0 ? found.firstMatch.label : nil
     }.joined(separator: " / ")
@@ -98,6 +98,21 @@ final class Fold: XCTestCase {
         }
       }
     }
+  }
+
+  /// What the first pane paints decides whether the second shows behind it. A box in a pane that
+  /// has no view of its own reads the place of the pane.
+  @MainActor func testLooks() {
+    app.launch()
+    app.buttons["Overlay"].tap()
+    for (look, shows) in [("System", false), ("Faded", true), ("Round", false)] {
+      app.buttons[look].tap()
+      pose(look, angle: 0, .portrait)
+      XCTAssertTrue(texts().contains("Lines in front"), look)
+      XCTAssertEqual(app.staticTexts["Note 1"].exists, shows, look)
+    }
+    pose("Lines book", angle: 110, .portrait)
+    XCTAssertTrue(texts().contains("Lines beside none"))
   }
 
   /// A pane in front that paints nothing shows the player behind it and leaves it the touches. The

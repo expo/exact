@@ -133,7 +133,7 @@ private final class Arrangements {
   func placement(_ host: SessionView, _ node: UInt32) -> UInt8 {
     var at = Int64(node)
     while at >= 0, roots[UInt32(at)] == nil { at = host.snapshot?.parent(at) ?? -1 }
-    guard at >= 0, let pane = roots[UInt32(at)],
+    guard at >= 0, let pane = roots[UInt32(at)], pane.viewIfLoaded?.window != nil,
       let pair = pairs.values.first(where: { $0.panes.contains { $0 === pane } })
     else { return 0 }
     let first = pane === pair.panes[0]
@@ -249,7 +249,8 @@ private final class Arrangements {
       // An overlay shows the second pane wherever the author of the first one painted nothing.
       let front = pair.panes[0].view!
       let clear =
-        settings.resolvedLayout.hasPrefix("overlay") && needsFullscreenBackdrop(host, children[0])
+        settings.resolvedLayout.hasPrefix("overlay")
+        && (primary.alpha < 1 || needsFullscreenBackdrop(host, children[0]))
       if front.isOpaque == clear {
         (front.isOpaque, front.backgroundColor) = (!clear, clear ? .clear : .systemBackground)
       }
