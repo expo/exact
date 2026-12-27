@@ -219,11 +219,7 @@ impl Compiled {
         if named.is_empty() {
             return reason;
         }
-        let answer = match named.iter().any(|(key, ..)| key == CALLS) {
-            true => " In `exact test`, `answer call` answers the calls.",
-            false => "",
-        };
-        format!("The app cannot run without a host. A session cannot run {} Open it in a browser with `exact open web /`.{answer}", sentence(&named))
+        format!("The app cannot run without a host. A session cannot run {} Open it in a browser with `exact open web /`.", sentence(&named))
     }
 
     /// Both models refused the app. Say why for each, because an author can satisfy either.

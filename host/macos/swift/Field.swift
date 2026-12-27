@@ -84,6 +84,7 @@ struct MacWritingSettings: Equatable {
 }
 
 private let macAreaInset = NSSize(width: 6, height: 6)
+private let macLinePadding: CGFloat = 5
 
 /// What AppKit adds to the height of a field's line, and to the lines of a text area.
 /// A session reads this before it starts, because Core can run where no view can be made.
@@ -561,6 +562,7 @@ class SceneTextAreaView: NSTextView {
   var placeholderField: NSTextField?
   private var placeholderCache: MacPlaceholderCache?
   private var contentEdges: NSEdgeInsets?
+  var growsWithText: Bool { false }
 
   func applyPlainStyle(_ face: NSFont, _ ink: NSColor) {
     if let authoredStyle, authoredStyle == (face, ink) { return }
@@ -580,11 +582,13 @@ class SceneTextAreaView: NSTextView {
     let native = bordered && NSEdgeInsetsEqual(padding, NSEdgeInsets())
     let custom = !native || gutter > 0
     var edges = padding
-    // The same room that a native box has around its text.
-    if native, custom { edges = NSEdgeInsets(top: 6, left: 11, bottom: 6, right: 11) }
     // Layout counts the border's own room into a padding above or below, and keeps AppKit's inset
     // where there is none. Otherwise a full text area would scroll.
-    if bordered, !native {
+    if bordered, custom {
+      // Custom edges replace TextKit’s symmetric padding on both sides.
+      let side = macAreaInset.width + macLinePadding
+      if padding.left == 0 { edges.left = side }
+      if padding.right == 0 { edges.right = side }
       let border = CGFloat(macFieldBorder.area) / 2 - macAreaInset.height
       let inset = { $0 < 1 ? macAreaInset.height : max(0, $0 - border) }
       (edges.top, edges.bottom) = (inset(padding.top), inset(padding.bottom))
@@ -595,7 +599,7 @@ class SceneTextAreaView: NSTextView {
     contentEdges = custom ? edges : nil
     // TextKit tracks the available size with two equal insets. Use the
     // real left and top in textContainerOrigin for asymmetric padding.
-    textContainer?.lineFragmentPadding = custom ? 0 : 5
+    textContainer?.lineFragmentPadding = custom ? 0 : macLinePadding
     textContainerInset =
       custom
       ? NSSize(width: (edges.left + edges.right) / 2, height: (edges.top + edges.bottom) / 2)
@@ -679,7 +683,7 @@ class SceneTextAreaView: NSTextView {
       CATransaction.commit()
     }
     guard show else { return }
-    let padX = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 5)
+    let padX = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? macLinePadding)
     let padY = textContainerOrigin.y
     // An empty text view can be narrower than its clip view until it has text.
     let hostSize = enclosingScrollView?.contentView.bounds.size ?? bounds.size
@@ -896,6 +900,7 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     editor.placeholderField = scroll.sparePlaceholder
     scroll.sparePlaceholder = nil
     scroll.documentView = editor
+    if parked != nil { scroll.scrollerStyle = NSScroller.preferredScrollerStyle }
     scroll.contentView.scroll(to: .zero)
     scroll.needsLayout = true
     return (scroll, parked != nil)
@@ -913,6 +918,16 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
 
   required init?(coder: NSCoder) {
     preconditionFailure("create SceneTextAreaScroll programmatically")
+  }
+
+  // A traditional scroller narrows the draft and can keep it wrapped after the text fits.
+  // AppKit reapplies the system setting when the input device changes.
+  override var scrollerStyle: NSScroller.Style {
+    get { super.scrollerStyle }
+    set {
+      let growing = (documentView as? SceneTextAreaView)?.growsWithText == true
+      super.scrollerStyle = growing ? .overlay : newValue
+    }
   }
 
   // TextKit reflows the document on resize, but can leave the insertion
@@ -1160,7 +1175,7 @@ extension MacTextDraft {
   func publishDraftChange() {
     let complete = composition.take()
     if complete == nil { pendingValue = nil }
-    if !changeOnly, let host { _ = commitDraft(to: host, id: nodeId) }
+    if !changeOnly, pendingValue == nil, let host { _ = commitDraft(to: host, id: nodeId) }
     complete?()
     macTextChanged(self)
     selectionWatch.edited()
