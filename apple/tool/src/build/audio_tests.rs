@@ -144,7 +144,7 @@ fn foreground_audio_agrees_at_check_and_build() {
         ("controls=true", false),
         ("controls=off", false),
         ("currentTime=1", true),
-        ("preload=\"auto\"", false),
+        ("preload=\"none\"", true),
         ("play=finish pause=finish ended=finish error=failed", true),
         ("timeupdate=tick durationchange=tick", true),
         ("playing=finish", true),

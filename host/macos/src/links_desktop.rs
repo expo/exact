@@ -386,6 +386,9 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [
+        include_str!("../swift/GlyphLinks.swift")
+    ]);
     swift_sources!(swift; selected.link_titles && selected.tooltips && (selected.inline_paragraphs || selected.origin) => [
         include_str!("../swift/InlineToolTips.swift")
     ] else r#"struct MacInlineToolTips {

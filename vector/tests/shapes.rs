@@ -214,3 +214,34 @@ fn a_damaged_drawing_is_refused() {
         assert!(Drawing::read(&wrong).is_err(), "{at}");
     }
 }
+
+#[test]
+fn a_baked_catalogue_gives_each_site_its_own_drawing() {
+    let plan = contract::compile(
+        r##"component App:
+  state r = 3
+  view:
+    column:
+      svg width=24 height=24 viewBox="0 0 24 24":
+        circle cx=12 cy=12 r=r fill="#000"
+      svg width=24 height=24 viewBox="0 0 24 24":
+        rect width=12 height=8 fill="#f00"
+      svg width=48 height=48 viewBox="0 0 24 24":
+        circle cx=12 cy=12 r=r fill="#000"
+"##,
+    )
+    .unwrap();
+    let (lowered, refused) = lower_catalogue(&plan, None, Catalogue::Uikit);
+    assert!(refused.is_empty() && lowered.iter().any(|drawing| !drawing.record.rows.is_empty()));
+    let bytes = exact_vector::bake_uikit(&plan).unwrap();
+    let read = Drawing::read_catalogue(&bytes).unwrap();
+    assert_eq!(read.len(), lowered.len());
+    for ((site, drawing), lowered) in read.iter().zip(&lowered) {
+        assert_eq!(*site, lowered.site);
+        assert_eq!(drawing.rows(), lowered.record.rows);
+        assert_eq!(*drawing.now(|_| None), *Drawing::read(&lowered.encode().unwrap()).unwrap().now(|_| None));
+    }
+    for cut in 0..bytes.len() {
+        assert!(Drawing::read_catalogue(&bytes[..cut]).is_err(), "{cut} bytes");
+    }
+}
