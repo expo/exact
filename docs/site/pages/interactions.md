@@ -1594,7 +1594,7 @@ Assigning a different item closes the first dialog and opens a fresh one, which 
 
 To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
 
-This works on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
+This works on the web, iOS, macOS, Android, Linux and Windows and in [terminal apps](platforms/terminal.md). On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets
 
