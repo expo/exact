@@ -12,6 +12,7 @@ use exact_plan::NodesId;
 
 pub(super) const REFUSAL: &str = "This Linux window plays no transition, animation, exit animation or transform. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove transition, animation, -exact-exit-animation, scale, translate, rotate, transform and transform-origin from its Linux entry.";
 
+/// Opacity comes first, because it is all that a dialog plays.
 const PLAYED: [Property; 5] = [
     Property::Opacity,
     Property::Scale,
@@ -122,6 +123,21 @@ pub(super) fn used(p: &Plan) -> bool {
     motions(p).next().is_some()
 }
 
+fn own(p: &Plan, n: &exact_plan::NodesRow, prop: PropId) -> Option<exact_plan::BindingsRow> {
+    let mut all = n.bindings.iter().map(|id| p.binding(id));
+    all.find(|b| b.is_prop(prop))
+}
+
+/// What a box plays. The host places a dialog itself, so a dialog only fades.
+fn played(p: &Plan, n: &exact_plan::NodesRow) -> &'static [Property] {
+    let tag = own(p, n, PropId::SemanticTag);
+    if tag.is_some_and(|b| b.direct_text(p) == Some("dialog")) {
+        &PLAYED[..1]
+    } else {
+        &PLAYED
+    }
+}
+
 /// An element that the host itself moves, opens or draws as part of another.
 fn never_moves(p: &Plan, n: &exact_plan::NodesRow) -> Option<&'static str> {
     let kind = |n: &exact_plan::NodesRow| NodeType::from_wire(n.node_type);
@@ -133,12 +149,6 @@ fn never_moves(p: &Plan, n: &exact_plan::NodesRow) -> Option<&'static str> {
     if kind(n) == Some(NodeType::Text) && around.as_ref().and_then(kind) == Some(NodeType::Text) {
         return Some("Text inside a paragraph");
     }
-    let own = |n: &exact_plan::NodesRow, prop: PropId| {
-        n.bindings
-            .iter()
-            .map(|id| p.binding(id))
-            .find(|b| b.is_prop(prop))
-    };
     let sticky = n.bindings.iter().map(|id| p.binding(id)).any(|b| {
         b.is_style(StyleId::PositionType)
             && exact_core_plan::binding_closed_values(p, &b, |v| {
@@ -146,12 +156,10 @@ fn never_moves(p: &Plan, n: &exact_plan::NodesRow) -> Option<&'static str> {
             })
             .is_none()
     });
-    let row = around.is_some_and(|list| own(&list, PropId::ReorderGroup).is_some());
+    let row = around.is_some_and(|list| own(p, &list, PropId::ReorderGroup).is_some());
     if sticky {
         Some("A sticky box")
-    } else if own(n, PropId::SemanticTag).is_some_and(|b| b.direct_text(p) == Some("dialog")) {
-        Some("A dialog")
-    } else if own(n, PropId::Popover).is_some() {
+    } else if own(p, n, PropId::Popover).is_some() {
         Some("A popover")
     } else {
         row.then_some("A row that a drag reorders")
@@ -214,6 +222,11 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             }
             Ok(())
         };
+        let played = played(p, &n);
+        let timed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
+        if played.len() == 1 && !timed {
+            return Err("A dialog only fades on Linux, by a transition of opacity or by keyframes. Put an exit animation or a transform on a box inside it".into());
+        }
         if b.is_style(StyleId::TransformOrigin) {
             unscaled("transform-origin")?;
         } else if b.is_style(StyleId::Transform) {
@@ -227,12 +240,13 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             lists(p, &b, "transition", |text| {
                 transitions(
                     &Transitions::parse(text).map_err(|e| e.to_string())?,
+                    played,
                     changes,
                 )
             })?;
         } else if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
             lists(p, &b, "animation", |text| {
-                if animations(p, text)? {
+                if animations(p, text, played)? {
                     unscaled("transform")?;
                 }
                 Ok(())
@@ -246,23 +260,31 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-fn transitions(list: &Transitions, changes: impl Fn(StyleId) -> bool) -> Result<(), String> {
+fn transitions(
+    list: &Transitions,
+    played: &[Property],
+    changes: impl Fn(StyleId) -> bool,
+) -> Result<(), String> {
     let refuse = |name: &str| {
-        Err(format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate, transform or background-color"))
+        Err(if played.len() == 1 {
+            format!("Linux plays no transition of {name} on a dialog. Name only opacity there, and put the rest on a box inside the dialog")
+        } else {
+            format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate, transform or background-color")
+        })
     };
     let starts = |property| list.matching(property).is_some_and(|t| t.starts());
     for entry in &list.0 {
         let named = entry.property;
         let (name, unplayed) = match named {
             TransitionProperty::All => continue,
-            TransitionProperty::Property(p) => (p.name(), !PLAYED.contains(&p) && starts(p)),
+            TransitionProperty::Property(p) => (p.name(), !played.contains(&p) && starts(p)),
             TransitionProperty::BorderColor => {
                 let mut sides = AT_ONCE.iter().filter(|(_, p)| named.covers(*p));
                 ("border-color", sides.any(|(_, p)| starts(*p)))
             }
-            TransitionProperty::Transform => continue,
-            // The engine has no property for it.
-            TransitionProperty::Filter => {
+            TransitionProperty::Transform if played.len() > 1 => continue,
+            // The engine has no property for either.
+            TransitionProperty::Filter | TransitionProperty::Transform => {
                 let covers =
                     |t: &&Transition| [named, TransitionProperty::All].contains(&t.property);
                 let last = list.0.iter().rfind(covers);
@@ -273,7 +295,9 @@ fn transitions(list: &Transitions, changes: impl Fn(StyleId) -> bool) -> Result<
             return refuse(name);
         }
     }
-    let mut kept = AT_ONCE.iter().filter(|(style, _)| changes(*style));
+    let fill = (StyleId::BackgroundColor, Property::BackgroundColor);
+    let fill = Some(&fill).filter(|(_, p)| !played.contains(p));
+    let mut kept = AT_ONCE.iter().chain(fill).filter(|(s, _)| changes(*s));
     match kept.find(|(_, property)| starts(*property)) {
         Some((_, property)) => refuse(property.name()),
         None => Ok(()),
@@ -281,14 +305,22 @@ fn transitions(list: &Transitions, changes: impl Fn(StyleId) -> bool) -> Result<
 }
 
 /// Whether the keyframes that the list names set `transform`.
-fn animations(p: &Plan, text: &str) -> Result<bool, String> {
+fn animations(p: &Plan, text: &str, played: &[Property]) -> Result<bool, String> {
     let list = exact_core_plan::named_animations(p, text)
         .ok_or_else(|| format!("Linux cannot read the animation {text:?}"))?;
     for animation in &list.0 {
         let mut named = animation.keyframes.properties().into_iter();
-        if let Some(name) = named.find(|p| !PLAYED.contains(p)).map(Property::name) {
+        let unplayed = named.find(|p| !played.contains(p)).map(Property::name);
+        let listed =
+            played.len() == 1 && animation.keyframes.0.iter().any(|f| f.transform.is_some());
+        if let Some(name) = unplayed.or(listed.then_some("transform")) {
             return Err(format!(
-                "Linux plays no keyframes of {name}. Remove it from the keyframes {:?}",
+                "Linux plays no keyframes of {name}{}. Remove it from the keyframes {:?}",
+                if played.len() == 1 {
+                    " on a dialog"
+                } else {
+                    ""
+                },
                 animation.name
             ));
         }
