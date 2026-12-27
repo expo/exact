@@ -1,6 +1,5 @@
-//! The world the walk runs in. HTTP requests stay outstanding. Each app call (LLP 1172.005
-//! E20) is answered by the app's carrier the first time its source and arguments are asked,
-//! and that answer is reused for every later ask: one fixed world.
+//! The walk leaves HTTP requests outstanding. It caches app replies (LLP 1172.005 E20)
+//! unless the provider marks the source as stateful.
 use crate::key;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Engine, Reply, Work};
 use exact_engine_carrier::{Asked, Carrier, Heard};
@@ -360,7 +359,7 @@ impl World {
             "time".into(),
             "HTTP answers (none arrives)".into(),
         ];
-        if self.answers.is_some() {
+        if !self.kept.is_empty() {
             fixed.push(format!(
                 "app call answers ({} asked once of the carrier and reused)",
                 self.kept.len()

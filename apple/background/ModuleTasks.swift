@@ -9,7 +9,7 @@ private let moduleTaskSeconds = 30.0
 @MainActor
 func exactServeModuleTasks(
   _ app: AppDelegate, _ handlers: [String: String],
-  invokeHandler: @escaping ExactBackgroundInvoke
+  invokeHandler: @escaping ExactBackgroundRunHandler
 ) {
   let queue = DispatchQueue(label: "exact.background.module", qos: .utility)
   AppModuleHost.owned(by: app).forEachModule { module in

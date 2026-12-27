@@ -132,6 +132,23 @@ fn core_kept_first_frame_round_trip_and_invariants_1240_002() {
         "unrelated state turn must encode 0 kept bytes"
     );
 
+    // A new version can mark a previously kept resource transient.
+    let transient = contract::compile(&KEPT_NOTES.replace(" keep\n", " transient\n")).unwrap();
+    let mut live = CoreEngine::new(&transient, 4, test_host(vp)).unwrap();
+    live.open_kept("/item/42", &image).unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    let (texts, _) = apply_and_texts(&mut live, &mut scene);
+    assert!(texts.iter().any(|t| t == "loading"), "{texts:?}");
+    let work = live.take_work();
+    assert_eq!(work.len(), 1);
+    assert_eq!(
+        live.deliver(&work[0].capability, response(r#"{"title":"Live"}"#)),
+        Verdict::Accepted
+    );
+    let (texts, _) = apply_and_texts(&mut live, &mut scene);
+    assert!(texts.iter().any(|t| t == "Live"), "{texts:?}");
+    assert_eq!(live.take_kept(), None);
+
     // Session B: boots offline with Session A's image at commit 0!
     let mut b = CoreEngine::new(&plan, 3, test_host(vp)).unwrap();
     let mut scene_b = exact_scene::Snapshot::default();

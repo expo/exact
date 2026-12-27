@@ -717,6 +717,13 @@ abstract class ExactNativeInstance(val events: ExactNativeEvents) {
     abstract fun setProps(props: Map<String, String>)
 
     /**
+     * The colours that the page gives this view: whether its `color-scheme` is dark, and its
+     * `accent-color`, or null where the app sets none and the accent is that of the system.
+     * Called on the main thread before the view is first shown and after every change of either.
+     */
+    open fun setColors(dark: Boolean, accent: Int?) {}
+
+    /**
      * Called on the main thread for this accepted mount only. Return the value of the type that
      * module.contract gives after `->`. The result of any other command is ignored.
      */

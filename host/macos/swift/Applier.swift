@@ -1194,6 +1194,16 @@ extension SessionView {
     return z
   }
 
+  func refreshDialogGates(_ root: UInt32, _ snapshot: Snapshot) {
+    var fonts = MacUpdateFonts()
+    do {
+      for id in snapshot.subtree([root]) {
+        guard let view = views[id], let node = snapshot.node(id) else { continue }
+        try configureView(view, id: id, node: node, snapshot: snapshot, fonts: &fonts)
+      }
+    } catch { presentRefusal(String(describing: error)) }
+  }
+
   func refreshAllAppearances() {
     refreshAppearances(in: views.keys)
     press.refresh(self)

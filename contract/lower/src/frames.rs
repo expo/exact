@@ -156,6 +156,7 @@ pub(crate) fn is_frame_command(name: &str, args: &[Expr]) -> bool {
         "navigate"
             | "traverseHistory"
             | "stopLoading"
+            | "clearStorageData"
             | "captureScreenshot"
             | "openDevTools"
             | "openFind"

@@ -35,6 +35,7 @@ pub(crate) fn unobserved<E: Carries + Provenance>(
     engine: &mut E,
     released: &Released<E::Capability>,
     ctx: &walk::Context<'_>,
+    world: &World,
     target: Target,
     seed: Option<Seed>,
 ) -> Result<Option<(Target, u64)>, String> {
@@ -43,8 +44,9 @@ pub(crate) fn unobserved<E: Carries + Provenance>(
     {
         return Ok(None);
     }
-    let key = walk::observe(engine, released.key(), ctx)?.key;
-    Ok(Some((target, key)))
+    let (observed, ..) =
+        walk::observe_full(engine, released.key(), world.state_key().as_deref(), ctx)?;
+    Ok(Some((target, observed.key)))
 }
 
 #[derive(Default)]
@@ -131,7 +133,7 @@ impl Checks {
                         ));
                     }
                     self.outcomes += 1;
-                    unobserved(&mut fork, &replayed, ctx, target, seed)
+                    unobserved(&mut fork, &replayed, ctx, world, target, seed)
                 };
                 match ctx.probe(&name, run) {
                     Ok(Some((failed, key))) => {
@@ -176,7 +178,9 @@ impl Checks {
         let mut coverage = format!("{} failure outcomes delivered for {} live HTTP releases; {} already cancelled at their release boundary", self.outcomes, self.requests, self.cancelled);
         if calls || self.app.releases > 0 {
             walked.varied.push("each live app call receives one UnknownSource, BadArguments or Unavailable failure in a separate fork".into());
-            walked.fixed.push(if calls {
+            walked.fixed.push(if ctx.native.is_some() {
+                "app.ts uses a fresh native model before the chosen app-call release batch; all other app-call answers withheld from that batch onward"
+            } else if calls {
                 "cached carrier answers before the chosen app-call release batch; all other app-call answers withheld from that batch onward"
             } else {
                 "every other native call left waiting"

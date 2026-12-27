@@ -5,6 +5,7 @@ pub(super) fn is_dialog_fixture(source: &Path) -> bool {
     [
         "app.contract",
         "sheet.contract",
+        "modal-popover.contract",
         "nested.contract",
         "list.contract",
     ]

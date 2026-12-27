@@ -93,7 +93,7 @@ Check each package's entry for browser requirements.
 | Package | Declared purpose | On the web |
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
-| [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
+| [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
@@ -337,10 +337,29 @@ One window is open at a time, and other calls of the page go on meanwhile.
 
 ### `@exact/background`
 
-All six targets refuse these Contract calls. Separately, a standalone
-iOS build can register [background tasks](../contract/reference/APP-JSON.md#system-integration)
-from `background_tasks` in `app.json`. Registration does not make
-`registerSync` or `requestSync` callable.
+A standalone iOS app schedules the tasks that it declares in
+[`background_tasks`](../contract/reference/APP-JSON.md#background-tasks-on-ios).
+The other targets refuse these calls by name. The recipe
+[work that runs while the app is unseen](../contract/reference/docs/recipes/background-work.md)
+has a switch that turns a refresh on and off.
+
+- `queryAvailability()` describes what the host supports. On iOS it returns
+  `{ supported: true, lifetime: "system-relaunch" }` even in the Simulator or
+  with Background App Refresh off. Check the result of the scheduling call
+  to learn whether iOS accepted the request.
+- `registerSync` runs the task again and again, at least `minIntervalMs` apart. iOS
+  chooses the time, and the first run is no sooner than one interval from the call.
+  A repeated call with the same interval keeps the date, also after a new launch.
+- `requestSync` runs the task once, no sooner than `minDelayMs` from the call.
+- `unregisterSync` withdraws both. It answers `false` when nothing was scheduled.
+- `taskId` is the `id` of a task of kind `refresh` or `processing`. `exact check ios`
+  refuses any other id written in the call. One computed at run time fails with
+  `invalidArgument`.
+- A schedule belongs to the app, so it outlives the page that made it.
+- `registerSync` and `requestSync` fail with `PermissionDenied` when iOS schedules no
+  background work for the app: the person turned
+  [Background App Refresh](https://developer.apple.com/documentation/uikit/uiapplication/backgroundrefreshstatus)
+  off, or the app runs in the Simulator.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1414,8 +1433,8 @@ component App:
 
 Each marker is a view of its own, so cap a list of markers at about 200. For a
 directory of thousands of places, put them into one
-[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. On Android and
-the web, `map-points` draws all of its points without a view for each:
+[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. Use `map-points` with
+`cluster` to group nearby places on iOS, macOS, Android and the web:
 
 ```contract
 use Map, MapCenter, MapFilter from "@exact/maps"
@@ -1448,11 +1467,13 @@ component App:
   `id` beside its `geometry`, a text or a whole number. `exact check` reads a
   file of the app and refuses another shape or a missing ID. The map reports
   such a file from a server, or one that does not arrive, through
-  `unavailable`. On the web, when you change `src`, the previous points
+  `unavailable`. On iOS, macOS and the web, when you change `src`, the previous points
   stay on the map until the replacement file passes these checks. A late
   response from a file you no longer want cannot replace them.
-- `cluster` draws near points as one circle with their number. A press on it
-  moves in until it opens and then sends `onregionchange`, as a pan does.
+- `cluster` draws near points as one circle with their number. Pressing it
+  zooms in to separate the places. The map sends `onregionchange` when
+  the camera settles. At zoom 22 on iOS and macOS, only places at the same
+  map position stay grouped. Use a list to let people choose among them.
 - `pointpress` receives the ID of a pressed point. With more than one
   `map-points`, use IDs that differ between the files.
 - `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
@@ -1464,12 +1485,10 @@ component App:
   empty list shows no point, and `none` shows all. A change sends only the name
   of the property and the values to the map, and leaves the camera alone.
 
-Assistive technology does not find these points, since they are part of the
-picture. Show the places in a list beside the map too, and let a row open the
-same card.
-
-iOS and macOS do not draw `map-points` yet, and `exact check` refuses it there.
-Show `map-marker` for the places within the bounds of `onregionchange`.
+On iOS and macOS, VoiceOver reads the number of places in a cluster and
+the ID of an individual point. On Android and the web, the points are part of
+the picture. Show the places in a list beside the map too, and let a row open
+the same card.
 
 ### `@exact/media`
 
