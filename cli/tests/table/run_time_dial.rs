@@ -31,7 +31,8 @@ fn a_run_time_dial_is_refused_by_name_where_no_host_shows_it() {
         ("app.forma", DESIGN),
         ("app.json", MANIFEST),
     ];
-    for command in ["exact check web", "exact check linux", "exact check android"] {
+    for host in ["web", "linux", "android", "windows"] {
+        let command = &format!("exact check {host}");
         let (out, _scratch) = run(command, files);
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
@@ -42,10 +43,8 @@ fn a_run_time_dial_is_refused_by_name_where_no_host_shows_it() {
         ("check --strict", "the preview"),
         ("check ios", "iOS"),
         ("check macos", "macOS"),
-        ("check windows", "Windows"),
         ("build ios --unsigned", "iOS"),
         ("build macos --unsigned", "macOS"),
-        ("build windows", "Windows"),
     ] {
         // This one asks for its own system before it reads the app.
         if command.starts_with("build macos") && !cfg!(target_os = "macos") {
