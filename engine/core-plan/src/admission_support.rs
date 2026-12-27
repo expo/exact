@@ -92,6 +92,7 @@ pub enum AdmissionSite {
     Binding(exact_plan::BindingsId),
     NodeBinding(exact_plan::NodesId, exact_plan::BindingsId),
     Resource(exact_plan::ResourcesId),
+    Action(exact_plan::ActionsId),
 }
 
 #[cfg(not(exact_core_no_std))]
