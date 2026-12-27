@@ -665,7 +665,7 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
 }
 
 #[test]
-fn secrets_are_refused_at_the_import_on_each_shipping_host_but_ios() {
+fn secrets_are_refused_at_the_import_on_each_shipping_host_but_apple() {
     let app = crate::diagnostics::App::new("secret-target");
     let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
     app.write(
@@ -685,12 +685,14 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
     assert!(session
         .check_target(&path, None, &mut Default::default())
         .is_ok());
-    assert!(session
-        .check_target(&path, Some("ios"), &mut Default::default())
-        .is_ok());
+    for host in ["ios", "macos"] {
+        assert!(session
+            .check_target(&path, Some(host), &mut Default::default())
+            .is_ok());
+    }
     for &host in contract::MODULE_TARGETS
         .iter()
-        .filter(|&&host| host != "ios")
+        .filter(|&&host| !matches!(host, "ios" | "macos"))
     {
         let errors = session
             .check_target(&path, Some(host), &mut Default::default())
@@ -706,6 +708,33 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
             "{e:?}"
         );
     }
+}
+
+#[test]
+fn macos_refuses_a_presence_policy_until_the_keychain_applies_one() {
+    let app = crate::diagnostics::App::new("secret-presence-macos");
+    let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
+    let source = |grants: &str| {
+        format!(
+            "import {{ read }} from \"exact:secrets\";\nexport const grants = '{grants}';\nexport async function probe() {{ return await read(\"totp.entries\") ?? \"\"; }}"
+        )
+    };
+    app.write("app.ts", &source("secret.keep totp.entries user-presence"));
+    let mut session = contract::CompileSession::default();
+    let errors = session
+        .check_target(&path, Some("macos"), &mut Default::default())
+        .err()
+        .expect("a presence policy on macOS");
+    let e = &errors[0];
+    assert!(
+        e.message.contains("user-presence") && e.message.contains("totp.entries"),
+        "{e:?}"
+    );
+    app.write("app.ts", &source("secret.keep totp.entries"));
+    let mut session = contract::CompileSession::default();
+    assert!(session
+        .check_target(&path, Some("macos"), &mut Default::default())
+        .is_ok());
 }
 
 #[test]

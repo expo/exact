@@ -71,7 +71,7 @@ impl Resident {
         Self::validate(session, app)?;
         let manifest = read_manifest(app)?;
         if super::keeps_secrets(app) {
-            super::check_secret_owner(&manifest).map_err(Failure::check)?;
+            super::check_secret_owner("ios", &manifest).map_err(Failure::check)?;
         }
         let (manifest, plan, map) = Self::source_plan(app, manifest)?;
         let host = match Self::prebuilt_host(app, &manifest, &plan, &map) {

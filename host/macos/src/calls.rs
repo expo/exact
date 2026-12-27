@@ -107,8 +107,17 @@ pub(crate) fn compile_mapped(
         None => Default::default(),
     };
     let manifest = contract::Manifest::read(dir)?;
-    let bytes = calls::compile_app(dir, &types, &sources, release, &env, &manifest.data_actor())
-        .map_err(|error| app_refusal(dir, error))?;
+    let actor = manifest.data_actor();
+    // The account door keeps its own secrets. `exact:secrets` keeps the other names.
+    let reserved = calls::Reservations {
+        auth: manifest.auth()?.map(|auth| auth.secret),
+        headers: exact_core_plan::secret_header_names(plan),
+    };
+    let bytes =
+        calls::compile_app_keeping_secrets(dir, &types, &sources, release, &env, &actor, &reserved)
+            .map_err(|error| app_refusal(dir, error))?;
+    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
+        .map_err(|why| format!("app.ts: {why}"))?;
     Ok((!sources.is_empty()).then_some(bytes))
 }
 
