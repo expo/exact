@@ -88,7 +88,7 @@ If `apple.environment` reports a missing catalogue or a stale stamp, rerun the p
 | `icons` | The app's icon | A blank icon |
 | `app.version` | The version | `1.0.0` |
 | `host.ios.buildNumber`, then `app.buildNumber` | The build number | `1` |
-| `host.ios.minimumOS` | The oldest iOS version the app supports | `"16.0"` for linked apps, the [host's minimum](../../../@main/contract/reference/APP-JSON.md#identity-and-install) for stamped apps |
+| `host.ios.minimumOS` | The oldest iOS version the app supports | The minimum of the build. Set `"17.0"` or later: only an app that is linked whole from a checkout [can go down to `"16.0"`](../../../@main/contract/reference/APP-JSON.md#identity-and-install) |
 | `host.ios.deviceFamily` | Array of `iphone`, `ipad` or both (for example `["iphone"]`) | `["iphone", "ipad"]` |
 
 For the icon, put an opaque PNG of 1024 × 1024 pixels in the app and list it with that size. Without `sizes`, an app that Exact links whole keeps the blank icon.
