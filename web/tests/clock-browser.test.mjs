@@ -3,7 +3,7 @@ import {mkdtempSync,readFileSync,rmSync,mkdirSync,writeFileSync,copyFileSync} fr
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser,suiteBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,webPublisher} from './support/browser.mjs';
+import {fixtureReady,publishedPage,webPublisher} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
 // Compile before the tests, so that their limits time the browser alone.
 const exact=webPublisher(process.env.EXACT_BIN);
@@ -52,7 +52,7 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
       // A refused turn keeps its error to itself, so this seed also reports it.
       ['admits without helper',s=>s.replace(/const T=[\s\S]*?(const session=[\s\S]*?turn\.error=error;)/,
         '$1self.clockError??=error;'), 'route', /ReferenceError/],
-      ['detached owner',s=>s.replace('if(s!==z||hidden||!r.isConnected)', 'if(s!==z||hidden)'), 'mount'],
+      ['detached owner',s=>s.replace('if(hidden||!r.isConnected)return;if(c.now()', 'if(hidden)return;if(c.now()'), 'mount'],
     ];
     for(const [name,mutate,retirement,error] of seeds){
       expect(mutate(original),name+' must mutate emitted code').not.toBe(original);
@@ -475,4 +475,60 @@ for (const [name, source, later, keyed] of [
       expect(await read('log')).toBe('1000,1000,4999.5,4999.5,');
     });
   } finally { rmSync(dir, {recursive: true, force: true}); }
+}, 60000);
+
+const STORM = `component App:
+  state turns = 0
+  state answer = 0
+  state shown = 0
+  state seen = 0
+  state late = false
+  task copied key=answer:
+    change(copy)
+  task counted key=turns:
+    change(count)
+  task waited when answer > 0:
+    after(50, wait)
+  action turn:
+    turns = turns + 1
+  action next:
+    answer = answer + 1
+  action copy:
+    shown = answer
+  action count:
+    seen = seen + 1
+  action wait:
+    late = true
+  view:
+    column:
+      button "Turn" press=turn testId="turn"
+      button "Next" press=next testId="next"
+      text \`\${shown} \${seen > 3} \${late}\` testId="ran"
+`;
+
+// Several messages are always waiting, as when the events of a media element answer each other. A
+// timeout that a turn sets then comes due behind the next turn.
+for (const engine of ['chromium', 'webkit', 'firefox']) test('tasks run while turns follow each other without a pause: ' + engine, async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-storm-')), browser = await suiteBrowser(engine);
+  try {
+    writeFileSync(resolve(dir, 'app.contract'), STORM);
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({app: {id: 'dev.exact.storm', name: 'Storm'}}));
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser);
+    const ran = await page.evaluate(() => new Promise(done => {
+      const at = id => document.querySelector(`[data-testid=${id}]`);
+      const {port1, port2} = new MessageChannel(), end = performance.now() + 3000;
+      at('next').click();
+      port1.onmessage = () => {
+        const text = at('ran').textContent;
+        if (text === '1 true true' || performance.now() > end) return done(text);
+        port2.postMessage(0);
+        at('turn').click();
+      };
+      for (let i = 0; i < 8; i++) port2.postMessage(0);
+    }));
+    expect(ran).toBe('1 true true');
+  } finally {
+    await browser.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
 }, 60000);

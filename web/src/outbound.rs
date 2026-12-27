@@ -43,22 +43,19 @@ pub(crate) fn share(plan: &Plan, args: &[String]) -> Result<String, String> {
     ))
 }
 
+pub(crate) fn picture_refusal(file: &str) -> String {
+    format!(
+        "The web cannot share `{file}`, a picture of an element. Share one only where the \
+         `canSharePictures` field of `exactPage()` is true. It is false on the web."
+    )
+}
+
 /// What a page passes on of the arguments of `share`.
 pub(crate) fn data(plan: &Plan, args: &[String]) -> Result<String, String> {
     match args {
         // The Web Share API has no HTML. Its receivers get the text.
         [title, text, url, files] | [title, text, url, files, _] if files == "null" => {
             Ok(format!("{title},{text},{url}"))
-        }
-        [_, _, _, files, ..]
-            if serde_json::from_str::<Vec<String>>(files)
-                .is_ok_and(|files| files.iter().any(|file| file.starts_with('#'))) =>
-        {
-            Err(
-                "The web cannot share a picture of an element. Share one only where the \
-                 `canSharePictures` field of `exactPage()` is true. It is false on the web."
-                    .into(),
-            )
         }
         [title, text, url, files, ..] if plan.facts.modules.shares_files => {
             Ok(format!("{title},{text},{url},{files}"))

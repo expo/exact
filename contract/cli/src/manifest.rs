@@ -18,6 +18,7 @@ pub use web_routes::{
 pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
 mod channels;
+mod television;
 pub use activities::Activity;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
@@ -370,21 +371,31 @@ impl Manifest {
         Ok(())
     }
 
-    /// The declared streams as a native build gives them to its engine. One row for each:
-    /// the resource, `on_event`, `on_open`, `on_end`, `idle_ms`, `reconnect` and format
-    /// (`0` for SSE, `1` for NDJSON or `socket`). A missing action is `-`.
+    /// [`Self::stream_rows`], in a standalone app without sign-in.
     pub fn native_streams(
         &self,
         plan: &exact_plan::Plan,
         standalone: bool,
         development: bool,
     ) -> Result<String, String> {
+        let streams = self.json["event_streams"].is_object();
+        if streams && (!standalone || self.draws_in_rust() || self.json.get("auth").is_some()) {
+            return Err("event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.".into());
+        }
+        self.stream_rows(plan, development)
+    }
+
+    /// The declared streams as a native build gives them to its engine. One row for each:
+    /// the resource, `on_event`, `on_open`, `on_end`, `idle_ms`, `reconnect` and format
+    /// (`0` for SSE, `1` for NDJSON or `socket`). A missing action is `-`.
+    pub fn stream_rows(
+        &self,
+        plan: &exact_plan::Plan,
+        development: bool,
+    ) -> Result<String, String> {
         let Some(streams) = self.json["event_streams"].as_object() else {
             return Ok(String::new());
         };
-        if !standalone || self.draws_in_rust() || self.json.get("auth").is_some() {
-            return Err("event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.".into());
-        }
         let rows = streams.iter().map(|(name, options)| {
             let stream = <EventStream as serde::Deserialize>::deserialize(options)
                 .map_err(|error| format!("event_streams.{name}: {error}"))?;
@@ -663,6 +674,8 @@ impl Manifest {
         let packaged = match host {
             "android" => {
                 self.notification_channels(app_dir)?;
+                self.television_banner(app_dir)?;
+                self.notification_icon(app_dir)?;
                 Vec::from_iter(self.largest_png(app_dir, "maskable")?)
             }
             "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
@@ -684,13 +697,9 @@ impl Manifest {
             }
             _ => Vec::new(),
         };
-        let decode = |bytes: &[u8]| -> Result<(), png::DecodingError> {
-            let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
-            while image.next_row()?.is_some() {}
-            Ok(())
-        };
         packaged.iter().try_for_each(|(src, bytes)| {
-            decode(bytes).map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
+            decode_png(bytes)
+                .map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
         })
     }
 
@@ -1186,6 +1195,12 @@ pub(crate) fn previews(file: &contract_syntax::File, name: &str) -> bool {
     let mut resources = file.components.iter().flat_map(|c| &c.resources);
     resources.any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
         || (file.collections().iter()).any(|c| c.served.as_ref().is_some_and(|s| s.source == *name))
+}
+
+fn decode_png(bytes: &[u8]) -> Result<(), png::DecodingError> {
+    let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+    while image.next_row()?.is_some() {}
+    Ok(())
 }
 
 /// Standard base64 with padding, as `keys` validated it.

@@ -1401,7 +1401,7 @@
     },
     {
       "name": "dials", "format_extension": true,
-      "_comment": "LLP 1172.020 E3. One row per dial of the design that changes while the app runs: its name, the derive that gives its value and its default. A `theme` value or slice that follows one holds the canonical text of `exact_color::dial::Formula`, with the dial as `var(--exact-dial-<name>)`.",
+      "_comment": "LLP 1172.020 E3. One row per dial of the design that changes while the app runs: its name, the derive that gives its value and its default. A `theme` value or slice that follows one holds the canonical text of `exact_color::dial::Colour`, with the dial as `var(--exact-dial-<name>)`.",
       "fields": [
         {"name": "name", "codec": "str"},
         {"name": "value", "codec": "idx:derives"},

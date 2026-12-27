@@ -31,6 +31,10 @@ internal class PageSlide {
     /** Whether one of the two holds a view of its own. */
     var leavesOver = false
         private set
+
+    /** The page beneath the one that leaves. */
+    var leavesTo = 0
+        private set
     val running get() = way != 0f
     val duration get() = if (over) (PAGE_SLIDE_MS * FADE_OUT).toLong() else PAGE_SLIDE_MS
 
@@ -44,6 +48,7 @@ internal class PageSlide {
         val node = scene.nodes[top.nodeId]?.takeIf { !it.isCovered && it.canSlide(density) } ?: return null
         leavesOver = !scene.isDrawn(node) || scene.nodes[beneath.nodeId]?.let(scene::isDrawn) == false
         leaving = longArrayOf(top.visit, beneath.visit)
+        leavesTo = beneath.nodeId
         return node
     }
 

@@ -56,12 +56,76 @@ async function hold(answer, file) {
   }
 }
 
-/*}else{*//*}later*/async function answer(request, file/*later{*/, event/*}else{*//*}later*/) {
+// The bytes of each file that a page has read in parts, as `[start, bytes]`, and the spans that they fill.
+const partial = new Map();
+
+// Hands a part on as fast as the page reads it: a browser asks for a whole film to learn its length, and reads the
+// rest only when it plays. The file is held once all of its bytes have come, whatever parts brought them.
+function collect(answer, file) {
+  const [, from, to, size] = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(answer.headers.get('content-range')) ?? [];
+  if (!size || /no-store/i.test(answer.headers.get('cache-control'))) return answer;
+  if (partial.get(file)?.size !== +size) partial.set(file, {size: +size, chunks: [], spans: []});
+  const all = partial.get(file);
+  let at = +from, reader = answer.body.getReader();
+  const body = new ReadableStream({
+    async pull(stream) {
+      const {done, value} = await reader.read().catch(async error => {
+        // A connection that ends after the file was stored does not stop the player.
+        const stored = await caches.match(key(file), {cacheName: store});
+        if (!stored) throw error;
+        reader = (await stored.blob()).slice(at, +to + 1).stream().getReader();
+        return reader.read();
+      });
+      if (done) return stream.close();
+      const start = at, end = at += value.length;
+      stream.enqueue(value);
+      if (all.spans.some(([from, to]) => from <= start && end <= to)) return;
+      all.chunks.push([start, value]);
+      all.spans = [...all.spans, [start, end]].sort(([a], [b]) => a - b).reduce((spans, [from, to]) => {
+        const last = spans.at(-1);
+        if (last?.[1] >= from) last[1] = Math.max(last[1], to);
+        else spans.push([from, to]);
+        return spans;
+      }, []);
+      if (all.spans[0][0] || all.spans[0][1] < all.size) return;
+      partial.delete(file);
+      let filled = 0;
+      const bytes = all.chunks.sort(([a], [b]) => a - b).map(([start, value]) => {
+        const rest = value.subarray(Math.max(0, filled - start));
+        filled = Math.max(filled, start + value.length);
+        return rest;
+      });
+      const headers = new Headers(answer.headers);
+      headers.delete('content-range');
+      headers.set('content-length', size);
+      // The worker stays awake while its answer is open.
+      await hold(new Response(new Blob(bytes), {headers}), file);
+    },
+    cancel: why => reader.cancel(why),
+  }, {highWaterMark: 0});
+  return new Response(body, answer);
+}
+
+/*}else{*//*}later*/// The part of a stored file that a server would answer with (RFC 9110, section 14.2). WebKit plays media only from a part.
+async function part(stored, range) {
+  const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(range) ?? [];
+  if (!from && !to || from && to && +to < +from) return stored;
+  const bytes = await stored.blob(), {size} = bytes;
+  const start = from ? +from : Math.max(0, size - to), end = from && to ? Math.min(to, size - 1) : size - 1;
+  if (start >= size) return new Response(null, {status: 416, headers: {'content-range': `bytes */${size}`}});
+  const headers = {'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1}, type = stored.headers.get('content-type');
+  if (type) headers['content-type'] = type;
+  return new Response(bytes.slice(start, end + 1), {status: 206, headers});
+}
+
+async function answer(request, file/*later{*/, event/*}else{*//*}later*/) {
   const read = url => caches.match(url, {cacheName: store}), stored = await read(key(file));
-  const removed = request.mode === 'navigate' && await read(own);
-  if (stored && !removed && request.cache !== 'no-store' && !request.headers.has('range')) return stored;
-  const fresh = await fetch(request).catch(error => stored ?? Promise.reject(error));
+  const range = request.headers.get('range'), removed = request.mode === 'navigate' && await read(own);
+  const give = () => range ? part(stored, range) : stored;
+  if (stored && !removed && request.cache !== 'no-store') return give();
+  const fresh = await fetch(request).catch(error => stored ? give() : Promise.reject(error));
 /*later{*/  if (!stored && fresh.status === 200) event.waitUntil(hold(fresh.clone(), file));
+  if (!stored && fresh.status === 206 && request.cache !== 'no-store') return collect(fresh, file);
 /*}else{*//*}later*/  if (removed && fresh !== stored) await registration.unregister().then(() => caches.delete(store));
   return fresh;
 }

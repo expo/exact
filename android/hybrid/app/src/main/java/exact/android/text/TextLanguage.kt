@@ -1,11 +1,13 @@
 package exact.android
 
 import android.icu.text.BreakIterator
+import android.os.LocaleList
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.style.LocaleSpan
+import android.widget.EditText
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -26,6 +28,12 @@ internal fun SceneNode.readLanguage(buf: ByteBuffer, scene: SceneState) {
 private fun Spannable.speak(language: String, start: Int, end: Int) {
     if (language.isEmpty() || start == end) return
     setSpan(LocaleSpan(Locale.forLanguageTag(language)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+}
+
+/** Give the text in an editor the glyphs of a label in the same language. */
+internal fun EditText.speak(language: String) {
+    val locales = if (language.isEmpty()) LocaleList.getDefault() else LocaleList(Locale.forLanguageTag(language))
+    if (textLocales != locales) textLocales = locales
 }
 
 /** The words of a node with its language, which chooses the voice of TalkBack. */

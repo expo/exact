@@ -194,7 +194,7 @@ component App:
 
 A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected. macOS presents these roles without the numbers below.
 
-iOS [refuses most of these roles](controls.md#accessible-names-and-roles). There, use `role="list"` and `role="listitem"` with a `button` in each item that has `aria-selected`.
+iOS presents a list box as a list and each `option` in it as a button that says whether it is selected. It takes `role="grid"` as a named group only, and [refuses a tree and the rows and cells of a grid](controls.md#accessible-names-and-roles). In place of those, use `role="list"` and `role="listitem"` with a `button` in each item that has `aria-selected`.
 
 On the web, a `list virtualized=true` with no role numbers its rows for you. So does one with a fixed `listbox`, `menu`, `tree`, `tablist`, `radiogroup`, `feed`, `grid` or `treegrid` role. For these roles, put the matching role, such as `option`, `article` or `row`, on the root of each row. See the [virtualized listbox example](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists).
 
@@ -232,6 +232,8 @@ Contract has no announce command. A screen reader speaks when the text of a live
 | Both | Browser decides | Speaks | Speaks | Speaks | Speaks |
 
 When an unfinished polite text changes several times in quick succession, iOS and Android announce about three changes a second. The last text is announced if it is still visible and differs from the one announced before it. A finished sentence is announced at once: a text that ends with the sentence mark of any script, such as `.`, `。` or `؟`, or with a line break.
+
+On iOS, `role="log"` with an `aria-label` names a group of messages, and VoiceOver reads each message on its own. It does not announce a new one.
 
 Show the result on screen as well. For an error, use `role="alert" aria-live="assertive"`, which interrupts what the screen reader is saying:
 
@@ -290,13 +292,13 @@ On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or
 - On the web, iOS, macOS and Android, it hides that part from input and from the screen reader.
 - On Linux and Windows, it blocks input and reports the controls in that part as disabled. They stay in the accessibility tree.
 
-A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it. On the web, controls, focus and keys work in such a dialog, but drags, swipes, video and audio that your app plays, views from native modules, block handles and Tab inside a popover do not. If the dialog needs one of those, place it beside the inert part.
+A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it.
 
 On macOS, buttons, links and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. Set `tabindex=0` on one button or link to make it a stop without either setting. An explicit `tabindex=-1` still skips a control.
 
 A link inside a paragraph is a stop too, and the focus ring follows the link's words. Tab skips a link that is completely hidden behind an ellipsis, but still stops at one that is only partly cut off.
 
-On Android, Tab reaches the text fields. In an app with a slider, or with a `canvas` or `view` that takes keys, it also reaches those and the buttons, in reading order.
+On Android, Tab reaches the text fields. In an app with a slider, a `canvas` or `view` that takes keys, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it), it also reaches those and the buttons, in reading order.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
@@ -439,12 +441,13 @@ component App:
 
 VoiceOver on iOS and macOS says "猫, Cat" and that there is more content. The person then hears "Seen, 12 times" from VoiceOver's More Content. "犬, Dog" has no more to hear.
 
-- With `a11y-merge=true` the row is one stop. The list inside it stays out of the name, and VoiceOver on iOS and macOS does not stop at it. On the web a reader finds the list in the page, right after the name.
+- With `a11y-merge=true` the row is one stop. The list inside it stays out of the name, and VoiceOver on iOS and macOS does not stop at it. On the web and Linux a reader finds the list right after the name.
 - You can also use `aria-details` on a `text`, a `button`, a `link` or an element with a widget role, and put the `dl` anywhere in the same component. In a `for`, put both in the same row. VoiceOver then reads the list in its own place too.
 - Each `dt` with the `dd` that follow it is one detail. The list has to be visible. With `display="none"`, or without the list, there is nothing to hear.
 - Put help that everyone needs in visible text. A short hint about what a control does is `aria-description`.
 - Add `aria-actions` to the same element for what the person can do there. Actions and details have separate places in VoiceOver.
-- Few browsers announce `aria-details`. On the web, set `"web_mounted_references": true` in `app.json` if the list is not always there. Android, Linux and Windows refuse the attribute, and `exact check` names the line to change.
+- On Linux the element has the accessibility relation "details" to each list. What a person hears of it depends on the screen reader.
+- Few browsers announce `aria-details`. On the web, set `"web_mounted_references": true` in `app.json` if the list is not always there. Android and Windows refuse the attribute, and `exact check` names the line to change.
 
 ### Name the language of a word
 

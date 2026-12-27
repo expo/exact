@@ -3,8 +3,8 @@
 //! `swift/include/exact_clipboard.h`, and JNI entry points for
 //! `exact.modules.exact_clipboard.ExactClipboardSanitizer`, built for every Android
 //! target (and on other hosts with the `jni` feature, so they can be checked here).
-//! The Android canvas host needs only the two HTML methods. Exporting the C ABI
-//! or the PNG method there would keep the image sanitizer in text-only apps.
+//! The Android canvas host has the methods of the `html` and `png` features alone, which an app
+//! that makes those copies selects. An export keeps its sanitizer in the app.
 //!
 //! Each sanitize call reads `len` bytes at `input`, and on status 0 writes a buffer
 //! Rust allocated to `out`, which the caller returns with `exact_clipboard_buffer_free`.
@@ -224,9 +224,12 @@ pub extern "C" fn exact_clipboard_status_code(status: i32) -> *const c_char {
         .as_ptr()
 }
 
-#[cfg(any(target_os = "android", feature = "jni"))]
+#[cfg(all(
+    any(target_os = "android", feature = "jni"),
+    any(not(exact_android_canvas), feature = "html", feature = "png")
+))]
 mod jni_entries {
-    use super::{plain_text_bytes, sanitize_html_bytes, ExactClipboardStatus};
+    use super::ExactClipboardStatus;
     use jni::errors::{Result, ThrowRuntimeExAndDefault};
     use jni::objects::{JByteArray, JClass};
     use jni::strings::JNIString;
@@ -255,6 +258,7 @@ mod jni_entries {
     ///
     /// # Safety
     /// Called by the JVM with a live environment and a byte array.
+    #[cfg(any(not(exact_android_canvas), feature = "html"))]
     #[no_mangle]
     pub unsafe extern "system" fn Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml<
         'frame,
@@ -263,7 +267,7 @@ mod jni_entries {
         _class: JClass<'frame>,
         input: JByteArray<'frame>,
     ) -> jbyteArray {
-        env.with_env(|env| answer(env, &input, sanitize_html_bytes))
+        env.with_env(|env| answer(env, &input, super::sanitize_html_bytes))
             .resolve::<ThrowRuntimeExAndDefault>()
     }
 
@@ -271,6 +275,7 @@ mod jni_entries {
     ///
     /// # Safety
     /// Called by the JVM with a live environment and a byte array.
+    #[cfg(any(not(exact_android_canvas), feature = "html"))]
     #[no_mangle]
     pub unsafe extern "system" fn Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText<
         'frame,
@@ -279,7 +284,7 @@ mod jni_entries {
         _class: JClass<'frame>,
         input: JByteArray<'frame>,
     ) -> jbyteArray {
-        env.with_env(|env| answer(env, &input, plain_text_bytes))
+        env.with_env(|env| answer(env, &input, super::plain_text_bytes))
             .resolve::<ThrowRuntimeExAndDefault>()
     }
 
@@ -287,7 +292,7 @@ mod jni_entries {
     ///
     /// # Safety
     /// Called by the JVM with a live environment and a byte array.
-    #[cfg(not(exact_android_canvas))]
+    #[cfg(any(not(exact_android_canvas), feature = "png"))]
     #[no_mangle]
     pub unsafe extern "system" fn Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng<
         'frame,

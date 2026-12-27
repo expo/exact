@@ -64,7 +64,8 @@ fn closed_factors(plan: &Plan, binding: &BindingsRow, mut read: impl FnMut([f32;
     .is_some()
 }
 
-fn all_stops(
+/// Whether every keyframe that the binding can select passes `accepts`.
+pub(crate) fn all_stops(
     plan: &Plan,
     binding: &BindingsRow,
     accepts: impl Fn(&exact_core_plan::paint::AnimStop) -> bool,
@@ -81,7 +82,7 @@ fn all_stops(
     if let Some(value) = exact_core_plan::literal_value(plan, binding) {
         return parse(plan, binding, &value).as_ref().is_some_and(supported);
     }
-    exact_core_plan::guarded_forms::<{ exact_core_plan::GUARD_CALLS }>(plan, binding, parse)
+    exact_core_plan::guarded_forms::<{ crate::STYLE_CHOICES }>(plan, binding, parse)
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
@@ -154,7 +155,9 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
             "set `controls=false` or remove `controls` in a macOS Origin app",
         );
         let file_target = |b: BindingsRow| {
-            b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")
+            b.is_prop(PropId::DropAccept)
+                && b.direct_text(plan)
+                    .is_some_and(exact_core_plan::file_drop_filter)
         };
         report(
             (0..)
@@ -164,7 +167,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
                 .collect(),
             "host.macos.file-drops",
             "A macOS Origin app cannot receive files that a person drags from Finder.",
-            "Remove `dropAccept=\"x-exact/file\"`, or receive the files in an app without a collection.",
+            "Remove the file drop target or receive files in an app without an Origin collection.",
         );
     }
     let mut wheels = BTreeSet::new();

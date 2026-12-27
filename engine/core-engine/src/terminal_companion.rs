@@ -13,6 +13,7 @@ use exact_core_plan::BindingKey;
 use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
+mod details;
 mod facts;
 pub use facts::*;
 
@@ -173,8 +174,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Ok(());
         }
         match event {
-            AudioEvent::RateChanged => {
-                self.companion_event(track.node, EventKind::Ratechange, None)
+            AudioEvent::RateChanged(rate) => {
+                self.companion_event(track.node, EventKind::Ratechange, Some(Value::Number(rate)))
             }
             AudioEvent::RateRefused => self.companion_event(
                 track.node,

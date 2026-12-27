@@ -162,12 +162,15 @@ pub(super) fn hooks(
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.filled = crate::option_lines::any(plan);
+    row_hooks.block_handles = !plan.facts.replies.handle_sites.is_empty();
     row_hooks.layout_pan = events::layout_pan(plan);
+    row_hooks.inert = crate::control::Inert::for_plan(plan);
     row_hooks.swipe_toggles = exact_core_plan::swipes::has_swipe_toggles(plan);
     row_hooks.pan_start = events::pan_start(plan);
     row_hooks.pan_switch = events::pan_switch(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
+    row_hooks.formats = events::selects_formats(plan);
     row_hooks.choices = events::chooses_several(plan);
     row_hooks.field_press = events::presses_field(plan);
     row_hooks.tables = events::selects_tables(plan);

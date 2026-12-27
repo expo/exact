@@ -1,14 +1,12 @@
 // Every value a fragment reads is flat or the pixel's own centre. Nothing is interpolated,
 // because devices interpolate with different precision (LLP 1172.023.007 D3).
-struct Group {
-    // Added to each position in the group: x and y.
-    offset: vec4f,
-    // Left, top, right, bottom, on the screen.
-    clip: vec4f,
-}
 struct Frame {
     viewport: vec4f,
-    groups: array<Group, 255>,
+    // A group has two: what is added to each position in it (x and y) with the index here of the
+    // rounded box that cuts it, or 0; and its clip (left, top, right, bottom, on the screen).
+    // Such a box has four: its edges, the radii of its corners in x and in y, and the index of
+    // the next one that cuts the group, or 0.
+    places: array<vec4f, 1023>,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 // The part of a pixel that each kept glyph covers, or the pixels of one picture, premultiplied.
@@ -42,14 +40,21 @@ struct Fragment {
     @location(6) @interpolate(flat) clip: vec4f,
     @location(7) @interpolate(flat) colour: vec4f,
     @location(8) @interpolate(flat) mask: u32,
-    // A pixel inside this box is all inside the quad and its clip, and beside no corner.
+    // A pixel inside this box is all inside the quad and what cuts it, and beside no corner.
     @location(9) @interpolate(flat) inner: vec4f,
+    @location(10) @interpolate(flat) round: u32,
+}
+
+// `edges` without the rows that rounded corners are in.
+fn between_corners(edges: vec4f, ry: vec4f) -> vec4f {
+    return edges + vec4f(0.0, max(ry.x, ry.y), 0.0, -max(ry.z, ry.w));
 }
 
 @vertex
 fn vs_main(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
-    let offset = frame.groups[quad.group].offset.xyxy;
-    let clip = frame.groups[quad.group].clip;
+    let place = frame.places[quad.group * 2u];
+    let offset = place.xyxy;
+    let clip = frame.places[quad.group * 2u + 1u];
     let outer = quad.outer + offset;
     // Whole pixels, so that no pixel's centre is near an edge of the triangles.
     let start = floor(max(max(outer.xy, clip.xy), vec2f(0.0)));
@@ -66,10 +71,14 @@ fn vs_main(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
     out.clip = clip;
     out.colour = quad.colour;
     out.mask = quad.mask;
-    let top = max(quad.outer_y.x, quad.outer_y.y);
-    let bottom = max(quad.outer_y.z, quad.outer_y.w);
-    let inner = outer + vec4f(0.0, top, 0.0, -bottom);
-    out.inner = vec4f(max(inner.xy, clip.xy), min(inner.zw, clip.zw));
+    out.round = u32(place.z);
+    var inner = between_corners(outer, quad.outer_y);
+    inner = vec4f(max(inner.xy, clip.xy), min(inner.zw, clip.zw));
+    for (var at = out.round; at != 0u; at = u32(frame.places[at + 3u].x)) {
+        let round = between_corners(frame.places[at], frame.places[at + 2u]);
+        inner = vec4f(max(inner.xy, round.xy), min(inner.zw, round.zw));
+    }
+    out.inner = inner;
     // A border has no inside.
     if any(quad.hole.zw > quad.hole.xy) { out.inner = vec4f(0.0, 0.0, -1.0, -1.0); }
     return out;
@@ -148,7 +157,12 @@ fn fs_main(in: Fragment) -> @location(0) vec4f {
         let hole = coverage(centre, in.hole, in.hole_x, in.hole_y);
         part = in.colour.a * max(coverage(centre, in.outer, in.outer_x, in.outer_y) - hole, 0.0);
     }
-    if !inside { part *= box_coverage(centre, in.clip); }
+    if !inside {
+        part *= box_coverage(centre, in.clip);
+        for (var at = in.round; at != 0u; at = u32(frame.places[at + 3u].x)) {
+            part *= coverage(centre, frame.places[at], frame.places[at + 1u], frame.places[at + 2u]);
+        }
+    }
     // Whole steps of 1/255, multiplied in integers. A blend of whole steps is a multiple of
     // 1/255 of a step, and 255 is odd, so no device has a tie to round its own way. The bias
     // keeps the common coverages, such as a half, off a tie here.

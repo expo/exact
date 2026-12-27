@@ -312,6 +312,18 @@ fn a_button_too_narrow_for_its_title_grows_to_the_lines_it_needs() -> Result<()>
 }
 
 #[test]
+#[ignore = "reads the pixels of narrow UIKit buttons and taps them through XCTest"]
+fn a_title_shrinks_to_its_limit_and_grows_back() -> Result<()> {
+    observe_controls(
+        "title-fit",
+        "apple/tool/tests/accessibility/title-fit.contract",
+        false,
+        include_str!("accessibility/TitleFit.swift"),
+        "TitleFit",
+    )
+}
+
+#[test]
 #[ignore = "turns a UIKit page from left to right while a field has the focus"]
 fn a_changed_direction_keeps_the_focus_the_words_and_the_scroll_place() -> Result<()> {
     observe_controls(
@@ -332,6 +344,18 @@ fn controls_begin_at_the_side_at_which_lines_begin() -> Result<()> {
         false,
         include_str!("accessibility/Mirrored.swift"),
         "Mirrored",
+    )
+}
+
+#[test]
+#[ignore = "types in a search field and presses controls in a list box, log, grid and dialog through XCTest"]
+fn search_and_widget_roles_name_their_groups_and_keep_their_controls() -> Result<()> {
+    observe_controls(
+        "widget-roles",
+        "apple/tool/tests/accessibility/widget-roles.contract",
+        false,
+        include_str!("accessibility/WidgetRoles.swift"),
+        "WidgetRoles",
     )
 }
 
@@ -598,6 +622,34 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;
         Ok(())
     })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "taps the displayed words of shaped paragraphs through XCTest"]
+fn a_shaped_paragraph_keeps_the_controls_among_its_words() -> Result<()> {
+    // One balanced text gives every paragraph of the app the shaped renderer.
+    let source = include_str!("accessibility/inline.contract").replace(
+        "    column padding=32 gap=16:\n",
+        "    column padding=32 gap=16:\n      text \"Balanced\" text-wrap=\"balance\"\n",
+    );
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let fixture = out.path().join("app.contract");
+    fs::write(&fixture, source).map_err(|error| error.to_string())?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "inline-shaped", &fixture)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("inline-shaped-{}", std::process::id()))?;
+    let observe = include_str!("accessibility/InlineSnapshot.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    let result = inline_observer::install(&device.id, &product.bundle)
+        .and_then(|()| inline_observer::observe(&device.id, out.path(), &observe, "Inline"));
     let deleted = device.delete();
     result?;
     deleted

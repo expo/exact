@@ -569,19 +569,12 @@ internal class CanvasPrimitives(
             return
         }
         val radii = outerRadii(node)
-        val inset = hasBorder(node)
-        if (inset) {
-            insetRadii(
-                radii, wPx, hPx,
-                node.borderTop * density, node.borderRight * density, node.borderBottom * density, node.borderLeft * density,
-            )
-        }
-        tmpPath.rewind()
-        tmpPath.addRoundRect(left, top, right, bottom, radii, Path.Direction.CW)
+        insetRadii(
+            radii, wPx, hPx,
+            node.borderTop * density, node.borderRight * density, node.borderBottom * density, node.borderLeft * density,
+        )
+        tmpPath.setInnerBox(left, top, right, bottom, radii)
         canvas.clipPath(tmpPath)
-        if (inset && !radiiFit(radii, right - left, bottom - top)) {
-            canvas.clipPath(roundPath(node, wPx, hPx))
-        }
     }
 
     /** An [opacity] below one is for a box that no layer fades. */
@@ -697,14 +690,16 @@ internal class CanvasPrimitives(
         return node.singleLineWidthPx > wPx + LINE_ROUNDING_PX
     }
 
-    fun fitsLine(node: SceneNode, paint: Paint, wPx: Float): Boolean {
+    fun fitsLine(node: SceneNode, paint: LabelPaint, wPx: Float): Boolean {
         if (node.singleLineState == 0) {
             val text = node.text
             node.singleLineState = 2
+            val grows = lineOf(node.lineHeight) == 0f && paint.growsFor(text, node.fontFamily)
             if (text.indexOf('\n') < 0 && (!node.singleLine || text.indexOf('\r') < 0)) {
                 val tw = paint.measureText(text)
                 if (tw <= wPx || (!node.singleLine && tw <= wPx + 1.5f)) {
-                    node.singleLineState = 1
+                    // The layout places a line that a glyph of another font makes higher.
+                    node.singleLineState = if (grows) 3 else 1
                     node.singleLineWidthPx = tw
                 }
             }
@@ -714,7 +709,7 @@ internal class CanvasPrimitives(
 
     fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float, fallbackInk: Int) {
         val color = if (node.hasTextColor) node.textColor else fallbackInk
-        if (node.singleLineState != 2) {
+        if (node.singleLineState < 2) {
             val drawPaint = measurer.drawPaintFor(node, color)
             if (fitsLine(node, drawPaint, wPx)) {
                 canvas.drawText(node.text, lineLeft(node, wPx), leading(node, drawPaint) - drawPaint.ascent(), drawPaint)
@@ -759,7 +754,7 @@ internal class CanvasPrimitives(
     }
 
     private fun drawnLine(node: SceneNode, paint: LabelPaint): Float =
-        if (FONT_LINES && node.lineHeight == 0f) paint.normalLine(density) else node.lineHeight
+        lineOf(node.lineHeight).let { if (FONT_LINES && it == 0f) paint.normalLine(density) else it }
 
     internal inline fun obtainLayout(
         node: SceneNode,
@@ -787,10 +782,12 @@ internal class CanvasPrimitives(
         val lineWidth = if (node.cutsLine) {
             node.singleLineWidthPx = Layout.getDesiredWidth(text, drawPaint)
             maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
-        } else widthInt
+        } else if (node.singleLineState == 3) maxOf(widthInt, ceil(node.singleLineWidthPx).toInt()) else widthInt
+        val line = lineOf(node.lineHeight)
+        val grows = FONT_LINES && line == 0f && text is String && drawPaint.tallGlyphs(text, 0, text.length) != null
         val layout = measurer.layout(
-            text, drawPaint, lineWidth, if (text is String) drawnLine(node, drawPaint) else node.lineHeight, node.maxLines, align, node.ellipsize,
-            if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END,
+            text, drawPaint, lineWidth, if (text is String && !grows) drawnLine(node, drawPaint) else line, node.maxLines, align, node.ellipsize,
+            if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END, lineRoom(node.lineHeight),
         )
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt
@@ -798,24 +795,15 @@ internal class CanvasPrimitives(
     }
 
     private fun uniformRadius(n: SceneNode): Boolean =
-        n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
+        n.radiiY == null && n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
 
-    fun outerRadii(n: SceneNode): FloatArray {
-        // Android squares every corner when one radius is infinite.
-        fun corner(index: Int, radius: Float) =
-            tmpRadii.fill(minOf(radius * density, Float.MAX_VALUE), index, index + 2)
-        corner(0, n.radiusTL)
-        corner(2, n.radiusTR)
-        corner(4, n.radiusBR)
-        corner(6, n.radiusBL)
-        return tmpRadii
-    }
+    fun outerRadii(n: SceneNode): FloatArray = n.radii(tmpRadii, density)
 
     fun clipCorners(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
         canvas.clipPath(roundPath(node, wPx, hPx))
     }
 
-    fun roundPath(n: SceneNode, wPx: Float, hPx: Float): Path {
+    fun roundPath(n: SceneNode, wPx: Float, hPx: Float): BoxPath {
         tmpPath.rewind()
         tmpPath.addRoundRect(0f, 0f, wPx, hPx, outerRadii(n), Path.Direction.CW)
         return tmpPath

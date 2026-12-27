@@ -288,15 +288,19 @@ private fun hitTestNode(
         (effH <= 0f || node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)
     if (outside && !onFieldPath) return false
     val cutByCorner = ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, effH)
-    if (INLINE_CONTROLS && inside && !cutByCorner && out.pressInline(scene, node, sx, sy, nx, ny)) return true
+    val clipped = outside || cutByCorner ||
+        node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
+        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.shownClipW || ny > node.clipY + node.shownClipH)
+    if (INLINE_ATOMS && !hovers && inside && !clipped && !node.inert && out.pressAtom(node, sx, sy, nx, ny)) {
+        if (TEXT_SELECTION && scene.selectable(node)) out.textId = node.id
+        return true
+    }
+    if (INLINE_CONTROLS && inside && !clipped && out.pressInline(scene, node, sx, sy, nx, ny)) return true
     val childX = if (node.isScrollable) nx + node.scrollX else nx
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
     val childY = ny + scrollY
     val childSx = if (node.isScrollable) sx - node.scrollX else sx
     val childSy = sy - scrollY
-    val clipped = outside || cutByCorner ||
-        node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
-        (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.shownClipW || ny > node.clipY + node.shownClipH)
     for (i in node.children.size - 1 downTo 0) {
         if (clipped && !onFieldPath || INLINE_CONTROLS && node.kind == KIND_TEXT) break
         // Where this node clips its children, only the editor can claim the extra pixel.
@@ -361,10 +365,6 @@ private fun hitTestNode(
         if (!node.isDisabled) out.nativeViewId = node.id
         out.hitAny = true
         out.include(node)
-        return true
-    }
-    if (INLINE_ATOMS && !hovers && out.pressAtom(node, sx, sy, nx, ny)) {
-        if (TEXT_SELECTION && scene.selectable(node)) out.textId = node.id
         return true
     }
     if (TEXT_SELECTION && scene.selectable(node)) {

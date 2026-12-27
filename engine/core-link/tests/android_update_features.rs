@@ -39,7 +39,7 @@ fn features(view: &str) -> Vec<String> {
 #[test]
 fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
     // Text that names a feature's key does not ask for the feature.
-    let own = features("text \"Read exact-backdrop-color and exact-backdrop-filter\"");
+    let own = features("text \"exact-backdrop-color\"");
     for (view, feature) in [
         ("box width=40 height=40 box-shadow=\"0 2px 4px #000000\"", "--has-box-shadows"),
         ("box width=40 height=40 border-width=2 border-style=\"dashed\" border-color=\"#000000\"", "--has-border-patterns"),
@@ -50,6 +50,7 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("dialog id=\"b\" aria-label=\"b\":\n        ::backdrop:\n          background-color=\"#00000066\"", "--has-dialog-backdrop"),
         ("text \"b\" text-decoration=\"underline\"", "--has-text-decoration"),
         ("text \"b\" text-box-trim=\"trim-both\"", "--has-text-box"),
+        ("text \"b\" line-height=\"-exact-gap(4px)\"", "--has-line-room"),
         ("text \"b\" letter-spacing=3", "--has-font-typography"),
         ("text:\n        text \"a\"\n        text \"b\" padding-left=8", "--has-paragraphs"),
         ("column user-select=\"text\":\n        text \"b\"", "--has-text-groups"),

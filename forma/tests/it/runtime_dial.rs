@@ -3,7 +3,7 @@
 //! at each of its values.
 
 use crate::common::vocab;
-use exact_color::dial::{Formula, Hue};
+use exact_color::dial::{Colour, Formula, Hue};
 use exact_color::Rgba8;
 use exact_forma::{check, format, Folding, Half, Op, Value};
 
@@ -21,16 +21,23 @@ fn folded(src: &str) -> Folding {
 /// The 8-bit colours of `ui.fill`, light then dark, as a plan would hold them.
 fn sides(f: &Folding) -> [Half; 2] {
     match f.value("ui.fill", 0) {
-        Some(Value::Color(exact_forma::Folded::One(h))) => [*h; 2],
-        Some(Value::Color(exact_forma::Folded::Pair(l, d))) => [*l, *d],
+        Some(Value::Color(exact_forma::Folded::One(h))) => [h.clone(), h.clone()],
+        Some(Value::Color(exact_forma::Folded::Pair(l, d))) => [l.clone(), d.clone()],
         other => panic!("{other:?}"),
     }
 }
 
-fn formula(h: Half) -> Formula {
+fn colour(h: &Half) -> Colour {
     match h {
         Half::Dial(f) => f.formula,
         other => panic!("{other:?}"),
+    }
+}
+
+fn formula(h: &Half) -> Formula {
+    match colour(h) {
+        Colour::One(formula) => formula,
+        mix => panic!("{mix:?}"),
     }
 }
 
@@ -41,7 +48,7 @@ fn hex(c: Rgba8) -> String {
 
 /// The step at which `formula` first differs from the colour that `written`
 /// gives with the number in the dial's place.
-fn differs(formula: Formula, written: &dyn Fn(f64) -> String) -> Option<f64> {
+fn differs(formula: Colour, written: &dyn Fn(f64) -> String) -> Option<f64> {
     (0..=360).map(f64::from).find(|&v| {
         let fixed = folded(&format!("forma t\n\ntheme\n  ui.fill = {}\n", written(v)));
         hex(formula.at(v).srgb8()) != sides(&fixed)[0].clip()
@@ -68,8 +75,12 @@ fn a_formula_is_the_colour_written_with_the_number_at_every_step() {
         let theme =
             format!("  ui.fill = {form}\n  tone = calc(shift - 6)\n  gap = calc(shift * 1px)\n");
         let f = folded(&design(&dials, &theme));
-        let read = formula(sides(&f)[0]);
-        assert_eq!(differs(read, written), None, "{form}: {read:?}");
+        let read = formula(&sides(&f)[0]);
+        assert_eq!(
+            differs(Colour::One(read), written),
+            None,
+            "{form}: {read:?}"
+        );
         assert_eq!(Formula::parse(&read.css("hue")), Some((read, "hue")));
     }
     // CSS writes a zero without its sign, so a formula holds none either.
@@ -78,7 +89,7 @@ fn a_formula_is_the_colour_written_with_the_number_at_every_step() {
         ("oklch(-0 -0 calc(hue + -0) / -0)", "oklch(0 0 var(--exact-dial-hue) / 0)"),
         ("oklch(0.5 calc(-0 + 0.1 * max(0, cos((hue - -0) * 1deg))) hue)", "oklch(0.5 calc(0 + 0.1 * max(0, cos((var(--exact-dial-hue) - 0) * 1deg))) var(--exact-dial-hue))"),
     ] {
-        let read = formula(sides(&folded(&design(DIAL, &format!("  ui.fill = {form}\n"))))[0]);
+        let read = formula(&sides(&folded(&design(DIAL, &format!("  ui.fill = {form}\n"))))[0]);
         let (back, _) = Formula::parse(text).unwrap();
         assert_eq!(read.css("hue"), text);
         // `Debug` tells -0 from 0, which `==` does not.
@@ -87,7 +98,7 @@ fn a_formula_is_the_colour_written_with_the_number_at_every_step() {
     // What the comparison is there to refuse: the lobe without its power,
     // and with its peak on the other side.
     let read = formula(
-        sides(&folded(&design(
+        &sides(&folded(&design(
             DIAL,
             &format!("  ui.fill = oklch(0.54 {LOBE} hue)\n"),
         )))[0],
@@ -103,8 +114,68 @@ fn a_formula_is_the_colour_written_with_the_number_at_every_step() {
             ..read
         },
     ] {
-        assert!(differs(wrong, &forms[4].1).is_some(), "{wrong:?}");
+        assert!(
+            differs(Colour::One(wrong), &forms[4].1).is_some(),
+            "{wrong:?}"
+        );
     }
+}
+
+/// A mix with the dial is, at every step, the mix of the same colours written with the number.
+#[test]
+fn a_mix_is_the_mix_written_with_the_number_at_every_step() {
+    for mix in [
+        "color-mix(in oklch, oklch(0.5 0.1 240), oklch(0.5 0.1 hue) 15%)",
+        "color-mix(in oklch longer hue, oklch(0.5 0.1 hue) 30%, #336699)",
+        "color-mix(in oklab, oklch(0.5 0.1 hue), white 92%)",
+        "color-mix(oklch(0.5 0.1 hue), transparent)",
+        "color-mix(in srgb, oklch(0.5 0.1 hue / 0.5) 20%, rgb(200 40 60 / 0.8) 30%)",
+        "color-mix(in lch, oklch(0.5 0.1 calc(hue + 60)), oklch(0.9 0.02 hue) 40%)",
+        "color-mix(in hsl, oklch(0.5 0.1 hue), #336699)",
+        "color-mix(in hwb decreasing hue, #808080, oklch(0.6 0.05 hue))",
+        "color-mix(in display-p3, black 0%, oklch(0.5 0.1 hue))",
+        "color-mix(in oklab, oklch(0.5 0.1 hue), hsl(210 50% 40%))",
+        "color-mix(in hsl, oklch(0.5 0.1 hue), hsl(210 0% 40% / 0.5) 30%)",
+        "color-mix(in hwb, hwb(210 20% 40%) -0%, oklch(0.5 0.1 hue))",
+    ] {
+        let read = colour(&sides(&folded(&design(DIAL, &format!("  ui.fill = {mix}\n"))))[0]);
+        let written = |v: f64| {
+            let text = mix
+                .replace("calc(hue", "calc(HUE")
+                .replace(" hue)", &format!(" {v})"));
+            text.replace("0.1 hue /", &format!("0.1 {v} /"))
+                .replace("HUE", &v.to_string())
+        };
+        assert!(!written(5.0).contains("1 hue"), "{}", written(5.0));
+        assert_eq!(differs(read, &written), None, "{mix}: {read:?}");
+        assert_eq!(Colour::parse(&read.css("hue")), Some((read, "hue")));
+        let other = |v: f64| written(v).replace("oklch(0.5 0.1", "oklch(0.55 0.1");
+        assert!(mix.contains("hwb") || differs(read, &other).is_some());
+    }
+    // A fixed colour past its range is kept as CSS text holds it. The preview, the export and
+    // the hosts then show one colour at the default.
+    for fixed in [
+        "oklch(from #ffeedd calc(l + 0.3) c h)",
+        "lab(from #ffeedd calc(l + 40) a b)",
+    ] {
+        let theme = format!("  ui.fill = color-mix(in oklab, oklch(0.5 0.1 hue), {fixed})\n");
+        let [side, _] = sides(&folded(&design(DIAL, &theme)));
+        assert_eq!(side.css(), colour(&side).at(295.0).css(), "{fixed}");
+    }
+    // Only the side of a scheme that follows is a formula, and a token can name the colours.
+    let theme = "  base = oklch(0.5 0.1 hue)\n  soft = light-dark(base, #111111)\n  ui.fill = color-mix(in oklab, soft 60%, #ffffff)\n  ink = #ffffff  pair=ui.fill\n";
+    let f = folded(&design(DIAL, theme));
+    let [light, dark] = sides(&f);
+    assert_eq!(
+        colour(&light).css("hue"),
+        "color-mix(in oklab, oklch(0.5 0.1 var(--exact-dial-hue)) 60%, color(srgb 1 1 1) 40%)"
+    );
+    assert!(!matches!(dark, Half::Dial(_)), "{dark:?}");
+    // The contrast of a pair is read at each step of a mix too.
+    let [warning] = f.warnings.as_slice() else {
+        panic!("{:?}", f.warnings);
+    };
+    assert!(warning.message.contains("of 361 values"), "{warning:?}");
 }
 
 #[test]
@@ -208,7 +279,7 @@ fn only_a_colour_in_a_known_form_follows_the_dial() {
         )
     };
     let form = "`x.y` uses `hue` in a form that the hosts do not compute. Write `oklch(L C hue)`, with `calc(c0 + c1 * pow(max(0, cos((hue - peak) * 1deg)), n))` for a chroma that depends on it";
-    let mix = "`x.y` mixes `hue` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C hue)`";
+    let mix = "`x.y` mixes `hue` in with `color-mix()`, in a form that the hosts do not compute. Mix two colours that are each fixed or `oklch(L C hue)`, with a share above 0%";
     let lobe = |from: &str, to: &str| {
         assert!(LOBE.contains(from), "{from}");
         format!("oklch(0.5 {} hue)", LOBE.replacen(from, to, 1))
@@ -264,26 +335,26 @@ fn only_a_colour_in_a_known_form_follows_the_dial() {
             "hue".into(),
             "`x.y` reads `hue`, which changes while the app runs. Only a colour can follow it",
         ),
-        // A mix, in any space, opaque or not.
+        // A mix of three colours, of one, of another mix, and of nothing.
         (
-            "color-mix(in oklch, oklch(0.5 0.1 240), oklch(0.5 0.1 hue) 15%)".into(),
+            "color-mix(in oklab, oklch(0.5 0.1 240), ui.fill, white)".into(),
             mix,
         ),
+        ("color-mix(in oklab, ui.fill)".into(), mix),
+        ("color-mix(in oklab, ui.mix, white)".into(), mix),
+        ("color-mix(in oklab, ui.fill 0%, white 0%)".into(), mix),
+        // A share is a number of the design.
         (
-            "color-mix(in oklab, oklch(0.5 0.1 240), ui.fill 15%)".into(),
-            mix,
-        ),
-        (
-            "color-mix(in oklch, oklch(0.5 0.1 240 / 0.5), ui.fill 15%)".into(),
-            mix,
+            "color-mix(in oklab, ui.fill calc(hue * 1%), white)".into(),
+            form,
         ),
     ];
     for (value, why) in cases {
-        let theme = format!("  ui.fill = oklch(0.5 0.1 hue)\n  x.y = {value}\n");
+        let theme = format!("  ui.fill = oklch(0.5 0.1 hue)\n  ui.mix = color-mix(in oklab, ui.fill, black)\n  x.y = {value}\n");
         let (id, line, said) = refusal(&design(DIAL, &theme));
         assert_eq!(
             (id, line, said.as_str()),
-            ("forma-dial-runtime", 8, why),
+            ("forma-dial-runtime", 9, why),
             "{value}"
         );
     }

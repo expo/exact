@@ -74,6 +74,25 @@ fn only_a_drag_listener_selects_the_drag_reports() {
 }
 
 #[test]
+fn only_a_selection_listener_selects_the_selection_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (handler, reports) in [("", false), (" selectionchange=moved", true)] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state moves = 0\n  action moved:\n    moves = moves + 1\n  view:\n    text \"Hello\" user-select=\"text\"{handler}\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("text/SelectionEvents.kt"), reports, "{handler}");
+        assert_eq!(has("SelectionEventsStub.kt"), !reports, "{handler}");
+        let flag = "--cfg=exact_selection_events";
+        assert_eq!(features.link_flags.contains(&flag), reports, "{handler}");
+    }
+}
+
+#[test]
 fn only_a_row_with_delete_selects_the_code_that_closes_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -142,13 +161,14 @@ fn only_a_listening_scroller_that_snaps_selects_the_snap_changes() {
 }
 
 #[test]
-fn only_a_text_with_faces_selects_the_pills() {
+fn a_markdown_text_selects_its_runs_and_faces_select_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
     let text = r#"text "Ask [Sam](who:1)" markup="markdown" atoms="who""#;
-    for (body, faces) in [
-        (text.to_owned(), false),
-        (format!("{text} atomFaces=[]"), true),
+    for (body, markdown, faces) in [
+        ("text \"Ask Sam\"".to_owned(), false, false),
+        (text.to_owned(), true, false),
+        (format!("{text} atomFaces=[]"), true, true),
     ] {
         let source = format!("atom who link=\"who:\"\ncomponent Hello:\n  view:\n    {body}\n");
         let plan = contract::compile(&source).unwrap();
@@ -156,10 +176,32 @@ fn only_a_text_with_faces_selects_the_pills() {
         let sources = features.kotlin_sources(&root, dir.path()).unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("atoms/Atoms.kt"), faces, "{body}");
-        assert_eq!(has("AtomsStub.kt"), !faces, "{body}");
-        for name in ["images/ImageStore.kt", "paragraph/Paragraph.kt"] {
-            assert_eq!(has(name), faces, "{body}: {name}");
+        assert_eq!(has("atoms/FieldAtoms.kt"), faces, "{body}");
+        assert_eq!(features.jni_map().contains("AtomNative"), faces, "{body}");
+        assert_eq!(has("atoms/MarkdownLabels.kt"), markdown && !faces, "{body}");
+        assert_eq!(has("AtomsStub.kt"), !markdown, "{body}");
+        assert_eq!(has("images/ImageStore.kt"), faces, "{body}");
+        for name in ["atoms/TextRuns.kt", "paragraph/Paragraph.kt"] {
+            assert_eq!(has(name), markdown, "{body}: {name}");
         }
+    }
+}
+
+#[test]
+fn only_a_gap_between_lines_selects_the_line_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (height, room) in [("24px", false), ("-exact-gap(4px)", true)] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  view:\n    text \"Hello\" line-height=\"{height}\"\n"
+        ))
+        .unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("text/LineRoom.kt"), room, "{height}");
+        assert_eq!(has("LineRoomStub.kt"), !room, "{height}");
     }
 }
 
@@ -186,6 +228,8 @@ fn seeded_source_selects_visuals_independently() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("ExactGradientsStub.kt"), !gradient);
         assert_eq!(has("gradients/ExactGradients.kt"), gradient);
+        assert_eq!(has("gradients/BackgroundLayersStub.kt"), gradient);
+        assert!(!has("gradients/BackgroundLayers.kt"));
         assert_eq!(has("Tier2HostStub.kt"), !tier2);
         for name in [
             "Tier2Shaper.kt",
@@ -203,17 +247,32 @@ fn seeded_source_selects_visuals_independently() {
         format!("{PARAGRAPH}\n      text \"Title\" text-wrap=\"balance\""),
         format!("{PARAGRAPH} background-image=\"linear-gradient(#fff, #000)\""),
         r##"text "Title" background-image="linear-gradient(#fff, #000)""##.into(),
-        r##"view background-image="radial-gradient(#fff, #000)""##.into(),
+        r##"view background-image="conic-gradient(#fff, #000)""##.into(),
     ] {
         check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
     }
-    for image in [
-        "radial-gradient(#fff, #000)",
-        "linear-gradient(#fff, #000), linear-gradient(#000, #fff)",
+    for (image, layered) in [
+        ("linear-gradient(#fff, #000)", false),
+        ("radial-gradient(#fff, #000)", true),
+        (
+            "linear-gradient(#fff, #000), linear-gradient(#000, #fff)",
+            true,
+        ),
     ] {
         let body = format!("view background-image=\"{image}\"");
-        let refusal = check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
-        assert!(refusal.contains("one linear gradient"), "{refusal}");
+        let plan = hello_plan(dir.path(), &body);
+        check_resource_plan(None, &plan).unwrap();
+        let features = Features::for_plan(&plan);
+        let flag = "--cfg=exact_background_layers";
+        assert_eq!(features.link_flags.contains(&flag), layered, "{image}");
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |file: &str| sources.iter().any(|path| path.ends_with(file));
+        assert_eq!(has("gradients/BackgroundLayers.kt"), layered, "{image}");
+        assert_eq!(
+            has("gradients/BackgroundLayersStub.kt"),
+            !layered,
+            "{image}"
+        );
     }
 }
 

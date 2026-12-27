@@ -42,6 +42,20 @@ pub(super) fn assert_cold_with_flex(root: &Node) {
     assert_cold_in(root, registry);
 }
 
+/// Also every flex container and every block.
+pub(super) fn assert_cold_with_blocks(root: &Node) {
+    let mut registry = registry();
+    registry.flex = |solver, kind| {
+        let frame = exact_layout_flex::flex_factory(solver, kind)?;
+        Ok(Box::new(Cold(frame)))
+    };
+    registry.block = |solver, kind| {
+        let frame = exact_layout_block::block_factory_with_measured_leaves(solver, kind)?;
+        Ok(Box::new(Cold(frame)))
+    };
+    assert_cold_in(root, registry);
+}
+
 fn assert_cold_in(root: &Node, mut registry: SolverRegistry) {
     let mut tree = SimpleTree::default();
     let key = insert(&mut tree, None, root);

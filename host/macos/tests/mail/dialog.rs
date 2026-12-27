@@ -184,7 +184,10 @@ fn press_look() {
             worker,
             "PressLook",
             include_str!("press-look.contract"),
-            include_str!("PressLook.swift"),
+            concat!(
+                include_str!("PressRecorder.swift"),
+                include_str!("PressLook.swift")
+            ),
         );
     }
 }
@@ -203,4 +206,15 @@ fn headings_and_descriptions() {
             include_str!("HeadingsWindow.swift"),
         );
     }
+}
+
+#[test]
+#[ignore = "samples the panel in an offscreen AppKit window"]
+fn dialog_backdrop() {
+    exercise_list_fixture(
+        false,
+        "DialogBackdrop",
+        include_str!("../../../../apple/tool/tests/alerts/backdrop.contract"),
+        include_str!("DialogBackdrop.swift"),
+    );
 }

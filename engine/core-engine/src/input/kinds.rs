@@ -66,7 +66,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         }
         NativeEvent::ControlChange => EventKind::Change,
         NativeEvent::Load => EventKind::Load,
-        NativeEvent::ImageError => EventKind::Error,
+        NativeEvent::ImageError | NativeEvent::FileError => EventKind::Error,
         NativeEvent::Message => EventKind::Message,
         NativeEvent::Capture => EventKind::Capture,
         NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit => {
@@ -86,6 +86,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::MediaError => EventKind::Error,
         NativeEvent::TimeUpdate => EventKind::Timeupdate,
         NativeEvent::DurationChange => EventKind::Durationchange,
+        NativeEvent::RateChange => EventKind::Ratechange,
         NativeEvent::PictureEnter => EventKind::Enterpictureinpicture,
         NativeEvent::PictureLeave => EventKind::Leavepictureinpicture,
         NativeEvent::PictureError => EventKind::Pictureinpictureerror,

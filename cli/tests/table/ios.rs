@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run, Files};
+use super::{finding, finding_sites, run, with_android_driver, Files};
 
 #[path = "ios/events.rs"]
 mod events;
@@ -60,6 +60,30 @@ fn native_targets_shrink_one_line_of_plain_text() {
         assert_eq!(&title[range.start..range.end], "text-fit", "{host}");
         let repair = error.expected.as_deref().unwrap_or(&error.message);
         assert!(repair.contains("text-overflow"), "{host}: {repair}");
+        for native in [
+            r#"button "A" buttonStyle="bordered" white-space="nowrap" text-fit="shrink 90%""#,
+            r#"button appearance="auto" white-space="nowrap":
+      image "symbol:search"
+      text "A" text-fit="shrink 90%""#,
+        ] {
+            let out = check(&source(native));
+            let apple = ["ios", "macos"].contains(&host);
+            assert_eq!(out.exit_code == 0, apple, "{host}: {:?}", out.findings);
+            let fits = out.findings.iter().any(|f| {
+                let repair = f.expected.as_deref().unwrap_or(&f.message);
+                f.message.contains("text-fit") && repair.contains(r#"button appearance="none""#)
+            });
+            assert!(apple || fits, "{host}: {:?}", out.findings);
+        }
+        // UIKit and AppKit wrap this title or stack the two, and shrink neither.
+        for refused in [
+            r#"button "A" buttonStyle="bordered" text-fit="shrink 90%""#,
+            r#"button buttonStyle="bordered" flex-direction="column" white-space="nowrap" text-fit="shrink 90%":
+      text "A"
+      text "B""#,
+        ] {
+            assert_ne!(check(&source(refused)).exit_code, 0, "{host}: {refused}");
+        }
     }
 }
 
@@ -418,34 +442,48 @@ component App:
 }
 
 #[test]
-fn a_module_linked_ahead_of_use_names_the_manifest_entry_to_remove() {
+fn a_module_linked_ahead_of_use_builds_with_a_world() {
     let manifest = br#"{
       "app": {"id": "org.example.beside", "name": "Beside"},
       "packages": ["local/ping"],
       "link": ["local/ping"],
       "worlds": {"world": "exact-game-vector-swarm"}
     }"#;
-    let (out, _) = run(
-        "exact check ios",
-        &[
-            ("app.json", manifest),
-            (
-                "app.contract",
-                b"component App:\n  view:\n    text \"Ready\"\n",
-            ),
-            (
-                "modules/ping/module.contract",
-                b"module:\n  async read() -> string\n",
-            ),
-            ("modules/ping/ios/Ping.swift", b""),
-        ],
-    );
-    let found = finding(&out, "modules.send").unwrap();
-    let advice = found.expected.as_deref().unwrap();
-    assert!(
-        advice.contains("`local/ping` from `link`") && advice.contains("`worlds`"),
-        "{found:?}"
-    );
+    let files: Files<'_> = &[
+        ("app.json", manifest),
+        (
+            "app.contract",
+            b"component App:\n  view:\n    canvas surface=world() width=40 height=40\n",
+        ),
+        (
+            "modules/ping/module.contract",
+            b"module:\n  async read() -> string\n",
+        ),
+        ("modules/ping/ios/Ping.swift", b""),
+    ];
+    let (checked, _) = run("exact check ios", files);
+    assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
+    for mode in ["", " --release"] {
+        let (out, _) = run(
+            &format!("exact build ios --plan --sdk simulator{mode}"),
+            files,
+        );
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        assert_eq!(out.result["state"], "prepared");
+        assert_eq!(out.result["release"], !mode.is_empty());
+    }
+
+    let mut app: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+    app.as_object_mut().unwrap().remove("link");
+    let mut unused = files.to_vec();
+    let manifest = app.to_string();
+    unused[0].1 = manifest.as_bytes();
+    let (out, _) = run("exact build ios --plan --sdk simulator", &unused);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    assert_eq!(out.result["module_link"], false);
+    assert!(out.result["native_reasons"]
+        .as_array()
+        .is_some_and(|r| !r.is_empty()));
 }
 
 #[test]
@@ -840,7 +878,7 @@ export const grants = "net.fetch https://api.example.test";"#;
         "exact build ios --plan",
         "exact build android --plan",
     ] {
-        let (out, _) = run(cmd, files);
+        let out = with_android_driver(run(cmd, files).0);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
         let skipped =
             cmd.starts_with("exact check") && exact_js_ts_build::Tools::resolve().is_err();
@@ -1080,14 +1118,17 @@ component App:",
                 refuse(&format!("{command} --host-pack stage"), &files, "host pack");
             } else {
                 for (key, manifest) in &drawn {
-                    refuse(
+                    let (out, _) = run(
                         &command,
                         &[
                             ("app.json", manifest.as_bytes()),
                             ("app.contract", canvas.as_bytes()),
                         ],
-                        key,
                     );
+                    assert_eq!(out.exit_code, 0, "{command} {key}: {:?}", out.findings);
+                    if command.starts_with("exact build ios") {
+                        assert_eq!(out.result["state"], "prepared");
+                    }
                 }
             }
         }
@@ -1245,6 +1286,25 @@ pub(super) const ACCOUNT: Files = &[
     ),
 ];
 
+const SIGNING: Files = &[
+    (
+        "app.json",
+        include_bytes!("../../../modules/packages/passkeys/tests/signing/app.json"),
+    ),
+    (
+        "app.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/signing/app.contract"),
+    ),
+    (
+        "app.test.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/signing/app.test.contract"),
+    ),
+    (
+        "app.ts",
+        include_bytes!("../../../modules/packages/passkeys/tests/signing/app.ts"),
+    ),
+];
+
 #[test]
 fn passkeys_answer_on_apple_hosts_android_and_the_web() {
     fn says(op: &str, files: Files, correction: &str) {
@@ -1259,17 +1319,21 @@ fn passkeys_answer_on_apple_hosts_android_and_the_web() {
     let without = whole.replace(r#"{"passkeys.rpId": "example.org"}"#, "{}");
     assert_ne!(whole, without);
     let page = [("app.json", without.as_bytes()), ACCOUNT[1]];
-    for (op, files) in [
-        ("exact check ios", ACCOUNT),
-        ("exact check macos", ACCOUNT),
-        ("exact check web", ACCOUNT),
-        ("exact check android", ACCOUNT),
-        // Only an Apple app names its domain.
-        ("exact check web", &page),
-        ("exact check android", &page),
-        ("exact test", ACCOUNT),
-    ] {
-        let (out, _) = run(op, files);
+    for (example, files) in [("account", ACCOUNT), ("signing", SIGNING)] {
+        for op in [
+            "exact check ios",
+            "exact check macos",
+            "exact check web",
+            "exact check android",
+            "exact test",
+        ] {
+            let (out, _) = run(op, files);
+            assert_eq!(out.exit_code, 0, "{example} {op}: {:?}", out.findings);
+        }
+    }
+    // Only an Apple app names its domain.
+    for op in ["exact check web", "exact check android"] {
+        let (out, _) = run(op, &page);
         assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
     }
     for host in ["linux", "windows"] {

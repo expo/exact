@@ -117,8 +117,42 @@ internal fun testRoundedBoxClips() {
             primitives.clipChildren(canvas, box, 64f, 64f, true)
             primitives.drawBorders(canvas, box, 64f, 64f, true)
         }
-        requireHybridEquals(if (right == 32f) 1 else 2, canvas.clips, "clip count for right border $right")
+        requireHybridEquals(1, canvas.clips, "clip count for right border $right")
         requireHybridEquals(1, canvas.borders, "draw count for right border $right")
+    }
+    // The inner corner is 46 by 44, though the box inside the border is only 26 wide.
+    val uneven = SceneNode(1).apply {
+        width = 60f
+        height = 120f
+        borderLeft = 4f
+        borderTop = 6f
+        borderRight = 30f
+        radiusTL = 50f
+        clipEnabled = true
+        clipX = borderLeft
+        clipY = borderTop
+        clipW = 26f
+        clipH = 114f
+        children = intArrayOf(2)
+    }
+    check(scene.outsideRoundedClip(uneven, 28f, 8f, 120f)) { "the child takes a press on the border" }
+    check(!scene.outsideRoundedClip(uneven, 28f, 13f, 120f)) { "the child misses a press inside the border" }
+    // A 30 by 10 corner beside a 10 by 30 one.
+    val ellipses = SceneNode(1).apply {
+        width = 80f
+        height = 60f
+        radiusTL = 30f
+        radiusTR = 10f
+        radiiY = floatArrayOf(10f, 30f, 0f, 0f)
+        clipEnabled = true
+        clipW = width
+        clipH = height
+        children = intArrayOf(2)
+    }
+    for ((x, y, outside) in listOf(
+        Triple(3f, 3f, true), Triple(8f, 4f, false), Triple(77f, 3f, true), Triple(76f, 8f, false),
+    )) {
+        requireHybridEquals(outside, scene.outsideRoundedClip(ellipses, x, y, 60f), "a press at ($x, $y)")
     }
 }
 
@@ -189,6 +223,73 @@ private fun checkClippedTextButton() {
     check(lift(9).contentEquals(outer))
     port.clipEnabled = false
     expect(82.5f, 27.5f, true)
+}
+
+/** A 100 by 40 box around (100, 100) that holds a button around (130, 100), and is turned or scaled as a whole. */
+internal class TurnedGroup {
+    val sample = GestureController.TransformState()
+    val transformFor: (Int) -> GestureController.TransformState? = { id -> sample.takeIf { id == 2 } }
+    val scene = SceneState().apply { roots = intArrayOf(1) }
+    val box = add(2, 1, 50f, 80f, 100f, 40f, 3)
+    val button = add(3, 2, 60f, 10f, 40f, 20f).apply { flags = FLAG_PRESSABLE; role = ROLE_BUTTON; kind = KIND_TEXT; text = "Go" }
+
+    init {
+        add(1, 0, 0f, 0f, 200f, 200f, 2)
+    }
+
+    private fun add(id: Int, parent: Int, x: Float, y: Float, w: Float, h: Float, vararg children: Int) = SceneNode(id).also {
+        it.parentId = parent
+        it.x = x
+        it.y = y
+        it.width = w
+        it.height = h
+        it.children = children
+        scene.nodes[id] = it
+        if (id == 2) scene.markAncestors(3)
+    }
+}
+
+/** At 90 degrees around the middle of the box, the button stands around (100, 130). */
+internal fun testTurnedGroup() = with(TurnedGroup()) {
+    fun expect(x: Float, y: Float, hit: Boolean) {
+        requireHybridEquals(hit, hitTestScene(scene, 0, transformFor, x, y).pressableId == 3, "press at ($x, $y)")
+        for (native in listOf(false, true)) {
+            val id = CanvasAccessibility.hitVirtualAt(scene, x, y, 200f, 200f, transformFor, nativeViewsEnabled = native)
+            requireHybridEquals(hit, id == 3, "exploration at ($x, $y) with native views $native")
+        }
+    }
+    fun around() = FieldPlacement(turns = true).run {
+        check(resolve(scene, button, 0, 1f, transformFor))
+        around(0f, 0f, 40f, 20f).run { listOf(left, top, right, bottom).map { Math.round(it * 100f) / 100f } }
+    }
+    expect(130f, 100f, true)
+    expect(100f, 130f, false)
+    sample.rotateDeg = 90f
+    expect(130f, 100f, false)
+    expect(100f, 130f, true)
+    expect(92f, 148f, true)
+    expect(88f, 130f, false)
+    expect(100f, 152f, false)
+    requireHybridEquals(listOf(90f, 110f, 110f, 150f), around(), "the box around the button")
+    // The turned box cuts what is past its own edge: 20 of the button's 40 stay.
+    box.clipEnabled = true
+    box.clipW = 80f
+    box.clipH = 40f
+    expect(100f, 128f, true)
+    expect(100f, 132f, false)
+    box.clipEnabled = false
+
+    // `transform-origin="top left"` with `scale="0.5 2"`: that corner stays at (50, 80).
+    sample.rotateDeg = 0f
+    sample.scale = 0.5f
+    sample.scaleY = 2f
+    sample.tx = -25f
+    sample.ty = 20f
+    requireHybridEquals(listOf(80f, 100f, 100f, 140f), around(), "the button from the corner")
+    expect(81f, 101f, true)
+    expect(79f, 101f, false)
+    expect(99f, 139f, true)
+    expect(101f, 139f, false)
 }
 
 /** A 100 by 60 box around (70, 60) that `scale="1 0.5"` halves around its centre. */
@@ -284,6 +385,17 @@ internal fun testWrappedLineSpacing() {
     requireHybridEquals(-11f, spacing(44f), "tight lines keep the gap in the spacing calculation")
     requireHybridEquals(0f, spacing(0f), "normal spacing stays with the platform")
     requireHybridEquals(0f, spacing(45f), "a rounded 129 px pitch needs no extra spacing")
+    // A line of 48 px (the high bits) or of its font, and 4 px of room before the next (the low bits).
+    for ((bits, line, extra) in listOf(
+        Triple((1 shl 31) or (48 * 64 shl 15) or 4 * 64, 48f, 20f),
+        Triple((1 shl 31) or 4 * 64, 0f, 11f),
+        Triple(48f.toRawBits(), 48f, 9f),
+    )) {
+        val height = Float.fromBits(bits)
+        requireHybridEquals(line, lineOf(height), "the height of a line")
+        val lines = measurer.layout("One two three four", paint, 317, lineOf(height), 0, room = lineRoom(height))
+        requireHybridEquals(extra, lines.spacingAdd, "the room between lines of $line px")
+    }
     val out = FloatArray(3)
     multilineMetrics(90f, 1055, 5f, 20, 36, -36f, 12f, 20f, false, 2.625f, out)
     requireHybridEquals(1055f / 2.625f, out[1], "keep the physical layout height")
@@ -1000,6 +1112,7 @@ internal fun testFieldPlacement() = with(NestedField()) {
         check(port == inner.id && portX == 12f && portY == 4f)
         check(x == 72f && y == 44f)
         check(left == 8f && top == 12f && right == 88f && bottom == 48f)
+        requireNoAllocation("a field in two scrollers") { resolve(scene, field, 0, 2.5f) }
         check(resolve(scene, field, inner.id, 2.5f))
         check(x == -8f && y == 4f && left == 8f && top == 0f && right == 108f)
         outer.scrollY = 96f

@@ -19,7 +19,7 @@ methods! {
     appearance heading text_styles typography button field padded_fields spaced_fields field_input field_keys
     textarea growing_textarea native_hints images material box_shadow transform hover
     visual_effects test_identifiers scene_content accessibility row_recycle scroll scroll_touch
-    viewport fold_env clock alerts gestures gesture_commits layout_pan command_drain reports
+    viewport fold_env clock alerts apple_backdrop gestures gesture_commits layout_pan command_drain reports
     navigation
 }
 
@@ -263,6 +263,13 @@ fn seeded_each_missing_need_is_refused_by_name() {
         ),
         ("alerts", ALERT),
         (
+            "apple_backdrop",
+            r#"dialog aria-label="Edit":
+      ::backdrop:
+        background-color="red"
+      text "A""#,
+        ),
+        (
             "gestures",
             r#"column gesture="pan(x)":
       text "A""#,
@@ -345,6 +352,16 @@ fn seeded_a_presenter_without_its_companion_is_refused_by_name() {
             Host::default().alerts(),
             &["native_hints", "scene_content", "accessibility"],
         ),
+        (
+            Host::default().apple_backdrop(),
+            &[
+                "appearance",
+                "native_hints",
+                "scene_content",
+                "accessibility",
+                "alerts",
+            ],
+        ),
     ] {
         let named = refusals(host, &plain).into_iter().map(|(method, _)| method);
         assert_eq!(named.collect::<Vec<_>>(), companions);
@@ -397,6 +414,22 @@ fn seeded_button_hosts_link_the_configuration_and_read_overrides_with_native_hin
         let b = host.emit(&plan).unwrap();
         assert!(b.required_sources.contains(&config));
         assert_eq!(b.swift.contains("func sceneButtonFace("), face);
+    }
+}
+
+#[test]
+fn seeded_button_hosts_link_only_titles_that_can_shrink() {
+    let fit = crate::root().join("apple/glass/ButtonFit.swift");
+    for (value, linked) in [
+        ("shrink 75%", true),
+        ("shrink 100%", false),
+        ("none", false),
+    ] {
+        let plan = plan(&format!(
+            r#"button "Save" buttonStyle="bordered" white-space="nowrap" text-fit="{value}""#
+        ));
+        let sources = host_without("").emit(&plan).unwrap().required_sources;
+        assert_eq!(sources.contains(&fit), linked, "{value}");
     }
 }
 
@@ -587,6 +620,19 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
         let bindings = host.field_keys().command_drain().emit(&plan(body)).unwrap();
         let path = crate::root().join("apple/swift/HiddenEditor.swift");
         assert_eq!(bindings.required_sources.contains(&path), linked, "{body}");
+    }
+}
+
+#[test]
+fn seeded_a_scrolling_host_links_the_reading_position_of_its_lists() {
+    let path = crate::root().join("apple/list-placement/ReadingPosition.swift");
+    let scroll = plan("scroll height=80:\n      text \"A\"");
+    for (host, plan, linked) in [
+        (Host::default().scroll(), scroll, true),
+        (Host::default(), plan("text \"A\""), false),
+    ] {
+        let files = host.emit(&plan).unwrap().required_sources;
+        assert_eq!(files.contains(&path), linked, "{files:?}");
     }
 }
 
@@ -785,5 +831,63 @@ fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
     assert!(
         error.to_string().contains("accessibilityfocuschange"),
         "{error}"
+    );
+}
+
+#[test]
+fn page_pans_follow_sibling_mounts_in_an_embedded_host() {
+    let looped = r#"row:
+      for i in range(2) key=i:
+        scroll width=(i == 0 ? 80 : 240) height=120:
+          text "Pane""#;
+    let panes = |body: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state open = true
+  view:
+    row:
+      {body}
+component Pane(width: number):
+  view:
+    scroll width=width height=120:
+      text "Pane""#
+        ))
+        .unwrap()
+    };
+    let routes = r#"routes nav:
+  tab first "/"
+  tab second "/second"
+component App:
+  view:
+    main:
+      if nav.tab == "first":
+        scroll height=120:
+          text "First"
+      else:
+        scroll height=120:
+          text "Second"
+"#;
+    let choices = [
+        plan(looped),
+        plan("row:\n      if open:\n        scroll width=80 height=120\n        scroll width=240 height=120"),
+        plan("row:\n      if open:\n        for i in range(2) key=i:\n          scroll height=120"),
+        panes("Pane(width=80)\n      Pane(width=240)"),
+        plan("row:\n      column width=80:\n        scroll height=120\n      scroll width=240 height=120"),
+        panes("for i in range(2) key=i:\n        Pane(width=(i == 0 ? 80 : 240))"),
+        panes("if open:\n        Pane(width=80)\n        Pane(width=240)"),
+        panes("if open:\n        Pane(width=80)\n      else:\n        Pane(width=240)"),
+        contract::compile(routes).unwrap(),
+        plan("scroll height=200:\n      scroll height=120:\n        text \"Child\""),
+    ];
+    let selected = choices.map(|p| {
+        host_without("")
+            .emit(&p)
+            .unwrap()
+            .swift
+            .contains("class ChainScroll: ChainScrollBase")
+    });
+    assert_eq!(
+        selected,
+        [true, true, true, true, true, true, true, false, false, false]
     );
 }

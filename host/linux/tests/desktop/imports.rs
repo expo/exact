@@ -521,7 +521,7 @@ pub(in crate::desktop) fn pick(
     paths: Vec<PathBuf>,
     mut pages: Option<&mut origin::tests::Pages>,
 ) -> Result<Option<String>> {
-    let (reply, answer) = futures_channel::oneshot::channel();
+    let (reply, mut answer) = futures_channel::oneshot::channel();
     let job = Request {
         target: control.target,
         field: control.picker.clone().unwrap(),
@@ -530,27 +530,21 @@ pub(in crate::desktop) fn pick(
         reply,
     };
     input.send(Action::Files(Box::new(job))).unwrap();
-    glib::MainContext::new().block_on(async {
-        let limit = glib::timeout_future(std::time::Duration::from_secs(8));
-        let mut result = select(answer, limit);
+    let answered = crate::desktop::wait_tests::wait(async {
+        let Some(frames) = pages.as_mut() else {
+            return answer.await;
+        };
         loop {
-            let next = if let Some(frames) = pages.as_mut() {
-                match select(result, frames.next()).await {
-                    Either::Left((ready, _)) => ready,
-                    Either::Right((frame, pending)) => {
-                        let frame = frame.unwrap().unwrap();
-                        input.send(Action::Presented(frame.receipt.id)).unwrap();
-                        result = pending;
-                        continue;
-                    }
+            match select(answer, frames.next()).await {
+                Either::Left((ready, _)) => return ready,
+                Either::Right((frame, pending)) => {
+                    let frame = frame.unwrap().unwrap();
+                    input.send(Action::Presented(frame.receipt.id)).unwrap();
+                    answer = pending;
                 }
-            } else {
-                result.await
-            };
-            break match next {
-                Either::Left((answer, _)) => answer.unwrap_or(Err("retired")),
-                _ => panic!("collection worker did not answer the file request"),
-            };
+            }
         }
-    })
+    });
+    let answer = answered.expect("collection worker did not answer the file request");
+    answer.unwrap_or(Err("retired"))
 }

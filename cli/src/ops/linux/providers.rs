@@ -28,6 +28,7 @@ impl Sources {
         let (release, standard) = local::linux_providers(root, plan, &[], |id| match id {
             local::NOTIFICATIONS => Some(exact_pkg_notifications::schema()),
             local::clipboard::PACKAGE_ID => Some(exact_pkg_clipboard::schema()),
+            local::local_network::PACKAGE_ID => Some(exact_pkg_local_network::schema()),
             _ => None,
         })?;
         for schema in standard {
@@ -36,6 +37,7 @@ impl Sources {
             out.rich |= calls.any(|name| rich.contains(&name));
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
+                local::local_network::PACKAGE_ID => NEARBY,
                 _ => READER,
             };
             out.stage.files.insert(
@@ -91,6 +93,11 @@ impl Sources {
                 local::clipboard::PACKAGE_ID,
                 "src/desktop/clipboard_read.rs",
             ),
+            (
+                NEARBY,
+                local::local_network::PACKAGE_ID,
+                "src/providers/nearby.rs",
+            ),
         ] {
             if self.stage.files.contains_key(file) {
                 let rich = (self.rich && file == READER).then_some(RICH);
@@ -138,6 +145,11 @@ impl Sources {
                 "exact_linux::providers::Package::clipboard_reader(include_bytes!(\"clipboard.json\"))?,\n",
             );
         }
+        if self.stage.files.contains_key(NEARBY) {
+            packages.push_str(
+                "exact_linux::providers::Package::nearby_services(include_bytes!(\"nearby.json\"))?,\n",
+            );
+        }
         if reminders {
             packages.push_str("reminders,");
         }
@@ -175,6 +187,7 @@ impl Sources {
 
 const REMINDERS: &str = "src/reminders.json";
 const READER: &str = "src/clipboard.json";
+const NEARBY: &str = "src/nearby.json";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 
 const PACKAGE: &str = r#"
@@ -186,11 +199,42 @@ pub fn package()->Result<Package,String>{
 }
 "#;
 
-pub(super) fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<api::App, String> {
-    if root.join("app.ts").exists() || root.join("app.ibc").exists() {
-        return Err("Linux module packages cannot yet be combined with an app worker".into());
+pub(super) fn describe(
+    map: &contract::SourceMap,
+    plan: &Plan,
+    dev: bool,
+    release: bool,
+) -> Result<api::App, String> {
+    let root = map.compiled_app_root();
+    if root.join("app.ibc").exists() {
+        return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());
     }
-    api::providers::describe(root, plan, dev, Sources::collect(root, plan)?.identity())
+    let sources = Sources::collect(root, plan)?;
+    let script = root.join("app.ts").exists();
+    if script {
+        let omit = if sources.camera {
+            "a module that uses the camera"
+        } else if sources.clipboard || sources.stage.files.contains_key(READER) {
+            "copyText and @exact/clipboard"
+        } else if !contract::kept_secret_names(root).is_empty() {
+            "kept secrets"
+        } else {
+            ""
+        };
+        if !omit.is_empty() {
+            return Err(format!(
+                "To call native modules beside app.ts on Linux, omit {omit}."
+            ));
+        }
+    }
+    let linked = api::providers::Linked {
+        input: sources.identity(),
+        collection: None,
+        module: script
+            .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
+            .transpose()?,
+    };
+    linked.describe(root, plan, dev)
 }
 
 pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
@@ -354,6 +398,30 @@ component App:
     }
 }
 
+#[test]
+fn an_app_links_the_search_for_nearby_services() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/local-network/tests");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["app.json", "app.contract"] {
+        fs::copy(fixture.join("speakers").join(file), root.join(file)).unwrap();
+    }
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    let recommended = super::recommends(&app.images, &plan);
+    assert_eq!(recommended, "Recommends: avahi-daemon\n");
+    let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    sources.main(b"");
+    let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+    assert!(main.contains("Package::nearby_services(include_bytes!(\"nearby.json\"))"));
+    assert!(sources.stage.files.contains_key(NEARBY));
+    let source = "src/providers/nearby.rs";
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host/linux");
+    assert!(sdk.join(source).exists());
+    let id = local::local_network::PACKAGE_ID;
+    binds_installed_source(&mut sources, root, id, source);
+}
+
 pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, String> {
     let (sources, _) = Sources::verified(root, plan, app)?;
     Ok(sources.camera)
@@ -398,12 +466,19 @@ pub(super) fn link(
             features.push_str(&format!(r#"", "{name}"#));
         }
         lock = row.lock.to_owned();
+    } else if data.module.is_some() {
+        // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
+        features.push_str(r#"", "script"#);
+        lock = "script-Provider.lock".into();
     }
     if sources.stage.files.contains_key(READER) {
         features.push_str(r#"", "clipboard-read"#);
     }
     if sources.rich {
         features.push_str(r#"", "clipboard-rich"#);
+    }
+    if sources.stage.files.contains_key(NEARBY) {
+        features.push_str(r#"", "nearby"#);
     }
     let menus = data.collection.is_some() && api::menus(plan);
     if api::context_menus(plan) || menus {

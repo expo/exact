@@ -47,8 +47,9 @@ use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
-    png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
+    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still,
+    packaged_sources, png, png_pixels, raster, sources as image_sources, still, Images, Raster,
+    Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{invalid_socket_url, read_url, socket_url, web_link};
@@ -164,6 +165,9 @@ pub enum Provider {
     Origin,
     #[cfg(feature = "script")]
     OriginScript,
+    /// As `OriginScript`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    OriginScriptHttp,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
@@ -244,8 +248,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, READER,
-    READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    clock, context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, CLOCK,
+    CLOCK_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -561,6 +565,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
     streams::admit(app, presenter)?;
+    if cfg!(not(feature = "wall-clock")) && clock(app, p) {
+        return Err(CLOCK_REPAIR.into());
+    }
     if exact_core_plan::native_tables::plan_uses_transfers(p) {
         #[cfg(not(feature = "transfers"))]
         return Err("Linux transfers need a transfer presenter".into());
@@ -1222,6 +1229,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
+                        | AccessibilityDetails
                         | Interestfor
                         | AccessibilityHeadingLevel
                         | SemanticTag
@@ -1348,7 +1356,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if !DATA || !presenter.is_facts() {
             return Err("wrong Linux facts presenter".into());
         }
-        return delivery::standalone(p, installed.as_ref(), presenter != Provider::Facts);
+        #[cfg(not(feature = "wall-clock"))]
+        let timed = false;
+        // A window that reports its focus has a presenter of its own.
+        let page = presenter != Provider::Facts;
+        return delivery::standalone(p, installed.as_ref(), timed, page);
     }
     #[cfg(feature = "queries")]
     if let Some(Payload::Queries(receipt)) = &app.payload {

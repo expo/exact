@@ -398,7 +398,7 @@ pub(crate) fn run_on_by<G: Game>(
     let seeded = |seed| cfg!(debug_assertions) && command.seed == Some(seed);
     let restored = options
         .start
-        .restore(&mut session, options.bindings.clone())?;
+        .restore(&mut session, options.bindings.clone(), &())?;
     if let Some(reason) = &restored.refusal {
         eprintln!("{reason}");
     }

@@ -657,7 +657,7 @@ impl SimpleBox {
                 |value, basis| resolve_border_axis(value, basis, s.box_sizing, edges, calc);
             self.size[a] = match resolve(s.size[a], basis[a]) {
                 Some(size) => size,
-                None if a == 0 && s.fits_content() => None,
+                None if s.size[a].is_intrinsic_keyword() && (a == 1 || s.fits_content()) => None,
                 None => return None,
             };
             if !ignore_bounds[a] {
@@ -1002,6 +1002,7 @@ fn child_is_simple(
         || !(cinfo.is_plain_item() || allowed & ALLOW_ORDER != 0 && cs.is_plain_once_ordered())
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
+        || a == 0 && cs.size[0].is_intrinsic_keyword() && cs.display != Display::Flex
         || match cs.alignment_in(parent) {
             AlignItems::Baseline => a == 1,
             alignment => alignment == AlignItems::LastBaseline,

@@ -92,6 +92,7 @@ impl Extended {
             return true;
         }
         self.snap != 0
+            || cfg!(all(exact_native, exact_text_fit)) && self.bounds.width != 0
             || self.edge_flags & EXTRA_EDGES != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
@@ -155,6 +156,8 @@ impl LayoutOutput {
     pub(super) const PINNED_BOTTOM: u8 = 1 << 6;
     /// Keep demand changes visible even when the image frame stays the same.
     pub const IMAGE_SIZE: u8 = 1 << 7;
+    /// Any other node has its clip here, which a state can change without moving a box.
+    const CLIPS: u8 = Self::IMAGE_SIZE;
 
     /// A height change moves the top edge of an absolute box with only a bottom inset.
     #[cfg(exact_native)]
@@ -254,7 +257,8 @@ impl LayoutRow {
             && style.position == 2
             && style.insets[0] == Auto
             && style.insets[2] != Auto;
-        let measure = ANDROID_IMAGE_SIZES && self.kind == LayoutKind::Image;
+        let image = self.kind == LayoutKind::Image;
+        let measure = ANDROID_IMAGE_SIZES && image;
         let (text, font_size) = (style.text, style.font_size);
         #[cfg(exact_text_fit)]
         let (text, font_size) = match self.shrunk {
@@ -286,7 +290,8 @@ impl LayoutRow {
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
                 | self.sticky_flags(style)
                 | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
-                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
+                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE)
+                | (u8::from(!image && style.clips()) * LayoutOutput::CLIPS),
             #[cfg(not(exact_packed_flow))]
             relative: style.relative,
             parent: self.parent,
@@ -303,15 +308,15 @@ impl LayoutRow {
     pub(super) fn extended(
         &self,
         borders: Option<BorderReader>,
-        body: BodyFont,
+        seam: &LayoutSeam,
     ) -> Option<Extended> {
-        self.extended_with_style(&self.style.get(), borders, body)
+        self.extended_with_style(&self.style.get(), borders, seam)
     }
     pub(super) fn extended_with_style(
         &self,
         style: &ComputedStyle,
         borders: Option<BorderReader>,
-        body: BodyFont,
+        seam: &LayoutSeam,
     ) -> Option<Extended> {
         let (waivers, _, route) = if cfg!(exact_native) {
             style.safe_area_policy()
@@ -320,7 +325,7 @@ impl LayoutRow {
         };
         let e = Extended {
             paint_body: if self.reads_body {
-                body.points().to_bits()
+                seam.body.points().to_bits()
             } else {
                 0
             },
@@ -347,6 +352,18 @@ impl LayoutRow {
                     #[cfg(all(exact_native, exact_android_canvas))]
                     if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
                         [bounds.top, _, bounds.overflow_bottom, _] = style.scroll_margins();
+                    }
+                    // A native title has no scroll port. Keep its limit in the unused
+                    // width so a change reaches the host even at identical bounds.
+                    #[cfg(all(exact_native, exact_text_fit))]
+                    if let Some(limit) = style.text_fit() {
+                        let parent = || self.parent.and_then(|id| seam.rows.get(id));
+                        if self.kind == LayoutKind::Button
+                            || self.kind == LayoutKind::Text
+                                && parent().is_some_and(|p| p.kind == LayoutKind::Button)
+                        {
+                            bounds.width = limit.to_bits() as i32;
+                        }
                     }
                     bounds
                 }

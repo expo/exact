@@ -115,3 +115,5 @@ internal fun applyImeAndAutofill(binding: ExactFieldHost.FieldBinding, hints: In
         edit.setAutofillHints()
     }
 }
+
+internal val SceneNode.fieldFontSize: Float get() = if (fontSize > 0f) fontSize else 14f

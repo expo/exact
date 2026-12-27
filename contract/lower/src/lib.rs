@@ -59,6 +59,7 @@ pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD
 pub mod dataset;
 mod decorations;
 mod disabled_look;
+mod drawn;
 pub mod editor_grammar;
 mod edits;
 mod entry;
@@ -736,6 +737,7 @@ fn lower_body<'a>(
         sites.access_details = references.details;
         sites.slider_marks = references.marks;
         sites.field_suggestions = references.suggestions;
+        sites.date_suggestions = references.dates;
         sites.picker_suggestions = references.picker;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;

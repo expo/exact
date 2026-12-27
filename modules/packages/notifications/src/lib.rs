@@ -29,6 +29,9 @@ pub use exact_module_schema::local::NOTIFICATIONS as PACKAGE_ID;
 pub const ANDROID_MANIFEST_PATH: &str = "android/AndroidManifest.xml";
 /// The provider that an app's build links for `scheduleLocal`. It needs no receiver.
 pub const ANDROID_SOURCE: &str = include_str!("../android/ReminderProvider.kt");
+/// What the build adds for a reminder with a time: the alarms, and the receiver that they wake.
+pub const ANDROID_ALARMS_SOURCE: &str = include_str!("../android/ReminderAlarms.kt");
+pub const ANDROID_ALARMS_MANIFEST: &str = include_str!("../android/alarms/AndroidManifest.xml");
 /// The provider and the service that the build adds for the push calls.
 pub const ANDROID_PUSH_SOURCE: &str = include_str!("../android/PushProvider.kt");
 /// What Firebase may declare in an app's manifest.
@@ -412,21 +415,28 @@ fn push_event() -> ShapeDecl {
                 doc: String::new(),
             })
             .into(),
-        doc: "A visible push or a notification click in an open page.".into(),
+        doc: "A push that arrived while the page was open, or on the web a notification click."
+            .into(),
     }
 }
 
 /// An icon has no room for more, and every host holds this number.
 const BADGE_MAX: i64 = i32::MAX as i64;
 
-fn badge(name: &str, args: Vec<FieldDecl>, doc: &str) -> OperationDecl {
+fn notification_call(
+    slice: &str,
+    name: &str,
+    args: Vec<FieldDecl>,
+    result: TypeRef,
+    doc: &str,
+) -> OperationDecl {
     OperationDecl {
         name: name.into(),
-        slice: "badge".into(),
+        slice: slice.into(),
         affinity: ExecutionAffinity::Main,
         sync_from_owner: false,
         args,
-        result: TypeRef::Unit,
+        result,
         errors: vec!["PermissionDenied".into(), "Unavailable".into()],
         resources: vec![],
         coordinators: vec![],
@@ -445,11 +455,11 @@ fn badge(name: &str, args: Vec<FieldDecl>, doc: &str) -> OperationDecl {
 }
 
 pub fn schema() -> ModuleSchema {
-    let limited = |target, binding: &str, allowed_values, reason: &str| TargetSupport {
+    let limited = |target, binding: &str, allowed_values| TargetSupport {
         target,
         supported: true,
         min_os: None,
-        refusal_reason: Some(reason.into()),
+        refusal_reason: Some("Remove this call on this target.".into()),
         binding: Some(binding.into()),
         predicates: vec![SupportPredicate {
             field: SLICE_PREDICATE.into(),
@@ -466,7 +476,7 @@ pub fn schema() -> ModuleSchema {
         predicates: vec![],
         receipt_class: ReceiptClass::Unattended,
     };
-    let desktop = "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web.";
+    let desktop = "This host has no notification provider.";
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -478,7 +488,16 @@ pub fn schema() -> ModuleSchema {
             name: "user-notification-center".into(),
             policy: CoordinatorPolicy::Share,
         }],
-        shapes: vec![subscription(), push_event()],
+        shapes: vec![subscription(), push_event(), ShapeDecl {
+            name: "NotificationSettings".into(),
+            fields: ["authorizationStatus", "alertSetting", "badgeSetting"].map(|name| FieldDecl {
+                name: name.into(),
+                ty: TypeRef::String { max_bytes: Some(32) },
+                optional: false,
+                doc: String::new(),
+            }).into(),
+            doc: "Current notification authorization and presentation settings.".into(),
+        }],
         enums: vec![],
         slices: vec![
             SliceDecl {
@@ -529,6 +548,18 @@ pub fn schema() -> ModuleSchema {
                 doc: "The number on the app's icon.".into(),
             },
             SliceDecl {
+                name: "settings".into(),
+                link_unit: "exact_pkg_notifications_settings".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.deliver".into(),
+                }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "Read notification settings without prompting.".into(),
+            },
+            SliceDecl {
                 name: "push".into(),
                 link_unit: "exact_pkg_notifications_push".into(),
                 shared_rust_core: Some("exact-pkg-notifications".into()),
@@ -566,7 +597,7 @@ pub fn schema() -> ModuleSchema {
                 }],
                 contributions: vec![],
                 required_config_keys: vec![],
-                doc: "Receipts and clicks while a web page is open.".into(),
+                doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
         ],
         providers: vec![ProviderDecl {
@@ -576,32 +607,27 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Ios,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into(), "push".into(), "badge".into()],
-                    "Remove pushEvents() on iOS. Use it on the web.",
+                    vec!["local".into(), "dismiss".into(), "push".into(), "badge".into(), "settings".into()],
                 ),
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
-                    vec!["local".into(), "dismiss".into(), "push".into()],
-                    "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
+                    vec!["local".into(), "dismiss".into(), "push".into(), "events".into()],
                 ),
                 limited(
                     Target::Web,
                     "createNotificationsSession",
                     vec!["local".into(), "push".into(), "events".into(), "badge".into()],
-                    "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
                 ),
                 limited(
                     Target::Macos,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into(), "badge".into()],
-                    "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents().",
+                    vec!["local".into(), "dismiss".into(), "badge".into(), "settings".into()],
                 ),
                 limited(
                     Target::Linux,
                     "org.freedesktop.portal.Notification",
                     vec!["local".into(), "dismiss".into()],
-                    "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
                 ),
                 refused(Target::Windows, desktop),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
@@ -672,13 +698,13 @@ pub fn schema() -> ModuleSchema {
                         name: "at".into(),
                         ty: TypeRef::Float { min: None, max: None },
                         optional: true,
-                        doc: "Epoch milliseconds at which iOS and macOS show this reminder.".into(),
+                        doc: "Epoch milliseconds at which iOS, macOS and Android show this reminder.".into(),
                     },
                     FieldDecl {
                         name: "daily".into(),
                         ty: TypeRef::String { max_bytes: Some(16) },
                         optional: true,
-                        doc: "Local time, as in 08:30, at which iOS and macOS show this reminder every day.".into(),
+                        doc: "Local time, as in 08:30, at which iOS, macOS and Android show this reminder every day.".into(),
                     },
                 ],
                 result: TypeRef::Unit,
@@ -729,7 +755,15 @@ pub fn schema() -> ModuleSchema {
                 requires_foreground: false,
                 doc: "Withdraw a local reminder. An unknown id has no effect.".into(),
             },
-            badge(
+            notification_call(
+                "settings",
+                "notificationSettings",
+                vec![],
+                TypeRef::Named { name: "NotificationSettings".into() },
+                "Read current notification settings without prompting.",
+            ),
+            notification_call(
+                "badge",
                 "setAppBadge",
                 vec![FieldDecl {
                     name: "count".into(),
@@ -737,9 +771,10 @@ pub fn schema() -> ModuleSchema {
                     optional: false,
                     doc: "The number to show. Zero clears it.".into(),
                 }],
+                TypeRef::Unit,
                 "Show a number on the app's icon.",
             ),
-            badge("clearAppBadge", vec![], "Clear the number on the app's icon."),
+            notification_call("badge", "clearAppBadge", vec![], TypeRef::Unit, "Clear the number on the app's icon."),
             OperationDecl {
                 name: "subscribePush".into(),
                 slice: "push".into(),
@@ -796,7 +831,7 @@ pub fn schema() -> ModuleSchema {
                 item: TypeRef::Named { name: "PushEvent".into() },
                 contract: StreamContract::Lossless { capacity: 128 },
                 grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
-                doc: "Visible push receipts and clicks on the web.".into(),
+                doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
             StreamDecl {
                 name: "actions".into(),
@@ -837,7 +872,14 @@ impl L1Reducer for NotificationsReducer {
     fn initial_state(&self) -> ReducerState {
         ReducerState {
             session: json!({ "subscribed": false }),
-            durable: json!({ "scheduled": [], "badge": 0 }),
+            durable: json!({
+                "scheduled": [], "badge": 0,
+                "settings": {
+                    "authorizationStatus": "undetermined",
+                    "alertSetting": "notSupported",
+                    "badgeSetting": "notSupported"
+                }
+            }),
         }
     }
 
@@ -849,6 +891,17 @@ impl L1Reducer for NotificationsReducer {
     ) -> (ReducerState, Vec<ReducerEffect>) {
         let mut next = state.clone();
         match input {
+            ReducerInput::Call {
+                request_id,
+                operation,
+                ..
+            } if operation == "notificationSettings" => (
+                next,
+                vec![ReducerEffect::Reply {
+                    request_id: *request_id,
+                    result: Ok(state.durable["settings"].clone()),
+                }],
+            ),
             ReducerInput::Call {
                 request_id,
                 operation,

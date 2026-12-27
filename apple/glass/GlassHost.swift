@@ -50,7 +50,7 @@ private final class GlassPress: UIGestureRecognizer {
     button.isAccessibilityElement = false
     button.addAction(
       UIAction { [weak control] _ in
-        guard let control, control.isEnabled else { return }
+        guard let control, control.isEnabled, control.isUserInteractionEnabled else { return }
         control.sendActions(for: .touchUpInside)
       }, for: .touchUpInside)
     content.insertSubview(button, at: 0)

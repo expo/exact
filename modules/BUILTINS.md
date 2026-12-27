@@ -26,7 +26,7 @@ nothing.
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
-| `orientationlock` attribute | No | Yes | Yes | No | No | No |
+| `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | No | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
@@ -116,7 +116,7 @@ account. Changes to those settings take effect on the next mount.
 | `width`, `height` | `number` | All | |
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
-| `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
+| `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
 | `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
 | `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
@@ -645,8 +645,8 @@ element and a `data/Cargo.toml` file.
 
 ## Lock the screen orientation
 
-In a standalone iOS app or an Android app, set `orientationlock` on an
-element to request an orientation while the element is displayed on a
+In a standalone iOS app, an Android app or a web page in full screen, set
+`orientationlock` on an element to request an orientation while the element is displayed on a
 visible route. The system can decline to rotate.
 
 ```contract
@@ -685,6 +685,37 @@ there, Exact ignores it.
 
 `exact check ios` also refuses `orientationlock` in the same apps where
 it refuses [`wakelock`](#keep-the-screen-on).
+
+### Lock the orientation of a web page
+
+A browser locks the screen only for a page in full screen, and mostly on
+Android. Enter [full screen](../docs/site/pages/windows.md#show-the-window-full-screen)
+from a press:
+
+```contract
+type Window = { fullscreen: bool }
+
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    column orientationlock="landscape":
+      button (view.fullscreen ? "Leave full screen" : "Full screen") press=toggle
+```
+
+The page asks for the orientation when it enters full screen, follows each
+change of the request there, and releases the lock when it leaves. `"current"`
+keeps the orientation the screen has when full screen begins. While
+[one element](../docs/site/pages/migrate.md#keep-custom-video-controls-in-full-screen-on-the-web)
+has the screen, only the requests on it, inside it and on a sheet above it
+count. Outside full screen the attribute does nothing, and `orientation` in
+`app.json` does not limit the request. Computers and Safari do not lock the screen, and other
+browsers can decline. The console then says why and the page stays as it is, so
+lay it out for both orientations.
 
 ## Play video and audio
 
@@ -734,12 +765,39 @@ component App:
       text `${seconds} s`
 ```
 
+The system's controls on iOS and macOS have a speed menu, as some browsers
+do. `ratechange` gives the action the speed that the viewer chose, also
+while the video is paused. Bind it to `playbackRate`, and the next video
+starts at that speed too:
+
+```contract
+component App:
+  state lesson = 1
+  state speed = 1
+  action changed(rate: number):
+    speed = rate
+  action next:
+    lesson = lesson + 1
+  view:
+    column:
+      video src=`https://example.com/lesson-${lesson}.mp4` controls=true playbackRate=speed ratechange=changed
+      text `${speed}×`
+      button "Next" press=next
+```
+
+`ratechange` also fires when the app itself sets another speed. It works on
+the web and in a standalone iOS or Mac app. Android's playback controls have
+no speed menu, so `exact check android` refuses it.
+
+Between your own changes, the player keeps what the viewer chose. A new
+`loop` leaves a video paused or muted, and at its speed and volume.
+
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
 accept `disablepictureinpicture`, and Android also accepts `poster`.
 
-`startTime` and `endTime` play one part of a file on the web and in a
+`startTime` and `endTime` play one part of a video on the web and in a
 standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
 A character can keep all its moves in one file and go from one to the next.
 
@@ -793,6 +851,36 @@ Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
 `volume`, `playbackRate` and `currentTime`, and handle `play`, `pause`,
 `ended`, `error`, `timeupdate` and `durationchange`. On iOS and Android,
 either omit `controls` or set it to the literal `false`.
+
+In a standalone iOS app, give `audio` a `startTime` and an exclusive
+`endTime` in seconds. The player stops there and sends `ended`, even at
+half speed or during background playback. Changing the times replaces
+the current sentence immediately. Use `fastSeek` to replay the same
+sentence while it plays.
+
+```contract
+component App:
+  state paused = true
+  state from = 12.4
+  state until = 13.05
+  action replay:
+    paused = false
+    fastSeek("lesson", from)
+  action nextLine:
+    from = 14
+    until = 14.6
+    paused = false
+  action halted:
+    paused = true
+  view:
+    column:
+      audio "assets/chapter.wav" id="lesson" startTime=from endTime=until playbackRate=0.5 paused=paused pause=halted ended=halted
+      button "Replay" press=replay
+      button "Next line" press=nextLine
+```
+
+Seeks stay inside the range. Omit both times for normal playback and
+set `currentTime` to the position where the lesson should resume.
 
 On iOS and the web, use `waiting=waitForData playing=resume` to show
 a spinner while the sound buffers. A slow start sends `play`, then
