@@ -295,16 +295,22 @@ fn link(
         app.ok_or("Missing Android app directory")?,
         &dir.join("icon"),
     )?;
+    if manifest.television() {
+        xml = with_television(&xml);
+    }
     if icon {
         let named = r#"<application android:icon="@mipmap/exact_app_icon""#;
         xml = xml.replacen("<application", named, 1);
+    }
+    let resources = icon || manifest.television();
+    if resources {
         let mut compile = sdk.command(&sdk.aapt2);
         compile.current_dir(dir).args(["compile", "--dir", "icon"]);
         run(compile.args(["-o", "icon.zip"]), "compile the app icon")?;
     }
     write_manifest(dir, &xml)?;
     let mut command = manifest_link(sdk, dir);
-    command.args(icon.then_some("icon.zip"));
+    command.args(resources.then_some("icon.zip"));
     if let Some(code) = version.code {
         command.arg("--version-code").arg(code);
     }

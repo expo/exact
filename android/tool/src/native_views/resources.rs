@@ -294,6 +294,7 @@ impl Receipt {
                 name == "resources.arsc"
                     || name == super::network::FILE
                     || name.contains("/exact_app_icon.")
+                    || name.contains("/exact_tv_banner.")
                     || name.starts_with(&sounds)
             };
             if !self.files.keys().all(own) {

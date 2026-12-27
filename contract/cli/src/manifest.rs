@@ -18,6 +18,7 @@ pub use web_routes::{
 pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
 mod channels;
+mod television;
 pub use activities::Activity;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
@@ -663,7 +664,8 @@ impl Manifest {
         let packaged = match host {
             "android" => {
                 self.notification_channels(app_dir)?;
-                Vec::from_iter(self.largest_png(app_dir, "maskable")?)
+                let icon = self.largest_png(app_dir, "maskable")?;
+                Vec::from_iter(icon.into_iter().chain(self.television_banner(app_dir)?))
             }
             "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
             // A stamped app and a site take every listed PNG that is there.

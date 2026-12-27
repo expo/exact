@@ -43,6 +43,82 @@ pub(crate) fn rtl_tree(tree: &str) -> Result<String> {
         .collect())
 }
 
+/// List the app on a TV's home screen, with its banner, and require no touchscreen
+/// (<https://developer.android.com/training/tv/get-started/create>).
+pub(crate) fn with_television(manifest: &str) -> String {
+    const LAUNCHER: &str = r#"<category android:name="android.intent.category.LAUNCHER" />"#;
+    let leanback = LAUNCHER.replace("LAUNCHER", "LEANBACK_LAUNCHER");
+    manifest
+        .replacen(
+            "<application",
+            r#"<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <application android:banner="@drawable/exact_tv_banner""#,
+            1,
+        )
+        .replacen(LAUNCHER, &format!("{LAUNCHER}{leanback}"), 1)
+}
+
+/// Require the TV declarations of an app that opts in and remove them. Refuse the launcher entry
+/// or banner of one that does not. `None` is an APK checked without its app's folder.
+pub(crate) fn television_tree(tree: &str, declared: Option<bool>) -> Result<String> {
+    const FEATURE: &str = "      E: uses-feature ";
+    const CATEGORY: &str = "                  E: category ";
+    const BANNER: &str = "        A: http://schemas.android.com/apk/res/android:banner(";
+    let (mut rest, mut seen) = (String::new(), BTreeSet::new());
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let mut block = line.to_owned();
+        let element = [FEATURE, CATEGORY]
+            .into_iter()
+            .find(|e| line.starts_with(e));
+        if let Some(element) = element {
+            while let Some(row) = lines.next_if(|r| r.trim_start().starts_with("A: ")) {
+                block.push_str(row);
+            }
+            let read = |key| verify::attribute(&block, element, key).unwrap_or_default();
+            let names = read("name(0x01010003)");
+            let optional = read("required(0x0101028e)") == ["false"];
+            match names.first().and_then(|name| verify::quoted(name)) {
+                Some("android.hardware.touchscreen") if optional => {
+                    seen.insert("an optional touchscreen");
+                }
+                Some("android.software.leanback") if optional => {
+                    seen.insert("optional leanback");
+                }
+                Some("android.intent.category.LEANBACK_LAUNCHER") => {
+                    seen.insert("LEANBACK_LAUNCHER");
+                }
+                _ => {
+                    rest.push_str(&block);
+                    continue;
+                }
+            }
+        } else if line.starts_with(BANNER) {
+            seen.insert("a banner");
+        } else {
+            rest.push_str(line);
+        }
+    }
+    if declared == Some(true) {
+        for part in [
+            "an optional touchscreen",
+            "optional leanback",
+            "LEANBACK_LAUNCHER",
+            "a banner",
+        ] {
+            reject_if!(!seen.contains(part) =>
+                "app.json declares host.android.television and the APK lacks {part}. Rebuild the APK.");
+        }
+        return Ok(rest);
+    }
+    // A library can declare an optional feature.
+    let listed = seen.contains("LEANBACK_LAUNCHER") || seen.contains("a banner");
+    reject_if!(declared == Some(false) && listed =>
+        "The APK is listed on a TV and app.json has no host.android.television. Rebuild the APK.");
+    Ok(if listed { rest } else { tree.to_owned() })
+}
+
 /// Remove only the three host declarations added after the library manifest preview.
 /// The remaining tree must still match that preview, including other services.
 pub(super) fn playback_tree(tree: &str) -> Result<String> {
