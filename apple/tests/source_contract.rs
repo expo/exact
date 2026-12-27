@@ -705,14 +705,19 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(area.contains("contentOffset = .zero"));
     assert!(include_str!("../keyboard/FieldKeys.swift").contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
-    let port = part(apply, "func scrollPort(", "\n      }");
+    let port = part(applier, "func scrollPort(", "\n    }");
     assert!(port.contains(
         "guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }"
     ));
-    for view in ["views[UInt32(at)]", "previousParent", "mountedTarget"] {
+    for (source, view) in [
+        (applier, "views[UInt32(at)]"),
+        (applier, "views[extent.node]"),
+        (apply, "previousParent"),
+        (apply, "mountedTarget"),
+    ] {
         let cast = format!("{view} as? UIScrollView");
-        assert!(!apply.contains(&cast), "{cast}");
-        assert!(apply.contains(&format!("scrollPort({view})")), "{view}");
+        assert!(!source.contains(&cast), "{cast}");
+        assert!(source.contains(&format!("scrollPort({view})")), "{view}");
     }
     assert!(viewport.contains(
         "guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView) else { return }"
