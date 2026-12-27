@@ -559,7 +559,11 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         ]);
     }
     let world = app.world;
-    if app.provider(plan).app_http() {
+    let secure_source = plan.fetches.iter().any(|request| {
+        let origin = plan.str(request.origin);
+        origin.starts_with("https://") || origin.starts_with("wss://")
+    });
+    if app.provider(plan).app_http() || secure_source {
         packages.push("ca-certificates");
     }
     if app.provider(plan).base() == api::Provider::Account {
@@ -855,7 +859,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
-    if updates.is_some() {
+    if updates.is_some() && !depends.contains("ca-certificates") {
         depends.push_str(", ca-certificates");
     }
     let mut result = json!({

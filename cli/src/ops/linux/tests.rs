@@ -340,6 +340,7 @@ component App:
     write(r#","event_streams":{"event":{"on_event":"record","reconnect":true}}"#);
     let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
     assert_eq!(app.streams, "event record - - 60000 1 0");
+    assert!(super::debian_dependencies(&app, &plan, false).contains("ca-certificates"));
     let parts = super::parts(&app, &plan);
     assert_eq!(parts, [(super::api::STREAMS, super::api::STREAMS_REPAIR)]);
     let package = super::super::windows::compile(dir.path(), false).unwrap();
@@ -386,6 +387,7 @@ component App:
     write("wss://example.test");
     let (app, plan, _) = linux(false).unwrap();
     assert_eq!(app.streams, "last record - - 60000 0 socket");
+    assert!(super::debian_dependencies(&app, &plan, false).contains("ca-certificates"));
     // A message is no submission, whose outcome a window keeps.
     assert_eq!(app.provider(&plan), super::api::Provider::Reads);
     let streams = (super::api::STREAMS, super::api::STREAMS_REPAIR);
@@ -395,16 +397,22 @@ component App:
     assert_eq!(package.runner, exact_windows_api::Runner::Sockets);
     // Only a development build opens `ws:`, at a numeric address.
     write("ws://127.0.0.1:8080");
-    assert!(linux(true).is_ok() && windows(true).is_ok());
+    let (app, plan, _) = linux(true).unwrap();
+    assert!(!super::debian_dependencies(&app, &plan, false).contains("ca-certificates"));
+    assert!(windows(true).is_ok());
     let refusals = [linux(false).err(), windows(false).err()];
     for refused in refusals.map(Option::unwrap) {
         assert!(refused.contains("needs wss://"), "{refused}");
     }
     write("ws://localhost:8080");
     let refusals = [linux(true).err(), windows(true).err()];
-    for refused in refusals.map(Option::unwrap) {
-        assert!(refused.contains("numeric loopback"), "{refused}");
-    }
+    let refusals = refusals.map(Option::unwrap);
+    assert!(
+        refusals.iter().all(|why| why.contains("numeric loopback")
+            && why.contains("ws://")
+            && why.contains("wss://")),
+        "{refusals:?}"
+    );
 }
 
 #[test]

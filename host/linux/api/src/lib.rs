@@ -51,8 +51,8 @@ pub use images::{
     png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
+pub use remote::{invalid_socket_url, read_url, socket_url, web_link};
 use remote::{network, window_sources};
-pub use remote::{read_url, socket_url, web_link};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};

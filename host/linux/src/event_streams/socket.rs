@@ -9,7 +9,7 @@ use ring::{
 };
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind};
-use std::net::Shutdown;
+use std::net::{Shutdown, TcpStream};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
@@ -56,10 +56,13 @@ struct Line {
 
 #[derive(Default)]
 struct State {
+    connected: Option<io::Result<TcpStream>>,
     wire: Option<Arc<Wire>>,
     texts: VecDeque<String>,
     /// The answer to the server's latest ping, which also answers the earlier ones.
     pong: Option<Vec<u8>>,
+    /// Only the server's echo of this ping renews the idle deadline.
+    ping: Option<[u8; 8]>,
     /// The code of the close frame. No text leaves once it is set.
     close: Option<u16>,
     /// The last sign of life. None while the engine has a message.
@@ -78,14 +81,56 @@ impl Line {
         self.changed.notify_all();
     }
 
-    fn close(&self, code: u16) {
-        self.change(|state| {
-            state.close.get_or_insert(code);
-        });
+    fn close(&self, code: u16) -> bool {
+        let mut state = self.state();
+        if state.close.is_some() {
+            return false;
+        }
+        state.close = Some(code);
+        self.changed.notify_all();
+        true
+    }
+
+    fn connect(
+        self: &Arc<Self>,
+        deadline: Instant,
+        dial: impl FnOnce(&dyn Fn() -> bool) -> io::Result<TcpStream> + Send + 'static,
+    ) -> io::Result<TcpStream> {
+        // Neither name lookup nor connect can be interrupted on every system.
+        // A late result owns no part of the session.
+        let line = Arc::downgrade(self);
+        Builder::new().name("exact-connect".into()).spawn(move || {
+            let stopped = || {
+                line.upgrade()
+                    .is_none_or(|line| line.state().close.is_some())
+            };
+            if stopped() {
+                return;
+            }
+            let result = dial(&stopped);
+            if let Some(line) = line.upgrade() {
+                line.change(|state| {
+                    if state.close.is_none() {
+                        state.connected = Some(result);
+                    }
+                });
+            }
+        })?;
+        let state = self.state();
+        let left = deadline.saturating_duration_since(Instant::now());
+        let waiting = |state: &mut State| state.close.is_none() && state.connected.is_none();
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(state, left, waiting)
+            .unwrap();
+        if state.close.is_some() {
+            return Err(ErrorKind::Interrupted.into());
+        }
+        state.connected.take().ok_or(ErrorKind::TimedOut)?
     }
 
     /// The next frame to leave. A ping leaves when half of `idle` passes without a sign of life.
-    fn next(&self, idle: Duration, asked: &mut Option<Instant>) -> (u8, Vec<u8>) {
+    fn next(&self, idle: Duration, sequence: &mut u64) -> (u8, Vec<u8>) {
         let mut state = self.state();
         loop {
             if let Some(body) = state.pong.take() {
@@ -98,12 +143,14 @@ impl Line {
             if let Some(text) = state.texts.pop_front() {
                 return (TEXT, text.into());
             }
-            state = match state.heard.filter(|_| state.heard != *asked) {
+            state = match state.heard.filter(|_| state.ping.is_none()) {
                 Some(heard) => {
                     let left = (heard + idle / 2).saturating_duration_since(Instant::now());
                     if left.is_zero() {
-                        *asked = Some(heard);
-                        return (PING, Vec::new());
+                        *sequence += 1;
+                        let token = sequence.to_be_bytes();
+                        state.ping = Some(token);
+                        return (PING, token.to_vec());
                     }
                     self.changed.wait_timeout(state, left).unwrap().0
                 }
@@ -113,10 +160,15 @@ impl Line {
     }
 
     fn write(&self, wire: &Wire, idle: Duration, sent: impl Fn(bool)) {
-        let mut asked = None;
+        let mut sequence = 0;
         loop {
-            let (kind, body) = self.next(idle, &mut asked);
-            let left = frame(kind, body).and_then(|frame| wire.write(&frame));
+            let (kind, body) = self.next(idle, &mut sequence);
+            let left =
+                frame(kind, body).and_then(|frame| wire.write(&frame, Instant::now() + idle));
+            if left.is_err() {
+                // A prefix of this frame may have left. No later frame can follow it.
+                wire.shutdown(Shutdown::Write);
+            }
             match kind {
                 // The reader sees how the connection ends, after the messages before it.
                 TEXT => sent(left.is_ok()),
@@ -131,9 +183,18 @@ impl Line {
 impl Drop for Socket {
     fn drop(&mut self) {
         self.line.close(1000);
-        if let Some(wire) = &self.line.state().wire {
-            // The reader wakes, and gives the close frame its time.
-            let _ = wire.tcp.shutdown(Shutdown::Read);
+        let state = self.line.state();
+        let wire = state.wire.clone();
+        let writing = state.writing;
+        drop(state);
+        if let Some(wire) = wire {
+            // Only an open connection has a writer to send a close frame.
+            let how = if writing {
+                Shutdown::Read
+            } else {
+                Shutdown::Both
+            };
+            wire.shutdown(how);
         }
         (self.interrupt)(&self.reader);
     }
@@ -230,9 +291,9 @@ impl Reader {
             return;
         }
         let Err(End(heard, code)) = self.follow();
-        // First, because the engine answers the end with a stop, whose code is another.
-        self.line.close(code);
-        if let Some(heard) = heard {
+        // A stop from the engine needs no reply and keeps its own close code.
+        let first = self.line.close(code);
+        if let Some(heard) = heard.filter(|_| first) {
             self.report(heard);
         }
         let state = self.line.state();
@@ -240,7 +301,7 @@ impl Reader {
         let left = changed.wait_timeout_while(state, GOODBYE, |state| state.writing);
         let mut state = left.unwrap().0;
         if let Some(wire) = state.wire.take() {
-            let _ = wire.tcp.shutdown(Shutdown::Both);
+            wire.shutdown(Shutdown::Both);
         }
         if let Some(writer) = &state.writer {
             (self.interrupt)(writer);
@@ -260,7 +321,10 @@ impl Reader {
         }
         let uri: Uri = url.parse().map_err(|e| End::failed(e, 1000))?;
         let deadline = Instant::now() + *idle;
-        let tcp = wire::connect(&uri, deadline, || self.line.state().close.is_some())?;
+        let address = uri.clone();
+        let tcp = self.line.connect(deadline, move |stopped| {
+            wire::connect(&address, deadline, stopped)
+        })?;
         let secure = (url.starts_with("wss:")).then(wire::config).transpose()?;
         let wire = Arc::new(Wire::new(tcp, secure, &uri)?);
         {
@@ -280,7 +344,10 @@ impl Reader {
             .ok_or(STOPPED)?;
         loop {
             let text = inbox.message(&self.line, *idle)?;
-            self.line.change(|state| state.heard = None);
+            self.line.change(|state| {
+                state.heard = None;
+                state.ping = None;
+            });
             self.report(Heard::Message(text)).ok_or(STOPPED)?;
             self.asked.recv().map_err(|_| STOPPED)?;
             self.line.change(|state| state.heard = life());
@@ -351,7 +418,8 @@ impl<'a> Inbox<'a> {
             HeaderValue::from_bytes(value.as_bytes()).map_err(|e| End::failed(e, 1000))?;
             request += &format!("{name}: {value}\r\n");
         }
-        self.wire.write((request + "\r\n").as_bytes())?;
+        self.wire
+            .write((request + "\r\n").as_bytes(), self.deadline)?;
         let end = loop {
             if let Some(at) = self.bytes.windows(4).position(|end| end == b"\r\n\r\n") {
                 break at + 4;
@@ -365,7 +433,7 @@ impl<'a> Inbox<'a> {
         let head = String::from_utf8_lossy(&head);
         let mut lines = head.split("\r\n");
         let status = lines.next().unwrap_or_default();
-        if status.split(' ').nth(1) != Some("101") {
+        if !status.starts_with("HTTP/1.1 101 ") {
             let why = format!("The server answered `{status}` in place of a WebSocket");
             return Err(fail(&why));
         }
@@ -409,7 +477,16 @@ impl<'a> Inbox<'a> {
             match (kind, &mut text) {
                 (CLOSE, _) => return Err(closed(&body)),
                 (PING, _) => line.change(|state| state.pong = Some(body)),
-                (PONG, _) => line.change(|state| state.heard = Some(Instant::now())),
+                (PONG, _) => line.change(|state| {
+                    if state
+                        .ping
+                        .as_ref()
+                        .is_some_and(|token| token == body.as_slice())
+                    {
+                        state.ping = None;
+                        state.heard = Some(Instant::now());
+                    }
+                }),
                 (BINARY, None) => return Err(End::refused("Binary WebSocket message", 1003)),
                 (TEXT, None) => text = Some(body),
                 (CONTINUATION, Some(text)) => text.extend(body),

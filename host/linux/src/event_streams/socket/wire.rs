@@ -2,15 +2,19 @@
 use rustls::{ClientConfig, ClientConnection};
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::{mpsc, Arc, Mutex};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use ureq::http::Uri;
 
 pub(super) struct Wire {
-    pub tcp: TcpStream,
+    tcp: TcpStream,
+    stopped: AtomicBool,
     /// Locked to encrypt or decrypt, never during a socket call.
     tls: Option<Mutex<ClientConnection>>,
+    /// TLS records must leave in the order in which they were sealed.
+    output: Mutex<()>,
 }
 
 /// Fails with `TimedOut` once `deadline` has passed.
@@ -34,15 +38,7 @@ pub(super) fn connect(
     let secure = uri.scheme_str() == Some("wss");
     let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
     let host = host(uri);
-    // The system's resolver takes no deadline.
-    let (tell, found) = mpsc::channel();
-    let thread = std::thread::Builder::new().name("exact-resolve".into());
-    thread.spawn(move || {
-        let found = (host.as_str(), port).to_socket_addrs();
-        let _ = tell.send(found.map(Vec::from_iter));
-    })?;
-    let found = found.recv_timeout(left(deadline)?);
-    let addresses = found.map_err(|_| ErrorKind::TimedOut)??;
+    let addresses: Vec<_> = (host.as_str(), port).to_socket_addrs()?.collect();
     let mut failure = io::Error::other("The host has no address");
     for (at, address) in addresses.iter().enumerate() {
         if stopped() {
@@ -82,13 +78,25 @@ impl Wire {
             Ok::<_, io::Error>(Mutex::new(tls))
         });
         let tls = tls.transpose()?;
-        Ok(Self { tcp, tls })
+        Ok(Self {
+            tcp,
+            stopped: AtomicBool::new(false),
+            tls,
+            output: Mutex::new(()),
+        })
+    }
+
+    pub fn shutdown(&self, how: Shutdown) {
+        if how != Shutdown::Read {
+            self.stopped.store(true, Ordering::Relaxed);
+        }
+        let _ = self.tcp.shutdown(how);
     }
 
     pub fn shake_hands(&self, deadline: Instant) -> io::Result<()> {
         let Some(tls) = &self.tls else { return Ok(()) };
+        self.flush(tls, deadline)?;
         while tls.lock().unwrap().is_handshaking() {
-            self.write(&[])?;
             // The server has nothing to say before the request.
             if self.receive(tls, &mut Vec::new(), deadline)? {
                 return Err(ErrorKind::UnexpectedEof.into());
@@ -112,20 +120,55 @@ impl Wire {
         Ok(())
     }
 
-    /// Only one thread at a time writes. TLS can also have something of its own to send.
-    pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        let Some(tls) = &self.tls else {
-            return (&self.tcp).write_all(bytes);
-        };
-        let mut sealed = Vec::new();
-        {
+    /// Drain handshake records, key updates and alerts even when the app sends nothing.
+    fn flush(&self, tls: &Mutex<ClientConnection>, deadline: Instant) -> io::Result<()> {
+        let pending = {
             let mut tls = tls.lock().unwrap();
-            tls.writer().write_all(bytes)?;
+            // rustls queues a key update on the next plaintext write. write_all skips
+            // an empty slice. After a fatal error only the alert can still leave.
+            let _ = tls.writer().write(&[]);
+            tls.wants_write()
+        };
+        if pending {
+            self.write(&[], deadline)?;
+        }
+        Ok(())
+    }
+
+    pub fn write(&self, bytes: &[u8], deadline: Instant) -> io::Result<()> {
+        let _output = self.output.lock().unwrap();
+        let mut sealed = Vec::new();
+        let mut rest = if let Some(tls) = &self.tls {
+            let mut tls = tls.lock().unwrap();
+            if !bytes.is_empty() {
+                tls.writer().write_all(bytes)?;
+            }
             while tls.wants_write() {
                 tls.write_tls(&mut sealed)?;
             }
+            &sealed[..]
+        } else {
+            bytes
+        };
+        while !rest.is_empty() {
+            if self.stopped.load(Ordering::Relaxed) {
+                return Err(ErrorKind::BrokenPipe.into());
+            }
+            let mut wait = left(deadline)?;
+            // On Unix a blocked send can outlast shutdown. Check for a stop
+            // between attempts without shortening the write's deadline.
+            if cfg!(unix) {
+                wait = wait.min(super::GOODBYE / 4);
+            }
+            self.tcp.set_write_timeout(Some(wait))?;
+            match (&self.tcp).write(rest) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(n) => rest = &rest[n..],
+                Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) => {}
+                Err(e) => return Err(e),
+            }
         }
-        (&self.tcp).write_all(&sealed)
+        Ok(())
     }
 
     /// Decrypt one read of the socket, and return whether the server has ended the connection.
@@ -141,8 +184,18 @@ impl Wire {
         }
         let mut sealed = Vec::new();
         let ended = self.receive_plain(&mut sealed, deadline)? == 0;
-        let mut sealed = &sealed[..];
-        let mut tls = tls.lock().unwrap();
+        let result = Self::decrypt(&mut tls.lock().unwrap(), &sealed, into);
+        let flushed = self.flush(tls, deadline);
+        let closed = result?;
+        flushed?;
+        Ok(ended || closed)
+    }
+
+    fn decrypt(
+        tls: &mut ClientConnection,
+        mut sealed: &[u8],
+        into: &mut Vec<u8>,
+    ) -> io::Result<bool> {
         while !sealed.is_empty() {
             tls.read_tls(&mut sealed)?;
             let state = tls.process_new_packets().map_err(io::Error::other)?;
@@ -154,7 +207,7 @@ impl Wire {
                 return Ok(true);
             }
         }
-        Ok(ended)
+        Ok(false)
     }
 
     fn receive_plain(&self, into: &mut Vec<u8>, deadline: Instant) -> io::Result<usize> {

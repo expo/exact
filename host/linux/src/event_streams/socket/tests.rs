@@ -419,6 +419,119 @@ fn a_connection_opens_only_for_the_answer_to_its_own_request() {
 }
 
 #[test]
+fn an_upgrade_needs_http_1_1() {
+    let (server, address) = listen();
+    let client = Client::open(&address, WAIT, None);
+    let mut peer = accept(&server);
+    let proof = proof(peer.asked("Sec-WebSocket-Key").unwrap());
+    write!(peer.stream, "JUNK 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {proof}\r\n\r\n").unwrap();
+    peer.stream.shutdown(Shutdown::Write).unwrap();
+    let story = client.story();
+    assert!(
+        story.len() == 1 && story[0].contains("JUNK 101"),
+        "{story:?}"
+    );
+}
+
+#[test]
+fn a_pong_must_answer_the_outstanding_ping() {
+    let (server, address) = listen();
+    let client = Client::open(&address, Duration::from_millis(600), None);
+    let mut peer = accept(&server);
+    peer.accept("");
+    let (kind, first) = peer.receive();
+    assert_eq!(kind, PING);
+    peer.send(0x8a, &first);
+    assert_eq!(peer.receive().0, PING);
+    peer.send(0x8a, &first);
+    assert_eq!(peer.receive().0, CLOSE);
+    assert_eq!(client.story(), ["open", "idle"]);
+}
+
+#[test]
+fn closing_during_connect_retires_the_reader_without_waiting_for_the_system() {
+    let line = Arc::new(Line::default());
+    let opening = line.clone();
+    let (started, ready) = mpsc::channel();
+    let (resume, blocked) = mpsc::channel();
+    let (ended, retired) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let result = opening.connect(Instant::now() + WAIT, move |_| {
+            started.send(()).unwrap();
+            blocked.recv_timeout(WAIT).unwrap();
+            Err(ErrorKind::ConnectionRefused.into())
+        });
+        ended.send(result.unwrap_err().kind()).unwrap();
+    });
+    let socket = Socket {
+        line,
+        reader,
+        interrupt: |_| {},
+        next: mpsc::channel().0,
+    };
+    ready.recv_timeout(WAIT).unwrap();
+    let start = Instant::now();
+    drop(socket);
+    let result = retired.recv_timeout(GOODBYE);
+    resume.send(()).unwrap();
+    assert_eq!(result, Ok(ErrorKind::Interrupted));
+    assert!(start.elapsed() < GOODBYE);
+}
+
+#[test]
+fn an_opening_write_obeys_the_deadline_even_when_the_peer_stops_reading() {
+    let (server, address) = listen();
+    let tcp = TcpStream::connect(&address).unwrap();
+    let (peer, _) = server.accept().unwrap();
+    let uri = format!("ws://{address}/").parse().unwrap();
+    let wire = Wire::new(tcp, None, &uri).unwrap();
+    let (done, result) = mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let headers = [("X-Data".into(), "x".repeat(16 << 20))];
+            let deadline = Instant::now() + Duration::from_millis(500);
+            let mut inbox = Inbox::of(&wire, deadline);
+            let End(why, _) = inbox.upgrade(&uri, &headers).unwrap_err();
+            assert!(Instant::now() >= deadline);
+            done.send(matches!(why, Some(Heard::Idle))).unwrap();
+        });
+        let timed_out = result.recv_timeout(Duration::from_secs(3));
+        drop(peer);
+        assert_eq!(timed_out, Ok(true));
+    });
+}
+
+#[test]
+fn a_stalled_send_fails_even_while_the_reader_is_paused() {
+    let (server, address) = listen();
+    let client = Client::open(&address, Duration::from_millis(500), None);
+    let mut peer = accept(&server);
+    peer.accept("");
+    peer.send(0x81, b"pause");
+    for _ in 0..2 {
+        client.woken.recv_timeout(WAIT).unwrap();
+    }
+    for _ in 0..16 {
+        client.socket.send("x".repeat(1 << 20));
+    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        client
+            .woken
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("a failed send");
+        if client
+            .mailbox
+            .take(true)
+            .iter()
+            .any(|m| matches!(m, Mail::Streamed(1, Heard::Sent(false))))
+        {
+            break;
+        }
+    }
+}
+
+#[test]
 fn a_quiet_server_stays_connected_for_as_long_as_it_answers_pings() {
     let idle = Duration::from_millis(600);
     let (server, address) = listen();
@@ -427,8 +540,9 @@ fn a_quiet_server_stays_connected_for_as_long_as_it_answers_pings() {
     peer.accept("");
     let opened = Instant::now();
     for _ in 0..4 {
-        assert_eq!(peer.receive(), (PING, Vec::new()));
-        peer.send(0x8a, b"");
+        let (kind, token) = peer.receive();
+        assert_eq!(kind, PING);
+        peer.send(0x8a, &token);
     }
     assert!(
         opened.elapsed() >= 2 * idle,
@@ -449,11 +563,9 @@ fn a_server_that_does_not_read_keeps_neither_its_messages_nor_the_end_waiting() 
     let client = Client::open(&address, WAIT, None);
     let mut peer = accept(&server);
     peer.accept("");
-    // More than the sockets hold.
-    for _ in 0..16 {
-        client.socket.send("x".repeat(1 << 20));
-    }
-    std::thread::sleep(Duration::from_millis(100));
+    // Wait for the start of a single frame too large for the sockets to hold.
+    client.socket.send("x".repeat(16 << 20));
+    assert_eq!(peer.stream.peek(&mut [0]).unwrap(), 1);
     peer.send(0x81, b"news");
     let deadline = Instant::now() + WAIT;
     let mut read = false;
@@ -470,8 +582,11 @@ fn a_server_that_does_not_read_keeps_neither_its_messages_nor_the_end_waiting() 
     let state = line.state();
     let ended = line
         .changed
-        .wait_timeout_while(state, WAIT, |state| state.writing);
-    assert!(!ended.unwrap().1.timed_out());
+        .wait_timeout_while(state, 3 * GOODBYE, |state| state.writing);
+    assert!(
+        !ended.unwrap().1.timed_out(),
+        "the writer outlived shutdown"
+    );
 }
 
 #[test]
@@ -631,8 +746,9 @@ mod pinned {
     }
 }
 
-#[test]
-fn a_secure_connection_carries_both_directions_at_once() {
+type Server = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
+
+fn secure_pair(trust: bool) -> (Wire, Server, Uri) {
     const CERTIFICATE: &[u8] = include_bytes!("../../../tests/fixtures/tls/cert.der");
     const KEY: &[u8] = include_bytes!("../../../tests/fixtures/tls/key.der");
     #[allow(deprecated)]
@@ -645,27 +761,70 @@ fn a_secure_connection_carries_both_directions_at_once() {
     let config = Arc::new(builder.with_single_cert(certificates, key).unwrap());
     let (server, address) = listen();
     let uri: Uri = format!("wss://{address}/").parse().unwrap();
-    let deadline = Instant::now() + WAIT;
-    let serve = |config| {
-        let session = rustls::ServerConnection::new(config).unwrap();
-        let (stream, _) = server.accept().unwrap();
-        stream.set_read_timeout(Some(WAIT)).unwrap();
-        rustls::StreamOwned::new(session, stream)
-    };
-    let connect = |config| {
-        let tcp = wire::connect(&uri, deadline, || false).unwrap();
-        Wire::new(tcp, Some(config), &uri).unwrap()
-    };
-    let text = "x".repeat(LONGEST);
-
+    let tcp = TcpStream::connect(address).unwrap();
+    let (stream, _) = server.accept().unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let server = Server::new(rustls::ServerConnection::new(config).unwrap(), stream);
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone());
     let builder = builder.with_safe_default_protocol_versions().unwrap();
     let pinned = Arc::new(Pinned(CERTIFICATE.into(), provider));
     let trusting = builder.dangerous().with_custom_certificate_verifier(pinned);
-    let wire = connect(Arc::new(trusting.with_no_client_auth()));
+    let client = if trust {
+        Arc::new(trusting.with_no_client_auth())
+    } else {
+        wire::config().unwrap()
+    };
+    (Wire::new(tcp, Some(client), &uri).unwrap(), server, uri)
+}
+
+#[test]
+fn the_server_gets_finished_before_the_first_request() {
+    let (wire, mut server, _) = secure_pair(true);
+    std::thread::scope(|threads| {
+        let client = threads.spawn(|| wire.shake_hands(Instant::now() + WAIT));
+        server.conn.complete_io(&mut server.sock).unwrap();
+        assert!(!server.conn.is_handshaking());
+        client.join().unwrap().unwrap();
+    });
+}
+
+#[test]
+fn a_quiet_tls_client_answers_a_key_update() {
+    let (wire, mut server, _) = secure_pair(true);
+    let deadline = Instant::now() + WAIT;
     std::thread::scope(|threads| {
         threads.spawn(|| {
-            let mut peer = Peer::new(serve(config.clone()));
+            server.read_exact(&mut [0]).unwrap();
+            server.conn.refresh_traffic_keys().unwrap();
+            server.flush().unwrap();
+            // Wait for the TLS reply before sending any more data.
+            assert!(server.conn.read_tls(&mut server.sock).unwrap() > 0);
+            assert_eq!(
+                server
+                    .conn
+                    .process_new_packets()
+                    .unwrap()
+                    .plaintext_bytes_to_read(),
+                0
+            );
+            server.write_all(b"ok").unwrap();
+        });
+        wire.shake_hands(deadline).unwrap();
+        wire.write(b"x", deadline).unwrap();
+        let mut received = Vec::new();
+        wire.read(&mut received, deadline).unwrap();
+        assert_eq!(received, b"ok");
+    });
+}
+
+#[test]
+fn a_secure_connection_carries_both_directions_at_once() {
+    let (wire, server, uri) = secure_pair(true);
+    let deadline = Instant::now() + WAIT;
+    let text = "x".repeat(LONGEST);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let mut peer = Peer::new(server);
             peer.accept("");
             for _ in 0..32 {
                 // The text comes under new keys, and asks the client for its own (RFC 8446, 4.6.3).
@@ -683,7 +842,7 @@ fn a_secure_connection_carries_both_directions_at_once() {
         }
         threads.spawn(|| {
             for _ in 0..32 {
-                wire.write(&frame(TEXT, text.clone().into()).unwrap())
+                wire.write(&frame(TEXT, text.clone().into()).unwrap(), deadline)
                     .unwrap();
             }
         });
@@ -694,15 +853,28 @@ fn a_secure_connection_carries_both_directions_at_once() {
         let End(end, _) = inbox.message(&line, WAIT).unwrap_err();
         assert!(matches!(end, Some(Heard::Failed(why)) if why.ends_with("1006")));
     });
+}
 
-    // The system trusts nobody who signed it.
+#[test]
+fn refusing_a_certificate_sends_an_alert() {
+    let (wire, mut server, _) = secure_pair(false);
     std::thread::scope(|threads| {
         threads.spawn(|| {
-            let mut stream = serve(config.clone());
-            assert!(stream.read(&mut [0]).is_err());
+            let error = server.read(&mut [0]).unwrap_err();
+            assert!(
+                matches!(
+                    error
+                        .get_ref()
+                        .and_then(|e| e.downcast_ref::<rustls::Error>()),
+                    Some(rustls::Error::AlertReceived(_))
+                ),
+                "{error:?}"
+            );
         });
-        let wire = connect(wire::config().unwrap());
-        let refused = wire.shake_hands(deadline).unwrap_err().to_string();
+        let refused = wire
+            .shake_hands(Instant::now() + WAIT)
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("certificate"), "{refused}");
     });
 }

@@ -34,6 +34,13 @@ pub fn socket_url(url: &str) -> bool {
     rest.is_some_and(|rest| read_url(&format!("http{rest}")))
 }
 
+/// The address rule for WebSocket sources on both desktop hosts.
+pub fn invalid_socket_url(url: &str) -> Option<&'static str> {
+    (url.starts_with("ws") && !socket_url(url)).then_some(
+        "Use wss:// for a WebSocket, or ws:// on a numeric loopback address (127.0.0.1 or [::1]) in a development build.",
+    )
+}
+
 pub fn web_link(value: &str) -> bool {
     let base = value.split('#').next().unwrap_or_default();
     value.starts_with("https://") && read_url(base) && value.chars().all(|c| !c.is_control())
@@ -122,6 +129,9 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
             || plan.str(read.origin) == Plan::SERVING_ORIGIN
             || !(message || declared_url(&app.streams, plan, &read))
         {
+            if let Some(why) = invalid_socket_url(plan.str(read.url)) {
+                return Err(format!("Linux cannot open `{}`. {why}", plan.str(read.url)));
+            }
             return Err("Linux needs GET or a JSON POST or PATCH over HTTPS or numeric loopback HTTP without custom headers".into());
         }
     }
