@@ -580,6 +580,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a controller needs a system gesture preference.
+pub fn gesture_edges(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::DeferredGestureEdges)
+}
+
 /// Whether a select presents its options on an inline wheel.
 pub fn select_wheel(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SelectWheel)

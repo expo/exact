@@ -1339,6 +1339,18 @@ The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
 in it. Any other exception gives the message `Android module operation failed`
 and no code of its own.
 
+On the web, an operation can throw an error with a `code` of 1 to 64 printable
+ASCII characters and no space, as in
+`throw Object.assign(new Error("The meter is off"), { code: "Unavailable" })`.
+When Contract calls the operation, it reads the `code` and `message` from
+`failure(value)`. If the error has no valid code, Contract reads the code
+`refused` and the same message. When `app.ts` awaits the operation, it can
+catch the original error. If it lets the rejection through without a valid
+`code`, Contract reads `error`.
+
+The app can show or log the message of any error that a web module throws, so
+put no token or address in it.
+
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
 `answer call "read" with "A"`. This answers every call to `read` in the
@@ -1605,11 +1617,14 @@ call received. Releasing a pick prevents new reads, lets a running
 `withFile` finish and leaves other picks available for retry. Exact removes
 the selection directory after the last release or when the session closes.
 
-On macOS, the same calls work for Finder drops on a view with
-`dropAccept="x-exact/file"`. Pass the `path` of a file in the drop action’s
-`e.files`. `exact check macos` refuses `requires fs.write`. On iOS,
-`removeFile` requires both `requires fs.write` in the module and
-`"fs.write app:/tmp"` in `app.json`.
+On iOS and macOS, the same calls work for regular files that a view with
+`dropAccept="x-exact/file"` receives from another app, such as Files on iOS or
+Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
+
+`exact check macos` refuses `requires fs.write`. On macOS, use
+`releasePickedFile` with `requires fs.read` instead. On iOS, `removeFile`
+requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
+`app.json`.
 
 ### Keep 64-bit IDs and revisions exact
 

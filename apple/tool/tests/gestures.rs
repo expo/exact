@@ -100,6 +100,12 @@ fn a_photo_measures_both_touches_in_its_own_space() -> Result<()> {
 }
 
 #[test]
+#[ignore = "taps a button and types in a field in a release app on an owned simulator"]
+fn event_facts_in_a_release_app() -> Result<()> {
+    drag_test("gestures/event-facts", "event-facts", "testEventFacts")
+}
+
+#[test]
 #[ignore = "samples the mounted photo and gesture layers on an owned simulator"]
 fn gesture_timing_follows_the_current_style() -> Result<()> {
     let source = root().join("apple/tool/tests/gestures/gesture-timing/app.contract");

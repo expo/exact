@@ -1,6 +1,25 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  @MainActor func testEventFacts() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func expect(_ text: String) {
+      XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 5), app.debugDescription)
+    }
+    expect("Ready")
+    app.buttons["Save"].tap()
+    expect("icon[touch] false false false")
+    app.textFields["Search"].tap()
+    app.typeKey("a", modifierFlags: [])
+    expect("a query true false false")
+    app.typeKey("b", modifierFlags: [])
+    expect("b query false false false")
+    app.typeKey("s", modifierFlags: [.command, .shift])
+    expect("save[] false false false")
+  }
+
   func testPointer() throws {
     let subject = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     subject.launch()
