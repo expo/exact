@@ -33,7 +33,15 @@ configurations {
     }
 }
 
-dependencies { runtimeClasspath "androidx.credentials:${project.name}:1.6.0" }
+dependencies {
+    runtimeClasspath "androidx.credentials:${project.name}:1.6.0"
+    // Match the versions Firebase needs without adding Play services to immediate sign-in.
+    constraints {
+        runtimeClasspath 'androidx.concurrent:concurrent-futures:1.1.0'
+        runtimeClasspath 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+        runtimeClasspath 'com.google.android.gms:play-services-base:18.9.0'
+    }
+}
 
 // The project adds no classes of its own.
 tasks.register('jar', Jar)

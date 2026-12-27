@@ -91,7 +91,7 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
                 &settings,
             ]
             .into_iter()
-            .chain(notifications::ANDROID_PUSH_PROJECT.map(|(_, text)| text))
+            .chain(project(plan).map(|(_, text)| text))
             {
                 hash.update(Sha256::digest(text));
             }
@@ -189,12 +189,25 @@ pub(super) fn sources(dir: &Path, channels: &str, events: bool) -> Result<()> {
     )
 }
 
+fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str); 4] {
+    if credential_manager(plan).is_some() {
+        notifications::ANDROID_PUSH_WITH_CREDENTIALS
+    } else {
+        notifications::ANDROID_PUSH_PROJECT
+    }
+}
+
 /// Resolve Firebase from the package's locked project and link it.
-pub(super) fn link(libraries: &mut Libraries, dir: &Path, min_sdk: u32) -> Result<()> {
+pub(super) fn link(
+    libraries: &mut Libraries,
+    plan: &exact_plan::Plan,
+    dir: &Path,
+    min_sdk: u32,
+) -> Result<()> {
     libraries
         .link_package(
             notifications::PACKAGE_ID,
-            &notifications::ANDROID_PUSH_PROJECT,
+            &project(plan),
             notifications::ANDROID_PUSH_MANIFEST,
             Some(notifications::ANDROID_PUSH_NATIVE),
             dir,

@@ -835,7 +835,7 @@ pub(crate) fn stage_or_check(
     }
     if pushes {
         // After the app's modules, so that none of them uses what only this package approves.
-        push::link(&mut libraries, dir, min_sdk)?;
+        push::link(&mut libraries, plan, dir, min_sdk)?;
     }
     if let Some((project, manifest)) = push::credential_manager(plan) {
         libraries

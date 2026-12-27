@@ -1388,3 +1388,35 @@ fn passkeys_release_pins_the_selected_sign_in_adapter_even_with_updates() {
     assert_ne!(ordinary.implementations, immediate.implementations);
     assert!(ordinary.check(&immediate).is_err());
 }
+
+#[test]
+#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
+fn passkeys_and_push_link_together() {
+    if ran_with_kotlin("native_views_tests::passkeys_and_push_link_together") {
+        return;
+    }
+    let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
+    let alarm = packages.join("notifications/tests/alarm");
+    let app = tempfile::tempdir().unwrap();
+    let manifest = std::fs::read_to_string(alarm.join("app.json"))
+        .unwrap()
+        .replace("\"packages\": [", "\"packages\": [\"@exact/passkeys\", ")
+        .replace("\"grants\": [", "\"grants\": [\"passkeys\", ");
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    std::fs::copy(
+        alarm.join("google-services.json"),
+        app.path().join("google-services.json"),
+    )
+    .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    for name in ["details", "account"] {
+        let text =
+            std::fs::read_to_string(packages.join(format!("passkeys/tests/{name}/app.contract")))
+                .unwrap();
+        let source = format!("use subscribePush, PushSubscription from \"@exact/notifications\"\n{text}")
+            .replace("  view:", "  mutation registered as shape PushSubscription\n  action join:\n    send registered = subscribePush()\n  view:")
+            .replace("    column:", "    column:\n      button \"Join\" press=join");
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        stage_package(app.path(), &out.path().join(name));
+    }
+}
