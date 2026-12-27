@@ -586,6 +586,8 @@ impl GestureRuntime {
         let mut out = Vec::with_capacity(arena_events.len() * 2);
         for ev in arena_events {
             self.apply_arena_event(ev, engine, &mut out)?;
+            #[cfg(exact_mac_swipes)]
+            self.begin_mouse_swipe(ev, engine, &mut out)?;
         }
         Ok(out)
     }

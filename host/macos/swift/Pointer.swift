@@ -73,6 +73,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   fileprivate final class Contact: Listener {
     var observers: [Listener] = []
     var button: Listener?
+    var nativeLink = false
     var canDrag = false
     var last: NSEvent
     var dragged = false
@@ -346,15 +347,13 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       let button = sequence(first: hit, next: \.enclosingBox).first {
         $0.isPressable && !$0.isDisabled && !$0.pointerEventsNone && !$0.isInert
       }
-      // AppKit must receive mouseDown to start the link's native drag.
-      if let button, button.axRole == .link,
-        button.accessibilityURL() != nil || !button.gestureRecognizers.isEmpty
-      {
-        return false
-      }
       guard let c = contact(host, hit, event) else { return false }
+      // Keep observing the click while AppKit tracks a draggable link outside a card.
+      if let button, button.axRole == .link, !c.canDrag {
+        c.nativeLink = button.accessibilityURL() != nil || !button.gestureRecognizers.isEmpty
+      }
       c.observers = listeners(host, hit)
-      if let button, let node = host.snapshot?.node(button.nodeId) {
+      if !c.nativeLink, let button, let node = host.snapshot?.node(button.nodeId) {
         c.button = Listener(button, node)
       }
       host.flushPendingFocusOut()
@@ -370,8 +369,13 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         guard held === c else { break }
         post(host, listener, .pointerdown, event)
       }
+      return !c.nativeLink
     case .leftMouseDragged, .leftMouseUp:
       guard let c = held, !c.ending, activeWindow() != nil else { return false }
+      if c.nativeLink {
+        if event.type == .leftMouseUp { end(host, release: event) }
+        return false
+      }
       if event.type == .leftMouseUp {
         if end(host, release: event), !c.dragged, activeWindow() != nil, live(c, host) != nil {
           if c.button == nil {
@@ -385,6 +389,11 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       } else {
         c.record(event)
         if track(c, 1) { c.panning = false }
+        if !c.dragged, let button = c.button, let control = live(button, host) as? SceneControlView
+        {
+          let inside = control.acceptsPointerPress(at: event.locationInWindow)
+          if control.pressed != inside { control.setPressed(inside) }
+        }
         if held === c, c.panning || c.owner?.pointerTarget.motion == true { schedule(host, c) }
       }
     default: return false

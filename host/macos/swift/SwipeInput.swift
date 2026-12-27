@@ -12,15 +12,12 @@
     var distance: CGPoint = .zero
     /// Whether the press under the drag lasts until the knee.
     let keepsPress: Bool
-    let swipes: Bool
   }
   private var cards: [UInt32: Card] = [:]
   /// The swipes under the contact, from the inside out.
   private var chain: [UInt32] = []
   /// Whether the drag has reached the knee of a swipe with `cancel-press=knee`, or committed.
   private var took = false
-  /// Where the contact began, until its drag counts.
-  private var start: CGPoint?
 
   func distance(_ id: UInt32, _ scene: Snapshot) -> CGPoint {
     guard let card = cards[id], scene.node(id)?.generation == card.generation else { return .zero }
@@ -37,7 +34,8 @@
     // The innermost box that takes a drag gets it.
     let path = Array(sequence(first: box, next: \.enclosingBox))
     let card = path.first {
-      $0.pointerTarget.swipes || $0.pointerTarget.touch & 4 != 0 || grip($0.nodeId)
+      guard !$0.isDisabled, !$0.pointerEventsNone, !scene.inert($0.nodeId) else { return false }
+      return $0.pointerTarget.swipes || $0.pointerTarget.touch & 4 != 0 || grip($0.nodeId)
     }
     guard let card, card.pointerTarget.swipes, !grip(card.nodeId),
       macMovesWindow(hit, unless: card) != true
@@ -46,13 +44,15 @@
     let button = path.first(where: \.isPressable)
     let owner = known?.owner ?? (button?.isDisabled == false ? button : nil) ?? card
     // A link that can be dragged out of the window keeps its own drag.
-    guard owner.gestureRecognizers.isEmpty, let node = scene.node(owner.nodeId) else {
+    guard (button ?? owner).gestureRecognizers.isEmpty, let node = scene.node(owner.nodeId) else {
       return known
     }
     chain = path.lazy.filter {
       $0.pointerTarget.swipes && !$0.isDisabled && !$0.pointerEventsNone && !scene.inert($0.nodeId)
     }.map(\.nodeId)
-    return known ?? (chain.isEmpty ? nil : Contact(owner, node, event))
+    let contact = known ?? Contact(owner, node, event)
+    contact.canDrag = true
+    return contact
   }
 
   private func begin(_ id: UInt32, _ scene: Snapshot) {
@@ -63,7 +63,7 @@
     let place = CGPoint(x: CGFloat(row.tx), y: CGFloat(row.ty))
     cards[id] = Card(
       generation: node.generation, spec: spec, authored: place, observed: place,
-      keepsPress: spec.contains("cancel-press"), swipes: row.style_mask & 32 != 0)
+      keepsPress: spec.contains("cancel-press"))
     exact_gesture_observe_style(raw, UInt64(id), 0, place.x, place.y, 0)
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
   }
@@ -78,13 +78,14 @@
     return row.translate_timing.curve == .max
   }
 
-  private func step(_ phase: UInt32, _ point: CGPoint, _ now: Double) {
+  private func step(_ phase: UInt32, _ point: CGPoint, _ now: Double) -> Bool {
     let nodes = phase == 0 ? chain.map(UInt64.init) : []
     let state = exact_gesture_step_pointer(
       raw, 1, phase, point.x, point.y, now, .infinity, .infinity, nodes, nodes.count)
     // BRIDGE_TAKES_PRESS in apple/src/gestures.rs.
     if state & 8 != 0 { took = true }
     drainHaptics(swipe: true)
+    return state & 7 == 1 || state & 7 == 2
   }
 
   override fileprivate func track(_ c: Contact, _ phase: UInt32) -> Bool {
@@ -92,7 +93,6 @@
       let parent = host.views[id]?.superview
     else { return super.track(c, phase) }
     if phase == 0 {
-      c.canDrag = true
       took = false
       for id in chain {
         begin(id, scene)
@@ -102,20 +102,7 @@
     }
     let now = c.last.timestamp
     let point = parent.convert(c.last.locationInWindow, from: nil)
-    if phase == 0 {
-      // Pan travel begins at the actual sample that activated the recognizer.
-      start = chain.contains { cards[$0]?.swipes == true } ? point : nil
-    } else if let from = start {
-      // The runtime counts from the first sample beyond its slop of 4 points. A fast mouse is
-      // far from there by its first event.
-      let part = 4.01 / hypot(point.x - from.x, point.y - from.y)
-      if part < 1 {
-        start = nil
-        let x = from.x + (point.x - from.x) * part
-        step(1, CGPoint(x: x, y: from.y + (point.y - from.y) * part), now)
-      }
-    }
-    step(phase, point, now)
+    if step(phase, point, now) { c.dragged = true }
     let keeps = cards[id]?.keepsPress == true && !c.panning
     if took || c.dragged && !keeps || phase == 2 {
       (c.button?.owner as? SceneControlView)?.setPressed(false)
@@ -147,7 +134,7 @@
     if !chain.isEmpty {
       chain = []
       // The next press can be older than this moment, and the runtime refuses to go back.
-      if let contact { step(3, .zero, contact.last.timestamp) }
+      if let contact { _ = step(3, .zero, contact.last.timestamp) }
     }
     settle()
   }

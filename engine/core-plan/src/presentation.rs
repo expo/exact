@@ -1128,31 +1128,6 @@ pub fn percent_knees(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a gesture contains swipe and standalone pan clauses, respectively.
-pub fn drag_clauses(spec: &str) -> (bool, bool) {
-    use exact_motion::gesture::{
-        parse_gesture_dsl, GestureClause, GestureProgram, GestureSpec, ReleaseRule,
-    };
-    let Ok(dsl) = parse_gesture_dsl(spec) else {
-        return (false, false);
-    };
-    let mut swipe = false;
-    let mut pan = false;
-    for clause in dsl.clauses {
-        match clause {
-            GestureClause::Program(GestureProgram::Single(p)) => {
-                swipe |= matches!(p.release, ReleaseRule::CommitThreshold { .. });
-            }
-            GestureClause::Recognizer {
-                spec: GestureSpec::Pan { .. },
-                ..
-            } => pan = true,
-            _ => {}
-        }
-    }
-    (swipe, pan)
-}
-
 pub fn markdown_links(dataset: &str) -> bool {
     exact_core_eval::native_props::string_property(dataset, MARKDOWN_LINKS).as_deref()
         == Some("true")

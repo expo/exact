@@ -90,7 +90,7 @@ component App:
       row height=120 width="100%":
         row width=pane height=120 testId="left":
           button "Inbox" cursor=shape pointerdown=edge("B") pointerup=edge("E") press=edge("P") width=140 height=120 testId="inbox"
-          column width=140 height=120 pointerdown=hear("D") pointerup=hear("U"):
+          column width=140 height=120 pointermove=hear("M") pointerdown=hear("D") pointerup=hear("U"):
             button "Save" width=120 height=32 press=hear("C") testId="save"
             button "Watch" width=120 height=32 press=hear("P") pointerdown=hear("d") pointerup=hear("u") testId="watch"
             box width=120 height=32 pointerup=hear("L") testId="lift"
@@ -153,7 +153,7 @@ component App:
       text ((panX.toString() + "/" + panY.toString()) + "/" + motionLog + "/" + velocity) testId="pan-state"
       row height=120:
         box width=120 height=60 testId="empty" pan=(drawing ? none : grade) pancancel=cancelGrade panrelease=finishGrade pointermove=record("M") pointerup=record("U")
-        column width=180 pointerdown=hear("X"):
+        column width=180 pointerdown=hear("X") pointerup=hear("Y"):
           link "Guide" href="https://example.org/guide" testId="guide"
           text pointer width=180 testId="pointer"
         button "Chart" testId="chart" press=place width=200 height=100 box-sizing="border-box" border="6px solid red" scale=1.25 rotate="30deg"

@@ -548,7 +548,7 @@ selection_flags! {
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
         swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
             || exact_core_plan::native_tables::listeners(plan, Panrelease)
-                .any(|(_, node)| presentation::has_gesture(plan, &node)),
+                .any(|(_, node)| presentation::may_recognize_pan(plan, &node)),
         wheel: true from handles(plan, &[Wheel]),
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),

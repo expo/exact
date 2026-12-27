@@ -185,6 +185,17 @@ extension ExactMacAppDelegate {
     until("the flipped card") { flip.frame.minX == home }
 
     // A drag can start on a button in the card, or on a card in a button.
+    let read = point(view("read"), 20)
+    check(host.contentHit(at: read) is MacLinkControl, "missing link")
+    let down = NSEvent.mouseEvent(
+      with: .leftMouseDown, location: read, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime - 0.03, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    check(host.routePointer(down, from: window), "link took the swipe")
+    send(.leftMouseDragged, NSPoint(x: read.x + 90, y: read.y))
+    end(read, 90)
+    logs("R")
+    until("the link back") { view("holder").frame.minX == home }
     press(point(view("answer"), 20))
     logs("A")
     let answer = point(view("answer"), 20)

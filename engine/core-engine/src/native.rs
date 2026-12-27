@@ -891,10 +891,6 @@ fn record_gesture(
         if !swipe && !pan {
             return;
         }
-        // AppKit anchors fast swipes at the slop boundary, even beside a pan.
-        if swipe {
-            mask |= 1 << 5;
-        }
     }
     let (tx, ty) = match paint.and_then(|p| p.translate) {
         Some([x, y]) => {
