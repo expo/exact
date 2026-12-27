@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn a_buffering_handler_gets_one_repair_on_each_unsupported_target() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    for (host, element, key) in [
+        ("ios", "video", "handlers.audio-target"),
+        ("android", "column", "handlers.event.waiting"),
+        ("macos", "video", "handlers.event.waiting"),
+        ("macos", "audio", "node.Audio"),
+    ] {
+        let source = format!(
+            "component App:\n  state busy = false\n  action wait:\n    busy = true\n  view:\n    {element} waiting=wait\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host} {element}: {:?}", out.findings)
+        };
+        assert_eq!(issue.actual.as_deref(), Some(key), "{issue:?}");
+        assert_eq!(issue.range.as_ref().unwrap().line, 6);
+        if key != "node.Audio" {
+            assert_eq!(issue.expected.as_deref(), Some(ios::AUDIO_BUFFER_HINT));
+        }
+    }
+}
+
+#[test]
 fn an_unattached_filter_does_not_borrow_a_valid_siblings_range() {
     let source = r#"component App:
   view:

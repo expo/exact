@@ -10,6 +10,7 @@ extension SessionView {
     #endif
     applyingRevision = true
     defer { applyingRevision = false }
+    defer { refreshSuggestions(self) }
     #if NAVIGATION
       defer { finishPendingPops() }
     #endif
@@ -963,3 +964,4 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 private func prepareSheetRows(
   _: some UIView, _: [UInt32], _: Set<UInt32>, _: Set<UInt32>
 ) -> [UIView] { [] }
+@inline(__always) private func refreshSuggestions<T>(_: T) {}
