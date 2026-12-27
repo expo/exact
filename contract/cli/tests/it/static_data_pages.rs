@@ -1135,10 +1135,20 @@ component App:
         assert_eq!(check(&format!("{captures}\n  {row}")), None);
     }
     assert_eq!(check(&format!("{page_and_items}\n  {typed_path}")), None);
-    let error = check(&format!("{captures}\n  {typed_path}")).unwrap();
+    assert_eq!(check(&format!("{captures}\n  {typed_path}")), None);
+    let error = check("studio \"/studio/:id: uint\"\n  any \"/:ws/:id\"").unwrap();
     assert_eq!((error.id.as_str(), error.span.line), ("route-pattern", 4));
-    let why = "studio and search both match /studio/search. Two routes with parameters can share a URL only in a table without typed path parameters.";
+    let why = "studio and any both match /studio/0. Two routes with parameters can share a URL only if all of these parameters are text, and studio takes :id as uint.";
     assert!(error.message.contains(why), "{error:?}");
+
+    // The types of these pairs admit no common URL. A route is chosen before they are read.
+    let number = r#"number "/:id: uint/x""#;
+    let fresh = r#"fresh "/new/:tab""#;
+    assert_eq!(check(&format!("{fresh}\n  {number}")), None);
+    let why = check(&format!("{number}\n  {fresh}")).unwrap().message;
+    let shape = "/new/x is an address of fresh, but number comes first and has the same shape.";
+    assert!(why.starts_with(shape), "{why}");
+    assert!(why.ends_with("Declare fresh first."), "{why}");
 }
 
 #[test]

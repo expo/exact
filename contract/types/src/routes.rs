@@ -6,7 +6,10 @@ use contract_syntax::RouteParamKindAst;
 #[path = "routes_reserved.rs"]
 mod reserved;
 use reserved::Pattern;
-pub use reserved::{check_reserved_paths, conflict, reservations, shared_urls, Reservation};
+pub use reserved::{
+    check_reserved_paths, conflict, listed_table, reservations, shared_urls, shares_pages,
+    Reservation,
+};
 #[path = "routes_guards.rs"]
 mod guards;
 #[path = "routes_results.rs"]

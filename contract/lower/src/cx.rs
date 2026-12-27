@@ -48,8 +48,8 @@ pub struct LowerOptions {
     pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
-    /// Recheck named paths after expansion for opted-in web tables.
-    pub reserve_literals: bool,
+    /// The routes to check a named path against, if a path can open another one of them.
+    pub reserved_routes: Option<exact_route::Table>,
     /// Declared package views for this compilation, keyed by tag.
     pub declared_views: BTreeMap<String, DeclaredView>,
     /// Optional early-stop mode for design-server builds.
@@ -159,7 +159,7 @@ pub(crate) struct LowerCx {
     pub ios_target: bool,
     pub web_target: bool,
     pub native_scene: bool,
-    pub reserve_literals: bool,
+    pub reserved_routes: Option<exact_route::Table>,
     /// The alerts whose first text is their name on this target.
     pub titled_alerts: std::collections::BTreeSet<Span>,
     pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
@@ -248,7 +248,7 @@ impl LowerCx {
             android_target: options.android_target,
             ios_target: options.ios_target,
             web_target: options.web_target,
-            reserve_literals: options.reserve_literals,
+            reserved_routes: options.reserved_routes,
             icon_paths: options.observe_icon_paths.then(Vec::new),
             reads: options.record_reads.then(LowerReads::default),
             declared_views: options.declared_views,
