@@ -140,9 +140,15 @@ pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
 fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
     use crate::resource::sources::{decode_app, sends_app};
     let row = &plan.mutations[mutation];
-    // Both a named unit mutation and a standalone effect settle without a value.
     if plan.type_(row.ty).kind == exact_plan::TypeKind::Unit {
-        return Ok("v=>null".into());
+        // `null` is an empty option. Unit is `undefined`, so a named mutation that settled reads
+        // as `some`. Nothing reads the slot of standalone calls, which take any reply.
+        return Ok(choose(
+            plan.str(row.name) == "@local/effects",
+            "v=>null",
+            "v=>{if(v!=null)throw Error('expected null, got '+typeof v)}",
+        )
+        .into());
     }
     let app = sends_app(plan, mutation).then_some("app");
     let decode = decode_app(plan, row.ty, plan.str(row.name), app)?;

@@ -703,6 +703,16 @@ component App:
     column:
       button "Record" press=record
       text (failure(started)?.code ?? (recording ? "Recording" : "Idle"))
+      match started:
+        case Failed(e):
+          text \`Refused \${e.code}\`
+        case Pending:
+          text "Asking"
+        case Ok(_):
+          text "Started"
+        case Idle:
+          text "Not started"
+      text (started == none ? "No answer" : "Answered")
 `;
   const name = dev ? 'permission-dev' : 'permission';
   expect(build(name, source, microphone, dev ? ['--dev'] : [])).toBe('');
@@ -717,9 +727,13 @@ component App:
       };
     });
     await page.goto(serve(join(work, name)).href);
-    for (const message of ['PermissionDenied', 'Recording']) {
+    const shows = async messages => {
+      for (const message of messages) await page.getByText(message, {exact: true}).waitFor({timeout: 5000});
+    };
+    await shows(['Idle', 'Not started', 'No answer']);
+    for (const messages of [['PermissionDenied', 'Refused PermissionDenied', 'No answer'], ['Recording', 'Started', 'Answered']]) {
       await page.getByRole('button', {name: 'Record'}).click();
-      await page.getByText(message, {exact: true}).waitFor();
+      await shows(messages);
     }
   } finally {
     await page.close();

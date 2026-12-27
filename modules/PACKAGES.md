@@ -1523,8 +1523,9 @@ MP4 with H.264 video and AAC audio.
 
 To show why recording did not start, declare `mutation started as shape unit`.
 In the button's action, use `send started = startAudioRecording()` or
-`send started = startVideoRecording()`. On iOS and Android, a refused camera
-or microphone request gives `PermissionDenied` in `failure(started)?.code`.
+`send started = startVideoRecording()`. On iOS, Android and the web, a refused
+request for the camera or microphone gives `PermissionDenied` in
+`failure(started)?.code`. After a successful start, `started` matches `Ok(_)`.
 Video asks for the camera first. If the iOS recorder fails to start after
 access is granted, the code is `error`.
 

@@ -1109,7 +1109,8 @@ fn member(name: &str, ty: &TypeExpr, value: &Expr) -> Option<CompileError> {
     })
 }
 
-/// A resource's or a mutation's `as shape` against what the module answers.
+/// A resource's or a mutation's `as shape` against what the module answers. Only a recording
+/// start gets here without an answer, and it reads as `unit`.
 fn check_answers(
     m: &ModuleDecl,
     args: &[Expr],
