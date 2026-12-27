@@ -18,9 +18,11 @@ const LAYERS: usize = 12;
 /// How many tiles are drawn ahead of a scroll, and how many are kept behind it.
 const AHEAD: i32 = 2;
 const BEHIND: i32 = 1;
-/// How many screens' worth of tiles away from what shows are kept too, those shown last. A
-/// scroll back to one draws nothing, and makes none of its pictures again.
+/// Tiles away from what shows are kept too, those shown last: as many screens' worth, or this
+/// many pixels where that is more. A scroll back to one draws nothing, and makes none of its
+/// pictures again.
 const SPARE: i64 = 4;
+const SPARE_PIXELS: i64 = 12 << 20;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted.
@@ -612,7 +614,8 @@ impl Tiles {
             }
         }
         away.sort_unstable_by_key(|(near, key, _)| (std::cmp::Reverse(*near), key.1));
-        let mut room = SPARE * i64::from(self.size.width) * i64::from(self.size.height);
+        let screen = i64::from(self.size.width) * i64::from(self.size.height);
+        let mut room = (SPARE * screen).max(SPARE_PIXELS);
         let spare = away.into_iter().take_while(|(.., pixels)| {
             room -= pixels;
             room >= 0

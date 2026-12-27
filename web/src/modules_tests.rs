@@ -163,3 +163,17 @@ fn app_owned_native_view_bundles_modules_web_and_refuses_missing_module() {
         "NativeView without modules/web/index.js must refuse"
     );
 }
+
+#[test]
+fn passkeys_link_only_the_requested_operations() {
+    let apps =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/passkeys/tests");
+    for (name, probe) in [("signing", false), ("probe", true)] {
+        let out = tempfile::tempdir().unwrap();
+        crate::tests::publish(&apps.join(name), out.path());
+        let path = addressed(out.path(), "exact-pkg/passkeys/*/passkeys.mjs").unwrap();
+        let script = std::fs::read_to_string(path).unwrap();
+        assert_eq!(script.contains("getClientCapabilities"), probe);
+        assert_eq!(script.contains("ceremony"), !probe);
+    }
+}

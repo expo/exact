@@ -232,6 +232,7 @@ final class LinkDrag: NSPanGestureRecognizer {
     image.addRepresentation(rep)
     // Drawing can run application code. Recheck the original window hit at handoff.
     guard control.visibleContentBounds == rect, let source = source(at: origin) else { return }
+    if let host = control.enclosingSessionView() { host.pointerInput.end(host) }
     let (frame, preview) = source.preview(image, in: rect, on: control)
     let items = source.writers.enumerated().map { index, writer in
       let item = NSDraggingItem(pasteboardWriter: writer)

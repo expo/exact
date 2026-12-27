@@ -111,6 +111,20 @@ impl Seen<'_> {
                 quad.outer.edges.map(f64::from),
                 &|moved, x, y| covered(&quad.outer, moved, x, y) - covered(&quad.hole, moved, x, y),
             ),
+            Item::Shadow(shadow) if shadow.inset => {
+                let mask = shadow.mask.mask();
+                let edges = shadow.of.edges.map(f64::from);
+                part(shadow.group, edges, &|moved, column, row| {
+                    let [x, y] = shadow.origin.map(f64::from);
+                    let [right, down] = [
+                        f64::from(column) - moved[0] - x,
+                        f64::from(row) - moved[1] - y,
+                    ];
+                    let [cell, line] = shadow.at(right as i32, down as i32);
+                    let held = mask.coverage[(line * mask.width + cell) as usize];
+                    (1. - f64::from(held) / 255.) * covered(&shadow.of, moved, column, row)
+                })
+            }
             Item::Shadow(shadow) => {
                 let mask = shadow.mask.mask();
                 let [x, y] = shadow.origin;
@@ -120,10 +134,10 @@ impl Seen<'_> {
                 let edges = [x, y, x + side(0), y + side(1)].map(f64::from);
                 part(shadow.group, edges, &|moved, column, row| {
                     let from =
-                        |at: u32, axis: usize| (f64::from(at) - moved[axis] - edges[axis]) as u32;
+                        |at: u32, axis: usize| (f64::from(at) - moved[axis] - edges[axis]) as i32;
                     let [cell, line] = shadow.at(from(column, 0), from(row, 1));
                     let held = mask.coverage[(line * mask.width + cell) as usize];
-                    f64::from(held) / 255. * (1. - covered(&shadow.hole, moved, column, row))
+                    f64::from(held) / 255. * (1. - covered(&shadow.of, moved, column, row))
                 })
             }
             Item::Gradient(gradient) => part(

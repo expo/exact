@@ -54,6 +54,56 @@ fn seeded_a_canvas_needs_a_row_of_its_name() {
     );
 }
 
+/// The worker of the queries and the library of the surfaces are two files beside the app.
+#[cfg(all(feature = "surfaces", feature = "queries"))]
+#[test]
+fn seeded_an_app_draws_beside_its_queries() {
+    use exact_linux_api::{decode, encode, live, Provider};
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let describe = |canvas: &str| {
+        let source = format!(
+            r#"type Seen = {{ level: number }}
+component App:
+  resource status = status() as shape string else empty()
+  resource level = exactSurface("meter") as shape Seen
+  view:
+    column:
+      text status
+      {canvas}
+"#
+        );
+        let entry = root.join("app.contract");
+        fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        (live::describe(root, &plan, false, "meter-logic"), plan)
+    };
+    let canvas = "canvas surface=meter(1, 2) width=100 height=40";
+    let manifest = |more| {
+        let app = format!(r#"{{"app":{{"id":"org.example.meter","name":"Meter"}}{more}}}"#);
+        fs::write(root.join("app.json"), app).unwrap();
+    };
+    // Without a row, no part of the app draws the canvas.
+    manifest("");
+    let refused = describe(canvas).0.unwrap_err();
+    assert!(refused.contains("drawing surfaces"), "{refused}");
+    manifest(METER);
+    let refused = describe("canvas surface=log width=100 height=40").0;
+    assert!(refused.unwrap_err().contains("\"log\" has no drawer"));
+
+    let (app, plan) = describe(canvas);
+    let mut app = app.unwrap();
+    let [worker, library] = [live::FILE, surfaces::FILE].map(|file| root.join(file));
+    fs::write(&worker, "worker").unwrap();
+    fs::write(&library, "library").unwrap();
+    app.surfaces.as_mut().unwrap().seal(&library).unwrap();
+    live::seal(&mut app, &plan, &worker).unwrap();
+    let bytes = encode(&app, &plan).unwrap();
+    assert!(decode(&bytes).is_err());
+    let (read, _) = live::decode(&bytes, &worker, Provider::Queries).unwrap();
+    read.surfaces.unwrap().check(&library).unwrap();
+}
+
 #[cfg(feature = "surfaces")]
 #[test]
 fn seeded_a_canvas_takes_the_scrolls_that_a_surface_can_leave() {

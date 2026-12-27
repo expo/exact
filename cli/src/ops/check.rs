@@ -1192,17 +1192,12 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
-            let streams = (map.admitted_manifest()).map_or(Ok(String::new()), |(m, _)| {
-                m.native_streams(&plan, !pack, false)
-            });
-            let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
-            let streams = streams.and_then(|rows| match rows.is_empty() || !installed {
-                true => Ok(()),
-                false => Err("An installed toolchain has no Android host that reads event_streams. Build this app from an Exact checkout on macOS or Linux.".into()),
-            });
-            if let Err(message) = streams {
+            let streams = (map.admitted_manifest())
+                .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
+            if let Err(refusal) = streams {
                 let key = Some("event_streams".into());
-                refuse(message, key, None, Default::default());
+                let site = refusal.resource.map(AdmissionSite::Resource);
+                refuse(refusal.message, key, None, site.into_iter().collect());
             }
             if pack {
                 let mut unsupported = |feature: &str| {
@@ -1375,6 +1370,10 @@ fn check_report(
         }
     }
 
+    // Without an admission the errors are those of a check for no host.
+    if let Some(host) = request.host.filter(|_| unchecked.is_none()) {
+        super::platform_arms::explain((&request.cwd, &path, host), session, &mut findings);
+    }
     let error_count = findings.iter().filter(|d| is_error(d)).count();
     let overall_ok = report.ok && error_count == 0;
     let mut text = if overall_ok && findings.is_empty() {
