@@ -74,7 +74,7 @@ fn lettered(families: &str) -> Vec<u8> {
 /// map that GTK would draw with.
 #[test]
 fn seeded_live_gtk_text_has_the_fonts_of_the_release_that_it_shows() {
-    use crate::desktop::wait::wait;
+    use crate::desktop::wait_tests::wait;
     use futures_util::StreamExt;
     use gtk4::pango::{self, prelude::FontMapExt};
     let context = pangocairo::FontMap::default().create_context();

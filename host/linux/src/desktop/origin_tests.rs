@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::wait::wait;
+use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
 
 #[path = "origin_tests/menus.rs"]

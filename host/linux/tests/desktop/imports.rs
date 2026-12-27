@@ -530,7 +530,7 @@ pub(in crate::desktop) fn pick(
         reply,
     };
     input.send(Action::Files(Box::new(job))).unwrap();
-    let answered = crate::desktop::wait::wait(async {
+    let answered = crate::desktop::wait_tests::wait(async {
         let Some(frames) = pages.as_mut() else {
             return answer.await;
         };
