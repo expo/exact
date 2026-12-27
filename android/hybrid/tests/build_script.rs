@@ -787,6 +787,7 @@ has_hover_look=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_video_poster=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0

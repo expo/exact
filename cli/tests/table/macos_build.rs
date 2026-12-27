@@ -333,7 +333,7 @@ fn a_macos_plan_refuses_the_source_that_the_build_refuses() {
         assert_eq!(out.exit_code, 1, "{command}: {out:?}");
         assert_eq!(lines(&out, &[field]), [Some(4)], "{command}: {out:?}");
     }
-    let source = b"type Edit = { text: string }\nsource changes() -> Edit:\n  origin serving\n  url \"/changes\"\ncomponent App:\n  state last = \"\"\n  resource edit = changes() as shape Edit\n  action record:\n    last = edit.text\n  view:\n    text last\n";
+    let source = b"type Edit = { text: string }\nsource changes() -> Edit:\n  url \"https://example.test/changes\"\ncomponent App:\n  state last = \"\"\n  resource edit = changes() as shape Edit\n  action record:\n    last = edit.text\n  view:\n    text last\n";
     let streams = br#"{"app":{"id":"org.example.plan","name":"Plan"},
         "event_streams":{"edit":{"on_event":"record"}}}"#;
     let hello = b"component App:\n  view:\n    text \"Hello\"\n";

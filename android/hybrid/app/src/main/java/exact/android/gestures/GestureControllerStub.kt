@@ -42,6 +42,7 @@ class GestureController(
     fun transformFor(id: Int): TransformState? = scene.zoomed(id, scene.transforms.visual(id, null))
     internal fun fadesFrom(id: Int) = Float.NaN
     fun isAnimating() = false
+    internal fun showsClear(node: SceneNode) = false
     fun releaseSettlement(id: Int, wireKind: Int): (() -> Unit)? = null
     fun onTouchEvent(event: MotionEvent, chain: IntArray, scrollId: Int) = TouchDecision.PASS_THROUGH
     internal fun retireScrollHandoff(id: Int) = false

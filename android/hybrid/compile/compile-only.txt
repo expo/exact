@@ -103,6 +103,7 @@ TogglesStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
 VideoPictureStubKt.class
+VideoPosterStubKt.class
 VirtualHitTestStubKt.class
 WheelScrollStubKt.class
 WindowSchemeStubKt.class

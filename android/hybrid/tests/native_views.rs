@@ -959,6 +959,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var passThroughUnclaimedTouches = false
     internal var videoPaint: VideoPaint? = null
+    internal var filmShows: ((Int) -> Boolean)? = null
     var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     var nativeViewAncestorCheck: ((Int) -> Boolean)? = null
     var nativeViewSpecAncestorCheck: ((Int) -> Boolean)? = null
@@ -1049,6 +1050,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoAlphaStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/VideoPosterStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactFrameHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldScrollLayout.kt"))
             .arg(root.join("app/src/main/java/exact/android/pan/LayoutPan.kt"))

@@ -347,6 +347,17 @@ fn uses_midi(plan: &Plan) -> bool {
         })
 }
 
+/// Whether an element shows the host's time: a `time`, or a `progress` between two instants.
+pub fn shows_time(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == BindingKind::Prop
+            && matches!(
+                PropId::from_wire(b.id),
+                Some(PropId::Datetime | PropId::Start | PropId::End)
+            )
+    })
+}
+
 /// True only when no input, reply or frame can ever make this plan report a due
 /// time: a host may link it with no clock receiver.
 pub fn never_wakes(plan: &Plan) -> bool {
