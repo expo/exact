@@ -1120,11 +1120,21 @@ component App:
   `createDocument(name=, mime=)` from a button press in Contract. Each
   answers a list, which is empty if the person cancels. `types` takes MIME
   types and file name endings, and an empty list allows every file. An
-  ending that Android does not know also allows every file.
+  ending that Android does not know also allows every file. Pass
+  `startIn=folder.id` to open a picker in a folder that the person chose
+  before, or `startIn=document.id` for the folder of a document. If the app
+  can no longer reach it, the picker opens where the person last used it.
 - **Read and write.** Use `readText` and `writeText` for UTF-8 text and
   `readBytes` and `writeBytes` for other files. A read fails above 16 MiB.
   `readText` fails for text in another encoding, since saving it again would
   damage the file. Calls for one document run in order.
+- **Copy long files.** `importDocument(id=, path="app:/data/films/one.mp4")`
+  copies a document of any length into the app's own files, and
+  `exportDocument(id=, path=)` replaces a document with such a file. Neither
+  holds the file in memory. The path starts with `app:/data/`, and
+  `importDocument` makes its folders. If an import fails or the page closes,
+  the app's earlier file stays. To upload the copy, pass its path to
+  [`exactBodyFrom`](../docs/site/pages/typescript.md#send-an-app-file).
 - **Work in a folder.** `listFolder` answers the `documents`, sorted by name.
   While `loading` is true, the provider still fetches more. `addDocument`,
   `addFolder`, `renameDocument` and `removeDocument` change the folder.
@@ -1154,7 +1164,8 @@ session or that the app kept.
 
 A write replaces the whole file and is not atomic. If the app or the
 provider ends in the middle, part of the text can be lost. Keep the draft in
-the app until `writeText` answers `true`. A cloud service may upload it later.
+the app until `writeText` answers `true`, and the app's file until
+`exportDocument` does. A cloud service may upload it later.
 
 ## Send a batch to Supabase on Android
 
@@ -1840,7 +1851,7 @@ import against its own `packages` list in `app.json` and its own
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](../docs/site/pages/typescript.md#wait-for-a-promise). |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/typescript#wait-for-a-promise). |
 | Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
 
 On iOS, an app cannot use its own modules alongside `surfaces` or `worlds` in
@@ -1882,7 +1893,8 @@ component App:
 
 The module needs no `android/` provider, and the Android build has none of its
 libraries, permissions or manifest entries. `exact module inspect android`
-lists what the build selects. A use that Android can reach still needs the
+lists the packages that the APK records: your modules, and the standard packages
+whose libraries the build links. A use that Android can reach still needs the
 provider, and `exact check android` refuses the app without it.
 
 To put a module in the binary before the app uses it, so that a later update
@@ -2298,7 +2310,16 @@ An exported service, receiver, activity alias or enabled provider needs an
 explicit permission. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
-one element that holds every part.
+one element that holds every part. Your copy of a service can also add
+attributes that its library leaves out, such as `android:foregroundServiceType`,
+and the `<property>` of a [`specialUse` service](#run-an-android-service-from-a-module).
+The app gets them too. A value that a library sets has to match, so you cannot
+add a second type to its `android:foregroundServiceType`. The app gets metadata
+and intent filters only if a library declares them.
+
+A library can write `tools:node="merge"`, which is the default, and
+`tools:ignore` and `tools:targetApi`, which only lint reads. The build refuses
+any other `tools:` attribute of a library and names its element.
 
 AndroidX declares a permission under `${applicationId}` with the protection
 level `signature`. Only your app can hold it. Copy the `<permission>` element.
@@ -2480,7 +2501,8 @@ for Android alone can leave out both requirements.
 
 A service of the type `specialUse` states its use in a
 [`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
-Write it in the module’s element and in the app’s copy, with the same text:
+Write it in the app’s copy. If the module’s element has it too, the texts have
+to match:
 
 ```xml
 <service android:name="exact.local.recorder.RecorderService"
@@ -4940,12 +4962,46 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. `exact check` refuses a module that requires it on other hosts.
+new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
+`exact check` refuses a module that requires the grant on other hosts.
 
 The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
 `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`
 without a host pack, which links a standalone app. [Sign a device
 build](#sign-externally) separately.
+
+### Run a module at launch on Android
+
+A crash reporter has to start before a page can fail. Declare
+`requires app.launch` in `module.contract`, approve `app.launch` in the app's
+`grants` and add a `launch` function to the module's Kotlin package:
+
+```kotlin
+package exact.local.reporter
+
+import android.app.Application
+import android.content.Context
+
+fun launch(app: Application) {
+    val next = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
+        val saved = app.getSharedPreferences("reporter", Context.MODE_PRIVATE)
+        saved.edit().putString("last", failure.toString()).commit()
+        next?.uncaughtException(thread, failure)
+    }
+}
+```
+
+The app calls it once for each process, on the main thread, from
+[`Application.onCreate`](https://developer.android.com/reference/android/app/Application#onCreate())
+and before any activity. An activity that Android creates again does not call
+it again. Android also starts the process for a service or a push message, where
+no page may follow. If several modules require the grant, each one starts.
+
+Return quickly, because the first page waits. Write the module in Kotlin, and
+use one of its operations, streams or views in the app, because an unused module
+is not linked. Without the grant, `exact check android` refuses the app. A
+module that requires it and has no `launch(app)` does not compile.
 
 ### Read new health samples while the app is closed
 

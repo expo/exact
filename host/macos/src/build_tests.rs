@@ -251,7 +251,7 @@ component App:
   action receive(e: DragEvent):
     draft = e.files.map(f => f.name).join(",")
   view:
-    column dropAccept="x-exact/file" drop=receive:
+    column dropAccept="text/csv,.csv" drop=receive:
       audio "assets/song.mp3" controls=true
       video "assets/clip.mp4" controls=false
       video "assets/clip.mp4" controls=shown

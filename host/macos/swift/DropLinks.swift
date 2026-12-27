@@ -74,6 +74,11 @@ extension SessionView {
     return path
   }
 
+  override func draggingEnded(_ sender: NSDraggingInfo) {
+    fileDrops.ended(sender)
+    exitLocalDrag(sender)
+  }
+
   func exitLocalDrag(_ sender: NSDraggingInfo?) {
     fileDrops.exit(sender)
     // Entering a registered spring link also exits the window destination.
