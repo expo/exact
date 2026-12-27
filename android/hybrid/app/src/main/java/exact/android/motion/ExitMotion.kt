@@ -247,7 +247,7 @@ internal class ExitMotion {
                 val node = scene.nodeById(parent)?.takeIf { it.isScrollable }
                 val (scrollX, scrollY) = (node?.scrollX ?: 0f) to (node?.let(scene::shownScrollY) ?: 0f)
                 canvas.clipOutPath(left.fields.outline { px, py ->
-                    val (ownX, ownY) = place.local(px, py)
+                    val (ownX, ownY) = place.unshown(px, py)
                     (ownX + scrollX) * primitives.density to (ownY + scrollY) * primitives.density
                 })
             }

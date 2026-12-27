@@ -71,7 +71,10 @@ component App:
         ("value.style.transform_origin", vec![15, 16, 17]),
         ("host.android.animation.transform-origin", vec![14]),
     ] {
-        let sites: Vec<_> = lines.into_iter().map(|line| ("app.contract", line)).collect();
+        let sites: Vec<_> = lines
+            .into_iter()
+            .map(|line| ("app.contract", line))
+            .collect();
         assert_eq!(finding_sites(&out, key), sites, "{key}: {:?}", out.findings);
     }
 }

@@ -133,7 +133,7 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
     }
 
     /** Where a point of the surface is in the box. */
-    fun local(px: Float, py: Float): Pair<Float, Float> {
+    fun unshown(px: Float, py: Float): Pair<Float, Float> {
         val (c, s) = heading()
         return ((px - x) * c + (py - y) * s) / scale to ((py - y) * c - (px - x) * s) / scaleY
     }
@@ -142,7 +142,7 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
     fun around(l: Float, t: Float, r: Float, b: Float): RectF = bounds(l, t, r, b, ::shown)
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
-        val port = bounds(l, t, l + w, t + h, ::local)
+        val port = bounds(l, t, l + w, t + h, ::unshown)
         left = maxOf(left, port.left)
         top = maxOf(top, port.top)
         right = minOf(right, port.right)
