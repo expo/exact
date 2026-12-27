@@ -1261,12 +1261,10 @@ component Account:
     await at('/');
     // The address that a refused visitor asked for does not wait for the next person.
     await press('Find');
-    await page.waitForFunction(() => location.pathname === '/login');
-    await pick('home');
-    await at('/login?next=%2F');
-    expect(await router()).not.toMatch(/hidden|part/);
+    await at('/login?next=%2Faccount%3Fq%3Dhidden%23part');
     await pick('home');
     await at('/');
+    expect(await router()).not.toMatch(/hidden|part/);
     const clean = async () => {
       await page.getByText('Rows of Bo').last().waitFor();
       expect(await page.getByText('Opened by Ann').count()).toBe(0);
