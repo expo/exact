@@ -70,6 +70,12 @@ mod reads;
 mod shaped;
 #[cfg(any(feature = "pointing", all(target_os = "linux", feature = "desktop")))]
 mod snap;
+#[cfg(any(
+    feature = "app-surfaces",
+    all(target_os = "linux", feature = "surfaces")
+))]
+#[path = "desktop/surface/thread.rs"]
+pub mod surface_worker;
 #[cfg(feature = "loopback")]
 pub use reads::Loopback;
 #[cfg(feature = "loopback-stream")]
@@ -97,7 +103,7 @@ pub mod worker;
 pub use address::web_address;
 pub use answer::{Answer, HttpAnswer, Typed};
 #[cfg(feature = "desktop-audio")]
-pub use exact_core_engine::{AudioEvent, AudioTrack};
+pub use exact_core_engine::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(feature = "range-text")]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
 pub use frame::{Frame, Picture, Rect};

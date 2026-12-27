@@ -115,11 +115,15 @@ pub use host_commands::{
 #[cfg(exact_live_reads)]
 mod feeds;
 mod input;
+#[cfg(feature = "intersections")]
+mod intersections;
 mod journal;
 #[cfg(exact_later_rows)]
 mod later;
 #[cfg(not(exact_core_no_std))]
 mod lifecycle;
+#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+mod root_margin;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
@@ -214,6 +218,8 @@ mod terminal_motion;
 mod terminal_reload;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
+#[cfg(feature = "intersections")]
+pub use intersections::{Intersection, Observer};
 #[cfg(not(exact_core_no_std))]
 #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
 pub use publication::HeldLooks;
@@ -223,7 +229,7 @@ pub use terminal_companion::{
     TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
-pub use terminal_companion::{AudioEvent, AudioTrack};
+pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
 #[cfg(not(exact_core_no_std))]

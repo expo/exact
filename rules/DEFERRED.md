@@ -354,8 +354,8 @@ than the beta still needs that reason answered.
 - **What an event was meant for and what sent it** (LLP 1190 C10,
   LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
   `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
-  `MouseEvent`, and `MouseEvent.pointerType`, on the web, Android and Linux.
-  On the web it also covers `target`, `isPrimary`, the contact size, the
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
+  On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`. The other hosts refuse a
   read at check.
 
@@ -583,8 +583,8 @@ than the beta still needs that reason answered.
   `ratechange` on a `video`. `fastSeek` moves a `video` or `audio` on the Web and on
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
-  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS and
-  Android apps. The same waiver covers these times on standalone iOS `audio`.
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS,
+  Android and Windows apps. The same waiver covers these times on standalone iOS `audio`.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` for video in standalone iOS and macOS apps.

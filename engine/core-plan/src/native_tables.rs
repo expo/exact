@@ -690,7 +690,7 @@ macro_rules! native_readers {
 
 native_readers! {
     features {
-        "desktop-audio" => [desktop_audio, desktop_video, media_time, media_seek, media_volume, media_rate],
+        "desktop-audio" => [desktop_audio, desktop_video, video_parts, media_time, media_seek, media_volume, media_rate],
         "text-export" => [text_export],
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
@@ -698,6 +698,7 @@ native_readers! {
         "kept-window" => [kept_window],
         "full-screen" => [full_screen],
         "pointer-events" => [pointer_events],
+        "intersections" => [intersections],
         "frame-moves" => [frame_moves],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
@@ -790,6 +791,8 @@ impl NativeTables {
             | "handlers.event.pointermove"
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
+            #[cfg(feature = "intersections")]
+            "handlers.event.intersect" => self.intersections,
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -814,6 +817,15 @@ impl NativeTables {
         desktop_video: true,
         ..Self::DESKTOP_AUDIO
     };
+
+    /// A video presenter that follows the bounds and repeats selected by the page.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_video_parts(mut self) -> Self {
+        self.desktop_audio = true;
+        self.desktop_video = true;
+        self.video_parts = true;
+        self
+    }
 
     /// The presenter supplies position and duration for the active load.
     #[cfg(feature = "desktop-audio")]
@@ -900,6 +912,13 @@ impl NativeTables {
     #[cfg(feature = "pointer-events")]
     pub const fn with_pointer_events(mut self) -> Self {
         self.pointer_events = true;
+        self
+    }
+
+    /// A portable presenter that tells an element when it enters or leaves its viewport.
+    #[cfg(feature = "intersections")]
+    pub const fn with_intersections(mut self) -> Self {
+        self.intersections = true;
         self
     }
 

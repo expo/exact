@@ -141,7 +141,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             node,
             generation: self.slot_generation(row.id)?,
             source: carried_str(row, PropId::Src).unwrap_or_default(),
-            paused: !matches!(props.get(PropId::Paused as u16), Some(Column::Bool(false))),
+            paused: match props.get(PropId::Paused as u16) {
+                Some(Column::Bool(paused)) => *paused,
+                _ => !carried_bool(row, PropId::Autoplay),
+            },
         })
     }
 
@@ -151,6 +154,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn dialog_facts(&self, node: u32, generation: u32) -> [Option<String>; 2] {
         let row = self.shown_row(node, generation);
         [PropId::Closedby, PropId::AlertPart].map(|id| carried_str(row.as_ref()?, id))
+    }
+
+    /// The marks that a grouped list puts on a row and on its title, zero for another node.
+    #[cfg(feature = "row-lines")]
+    pub fn grouped_edges(&self, node: u32) -> u32 {
+        let edges = || {
+            let (session, slot) = self.mounted_node(node)?;
+            let (_, site) = self.view.sites.site(session.core(), slot)?;
+            if site.declaration == exact_core_plan::lists::VIEW {
+                return None;
+            }
+            let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+            let edges = exact_core_plan::presentation::row_edges(&self.plan, &declaration)?;
+            let style = session.core().computed_style(slot);
+            Some(crate::publication::helpers::grouped_edges(
+                edges,
+                style.as_deref(),
+            ))
+        };
+        edges().unwrap_or(0)
     }
 
     pub(super) fn shown_row(&self, node: u32, generation: u32) -> Option<TextNode> {
@@ -227,8 +250,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(feature = "desktop-audio")]
             if let Some(old) = previous.audio.get(&node_num) {
                 if self.track(node_num, row).as_ref() != Some(old)
-                    || audio_volume(row) != previous.audio_volume.get(&node_num).copied()
-                    || audio_rate(row) != previous.audio_rate.get(&node_num).copied()
+                    || playback_settings(row).as_ref()
+                        != previous.playback.get(&node_num).map(Box::as_ref)
                 {
                     return true;
                 }
@@ -743,6 +766,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         )
     }
 
+    /// Report that an element entered or left its viewport.
+    #[cfg(feature = "intersections")]
+    pub fn terminal_intersect(
+        &mut self,
+        node: u32,
+        inside: bool,
+        ratio: f64,
+    ) -> Result<(), String> {
+        let entry = crate::intersections::entry(inside, ratio);
+        self.companion_dispatch(node, EventKind::Intersect, None, &[entry])
+    }
+
     /// Send a mouse event to the element that the host chose.
     #[cfg(feature = "pointer-events")]
     pub fn terminal_pointer(
@@ -1069,11 +1104,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         meta.image_source = Some(track.source.clone());
                     }
                     companion.audio.insert(node_num, track);
-                    if let Some(rate) = audio_rate(row) {
-                        companion.audio_rate.insert(node_num, rate);
-                    }
-                    if let Some(level) = audio_volume(row) {
-                        companion.audio_volume.insert(node_num, level);
+                    if let Some(settings) = playback_settings(row) {
+                        companion.playback.insert(node_num, Box::new(settings));
                     }
                 }
             }

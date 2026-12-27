@@ -66,6 +66,10 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
 /// it keeps on this computer.
 #[derive(Default)]
 pub struct Standard {
+    #[cfg(feature = "video")]
+    video: Option<exact_windows::AudioFiles>,
+    #[cfg(feature = "surfaces")]
+    surface: Option<std::sync::Arc<std::fs::File>>,
     #[cfg(feature = "standard")]
     pub artwork: Option<std::sync::Arc<exact_windows::Artwork>>,
     /// The font files that the plan declares.
@@ -171,8 +175,28 @@ impl Calls for Standard {
 }
 
 impl Sources for Standard {
+    #[cfg(feature = "surfaces")]
+    fn surface_library(&self) -> Option<std::sync::Arc<std::fs::File>> {
+        self.surface.clone()
+    }
+
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
+
+    #[cfg(feature = "video")]
+    const VIDEO: bool = true;
+    #[cfg(feature = "video")]
+    const MEDIA_TIME: bool = true;
+    #[cfg(feature = "video")]
+    const MEDIA_SEEK: bool = true;
+    #[cfg(feature = "video")]
+    const MEDIA_VOLUME: bool = true;
+    #[cfg(feature = "video")]
+    const MEDIA_RATE: bool = true;
+    #[cfg(feature = "video")]
+    fn audio(&self) -> Option<&exact_windows::AudioFiles> {
+        self.video.as_ref()
+    }
 
     #[cfg(feature = "script")]
     fn answers(&self, _: &str) -> bool {
@@ -261,6 +285,18 @@ pub fn check_linked(
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
     let mut page = Standard {
+        #[cfg(feature = "video")]
+        video: exact_windows_api::video_source(&plan)
+            .map_err(|e| e.message)?
+            .map(|key| {
+                let file = exact_windows::AudioFile {
+                    mime: "video/mp4",
+                    bytes: _art.video.into_boxed_slice(),
+                };
+                std::sync::Arc::new([(key.to_owned(), file)].into())
+            }),
+        #[cfg(feature = "surfaces")]
+        surface: None,
         #[cfg(feature = "standard")]
         artwork: match exact_windows::Artwork::needed(&plan) {
             true => Some(

@@ -700,7 +700,9 @@ pub(super) fn archive_command(
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
     let catalogue = account.map_or("rust", |a| a.catalogue);
-    let name = format!("{catalogue}-{unit}{suffix}");
+    let streams = account.map_or("", |a| a.origin.account_streams.as_str());
+    let streams = super::streams::archive_suffix(streams);
+    let name = format!("{catalogue}-{unit}{suffix}{streams}");
     let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map(|target| PathBuf::from(target).join(&name))
         .or_else(|| {
@@ -713,6 +715,7 @@ pub(super) fn archive_command(
     let mut flags = Vec::new();
     if let Some(account) = account {
         let app = account.origin;
+        super::streams::archive(&app.account_streams, &mut args, &mut flags);
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
@@ -733,7 +736,10 @@ pub(super) fn archive_command(
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
-            (account.archive.conditional_pan, "exact_layout_pan"),
+            (
+                account.archive.conditional_pan || development,
+                "exact_layout_pan",
+            ),
             (account.archive.slider_limits, "exact_slider_limits"),
             (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),

@@ -327,6 +327,38 @@ fn operated(
     }
 }
 
+#[cfg(feature = "video")]
+#[test]
+#[ignore = "requires a private Windows desktop and the H.264 decoder"]
+fn seeded_ended_starts_the_next_part_in_the_packaged_program() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state start = 0
+  state stop = 2.5
+  state count = 0
+  action next:
+    count = count + 1
+    start = 2.5
+    stop = 4
+  view:
+    column:
+      video "assets/numbers.mp4" muted=true autoplay=true startTime=start endTime=stop ended=next width=128 height=32
+      text `Played ${count}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Played 2");
+        window.close()
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../web/tests/fixtures/video-part");
+    installed_from(
+        &root,
+        env!("CARGO_BIN_EXE_exact-windows-video"),
+        PAGE,
+        Default::default(),
+        check,
+    )
+}
+
 #[test]
 #[ignore = "requires a signed-in Windows session for UI Automation"]
 fn seeded_the_smallest_program_names_its_page_and_takes_a_press() -> Result<()> {

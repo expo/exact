@@ -1228,8 +1228,8 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
 }
 
 #[test]
-fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
-    use exact_plan::code_links::{GRID_ROWS, ITEM_ORDER};
+fn a_plan_or_its_replacement_selects_the_layout_readers_it_declares() {
+    use exact_plan::code_links::{FIXED_BOXES, GRID_ROWS, ITEM_ORDER};
     for (attrs, declared) in [
         (r#"grid-template-rows="1fr max-content""#, Some(GRID_ROWS)),
         (r#"grid-template-columns="1fr max-content""#, None),
@@ -1241,11 +1241,11 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
         .unwrap();
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
-            for marker in [GRID_ROWS, ITEM_ORDER] {
+            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER] {
                 assert_eq!(links.contains(marker), declared == Some(marker), "{attrs}");
             }
             enable_plan_updates(&mut links);
-            for marker in [GRID_ROWS, ITEM_ORDER] {
+            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER] {
                 assert_eq!(links.matches(marker).count(), 1, "{attrs}");
             }
         }

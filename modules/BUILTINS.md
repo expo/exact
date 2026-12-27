@@ -216,6 +216,13 @@ after it.
 An app with an account collection reads the scene state each time it mounts
 a view and follows that scene while the view is open.
 
+On Android, `visibilityState` is `"hidden"` after
+[`onStop`](https://developer.android.com/guide/components/activities/activity-lifecycle#onstop):
+the person went to the Home Screen or another app, or turned the screen off.
+`hasFocus` is also `false` while the notification shade covers the app. A
+`change` on either field runs at once, before Android can end the process, and
+a state with `persist` that its action sets is saved.
+
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
 
@@ -825,7 +832,8 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 accept `disablepictureinpicture`, and Android also accepts `poster`.
 
 `startTime` and `endTime` play one part of a video on the web and in a
-standalone iOS, Mac or Android app. Linux and Windows refuse both settings.
+standalone iOS, Mac, Android or [Windows app](../docs/site/pages/platforms/windows.md#play-part-of-a-video).
+Linux refuses both settings.
 A character can keep all its moves in one file and go from one to the next.
 
 ```contract
@@ -863,6 +871,8 @@ without sending an error. Android plays the whole file for an invalid
 range, including a start at or beyond the end of the file. A development
 build logs a warning once per video. The native hosts treat a nonfinite
 time as an omitted bound.
+Windows clips the end to the length of the file and plays the whole file
+if the start is negative or the resulting part is empty.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.

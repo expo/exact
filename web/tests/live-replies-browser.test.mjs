@@ -12,11 +12,22 @@ const frame=(text,snapshot=false)=>'data: '+JSON.stringify({text,snapshot})+'\r\
 const encode=value=>new TextEncoder().encode(value);
 
 test('stream admission follows the selected target',()=>{
-  for(const args of [[],['web'],['android']]){
+  for(const args of [[],['web']]){
     const checked=Bun.spawnSync([cli,'check',...args,'--json'],{cwd:fixture});
     expect(JSON.parse(checked.stdout).result.ok).toBe(true);
     expect(checked.exitCode).toBe(0);
   }
+  const android=Bun.spawnSync([cli,'check','android','--json'],{cwd:fixture});
+  expect(android.exitCode).toBe(1);
+  expect(android.stdout.toString()).toContain('Remove `origin serving`');
+  const native=mkdtempSync(join(tmpdir(),'exact-live-android-'));
+  try{
+    writeFileSync(join(native,'app.json'),readFileSync(join(fixture,'app.json')));
+    const source=readFileSync(join(fixture,'app.contract'),'utf8');
+    writeFileSync(join(native,'app.contract'),source.replace('  origin serving\n  url "/changes"','  url "https://stream.example.com/changes"'));
+    const absolute=Bun.spawnSync([cli,'check','android','--json'],{cwd:native});
+    expect(absolute.exitCode,absolute.stdout.toString()).toBe(0);
+  }finally{rmSync(native,{recursive:true,force:true});}
   const checked=Bun.spawnSync([cli,'check','--strict','--json'],{cwd:fixture});
   expect(checked.exitCode).toBe(1);
   expect(checked.stdout.toString()).toContain('event-stream-target');

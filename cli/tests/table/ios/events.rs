@@ -290,7 +290,7 @@ fn a_pan_with_a_condition_on_web_and_apple() {
 }
 
 #[test]
-fn a_pan_that_starts_at_one_side_needs_the_web() {
+fn a_pan_that_starts_at_one_side() {
     let check = |host: &str, start: &str| {
         let source = format!(
             r#"component App:
@@ -313,22 +313,10 @@ fn a_pan_that_starts_at_one_side_needs_the_web() {
     };
     let side = r#""inline-start 20px""#;
     let choice = r#"(open ? "auto" : "right 20.5px")"#;
-    for start in [side, choice, r#""auto""#] {
-        let findings = check("web", start);
-        assert!(findings.is_empty(), "{start} {findings:?}");
-    }
-    for host in ["ios", "macos", "android"] {
-        for start in [r#""auto""#, r#"(open ? "auto" : "auto")"#] {
-            assert!(check(host, start).is_empty(), "{host} {start}");
-        }
-        for start in [side, choice] {
+    for host in ["web", "ios", "macos", "android"] {
+        for start in [side, choice, r#""auto""#, r#"(open ? "auto" : "auto")"#] {
             let findings = check(host, start);
-            assert_eq!(findings.len(), 1, "{host} {findings:?}");
-            let message = &findings[0].message;
-            assert!(
-                message.contains("Remove `-exact-pan-start` and put `pan` on a narrow box"),
-                "{host} {message}"
-            );
+            assert!(findings.is_empty(), "{host} {start} {findings:?}");
         }
     }
     let named = |host: &str| {

@@ -715,6 +715,20 @@ extension MacTextBox {
 }"#];
         "freeTestIdentifierCursor(_ cursor: OpaquePointer?)" => "if let cursor { exact_identifier_cursor_free(cursor) }";
     }
+    swift_sources!(swift; selected.scroll && selected.scroll_drag_start => [r#"@MainActor func startMacScrollDrag(_ scroll: SceneScrollView, _ event: NSEvent?) {
+  if let event, event.type == .scrollWheel, event.phase.isEmpty || !event.momentumPhase.isEmpty {
+    return
+  }
+  let id = scroll.nodeId
+  guard let host = scroll.host, !host.retired, let session = host.session,
+    let scene = host.snapshot, let extent: ExactSceneScrollExtent = scene.row(id, .scrollextent),
+    extent.drag_start != 0, let node = scene.node(id) else { return }
+  let target = ExactSceneTarget(revision: scene.header.revision, node: id, generation: node.generation)
+  if postAppNativeEvent(session, target, SceneNativeEvent.scrolldragstart.rawValue, "", scene) {
+    host.take()
+  }
+}
+"#]);
     swift_sources!(swift; selected.scroll && selected.refresh => [include_str!("../swift/MacRefresh.swift")]);
     swift_sources!(swift; selected.scroll && selected.scroll_positions => [
         include_str!("../../../apple/swift/ScrollPositionAxes.swift"),
@@ -1143,20 +1157,24 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
 fn emit_canonical_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.canonical;
         @MainActor "applyMacCanonical(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
-            "MacCanonical.of(host)?.apply(revision, snapshot)";
-        @MainActor "showMacCanonical(_ host: SessionView)" => "MacCanonical.of(host)?.show()";
-        @MainActor "scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ to: CGPoint)" =>
-            "MacCanonical.of(host)?.scroll(node, to)";
-        @MainActor "closeMacCanonical(_ host: SessionView)" => "MacCanonical.close(host)";
-        @MainActor "stillMacCanonical(_ host: SessionView) -> [(CALayer, Any?)]" =>
-            ["{ MacCanonical.still(host) }"], "[]";
+            "CanonicalPages.of(host)?.apply(revision, snapshot)";
+        @MainActor "showMacCanonical(_ host: SessionView)" => "CanonicalPages.of(host)?.show()";
+        @MainActor "scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
+            "CanonicalPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "closeMacCanonical(_ host: SessionView)" => "CanonicalPages.close(host)";
+        @MainActor "stillMacCanonical(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
+            ["{ canonicalStill(host, view) }"], "[]";
     }
     hooks! { swift, selected.canonical;
         @MainActor "giveMacCanonical(_ host: SessionView, _ source: String, _ image: CGImage)" =>
-            "MacCanonical.of(host)?.give(source, image)";
+            "CanonicalPages.of(host)?.give(source, image)";
     }
     hooks! { swift, selected.canonical && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
+    }
+    hooks! { swift, selected.canonical && selected.dialogs;
+        @MainActor "macCanonicalDialogs(_ host: SessionView) -> Set<UInt32>" =>
+            ["{ (host.dialogHostStorage as? MacDialogHost)?.openDialogIds ?? [] }"], "[]";
     }
     hooks! { swift, selected.canonical && selected.vectors;
         "macCanonicalDrawings() -> Data" => ["{ macVectorData() }"], "Data()";
