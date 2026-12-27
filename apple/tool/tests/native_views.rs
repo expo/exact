@@ -120,6 +120,7 @@ final class SessionView: UIView {
   func sessionError() -> String { "" }
   func refuse(_ message: String) {}
   func runPosted(shown: Bool = false, activation: Bool = false) {}
+  func take() {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
 }
 "#,
@@ -681,18 +682,9 @@ fn native_view_measures_during_creation_and_after_mount() -> exact_apple_tool::R
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(app.join("app.json"), r#"{"name":"Size","app":{"id":"dev.exact.size","name":"Size"},"modules":["measured-panel"]}"#).unwrap();
+    fs::write(app.join("app.json"), r#"{"name":"Size","app":{"id":"dev.exact.size","name":"Size"},"modules":["measured-panel","split-word","busy-panel"]}"#).unwrap();
     let source = app.join("app.contract");
-    fs::write(
-        &source,
-        r#"component App:
-  view:
-    main:
-      column align-items="flex-start":
-        measured-panel
-"#,
-    )
-    .unwrap();
+    fs::write(&source, include_str!("appearance/NativeViewSize.contract")).unwrap();
     fs::write(
         app.join("modules/apple/Size.swift"),
         include_str!("appearance/NativeViewSize.swift"),
