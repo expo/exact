@@ -106,6 +106,19 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert!(terminal()
         .lines()
         .any(|line| line.trim() == "android ready (local-android-sdk)"));
+    let absent = scratch.path().join("absent.jar");
+    let output = command(&["setup", "--check", "--json"])
+        .env("KOTLIN_STDLIB", &absent)
+        .output()
+        .unwrap();
+    let setup: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let android = &setup["result"]["targets"]["android"];
+    let named = format!("KOTLIN_STDLIB names no file: {}", absent.display());
+    assert_eq!(android["ready"], false, "{android}");
+    assert!(
+        android["remedy"].as_str().unwrap().contains(&named),
+        "{android}"
+    );
     let prepared = || {
         let (status, build) = run(&["build", "android", "--plan"]);
         assert_eq!(status, 0);

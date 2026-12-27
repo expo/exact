@@ -6663,6 +6663,10 @@
     [
       "scroll-snap-change",
       67
+    ],
+    [
+      "accessibility-focus",
+      68
     ]
   ],
   "geometry_events": [

@@ -39,6 +39,7 @@
     "coasting-pager-keeps-touch",
     "composes-in-read-only",
     "container-swallows",
+    "counts-rejected-start",
     "css-alpha",
     "css-alpha-hit",
     "css-disabled-dims",
@@ -153,6 +154,7 @@
     "keeps-first-action-button",
     "keeps-first-language",
     "keeps-first-spoken",
+    "keeps-former-draft",
     "keeps-inactive-dialog",
     "keeps-outgoing-backing",
     "keeps-outlet",
@@ -796,8 +798,8 @@
         "detach-wrapper"
       ],
       "infrastructure": false,
-      "find": "let held = removable && hold(view)",
-      "replace": "let held = removable && !seeded(\"detach-wrapper\") && hold(view)"
+      "find": "let held = removable && (keepsLeavingField(self, view) || hold(view))",
+      "replace": "let held = removable && (keepsLeavingField(self, view) || (!seeded(\"detach-wrapper\") && hold(view)))"
     },
     {
       "file": "ApplierApply.swift",
@@ -2552,6 +2554,24 @@
       "infrastructure": false,
       "find": "        mark.heard || current.flags & SceneFlag.disabled == 0",
       "replace": "        mark.heard && !self.seeded(\"hides-end-from-disabled\") || current.flags & SceneFlag.disabled == 0"
+    },
+    {
+      "file": "CompositionStart.swift",
+      "seeds": [
+        "counts-rejected-start"
+      ],
+      "infrastructure": false,
+      "find": "value: (data ?? \"\") + value)",
+      "replace": "value: (data ?? \"\") + value) || seeded(\"counts-rejected-start\")"
+    },
+    {
+      "file": "CompositionStart.swift",
+      "seeds": [
+        "keeps-former-draft"
+      ],
+      "infrastructure": false,
+      "find": "    objc_setAssociatedObject(input, CompositionStart.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)\n",
+      "replace": "    if seeded(\"keeps-former-draft\") { return }\n    objc_setAssociatedObject(input, CompositionStart.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)\n"
     },
     {
       "file": "CompositionStart.swift",

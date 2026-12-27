@@ -83,7 +83,11 @@ final class Snapshot {
   /// The artwork and the title of row 2.
   var parts: [UInt32: ExactSceneNode] = [:]
   func children(_ id: UInt32) -> [UInt32] {
-    id == 1 ? children : id == 2 ? parts.keys.sorted() : []
+    if parts[22] != nil {
+      if id == 2 { return [20, 22] }
+      if id == 20 { return [21] }
+    }
+    return id == 1 ? children : id == 2 ? parts.keys.sorted() : []
   }
   func firstChild(_ id: UInt32) -> UInt32? { children(id).first }
   func parent(_ id: UInt32) -> Int64 { id == 1 ? -1 : parts[id] == nil ? 1 : 2 }
@@ -151,6 +155,16 @@ MainActor.assumeIsolated {
           == CGRect(x: rtl ? 10 : start, y: 64, width: 360 - start, height: 1))
     }
   }
+  // The shared separator follows the title until the value moves below its label.
+  scene.policies[22] = 1 << 31
+  scene.parts[20] = ExactSceneNode(frame: CGRect(x: 10, y: 0, width: 190, height: 32))
+  scene.parts[21] = ExactSceneNode(frame: CGRect(x: 40, y: 0, width: 150, height: 32))
+  for (x, y, lead) in [(200, 0, 50), (10, 32, 10)] {
+    scene.parts[22] = ExactSceneNode(frame: CGRect(x: x, y: y, width: 90, height: 32))
+    paint([22], true)
+    precondition(lines.path!.boundingBox.minX == CGFloat(lead))
+  }
+  scene.parts[22] = nil
   // A border that only hides a line names its row in the site records and nowhere else.
   for (policy, shown) in [(UInt32(5), false), (1, true)] {
     scene.policies[2] = policy

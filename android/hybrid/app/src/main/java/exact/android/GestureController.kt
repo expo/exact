@@ -53,8 +53,9 @@ class GestureController(
 
     private var handle: Long = 0L
     internal val canvasRoot get() = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
-    private class StyleSlot(
-        val generation: Int, val style: CanvasMotion, val opacity: Float, val sample: TransformState,
+    /** [from] is the opacity that a fade to [opacity] leaves, or NaN. */
+    internal class StyleSlot(
+        val generation: Int, val style: CanvasMotion, val opacity: Float, val sample: TransformState, val from: Float,
     ) {
         var pending = true
         var active = false
@@ -237,6 +238,8 @@ class GestureController(
         return if (direct && sample != null) sample else scene.transforms.visual(nodeId, sample)
     }
 
+    internal fun fadesFrom(id: Int): Float = styles[id]?.from ?: Float.NaN
+
     private fun dynamicTransform(nodeId: Int, direct: Boolean): TransformState? {
         val photo = photos[nodeId]
         val sheet = sheets[nodeId]
@@ -411,7 +414,14 @@ class GestureController(
             if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
                 setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
             }
-            styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState())
+            val from = when {
+                old == null -> Float.NaN
+                old.opacity == node.opacity -> old.from
+                // Reversing a fade to or from zero keeps the same halfway point.
+                old.from == 0f || old.opacity == 0f -> old.opacity
+                else -> old.sample.opacityOr(old.opacity)
+            }
+            styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState(), from)
         }
         syncReorderToNative(h)
         if (sampleVisuals(now)) ensureAnimating()

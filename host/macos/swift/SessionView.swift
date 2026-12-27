@@ -1302,7 +1302,17 @@ final class SessionView: SessionViewBase {
             _ = dispatchMacKeyEvent(event)
             return true
           }
-        case "tab": window?.selectNextKeyView(nil)
+        case "tab":
+          let (owner, back) = (macInputWindow(self), parts.last == "back")
+          // A field's editor leaves the field only by its own command. The window finds no next stop.
+          if let editor = owner?.firstResponder as? NSTextView, editor.isFieldEditor {
+            editor.doCommand(
+              by: back ? #selector(insertBacktab(_:)) : #selector(insertTab(_:)))
+          } else if back {
+            owner?.selectPreviousKeyView(nil)
+          } else {
+            owner?.selectNextKeyView(nil)
+          }
         case "back":
           guard routeRoots.showBack || routeSheets.front != nil, performNavigationBack() else {
             miss("The page has nothing to go back to.")
