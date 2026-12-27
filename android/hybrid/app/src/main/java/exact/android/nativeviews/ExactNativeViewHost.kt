@@ -239,7 +239,7 @@ internal class ExactNativeViewHost private constructor(
         val (inside, outside) = bindings.values.filter { it.showsThroughCanvas }
             .partition { scene.isWithin(it.nodeId, scroller) }
         return inside.any { row ->
-            resolveFactory(row.tag).requiresSeparateSurface() || outside.any(row::liesUnder)
+            shared.resolveFactory(row.tag).requiresSeparateSurface() || outside.any(row::liesUnder)
         }
     }
 
@@ -413,7 +413,7 @@ internal class ExactNativeViewHost private constructor(
                 ?: throw IllegalStateException("native view missing EXNV spec node=$id")
             val key = spec.tag to spec.propsJson
             if (shared.validatedSpecs[id] == key) continue
-            resolveFactory(spec.tag)
+            shared.resolveFactory(spec.tag)
             if (decodeNativeViewPropsStrict(spec.propsJson) == null) {
                 val err = IllegalArgumentException("malformed native view props JSON")
                 android.util.Log.e("Exact", formatNativeViewErrorLog(spec.tag, "decodeProps", err))
@@ -517,7 +517,7 @@ internal class ExactNativeViewHost private constructor(
                 scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, density, transformFor,
             )
             var projection = project(canvasView::gestureTransform) ?: continue
-            val ownSurface = !projection.supportsSeparateSurface() && resolveFactory(spec.tag).requiresSeparateSurface()
+            val ownSurface = !projection.supportsSeparateSurface() && shared.resolveFactory(spec.tag).requiresSeparateSurface()
             if (ownSurface) projection = project(::surfaceTransform) ?: continue
             if (scene.coveredByLaterSibling(
                     id, projection.visLeft, projection.visTop, projection.visRight, projection.visBottom,
@@ -730,7 +730,7 @@ internal class ExactNativeViewHost private constructor(
         if (!wasDeferring) shared.deferringEvents = true
         try {
             shared.moduleContext.captureTicketsOnFailure {
-                mountInstance(binding, spec, if (unsupported) fallback(binding) else resolveFactory(spec.tag))
+                mountInstance(binding, spec, if (unsupported) fallback(binding) else shared.resolveFactory(spec.tag))
                 try {
                     if (startHidden) {
                         hideBinding(binding, force = true)
@@ -775,28 +775,6 @@ internal class ExactNativeViewHost private constructor(
         }
     }
 
-    private class SanitizedNativeViewException(message: String) : IllegalStateException(message)
-
-    private fun sanitizedFailure(tag: String, op: String, t: Throwable): IllegalStateException =
-        SanitizedNativeViewException(formatNativeViewErrorLog(tag, op, t))
-
-    private fun resolveFactory(tag: String): ExactNativeFactory {
-        val factory = try {
-            shared.factoryFor(tag)
-        } catch (t: Throwable) {
-            android.util.Log.e("Exact", formatNativeViewErrorLog(tag, "module", t))
-            throw sanitizedFailure(tag, "module", t)
-        }
-        if (factory == null) {
-            val msg = "native view tag `$tag` has no registered Android ExactNativeFactory"
-            if (shared.warnedMissingTags.add(tag)) {
-                android.util.Log.e("Exact", msg)
-            }
-            throw SanitizedNativeViewException(msg)
-        }
-        return factory
-    }
-
     private fun updateProps(binding: NativeBinding, spec: NativeViewSpec) {
         val existing = binding.instance ?: return
         val props = decodeNativeViewPropsStrict(spec.propsJson)
@@ -834,7 +812,7 @@ internal class ExactNativeViewHost private constructor(
             return
         }
         teardownInstance(binding)
-        val factory = resolveFactory(spec.tag)
+        val factory = shared.resolveFactory(spec.tag)
         mountInstance(binding, spec, factory)
     }
 
