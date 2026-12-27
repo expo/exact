@@ -5,12 +5,12 @@ use exact_apple_tool::{
     Result,
 };
 
-/// An app without a role, name or `dialog` uses the flat accessibility list.
+/// A release build without live regions, test identifiers or keyboard shortcuts.
 fn plain() -> String {
     let source = include_str!("banner.contract");
     let page = source.split("      dialog id=").next().unwrap();
     [
-        " role=\"status\"",
+        " role=\"status\" testId=\"saved\"",
         " aria-keyshortcuts=\"Mod+U\"",
         "  action reset:\n    showPopover(\"reset\")\n",
         "      button \"Settings\" command=\"show-modal\" commandfor=\"settings\"\n",

@@ -452,8 +452,8 @@
         "banner-repeats-announcement"
       ],
       "infrastructure": false,
-      "find": "          postLiveText(text, urgent: liveTextInterrupts(id, in: scene))\n",
-      "replace": "          postLiveText(text, urgent: liveTextInterrupts(id, in: scene))\n          if seeded(\"banner-repeats-announcement\") { postLiveText(text, urgent: false) }\n"
+      "find": "          postLiveText(text, urgent: urgent)\n",
+      "replace": "          postLiveText(text, urgent: urgent)\n          if seeded(\"banner-repeats-announcement\") { postLiveText(text, urgent: false) }\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",

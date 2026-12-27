@@ -142,7 +142,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       guard let container = controllers[id]?.viewIfLoaded?.superview, container.window != nil
       else { return false }
       if let (dialog, _) = dialog(around: container) { return dialog == root }
-      return root.map { container !== host && container.tag == Int($0) } ?? true
+      guard let root else { return container === host }
+      return container !== host && container.tag == Int(root)
     }
   }
   /// A rotation moves the document in the window. The scene for its new size comes after that.
@@ -165,7 +166,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   /// A banner shares shortcuts with its enclosing dialog or page. A dialog above blocks both.
   func hearsShortcuts(_ dialog: UInt32?) -> Bool {
     let top = presentedDialogs().last
-    return dialog == top || dialog.map { banners(over: top).contains($0) } == true
+    if dialog == top { return true }
+    guard let dialog, presented[dialog] != nil,
+      let banner = controllers[dialog]?.viewIfLoaded as? Banner, banner.window != nil
+    else { return false }
+    return frontmost(banner)
+  }
+  private func frontmost(_ banner: Banner) -> Bool {
+    guard let front = owner() else { return false }
+    let page = (front as? UINavigationController)?.topViewController ?? front
+    return bannerOwner(banner, starting: false) === page
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
@@ -378,6 +388,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       let view = controller.viewIfLoaded, view.window != nil
     else { return false }
     if let banner = view as? Banner {
+      if banner.superview is SceneContent { return frontmost(banner) }
       guard let owner = bannerOwner(banner, starting: false) else { return false }
       return !coversAccessibility(of: owner)
     }
@@ -974,11 +985,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         (owner as? UINavigationController)?.topViewController?.viewIfLoaded as? SceneContent
       // UIKit scales and clips the sheet. Its presentation container spans the screen, so the
       // banner can use the session’s frame in the root controller without the sheet’s transform.
-      let front = controllerIDs[ObjectIdentifier(owner)].flatMap { front in
-        sequence(first: id) { node in
-          host.snapshot.flatMap { UInt32(exactly: $0.parent(node)) }
-        }.contains(front) ? owner.presentationController?.containerView : nil
+      let ancestors = sequence(first: id) { node in
+        host.snapshot.flatMap { UInt32(exactly: $0.parent(node)) }
       }
+      let front = rawChain().last { ancestors.contains($0.0) }?.1.presentationController?
+        .containerView
       let container: UIView = front ?? page.flatMap { $0.host === host ? $0 : nil } ?? host
       // A page and its controls can rank as high as twice a signed 32-bit z-index.
       banner.layer.zPosition = CGFloat(1 << 34)

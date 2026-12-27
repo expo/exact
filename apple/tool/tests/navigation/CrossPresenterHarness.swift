@@ -80,6 +80,7 @@ final class Snapshot {
   var invocations: [UInt32: ExactSceneInvocation] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
   var names: [UInt32: String] = [:]
+  var paint: [UInt32: ExactScenePaint] = [:]
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   func parent(_: UInt32) -> Int64 { -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
@@ -98,7 +99,8 @@ final class Snapshot {
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
-    case .paint, .paintorder: return nil
+    case .paint: return paint[id] as? T
+    case .paintorder: return nil
     }
   }
 }
@@ -279,6 +281,34 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     install([home], animate: false)
+
+    if shouldRun("route_banner") {
+      registerSheet(2)
+      s.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 0)
+      s.paint[2] = ExactScenePaint(background_light: 255)
+      d.refresh(replaced: [], animated: false)
+      install([home, modalA], animate: false)
+      check(
+        await waitUntil {
+          guard let sheet = host.modals.navigation[150] else { return false }
+          return sheet.viewIfLoaded?.window != nil && !sheet.isBeingPresented
+        }, "route missing")
+      d.show(2, animated: false)
+      check(d.banners(over: modalA.node) == [2], "route lost its banner")
+      check(d.banners(over: nil).isEmpty, "page listed the route’s banner")
+      check(d.hearsShortcuts(2), "route lost its banner shortcut")
+      check(d.exposesLiveText(2), "route lost its banner announcements")
+      install([home, modalA, modalB], animate: false)
+      check(
+        await waitUntil { host.modals.navigation[160]?.viewIfLoaded?.window != nil },
+        "covering route missing")
+      check(d.banners(over: modalA.node) == [2], "covering route removed the banner")
+      check(!d.hearsShortcuts(2), "covered route kept its banner shortcut")
+      check(!d.exposesLiveText(2), "covered route could announce a banner update")
+      d.close(2)
+      install([home], animate: false)
+      check(await waitUntil { rootVC.presentedViewController == nil }, "routes stayed open")
+    }
 
     if shouldRun("modal_skips_retiring_dialog") {
       // Dialog 30 is settled with an extVC dismissing above it; close(30) defers in dismissEpochs

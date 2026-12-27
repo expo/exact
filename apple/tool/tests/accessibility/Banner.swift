@@ -9,10 +9,10 @@ final class Observe: XCTestCase {
       element.waitForExistence(timeout: 5) && element.isHittable, "\(what)\n\(app.debugDescription)"
     )
   }
-  /// The app has a test id, so XCTest reads the elements from a list of their own.
-  @MainActor private func once(_ button: String) {
-    let found = app.buttons.matching(NSPredicate(format: "label == %@", button)).count
-    XCTAssertEqual(found, 1, "\(button)\n\(app.debugDescription)")
+  @MainActor private func once(_ button: String, after owner: String) {
+    let expected = [owner, button]
+    let buttons = app.buttons.matching(NSPredicate(format: "label IN %@", expected))
+    XCTAssertEqual(buttons.allElementsBoundByIndex.map(\.label), expected, app.debugDescription)
   }
   @MainActor private func hides(_ element: XCUIElement, _ what: String) {
     XCTAssertTrue(element.waitForNonExistence(timeout: 5), "\(what)\n\(app.debugDescription)")
@@ -35,14 +35,18 @@ final class Observe: XCTestCase {
   @MainActor private func openDialog() {
     let (undo, restore) = (app.buttons["Undo"], app.buttons["Restore"])
     let places = turned(app.buttons["Hide"])
-    once("Undo")
+    once("Undo", after: "Details")
+    XCTAssertEqual(
+      app.descendants(matching: .any).matching(identifier: "saved").count, 1,
+      app.debugDescription)
     app.buttons["Settings"].tap()
     shows(app.staticTexts["Restored 0"], "the dialog")
     hides(undo, "the page's banner behind the dialog")
     XCTAssertFalse(app.buttons["Save"].exists, "the page behind the dialog")
     app.buttons["Reset"].tap()
     shows(restore, "the banner in the dialog")
-    once("Restore")
+    once("Restore", after: "Close")
+    XCTAssertFalse(app.staticTexts["Reset notice"].exists, app.debugDescription)
     XCTAssertEqual(turned(restore), places, "both banners have the same place in the document")
     XCTAssertFalse(app.buttons["Save"].exists, "the page behind the dialog's banner")
     app.staticTexts["Settings were reset"].tap()

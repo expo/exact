@@ -273,10 +273,14 @@ import UIKit
           let children = { accessContent(snapshot.children(id)) }
           // UIKit owns the presented subtree. A sheet asks for its own contents.
           if id != banner, nativeDialogOwnsAccessibility(id) { return id == root ? children() : [] }
-          if id == banner, role == .alert || role == .status, snapshot.name(id).isEmpty,
-            snapshot.text(id).isEmpty
-          {
-            return children()
+          // A live banner groups speech. Its children are the individual VoiceOver stops.
+          if id == banner, role == .alert || role == .status, snapshot.text(id).isEmpty {
+            if let view = views[id], view.isAccessibilityElement {
+              view.isAccessibilityElement = false
+              view.accessibilityTraits = []
+            }
+            return identifiedContainer(id, forAutomation: forAutomation, children: children)
+              ?? children()
           }
           if spokenByParagraph(self, id, forAutomation) { return children() }
           if role == .separator && accessState(id) & SceneState.valued == 0
@@ -529,13 +533,14 @@ import UIKit
       fileprivate func announceOpened(_ root: UInt32) {
         guard let scene = snapshot else { return }
         let covered = coveredControllerRoots(self)
-        for id in scene.subtree([root]) {
+        let now = CACurrentMediaTime()
+        let opened = scene.subtree([root]).compactMap { id -> (UInt32, String, Bool)? in
           guard let (_, text) = liveText(id, in: scene, covered: covered),
-            shouldAnnounceLiveText(
-              id, text, settled: true, now: CACurrentMediaTime(), forceDuplicate: true)
-          else { continue }
-          postLiveText(text, urgent: liveTextInterrupts(id, in: scene))
+            shouldAnnounceLiveText(id, text, settled: true, now: now, forceDuplicate: true)
+          else { return nil }
+          return (id, text, liveTextInterrupts(id, in: scene))
         }
+        postInSceneOrder(opened, in: scene)
       }
       private func liveTextInterrupts(_ id: UInt32, in scene: Snapshot) -> Bool {
         let state = accessState(id)
@@ -685,13 +690,15 @@ import UIKit
               id, text, settled: revealed || urgent, now: now, forceDuplicate: revealed)
               ? (id, text, urgent) : nil
           }
-          // One status needs no order; of several, each is placed.
-          let placed = changed.map {
-            (changed.count < 2 ? 0 : scene.place($0.0) ?? Int.max, $0.1, $0.2)
-          }
-          for (_, text, urgent) in placed.sorted(by: { $0.0 < $1.0 }) {
-            self.postLiveText(text, urgent: urgent)
-          }
+          self.postInSceneOrder(changed, in: scene)
+        }
+      }
+      private func postInSceneOrder(_ changes: [(UInt32, String, Bool)], in scene: Snapshot) {
+        let placed = changes.map {
+          (changes.count < 2 ? 0 : scene.place($0.0) ?? Int.max, $0.1, $0.2)
+        }
+        for (_, text, urgent) in placed.sorted(by: { $0.0 < $1.0 }) {
+          postLiveText(text, urgent: urgent)
         }
       }
     #endif
