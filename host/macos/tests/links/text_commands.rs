@@ -429,6 +429,24 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
             ),
             true,
         ),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "column:\n      text \"Read\" user-select=\"text\"\n      row contextmenu=aim:\n        text \"Other\"",
+            ),
+            false,
+        ),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                r#"row contextPopover="actions":
+      Reader()
+component Reader:
+  view:
+    text "Read" user-select="text""#,
+            ),
+            true,
+        ),
         (source.replace(" user-select=\"text\"", ""), false),
         (source.replace(" contextmenu=aim", ""), false),
         (source.replace("marked = true", "preventDefault()"), true),

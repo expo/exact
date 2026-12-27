@@ -733,6 +733,22 @@ fn double_clicks_unpressed(plan: &Plan) -> bool {
     })
 }
 
+fn paragraph_menus(plan: &Plan) -> bool {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = exact_plan::NodesId(i as u32);
+        exact_core_plan::selectable_text::<{ u32::MAX }>(plan, id, AdmissionHost::AppKit)
+            && (exact_core_plan::text_context_menu(plan, &node)
+                || mounts.ancestors(&node).into_iter().any(|id| {
+                    let parent = plan.node(id);
+                    exact_core_plan::handles(plan, &parent, EventKind::Contextmenu)
+                        || exact_core_plan::node_bindings(plan, &parent)
+                            .any(|b| b.is_prop(PropId::ContextPopover))
+                }))
+    })
+}
+
 fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
@@ -781,7 +797,8 @@ pub(crate) fn select_with_modules(
     let context_popover = has_prop(PropId::ContextPopover);
     use exact_plan::EventKind::*;
     s.context_menus = context_popover || handles(plan, &[Contextmenu]);
-    s.archive_plan.mac_paragraph_menus = s.text_selection && s.context_menus;
+    s.archive_plan.mac_paragraph_menus =
+        s.text_selection && s.context_menus && paragraph_menus(plan);
     s.dialogs = selection::alerts(plan)
         || s.dialog_commands
         || s.toggle_events
