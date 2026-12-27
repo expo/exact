@@ -50,6 +50,7 @@ fn seeded_hidden_text_gives_a_caption_neither_words_nor_style() {
 fn drawn(lines: &[String]) -> Vec<(f32, f32, pango::Layout)> {
     let font = || text::Font {
         row: 22.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };

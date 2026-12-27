@@ -526,7 +526,7 @@ component Notes:
     };
     refuse(&bundled, "bundled `app.ibc`");
     let window = "supports plain windows";
-    let inputs = "Remove delivery.json";
+    let inputs = "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from";
     let native = "supports plain text";
     for file in ["delivery.json", "app.ts"] {
         refuse(&[account[0], account[1], (file, b"")], inputs);
@@ -549,6 +549,7 @@ component Notes:
             window,
         ),
         ("/worlds", json!({"game":"game"}), inputs),
+        ("/surfaces", json!({"meter":"meter_view::Meter"}), inputs),
         ("/host/macos/store", json!(true), inputs),
     ] {
         let mut config: serde_json::Value = serde_json::from_slice(manifest).unwrap();

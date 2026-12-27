@@ -1052,6 +1052,11 @@ echo "$f"
             "keyboard/KeySurface.kt",
         ),
         (
+            "EventFactsStub.kt",
+            "has_event_facts",
+            "press/EventFacts.kt",
+        ),
+        (
             "FocusStopsStub.kt",
             "has_key_routes",
             "keyboard/FocusStops.kt",
@@ -1071,6 +1076,11 @@ echo "$f"
             "DisclosureStub.kt",
             "has_disclosures",
             "fields/Disclosure.kt",
+        ),
+        (
+            "DialogBackdropStub.kt",
+            "has_dialog_backdrop",
+            "dialogs/DialogBackdrop.kt",
         ),
         (
             "RouteSheetsStub.kt",

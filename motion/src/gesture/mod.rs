@@ -27,7 +27,7 @@ pub use commit::{
 };
 pub use dsl::{parse_gesture_dsl, DslRelation, GestureClause, GestureDsl};
 pub use host::observe_style;
-pub use press::PressClaim;
+pub use press::{KneePress, PressClaim};
 pub use program::{
     rubber_band, rubber_band_inv, scale_rubber_band, scale_rubber_band_inv, CommitDirection,
     CompanionBinding, CrossingDirection, GestureProgram, GestureProgramEvent, HapticCue,

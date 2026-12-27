@@ -22,6 +22,10 @@ CONTAINERS = "com.apple.developer.icloud-container-identifiers"
 ENVIRONMENT = "com.apple.developer.icloud-container-environment"
 UBIQUITY = "com.apple.developer.ubiquity-container-identifiers"
 APP_GROUPS = "com.apple.security.application-groups"
+MEMORY = {
+    "com.apple.developer.kernel.extended-virtual-addressing": "Extended Virtual Addressing",
+    "com.apple.developer.kernel.increased-memory-limit": "Increased Memory Limit",
+}
 MAIL_CLIENT = "com.apple.developer.mail-client"
 PREFIX = "$(AppIdentifierPrefix)"
 LIMIT = 2 * 1024 * 1024
@@ -159,6 +163,9 @@ def grants(profile, required, device, now):
             require(strings(grant) and all(v in grant for v in value), field,
                     f"Enable App Groups for the App ID, assign it {', '.join(value)} "
                     "and regenerate the development profile.")
+        elif key in MEMORY:
+            require(value is grant is True, field,
+                    f"Enable {MEMORY[key]} for the App ID and regenerate the development profile.")
         elif key == MAIL_CLIENT:
             require(value is grant is True, field,
                     "Apple grants this entitlement on request. Ask Apple for the default mail app "

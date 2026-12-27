@@ -603,9 +603,9 @@ pub use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_core_plan::native_tables::uses_text_popover as text_popover;
 pub use exact_origin_state::time::{reads_region, reads_wall_clock};
 pub use fields::{
-    alert_default, bare_field, block_handles, block_moves, date_picker, field_submit,
-    field_without_value, growing_textarea, header_default, markdown_editor, password_field,
-    prompt_fields, search_field, spaced_field, textarea, textarea_input,
+    alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
+    field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
+    password_field, prompt_fields, search_field, spaced_field, textarea, textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, field_completion, field_handles, field_insets, field_policy, field_refuses,
@@ -649,7 +649,8 @@ pub(crate) fn field_selection(plan: &Plan) -> bool {
 }
 
 pub(crate) fn smart_typing(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::SmartQuotes, PropId::SmartDashes])
+    use PropId::{SmartDashes, SmartInsertDelete, SmartQuotes};
+    native_property(plan, &[SmartQuotes, SmartDashes, SmartInsertDelete])
 }
 
 pub fn writing_suggestions(plan: &Plan) -> bool {

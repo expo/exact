@@ -43,6 +43,8 @@ paths = [
     "apple/streams",
     "apple/tool/src/build/sounds.rs",
     "apple/clipboard/ClipboardCommands.swift",
+    "apple/controls/FieldGraphemes.swift",
+    "apple/controls/FieldLimit.swift",
     "apple/fonts/AtomPill.swift",
     "apple/fonts/AtomPress.swift",
     "apple/fonts/FaceOptions.swift",

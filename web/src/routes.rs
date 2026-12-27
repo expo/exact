@@ -1009,6 +1009,13 @@ fn record_key(plan: &Plan) -> serde_json::Value {
 
 pub(crate) use kept::scope_key;
 
+/// Whether a visit that the history restores can show other pages than its document, or give one
+/// of them other state: the view draws the visits below the top one, or a page keeps its state.
+pub(crate) fn reopens(plan: &Plan) -> Result<bool, String> {
+    let several = crate::regions::draws_stack(plan) || crate::regions::every_tab(plan);
+    Ok(several || scope_key(plan)?.1)
+}
+
 pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
     plan.router.is_some()
         && (development || enabled(plan) || moving_stack(plan))

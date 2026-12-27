@@ -43,7 +43,11 @@ fn a_host_without_suggestions_refuses_the_list_by_name() {
     ]
     .map(|(kind, value)| chosen(kind, value));
     for (source, hosts, instead) in [
-        (GOAL, &["web", "linux"][..], "the slider moves by `step`"),
+        (
+            GOAL,
+            &["web", "linux", "windows"][..],
+            "the slider moves by `step`",
+        ),
         (FRUIT, &["web"][..], button),
         (&day, &["web"][..], button),
         (&time, &["web"][..], button),

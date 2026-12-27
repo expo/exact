@@ -9,7 +9,9 @@ use base64::Engine;
 use exact_kernel_style::PropId;
 use exact_plan::{ActionsId, Code, StrId};
 use exact_plan_kernel_helpers::{bridge, decorations};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
@@ -46,6 +48,9 @@ var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
 [data-exact-line=rule]{--exact-rule:linear-gradient(currentColor,currentColor)}\
 [data-exact-line=rule]>span{color:transparent}}";
 
+/// Every projection of a publication adds to one table, also from another thread.
+pub(crate) type ReaderFiles = Arc<Mutex<BTreeMap<String, &'static [u8]>>>;
+
 #[derive(Default, Clone)]
 pub(crate) struct Replies {
     pub live: bool,
@@ -64,6 +69,9 @@ pub(crate) struct Replies {
     sends: bool,
     // Baking an earlier app resource can change the request index of a stream.
     streams: BTreeMap<StrId, contract::ResolvedStream>,
+    /// The Wasm readers that the documents of a site share, by their published paths. Without
+    /// it, each script contains its reader.
+    pub files: Option<ReaderFiles>,
 }
 fn callbacks(stream: &contract::ResolvedStream) -> [Option<ActionsId>; 3] {
     [Some(stream.on_event), stream.on_open, stream.on_end]
@@ -479,6 +487,19 @@ fn theme_colors(plan: &Plan) -> String {
     out
 }
 
+/// Asks for the shared reader in the head of a document whose script loads it, because a page
+/// can start that script as late as its first input.
+pub(crate) fn preload(plan: &Plan, script: &str) -> Option<String> {
+    let files = plan.facts.replies.files.as_ref()?.lock().unwrap();
+    // The script can also contain text of the app, so only a published path counts.
+    let path = files
+        .keys()
+        .find(|path| script.contains(&format!("fetch('/{path}'")))?;
+    Some(format!(
+        r#"<link rel="preload" as="fetch" href="/{path}" crossorigin>"#
+    ))
+}
+
 pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
@@ -523,7 +544,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let read = replies.reads_atoms();
         let mapped = preview && !replies.editor;
-        let module: &[u8] = if replies.editor {
+        let module: &'static [u8] = if replies.editor {
             let select = |source: &str| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
                 let proposes = plan
@@ -546,6 +567,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
                 "format",
                 replies.markdown_editor,
             ));
+            js.push_str(include_str!("replace-editor.js"));
             let moves = crate::commands::selected(plan).block_moves.get();
             if moves || replies.handles() {
                 js.push_str(&select_template(
@@ -601,10 +623,17 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);
         let reader = select_template(&reader, "ranges", mapped || replies.editor);
-        js.push_str(&reader.replace(
-            "/*reader*/",
-            &base64::engine::general_purpose::STANDARD.encode(module),
-        ));
+        let reader = select_template(&reader, "file", replies.files.is_some());
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        if let Some(files) = &replies.files {
+            let digest = Sha256::digest(module);
+            let path = format!("assets/reader.{}.wasm", &format!("{digest:x}")[..12]);
+            let reader = reader.replace("/*path*/", &path);
+            js.push_str(&reader.replace("/*integrity*/", &encode(&digest)));
+            files.lock().unwrap().insert(path, module);
+        } else {
+            js.push_str(&reader.replace("/*reader*/", &encode(module)));
+        }
         if replies.upgrades() {
             let selector = match (replies.atoms, replies.handles()) {
                 (true, true) => "textarea[data-exact-atoms],textarea[data-exact-block-handles]",

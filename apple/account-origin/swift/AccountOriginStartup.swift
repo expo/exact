@@ -15,6 +15,7 @@ import UIKit
 @MainActor
 class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   var window: UIWindow?
+  var pageID: UInt64 { 1 }
   var mounted: SessionView? { sessions.first }
   private var host: AccountOriginHost?
   private var refusal: UILabel?
@@ -108,6 +109,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     attachRangeReader(shown, session)
     shown.font = bodyFont
     view.addSubview(shown)
+    followPage(self, shown)
     return shown
   }
 
@@ -153,6 +155,8 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     closeOriginDelivery(deliveryOwner)
   }
 }
+
+@MainActor private func followPage(_: some UIViewController, _: some UIView) {}
 
 // Without delivery these private generic fallbacks compile to nothing; an app with
 // `delivery.json` carries the account scene's own in `Links.swift`, which outrank them.

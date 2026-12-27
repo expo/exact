@@ -1,7 +1,7 @@
 //! The five facts of a page's structure that select parts of its control writer
 //! (LLP 1172.011.000 §7), and what each selects. The admitted writer, its recorder and the
 //! reference writer read the one rule here.
-use super::{pick, textarea, ColdControls, Hooks, RowHooks};
+use super::{pick, textarea, ColdControls, Hooks, Picks, RowHooks};
 use crate::{plan::Plan, projection::props};
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input};
@@ -110,8 +110,13 @@ impl ColdControls {
         *self = Self {
             pressed: self.pressed,
             queued: large && self.pressed,
+            labelled: large && self.labelled,
             picked: self.picked,
-            picks: self.picked.filter(|_| large),
+            // A press reads the text that a field had, so the page keeps that text too.
+            picks: self
+                .picked
+                .or((self.pressed && self.mounted_reader).then_some(Picks { still: true }))
+                .filter(|_| large),
             press_point: large && self.press_point,
             routed: self.routed,
             discrete: self.discrete,

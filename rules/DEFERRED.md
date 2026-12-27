@@ -351,6 +351,14 @@ than the beta still needs that reason answered.
   the web, AppKit, UIKit, Android, Linux and Windows. A press without a
   pointer sequence has a click count of zero.
 
+- **What an event was meant for and what sent it** (LLP 1190 C10,
+  LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
+  `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, Android and Linux.
+  On the web it also covers `target`, `isPrimary`, the contact size, the
+  movement and the lock keys of a `PointerEvent`. The other hosts refuse a
+  read at check.
+
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
   pending the owner's ratification. An app-owned provider on iOS or the web may read,
@@ -393,8 +401,11 @@ than the beta still needs that reason answered.
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
   editor can use the panel’s typed colors in `::backdrop`, inline or in a
-  reusable style, so a scheme change preserves the open draft. Native
-  backdrop painting remains deferred.
+  reusable style, so a scheme change preserves the open draft.
+
+- **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
+  releases `::backdrop` on Android, with its blur, and the color on Linux.
+  iOS, macOS and Windows still refuse the part.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner

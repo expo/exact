@@ -1,5 +1,6 @@
 //! The values that the app saves for its placed widgets (LLP 1126.000 D8).
 use crate::{CoreEngine, Session};
+use exact_core_plan::host_facts::placed_widgets;
 use exact_plan::{Plan, TypesId, Value};
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -119,6 +120,36 @@ pub unsafe extern "C" fn exact_session_widget_values(
     let bytes = session.output(saved);
     (*text, *size) = (bytes.as_ptr(), bytes.len());
     1
+}
+
+/// `json` holds the answer to `placedWidgets(kind=…)` for `kind`. Answers as [`crate::take_facts`]
+/// does.
+///
+/// # Safety
+/// The caller exclusively owns this live session for the turn. `kind` and `json` are readable for
+/// their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_placed_widgets(
+    raw: *mut c_void,
+    kind: *const u8,
+    kind_len: usize,
+    json: *const u8,
+    len: usize,
+) -> i32 {
+    let session = &mut *raw.cast::<Session>();
+    let texts = crate::read(kind, kind_len).and_then(|kind| Ok((kind, crate::read(json, len)?)));
+    if let (Ok((kind, _)), Ok(state)) = (&texts, session.engine()) {
+        let plan = state.engine.plan();
+        if !plan.resources.iter().any(|row| {
+            plan.str(row.source) == exact_plan::PLACED_WIDGETS
+                && exact_core_plan::host_facts::literal_target(plan, row) == Some(*kind)
+        }) {
+            return 0;
+        }
+    }
+    crate::take_facts(session, texts, |facts, (kind, json)| {
+        facts.surfaces.insert(placed_widgets(kind), json.into());
+    })
 }
 
 #[cfg(test)]

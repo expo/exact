@@ -3,6 +3,13 @@ import ObjectiveC
 import UIKit
 import WidgetKit
 
+func widgetFolder() -> URL? {
+  Bundle.main.bundleIdentifier.flatMap {
+    FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: "group.\($0).widgets")
+  }
+}
+
 /// Saves the values that `refresh` and `rows` name. The Home Screen is behind the app, so they
 /// wait until the app leaves the front. Of several windows, the one with the latest turn saves.
 @MainActor private final class WidgetValues: NSObject {
@@ -20,10 +27,7 @@ import WidgetKit
   }
 
   @objc func save() {
-    guard let session = host?.session, let id = Bundle.main.bundleIdentifier,
-      let folder = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: "group.\(id).widgets")
-    else { return }
+    guard let session = host?.session, let folder = widgetFolder() else { return }
     for (name, kinds, names) in widgetValues {
       let names = Array(names.utf8)
       var (bytes, count) = (nil as UnsafePointer<UInt8>?, 0)

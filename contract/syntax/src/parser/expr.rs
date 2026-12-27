@@ -419,19 +419,7 @@ impl Parser<'_> {
                 && next.col == span.col + field.chars().count() as u32
             {
                 if field == "from" && matches!(&e, Expr::Ident(n, _) if n == "Array") {
-                    let below = self.last;
-                    self.bump();
-                    let args = self.call_args()?;
-                    if args.len() != 1 || !self.eat_punct(".") || !self.at_ident("length") {
-                        return Err(SyntaxError {
-                            id: "syntax-method-call",
-                            message: "Write `Array.from(text).length` with one string to count Unicode scalars.".into(),
-                            span,
-                        });
-                    }
-                    self.bump();
-                    self.built(below.max(self.last), span)?;
-                    e = Expr::Call(ARRAY_FROM_LENGTH.into(), args, span);
+                    e = self.array_from_length(span)?;
                     self.record_expression(start, &mut e);
                     continue;
                 }
@@ -454,6 +442,12 @@ impl Parser<'_> {
                         continue;
                     }
                     unreachable!();
+                }
+                // An event's `getModifierState` is one field for each key.
+                if field == "getModifierState" {
+                    e = self.modifier_state(e, span)?;
+                    self.record_expression(start, &mut e);
+                    continue;
                 }
                 // @ref LLP 1116.015 D2 — a roster function whose first argument is
                 // its subject is called on it: `s.trim()` is `trim(s)`.
@@ -492,6 +486,42 @@ impl Parser<'_> {
             self.record_expression(start, &mut e);
         }
         Ok(e)
+    }
+
+    // The two calls below keep their temporaries off the stack of a nested expression.
+    #[inline(never)]
+    fn array_from_length(&mut self, span: Span) -> R<Expr> {
+        let below = self.last;
+        self.bump();
+        let args = self.call_args()?;
+        if args.len() != 1 || !self.eat_punct(".") || !self.at_ident("length") {
+            return Err(SyntaxError {
+                id: "syntax-method-call",
+                message:
+                    "Write `Array.from(text).length` with one string to count Unicode scalars."
+                        .into(),
+                span,
+            });
+        }
+        self.bump();
+        self.built(below.max(self.last), span)?;
+        Ok(Expr::Call(ARRAY_FROM_LENGTH.into(), args, span))
+    }
+
+    #[inline(never)]
+    fn modifier_state(&mut self, event: Expr, span: Span) -> R<Expr> {
+        let below = self.last;
+        self.next();
+        let args = self.call_args()?;
+        let Some(field) = crate::idioms::modifier_field(&args) else {
+            return Err(SyntaxError {
+                id: "syntax-method-call",
+                message: crate::idioms::MODIFIER_NAMES.into(),
+                span,
+            });
+        };
+        self.built(below.max(self.last), span)?;
+        Ok(Expr::Member(Box::new(event), field, span))
     }
 
     // Only expression positions distinguish updates from CSS's dashed names.

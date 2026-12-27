@@ -2524,8 +2524,8 @@
         [
           "editor_events",
           "u32",
-          [0, 31],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory."
+          [0, 63],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength."
         ],
         [
           "content_sizing",
@@ -2538,9 +2538,9 @@
           "u32",
           [
             0,
-            15
+            31
           ],
-          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2), text replacement (4) or writing suggestions (8)."
+          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2), text replacement (4), writing suggestions (8) or the spaces of a cut and a paste (16)."
         ],
         [
           "search",
@@ -6423,6 +6423,7 @@
     "smartQuotes",
     "smartDashes",
     "textReplacement",
+    "smartInsertDelete",
     "writingSuggestions",
     "keyboardAccessory",
     "enterKeyHint",

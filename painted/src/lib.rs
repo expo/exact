@@ -67,6 +67,9 @@ pub struct Drawing {
     pub colour: Option<TextColour>,
     pub picture: Option<Box<Picture>>,
     pub drawn_by_role: Option<RoleDrawing>,
+    /// Something the node shows that no field here holds, such as a shadow. A painter that
+    /// draws from this list refuses the node by it.
+    pub unread: Option<&'static str>,
     pub clip: Clip,
     /// The nearest box around the node that clips its content, in [`Read::clippers`].
     pub within: Option<u32>,
@@ -159,10 +162,48 @@ impl Accum {
                 role: kind.role(),
                 flags: item.node.flags,
             }),
+            unread: unread(s, node, kind),
             clip: s.scroll_clip(node).map_or(Clip::Unclipped, Clip::Rectangle),
             within: clipper(s, node),
         });
     }
+}
+
+fn unread(s: &Snapshot, node: u32, kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Svg | Kind::SvgPart => Some("a vector"),
+        Kind::Canvas => Some("a canvas"),
+        Kind::NativeView => Some("a native view"),
+        Kind::WebView => Some("a web view"),
+        Kind::Video => Some("a video"),
+        _ => effect(s, node),
+    }
+}
+
+/// Only a scene for a native host carries these.
+#[cfg(exact_native)]
+fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
+    use exact_scene::*;
+    let translucent = s
+        .row::<Effect>(node)
+        .is_some_and(|(row, _)| row.opacity != 1.);
+    [
+        (translucent, "an opacity"),
+        (s.row::<BoxShadow>(node).is_some(), "a shadow"),
+        (s.row::<ForegroundBlur>(node).is_some(), "a blur"),
+        (s.row::<KeyframeAnim>(node).is_some(), "an animation"),
+        (s.row::<LinearGradient>(node).is_some(), "a gradient"),
+        (s.row::<MarkdownRuns>(node).is_some(), "Markdown"),
+        (s.row::<Material>(node).is_some(), "a material"),
+        (s.row::<Transform>(node).is_some(), "a transform"),
+    ]
+    .into_iter()
+    .find_map(|(shown, what)| shown.then_some(what))
+}
+
+#[cfg(not(exact_native))]
+fn effect(_: &Snapshot, _: u32) -> Option<&'static str> {
+    None
 }
 
 #[cfg(exact_canvas_images)]
