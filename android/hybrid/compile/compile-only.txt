@@ -114,6 +114,7 @@ TimePickerStubKt.class
 TogglesStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
+VideoPartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class
 VirtualHitTestStubKt.class

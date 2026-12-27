@@ -709,7 +709,7 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 accept `disablepictureinpicture`, and Android also accepts `poster`.
 
 `startTime` and `endTime` play one part of a file on the web and in a
-standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
+standalone iOS, Mac or Android app. Linux and Windows refuse both settings.
 A character can keep all its moves in one file and go from one to the next.
 
 ```contract
@@ -742,12 +742,13 @@ show the whole file.
 
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
-iOS and macOS keep the last valid selection (initially the whole file)
-without sending an error. They treat a nonfinite time as an omitted bound.
+iOS, macOS and Android keep the last valid selection (initially the whole
+file) without sending an error. They treat a nonfinite time as an omitted bound.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
-  Before any other part, the last frame can stay for a frame or two.
+  Before any other part, the last frame can stay for a frame or two. On
+  Android it stays until the player has found the new place, also in a loop.
 - To start the new part at once, also call `fastSeek` with a time in it.
 - `loop=true` repeats the part until you set a new one.
 - `ended` fires each time a part ends and does not repeat. If no other

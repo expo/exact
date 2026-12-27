@@ -1141,6 +1141,8 @@ object PlainStubParityTest {
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
     stub_video_kt
+        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoPositions.kt"));
+    stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
     stub_video_kt.push(java.join("media/PlaybackServiceStub.kt"));
     stub_video_kt.push(java.join("media/MediaSource.kt"));

@@ -101,8 +101,8 @@ pub(crate) fn check_video(
         }
         match PropId::from_wire(b.id) {
             Some(Disablepictureinpicture) => continue,
+            Some(StartTime | EndTime) => continue,
             Some(Alpha | Poster) if host == AndroidCanvas => continue,
-            Some(StartTime | EndTime) if matches!(host, UIKit | AppKit) => continue,
             Some(
                 Poster
                 | Preload
@@ -112,8 +112,6 @@ pub(crate) fn check_video(
                 | Disableremoteplayback
                 | PreservesPitch
                 | PlaybackVisibilityThreshold
-                | StartTime
-                | EndTime
                 | PreferredPeakBitRate
                 | PreferredForwardBufferDuration
                 | AutomaticallyWaitsToMinimizeStalling

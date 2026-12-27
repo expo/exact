@@ -25,8 +25,9 @@ internal object VideoPlaybackTest {
     private const val LOOP = 1 shl 1
     private const val CONTROLS = 1 shl 5
     private const val BACKGROUND = 1 shl 6
-    private const val TICKS = 1 shl 10
+    private const val TICKS = 1 shl 11
     private const val STACKED = 1 shl 9
+    private const val PART = 1 shl 10
 
     class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
         val scene = SceneState()
@@ -73,19 +74,31 @@ internal object VideoPlaybackTest {
 
         fun row(
             flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f, whole: Boolean = false,
-            file: String = "clip.mp4", seek: Int? = null, node: Int = 1,
+            file: String = "clip.mp4", seek: Int? = null, node: Int = 1, part: ClosedRange<Double>? = null,
         ) {
             val payload = if (':' in file) file else "https://example.org/$file"
             source = payload.substringBefore('\u0000')
-            val src = payload.toByteArray()
+            val times = part?.run { "\u0000%016x\u0000%016x".format(start.toBits(), endInclusive.toBits()) }.orEmpty()
+            val src = (payload + times).toByteArray()
             val tail = ByteBuffer.allocate(64 + src.size).order(ByteOrder.LITTLE_ENDIAN)
             tail.putInt(0x45585644).put(if (whole) 1 else 0).putInt(0).putInt(1)
-            tail.putInt(node).putInt(flags).put(0).putFloat(volume).putFloat(rate).putFloat(position)
+            tail.putInt(node).putInt(if (part == null) flags else flags or PART).put(0).putFloat(volume).putFloat(rate).putFloat(position)
             tail.putInt(src.size).put(src).flip()
             host.applyTail(tail)
             check(!tail.hasRemaining()) { "the host left ${tail.remaining()} bytes of the row" }
             seek?.let { host.seek(node, it) }
             host.sync()
+        }
+
+        /** The time until the host looks for the end of the part. */
+        val waits get() = Handler.delayed.singleOrNull { it.key is VideoPart }?.value
+
+        /** Lets that look come with the playhead at [ms]. */
+        fun reach(ms: Int) {
+            player.position = ms
+            val look = Handler.delayed.single { it.key is VideoPart }
+            Handler.delayed.remove(look)
+            look.key.run()
         }
 
         /** Runs `fastSeek` in a scene that changes nothing else. */
@@ -137,6 +150,12 @@ internal object VideoPlaybackTest {
         eventsInTheBackground()
         eventsWithoutTimes()
         if (VIDEO_ALPHA) stacked()
+        if (VIDEO_PART) {
+            onePart()
+            oneAfterAnother()
+            partsOffScreen()
+            partsAtRest()
+        }
         if (VIDEO_POSTER) posters()
         if (ExactVideoControls.ENABLED) {
             fromTheControls()
@@ -473,6 +492,172 @@ internal object VideoPlaybackTest {
         clip.player.complete()
         clip.heard.expect("durationchange 60.0, play, ended", "a video without times")
         clip.host.onDestroy()
+    }
+
+    private fun partClip(flags: Int, part: ClosedRange<Double>) = Clip {
+        hear()
+        row(flags or TICKS, part = part)
+    }.also { it.player.prepare() }
+
+    /** A player has no end to set, so the host pauses it before the frame that starts there. */
+    private fun onePart() {
+        val clip = partClip(PLAYING, 2.0..5.0)
+        val heard = clip.heard
+        clip.told("volume 1.0,1.0 seek 2000 closest start", "the start")
+        clip.player.finishSeek(2_000)
+        check(clip.waits == 2_958L) { "the end is ${clip.waits} ms away" }
+        clip.reach(4_000)
+        check(clip.waits == 958L) { "after a pause for data the end is ${clip.waits} ms away" }
+        clip.told("", "the middle")
+        clip.reach(4_960)
+        clip.told("pause", "the end")
+        clip.row(PLAYING or TICKS, part = 2.0..5.0)
+        clip.told("", "the video rests at the end")
+        heard.expect("durationchange 60.0, play, timeupdate 2.0, timeupdate 5.0, ended", "one play")
+
+        clip.row(PAUSED or TICKS, part = 2.0..5.0)
+        clip.row(PLAYING or TICKS, part = 2.0..5.0)
+        clip.told("seek 2000 closest", "Play at the end")
+        clip.player.finishSeek(2_000)
+        clip.told("start", "back at the start")
+        heard.expect("play, timeupdate 2.0", "Play at the end")
+        clip.seek(1_000)
+        clip.told("seek 2000 closest", "a move to before the part")
+        clip.player.finishSeek(2_000)
+        clip.seek(30_000)
+        clip.told("seek 4999 closest", "a move past the part")
+        clip.player.finishSeek(4_999)
+        clip.told("pause", "the end after that move")
+        heard.expect("timeupdate 2.0, timeupdate 4.999, timeupdate 5.0, ended", "moves")
+
+        clip.row(LOOP or TICKS, rate = 2f, part = 2.0..5.0)
+        clip.told("seek 2000 closest", "a loop that is turned on at the end")
+        clip.player.finishSeek(2_000)
+        check(clip.player.take().startsWith("start")) { "the loop plays" }
+        check(!clip.player.isLooping && clip.waits == 1_458L) { "at double speed the end is ${clip.waits} ms away" }
+        for (turn in 1..2) {
+            clip.reach(4_920)
+            clip.told("pause seek 2000 closest", "turn $turn")
+            check(clip.waits == null) { "the host looks for the end before the player is back" }
+            clip.player.finishSeek(2_000)
+            clip.told("start", "turn $turn goes on")
+        }
+        heard.expect("play, timeupdate 2.0, timeupdate 2.0, timeupdate 2.0", "a loop has no end")
+        clip.host.onDestroy()
+    }
+
+    /** A new part starts when the one that plays ends. */
+    private fun oneAfterAnother() {
+        val clip = partClip(LOOP, 0.0..2.0)
+        val heard = clip.heard
+        clip.told("volume 1.0,1.0 start", "a part from the start of the file")
+        clip.row(PLAYING or TICKS, part = 8.0..10.0)
+        clip.told("", "a part waits for its turn")
+        clip.reach(1_960)
+        clip.told("pause seek 8000 closest", "its turn")
+        clip.player.finishSeek(8_000)
+        clip.told("start", "the second part")
+        heard.expect("durationchange 60.0, play, timeupdate 2.0, ended, timeupdate 8.0", "the end of the first part")
+
+        clip.row(PLAYING or TICKS, part = 10.0..12.0)
+        clip.reach(9_960)
+        clip.reach(10_003)
+        clip.told("", "a part that starts at the end of the last one")
+        check(clip.waits == 1_955L) { "the end of the third part is ${clip.waits} ms away" }
+        heard.expect("timeupdate 10.0, ended", "the end of the second part")
+
+        clip.row(PLAYING or TICKS, part = 20.0..22.0)
+        clip.seek(21_000)
+        clip.told("seek 21000 closest", "a move into the part that waits")
+        clip.player.finishSeek(21_000)
+        clip.row(PLAYING or TICKS, part = 30.0..32.0)
+        clip.row(PLAYING or TICKS, part = 20.0..22.0)
+        clip.reach(21_960)
+        clip.told("pause", "a part that was taken back")
+        heard.expect("timeupdate 21.0, timeupdate 22.0, ended", "the end of the last part")
+
+        clip.row(PLAYING or TICKS, part = 50.0..70.0)
+        clip.player.finishSeek(50_000)
+        clip.told("seek 50000 closest start", "a new part at the end")
+        check(clip.waits == null) { "the player ends the file by itself" }
+        clip.row(PLAYING or TICKS)
+        clip.player.complete()
+        clip.told("seek 0", "the whole file after the end of the file")
+        clip.player.finishSeek(0)
+        clip.told("start", "the whole file")
+        heard.expect("play, timeupdate 50.0, timeupdate 60.0, ended, timeupdate 0.0", "back to the whole file")
+        clip.host.onDestroy()
+
+        val whole = heardClip(LOOP)
+        whole.row(LOOP or TICKS, part = 3.0..4.0)
+        check(!whole.player.isLooping) { "the whole file ends for its first part" }
+        whole.player.take()
+        whole.player.complete()
+        whole.told("seek 3000 closest", "the first part")
+        whole.host.onDestroy()
+    }
+
+    /** The part and the one that waits stay while the app or the page is out of sight. */
+    private fun partsOffScreen() {
+        val clip = partClip(PLAYING, 2.0..5.0)
+        clip.player.finishSeek(2_000)
+        clip.player.take()
+        clip.host.onPause()
+        clip.reach(4_960)
+        clip.told("pause", "Home")
+        clip.player.position = 3_000
+        clip.host.onResume()
+        clip.told("start", "the return to the app")
+        check(clip.waits == 1_958L) { "after the return the end is ${clip.waits} ms away" }
+
+        clip.row(PLAYING or TICKS, part = 8.0..10.0)
+        clip.leaveAndReturn()
+        clip.player.prepare()
+        clip.told("volume 1.0,1.0 seek 3000 closest start", "the return to the page")
+        clip.player.finishSeek(3_000)
+        clip.reach(4_960)
+        clip.told("pause seek 8000 closest", "the part that waited")
+        clip.player.finishSeek(8_000)
+        clip.player.take()
+        clip.reach(9_960)
+        clip.leaveAndReturn()
+        clip.player.prepare()
+        clip.told("volume 1.0,1.0 seek 9999 closest", "a video that ended off screen")
+        clip.leaveAndReturn { clip.row(PLAYING or TICKS, part = 1.0..2.0) }
+        clip.player.prepare()
+        clip.told("volume 1.0,1.0 seek 1000 closest start", "a new part for it")
+        clip.host.onDestroy()
+    }
+
+    private fun partsAtRest() {
+        val clip = partClip(PAUSED, 2.0..5.0)
+        clip.told("volume 1.0,1.0 seek 2000 closest", "a paused video shows its start")
+        clip.player.finishSeek(2_000)
+        clip.row(PAUSED or TICKS, part = 8.0..10.0)
+        clip.told("seek 8000 closest", "a new part")
+        clip.player.finishSeek(8_000)
+        clip.told("", "the video stays paused")
+        clip.row(PLAYING or TICKS, part = 1.0..3.0)
+        clip.told("seek 1000 closest", "a new part with Play")
+        clip.player.finishSeek(1_000)
+        clip.told("start", "a new part with Play")
+        clip.row(PLAYING or TICKS, part = 4.0..3.0)
+        clip.reach(2_960)
+        clip.told("pause", "times that select nothing")
+        clip.row(PLAYING or TICKS, part = 20.0..30.0)
+        clip.player.finishSeek(20_000)
+        clip.player.take()
+        clip.row(PAUSED or TICKS, part = 8.0..10.0)
+        clip.told("pause seek 8000 closest", "Pause with a new part")
+        clip.player.finishSeek(8_000)
+        clip.told("", "the new part stays paused")
+        clip.host.onDestroy()
+
+        val other = partClip(PLAYING, 2.0..5.0)
+        other.row(PLAYING or TICKS, file = "other.mp4", part = 7.0..9.0)
+        MediaPlayer.latest.prepare()
+        check(MediaPlayer.latest.take().endsWith("seek 7000 closest start")) { "another file starts with its own part" }
+        other.host.onDestroy()
     }
 
     private fun backgroundStory() {

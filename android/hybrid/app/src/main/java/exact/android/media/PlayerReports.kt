@@ -87,8 +87,9 @@ internal class PlayerReports(
         }
     }
 
-    fun ends(node: Int) {
-        players[node]?.ends()
+    /** A video that [goesOn] with another part of its file does not stop. */
+    fun ends(node: Int, at: Int = 0, goesOn: Boolean = false) {
+        players[node]?.ends(at, goesOn)
     }
 
     fun fails(node: Int) {
@@ -144,10 +145,12 @@ internal class PlayerReports(
             stops()
         }
 
-        fun ends() {
-            rest()
-            running = false
-            tell(length)
+        fun ends(at: Int, goesOn: Boolean) {
+            if (!goesOn) {
+                rest()
+                running = false
+            }
+            tell(if (at > 0) at else length)
             report(ENDED)
         }
 
@@ -193,7 +196,7 @@ internal class PlayerReports(
         const val DURATION = 57
 
         /** `PLAYER_TICKS` in `android/hybrid/src/player.rs`. */
-        private const val TICKS = 1 shl 10
+        private const val TICKS = 1 shl 11
         private const val TICK_MS = 250L
     }
 }
