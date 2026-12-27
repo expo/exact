@@ -17,7 +17,7 @@ internal const val CANVAS_CAPTURE = true
 private const val EXCP = 0x45584350
 
 /** `capture` in the `native_events` of `scene/tables/scene.json`. */
-internal const val CAPTURE_EVENT = 69
+internal const val CAPTURE_EVENT = 70
 
 /** Why there is no file: a DOMException's name and a sentence. */
 private class CaptureRefused(val error: String, message: String) : Exception(message)
