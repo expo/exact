@@ -1,4 +1,5 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
+use crate::control::Inert;
 use crate::control_emission::{
     choose, disabled_guard, optional, pick, select, select_template, RowHooks,
 };
@@ -824,6 +825,7 @@ pub(crate) fn runtime_for_plan(
     early: String,
     press_keys: bool,
     fieldset: bool,
+    inert: Inert,
 ) -> String {
     runtime_for(
         &kinds(plan),
@@ -838,6 +840,7 @@ pub(crate) fn runtime_for_plan(
             bound_dialog: contract::binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
+            inert,
             swipe_toggles: exact_core_plan::swipes::has_swipe_toggles(plan),
             pan_start: pan_start(plan),
             pan_switch: pan_switch(plan),
@@ -1310,7 +1313,11 @@ fn runtime_for(
         out.push_str("if(row.event[0]==='paste'){attachPaste(n,run);return;}");
     }
     let drag = drags(kinds);
-    removal.push_str(&hooks.drop_tokens.scripts(hooks.drag_record, drag));
+    removal.push_str(
+        &hooks
+            .drop_tokens
+            .scripts(hooks.drag_record, drag, hooks.inert),
+    );
     if drag {
         out.push_str("if(row.event[0]==='dragenter'||row.event[0]==='dragleave'){(n._drag??={})[row.event[0]]=run;return;}");
     }
@@ -1318,11 +1325,17 @@ fn runtime_for(
         // During dragover the browser exposes the types but protects the files.
         out.push_str("if(row.event[0]==='drop'){");
         out.push_if(drag, "(n._drag??={}).drop=true;");
-        out.push_str(if hooks.drop_tokens.listed {
-            "const takes=e=>(e._drop??=n)===n&&e.dataTransfer&&dropFits(e,n);n.addEventListener('dragover',e=>{if(takes(e))e.preventDefault()});n.addEventListener('drop',e=>{if(takes(e)){e.preventDefault();run(e)}});return;}"
+        let listen = if hooks.drop_tokens.listed {
+            "const takes=e=>OPEN(e._drop??=n)===n&&e.dataTransfer&&dropFits(e,n);n.addEventListener('dragover',e=>{if(takes(e))e.preventDefault()});n.addEventListener('drop',e=>{if(takes(e)){e.preventDefault();run(e)}});return;}"
         } else {
-            "n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}"
-        });
+            "n.addEventListener('dragover',e=>{if(OPENe.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(OPENe.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}"
+        };
+        // A drag over an open dialog also passes the inert targets around the dialog.
+        let open = match hooks.inert {
+            Inert::Ancestors => String::new(),
+            inert => format!("!{}&&", inert.blocks("n")),
+        };
+        out.push_str(&listen.replace("OPEN", &open));
     }
     out.push_if(
         intersect,
@@ -1343,16 +1356,14 @@ fn runtime_for(
         }
         let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
         let parts = [("start", hooks.pan_start), ("switch", hooks.pan_switch)];
-        removal.push_str(&select(&pan, &parts));
+        removal.push_str(&hooks.inert.guard(&select(&pan, &parts)));
         out.push_str("if(row.event[1]==='LayoutPan'){const type=row.event[0];if(type==='panrelease'&&n.dataset.exactGesture!==undefined)n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});else attachLayoutPan(n,type,run);return;}");
     } else if kinds.contains(&EventKind::Panrelease) {
         out.push_str("if(row.event[1]==='LayoutPan'){n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});return;}");
     }
     if kinds.contains(&EventKind::Heightrelease) {
-        removal.push_str(&disabled_guard(
-            include_str!("height-drag.js"),
-            hooks.fieldset,
-        ));
+        let drag = disabled_guard(include_str!("height-drag.js"), hooks.fieldset);
+        removal.push_str(&hooks.inert.guard(&drag));
         out.push_str("if(row.event[1]==='HeightDrag'){if(n.dataset.exactGesture!==undefined){n.$heightrelease=(h,v)=>run({stopPropagation(){},height:h,velocity:v});return;}attachHeightDrag(n,run);return;}");
     }
     out.push_if(has(Attachment::Gesture) || has(Attachment::Reorder), "if(row.event[1]==='Gesture'){const k=row.event[0];const h=(...a)=>run({stopPropagation(){},detail:a,target:a[0],velocity:a[1],height:a[0]});if(k==='swiperight')n.$swipe=h;else if(k==='swipeleft')n.$swipeleft=h;else if(k==='detentrelease')n.$detentrelease=h;else if(k==='transformrelease')n.$trelease=h;else if(k==='transformgeometry')n.$tgeometry=h;else if(k==='dblclick')n.$dblclick=h;else if(k==='longpress')n.$longpress=h;else if(k==='heightrelease')n.$heightrelease=h;return;}if(row.event[1]==='Reorder'){n.$reorderdrop=(item,before,ev)=>run({stopPropagation(){},item,before,from:ev?.from??'',to:ev?.to??''});return;}");
@@ -1445,8 +1456,9 @@ pub(crate) fn wire(
     early: String,
     press_keys: bool,
     fieldset: bool,
+    inert: Inert,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true, early, press_keys, fieldset);
+    let helper = runtime_for_plan(plan, multi, true, early, press_keys, fieldset, inert);
     if helper.is_empty() {
         return Ok(runtime.into());
     }

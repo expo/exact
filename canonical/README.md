@@ -5,7 +5,7 @@ chooses it; the platform's own drawing is the default (LLP 1172.023.007).
 
 `lower` turns the list into a page of quads, glyphs and vector parts in device pixels. `Renderer` keeps the page
 and draws it at any scroll position, and keeps each glyph and vector part it has drawn in an atlas. The host owns
-the device and submits the frames. The renderer draws boxes, solid borders, rectangular clips,
+the device and submits the frames. The renderer draws boxes, solid borders, clips,
 upright text, pictures and vectors, and refuses a page with anything else.
 
 The host says in `Pictures` which pictures it has and how large they are, and keeps the pictures
@@ -16,8 +16,12 @@ element (`exact_vector::lower::lower_catalogue` for `Catalogue::Desktop`).
 `Tiles` keeps a page as textures that the window system moves, and plans for each refresh which to
 draw, which to show and which are free. A host calls `plan` for a refresh, submits its frame, shows
 its layers and says when the GPU is `done`. It gives a submitted frame back with `reuse`, so that
-the next one takes no new memory. `checks/scroll/layers.rs` is such a host, for Core Animation. A
+the next one takes no new memory. `apple/src/layers.rs` is such a host, for Core Animation. A
 window system that takes no textures is given whole frames, from `Renderer`.
+
+`apple/` is the archive that a Mac app with `"renderer": "canonical"` links (D11).
+`include/Canonical.h` is all that the host calls. The host's side is
+`host/macos/swift/Canonical.swift`, and `apple/tool/src/build/canonical.rs` builds the archive.
 
 `text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
 shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it
@@ -58,6 +62,9 @@ difference before you commit it.
 ```sh
 EXACT_PAGES=/tmp/pages cargo run --manifest-path canonical/checks/Cargo.toml --example page -- shop shop/product/hearthline
 ```
+
+On a Mac, `cargo test -p exact-macos --test appkit_hardware -- --ignored the_canonical_renderer`
+builds a small app that chooses this renderer, and looks at the pixels of its window.
 
 `checks/scroll/` holds two programs that scroll one list in a Mac window, drawn by this renderer and
 by AppKit, to compare what each costs.

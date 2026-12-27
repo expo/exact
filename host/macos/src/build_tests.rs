@@ -1446,3 +1446,30 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
     }
     assert!(out.path().join("work/.mac-build.lock").exists());
 }
+
+#[test]
+fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() {
+    let source = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
+    let plan = contract::compile(source).unwrap();
+    for canonical in [false, true] {
+        let mut config = super::MacosAppConfig::defaults_for("Drawn");
+        config.canonical = canonical;
+        let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
+        let (header, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(header.contains("#include \"Canonical.h\""), canonical);
+        let line = links.lines().find(|line| line.contains("macosIsCanonical"));
+        assert!(line.unwrap().ends_with(&canonical.to_string()), "{line:?}");
+        assert_eq!(links.contains("MacCanonical.of(host)?.show()"), canonical);
+        let args = args.join(" ");
+        for flag in [
+            "canonical-text",
+            "exact_tier2_text",
+            "exact_typography",
+            "exact_canvas_images",
+            "exact_vectors",
+        ] {
+            assert_eq!(args.contains(flag), canonical, "{flag}: {args}");
+        }
+        assert!(!(canonical && selected.worker_engine));
+    }
+}
