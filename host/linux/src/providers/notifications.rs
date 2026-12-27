@@ -57,7 +57,7 @@ fn failure(error: glib::Error) -> String {
 
 pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(), String> {
     if let Some(path) = args.get("tapUrl").and_then(Json::as_str) {
-        if !exact_linux_api::origin::local_path(path)
+        if !exact_linux_api::origin::reminder_path(path)
             || !destinations.is_some_and(|plan| {
                 crate::desktop::LaunchUrl::reminder(path)
                     .check(plan)
@@ -156,7 +156,7 @@ pub(crate) fn consume(dir: &Path, token: &str, expected: Option<&str>) -> Option
         return None;
     }
     let (id, url): (String, String) = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
-    if expected.is_some_and(|s| s != id) || !exact_linux_api::origin::local_path(&url) {
+    if expected.is_some_and(|s| s != id) || !exact_linux_api::origin::reminder_path(&url) {
         return None;
     }
     fs::remove_file(path).ok()?;

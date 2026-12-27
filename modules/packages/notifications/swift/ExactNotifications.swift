@@ -203,17 +203,31 @@ public func exactValidateNotificationTapUrl(
   return url
 }
 
-private func exactReminderPath(_ raw: String) throws -> String {
+private func exactValidateReminderPath(_ raw: String) throws -> String {
   guard raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 2048,
-    !raw.contains("#"), !raw.contains("\\"),
+    !raw.contains("\\"),
     raw.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
-    let path = raw.split(separator: "?", maxSplits: 1).first,
+    let path = raw.split(maxSplits: 1, whereSeparator: { $0 == "?" || $0 == "#" }).first,
     !exactHasDotSegmentTraversal(String(path))
   else {
     throw ModuleCallError.invalidArgument(
       field: "tapUrl", detail: "Use a declared app path such as /imports/42.")
   }
   return raw
+}
+
+extension UNNotificationResponse {
+  /// The app path that this response opens. Nil for a push, for an action other than the tap
+  /// itself and for a reminder without a path.
+  public var exactReminderPath: String? {
+    let request = notification.request
+    guard actionIdentifier == UNNotificationDefaultActionIdentifier,
+      request.identifier.hasPrefix(exactReminderPrefix),
+      !(request.trigger is UNPushNotificationTrigger),
+      let path = request.content.userInfo["exact.tapUrl"] as? String
+    else { return nil }
+    return try? exactValidateReminderPath(path)
+  }
 }
 
 private func exactHasDotSegmentTraversal(_ path: String) -> Bool {
@@ -314,6 +328,7 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
   /// The windows and sessions that joined.
   @MainActor private var members = 0
 
+  /// The app delegate, when it opens the pages of reminders.
   private weak var reminderDelegate: UNUserNotificationCenterDelegate?
 
   @MainActor private init(prior: UNUserNotificationCenterDelegate?) {
@@ -413,8 +428,7 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     withCompletionHandler completionHandler: @escaping @Sendable () -> Void
   ) {
     let request = response.notification.request
-    if request.identifier.hasPrefix(exactReminderPrefix),
-      request.content.userInfo["exact.tapUrl"] != nil, let reminderDelegate,
+    if response.exactReminderPath != nil, let reminderDelegate,
       reminderDelegate.responds(
         to: #selector(Self.userNotificationCenter(_:didReceive:withCompletionHandler:)))
     {
@@ -541,7 +555,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     }
     var validatedTapUrl: String?
     if let tapUrl = reminder.tapUrl, tapUrl.hasPrefix("/") {
-      validatedTapUrl = try exactReminderPath(tapUrl)
+      validatedTapUrl = try exactValidateReminderPath(tapUrl)
     } else if let tapUrl = reminder.tapUrl {
       validatedTapUrl = try exactValidateNotificationTapUrl(
         tapUrl,
@@ -653,7 +667,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     try args.validate()
     let time = try ExactReminderTime(at: args.at, daily: args.daily)
     // Refuse an external destination before asking for permission.
-    let path = try args.tapUrl.map(exactReminderPath)
+    let path = try args.tapUrl.map(exactValidateReminderPath)
     let reminder = ExactLocalReminder(
       id: args.id, title: args.title, body: args.body ?? "", time: time, tapUrl: path)
     guard args.requestPermission == true else {

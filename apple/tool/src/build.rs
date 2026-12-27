@@ -1284,7 +1284,7 @@ fn build_at(
         sources.element_actions();
         let sandbox = simulator || development;
         own.packages
-            .link_notifications(&plan, sandbox, &mut registry, &mut sources);
+            .link_notifications(sandbox, &mut registry, &mut sources);
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);

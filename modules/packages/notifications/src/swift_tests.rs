@@ -67,7 +67,7 @@ struct Probe {
       sessionId: 7, generation: 1, owner: 0, requestId: 1, origin: .userGesture,
       userActivation: true, foreground: true)
     let note = ExactNotifications_ScheduleLocalArgs(
-      id: "r1", title: "Review", body: "Chapter 3", tapUrl: "/imports/42", requestPermission: true)
+      id: "r1", title: "Review", body: "Chapter 3", tapUrl: "/imports/42#top", requestPermission: true)
     do {
       try await session.scheduleLocal(context: call, args: note)
       fatalError("a denied reminder was accepted")
@@ -78,8 +78,8 @@ struct Probe {
     try! await session.scheduleLocal(context: call, args: note)
     precondition(center.prompts == 2 && center.bodies == ["Chapter 3"])
 
-    precondition(center.destination == "/imports/42", "missing reminder path")
-    for path in ["//evil.test", "/../x", "/%2e%2e/x", "/a%2fb", "https://example.com/x"] {
+    precondition(center.destination == "/imports/42#top", "missing reminder path")
+    for path in ["//evil.test", "/../x#a", "/%2e%2e/x", "/a%2fb", "https://example.com/x"] {
       let bad = ExactNotifications_ScheduleLocalArgs(
         id: "r2", title: "Review", tapUrl: path, requestPermission: true)
       do {
@@ -320,4 +320,89 @@ import UserNotifications
     let seeded = adapter.replace("settings.badgeSetting", "settings.alertSetting");
     let error = run_slice_probe("settings", &seeded, probe, "coupled").unwrap_err();
     assert!(error.contains("badge choice lost"), "{error}");
+}
+
+/// `ReminderTap.swift` and the router that hands it a response, without their platform.
+fn tap_sources() -> String {
+    let router = ADAPTER
+        .replace("  import UIKit\n", "")
+        .replace("#if os(iOS)", "#if true")
+        // The stand-ins are internal.
+        .replace("public ", "");
+    let tap = include_str!("../swift/ReminderTap.swift")
+        .replace("import ExactNotifications\nimport UIKit\n", "");
+    format!("{router}\n{tap}")
+}
+
+#[test]
+#[ignore = "hourly: compiles ReminderTap.swift with swiftc"]
+fn a_reminder_opens_its_page_once_for_each_delivery() {
+    let probe = include_str!("../tests/ReminderTapProbe.swift");
+    let sources = tap_sources();
+    run_slice_probe("local", &sources, probe, "tap").unwrap();
+
+    let seeds = [
+        (
+            "  UNUserNotificationCenter.current().delegate = app\n",
+            "",
+            "no delegate heard the tap",
+        ),
+        (
+            "        waitingReminder = tap\n",
+            "",
+            "a tap before the first window was lost",
+        ),
+        (
+            "  app?.waitingReminder = nil\n",
+            "",
+            "two windows took one tap",
+        ),
+        (
+            "as? String != delivery else",
+            "as? String != \"\" else",
+            "one delivery opened twice",
+        ),
+        (
+            "\\(notification.date.timeIntervalSinceReferenceDate):",
+            "",
+            "the connection lost its tap",
+        ),
+        (
+            "actionIdentifier == UNNotificationDefaultActionIdentifier,\n",
+            "",
+            "another action opened a page",
+        ),
+        (
+            "      !(request.trigger is UNPushNotificationTrigger),\n",
+            "",
+            "a push opened a page",
+        ),
+        (
+            "      request.identifier.hasPrefix(exactReminderPrefix),\n",
+            "",
+            "a foreign notification opened a page",
+        ),
+        (
+            "if response.exactReminderPath != nil,",
+            "if request.content.userInfo[\"exact.tapUrl\"] != nil,",
+            "`onTap` missed a response",
+        ),
+        (
+            "      screen.sessions.forEach { $0.syncWindowAuthFence() }\n",
+            "",
+            "opened before the account check",
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (index, (anchor, seeded, message)) in seeds.into_iter().enumerate() {
+            let sources = &sources;
+            scope.spawn(move || {
+                assert_eq!(sources.matches(anchor).count(), 1, "{anchor}");
+                let seeded = sources.replace(anchor, seeded);
+                let tag = format!("tap-{index}");
+                let error = run_slice_probe("local", &seeded, probe, &tag).unwrap_err();
+                assert!(error.contains(message), "{anchor}: {error}");
+            });
+        }
+    });
 }

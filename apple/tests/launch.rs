@@ -17,7 +17,8 @@ const UIKIT: &str = r#"
 class UIView: UIResponder {}
 class UIViewController: UIResponder {}
 final class SessionView: UIView {}
-final class AppDelegate: UIResponder {}
+final class AppDelegate: UIResponder { var hearsReminders = false }
+@MainActor func receiveReminderTaps(_ app: AppDelegate) { app.hearsReminders = true }
 @MainActor final class UIApplication {
   struct LaunchOptionsKey: Hashable {}
   static let shared = UIApplication()
@@ -57,6 +58,7 @@ func followPlacedWidgets(_: SessionView) {}
     let delegate = AppDelegate()
     app.delegate = delegate
     check(delegate.application(app, willFinishLaunchingWithOptions: nil), true)
+    check(delegate.hearsReminders, true)
     let launched = recorder(AppModuleHost.attached(to: delegate))
     check(launched?.launches, 1)
     let (screen, first, second) = (UIViewController(), SessionView(), SessionView())
@@ -108,9 +110,12 @@ fn seeded_launches_are_refused() {
     let launch = "launchAppModules(AppModuleHost.owned(by: self))";
     assert_eq!(APP.matches(call).count(), 1);
     assert_eq!(HOOK.matches(launch).count(), 1);
+    let taps = "receiveReminderTaps(self)";
+    assert_eq!(HOOK.matches(taps).count(), 1);
     for (tag, app, hook) in [
         ("launch-kept", APP.replace(call, ""), HOOK.into()),
         ("launch-idle", APP.into(), HOOK.replace(launch, "")),
+        ("launch-deaf", APP.into(), HOOK.replace(taps, "")),
     ] {
         assert!(!run(tag, &app, &hook).status.success(), "{tag}");
     }
