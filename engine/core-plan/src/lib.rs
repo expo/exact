@@ -1301,8 +1301,6 @@ impl Links {
 #[cfg(exact_fixed_boxes)]
 mod fixed;
 #[cfg(exact_fixed_boxes)]
-pub use fixed::uses_fixed;
-#[cfg(exact_fixed_boxes)]
 pub use tags::contains_fixed;
 pub mod lists;
 mod rows;
@@ -1315,7 +1313,7 @@ use rows::Sources;
 #[cfg(not(exact_core_no_std))]
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
-pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
+pub use translate::{fixed_position, href, mount_order, uses_fixed, valid_href_scheme};
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;

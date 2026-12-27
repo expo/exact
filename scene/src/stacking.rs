@@ -30,7 +30,7 @@ impl Inputs {
     }
 
     pub fn own_eq(self, other: Self) -> bool {
-        self.0 == other.0
+        self.0 == other.0 && self.2 == other.2
     }
 }
 

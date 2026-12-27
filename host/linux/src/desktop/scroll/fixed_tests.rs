@@ -4,7 +4,6 @@ use crate::desktop::layers::{
     bounds,
     tests::{in_window, labelled, Hand},
 };
-use std::time::Duration;
 
 const PAGE: &str = r##"component App
   state picked = -1
@@ -20,7 +19,12 @@ const PAGE: &str = r##"component App
           view position="fixed" right=20 bottom=10 width=80 height=40 background-color="#aa0000"
             button "Add" press=pick(100) width=60 height=40
       text (picked == 100 ? "Added" : `Picked ${picked}`)
+      view translate="0px 0px" width=180 height=100
+        scroll width=180 height=60
+          view width=180 height=300
+          button "Local" position="fixed" right=0 bottom=0 width=80 height=40 press=pick(200)
       view width="100%" height=900 background-color="#eeeeee"
+      text "End"
 "##;
 
 fn axes(window: &Window) -> [Adjustment; 2] {
@@ -35,30 +39,51 @@ fn axes(window: &Window) -> [Adjustment; 2] {
     [list, page].map(|port| port.vadjustment())
 }
 
+async fn painted(window: &Window) {
+    let clock = window.frame_clock().unwrap();
+    let (send, receive) = futures_channel::oneshot::channel();
+    let once = Cell::new(Some(send));
+    let handler = clock.connect_after_paint(move |_| {
+        if let Some(send) = once.take() {
+            let _ = send.send(());
+        }
+    });
+    window.queue_draw();
+    receive.await.unwrap();
+    clock.disconnect(handler);
+}
+
 async fn use_a_fixed_button() {
     let hand = Hand::opened("Row 0").await;
-    let settle = || glib::timeout_future(Duration::from_millis(300));
     let place = || bounds(&labelled(hand.0.upcast_ref(), "Add").unwrap(), &hand.0).unwrap();
-    settle().await;
+    painted(&hand.0).await;
+    let local = || bounds(&labelled(hand.0.upcast_ref(), "Local").unwrap(), &hand.0).unwrap()[1];
     let start = place();
     let [list, page] = axes(&hand.0);
-    // The page is as tall as its content, which a box fixed below it cannot extend.
+    assert!(page.upper() >= page.page_size() + 60.);
     let extent = page.upper();
     list.set_value(600.);
-    settle().await;
+    painted(&hand.0).await;
+    assert_eq!(list.value(), 600.);
     assert_eq!(place(), start);
     hand.click("1", "Add").await;
     hand.shows("Added").await;
     assert_eq!(place(), start);
     hand.click("1", "Row 11").await;
     hand.shows("Picked 11").await;
+    // A translated ancestor holds its own fixed button and moves with the page.
+    hand.click("1", "Local").await;
+    hand.shows("Picked 200").await;
+    let before = local();
     page.set_value(60.);
-    settle().await;
+    painted(&hand.0).await;
     assert_eq!(place(), start);
+    assert_eq!(page.value(), 60.);
+    assert_eq!(local(), before - 60);
     // A revision that arrives while the page is scrolled keeps it there.
     hand.click("1", "Add").await;
     hand.shows("Added").await;
-    settle().await;
+    painted(&hand.0).await;
     assert_eq!((place(), page.upper()), (start, extent));
     hand.0.close();
 }

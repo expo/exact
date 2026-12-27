@@ -400,6 +400,31 @@ fn seeded_a_pinned_heading_stays_over_the_rows_that_pass_it() {
     assert_eq!(window.pixel(300, 60), 0x00aa00);
 }
 
+#[test]
+fn a_fixed_box_and_its_children_do_not_extend_the_page() {
+    let source = r#"component App
+  view
+    column width="100%" height=3000
+      view position="fixed" top=4000 width=80 height=40
+        view width=80 height=40 background-color="red"
+"#;
+    let window = Window::open(source, ONE);
+    let page = &window.host.frame.controls[0];
+    assert_eq!(page.port.as_ref().unwrap().extent.1, 3000);
+}
+
+#[test]
+fn a_fixed_box_inherits_the_opacity_of_the_root() {
+    let source = r#"component App
+  view
+    column width="100%" height="100%" opacity=0.5
+      view width=40 height=40 background-color="red"
+      view position="fixed" right=0 bottom=0 width=40 height=40 background-color="red"
+"#;
+    let window = Window::open(source, ONE);
+    assert_eq!(window.pixel(300, 220), window.pixel(20, 20));
+}
+
 // The outer page is taller than the window, so it scrolls too.
 const FIXED: &str = r##"component App
   state picked = -1
@@ -439,6 +464,10 @@ fn seeded_a_fixed_button_stays_and_takes_its_press_while_the_rows_scroll() {
     assert!(has(&window, "Picked 13"));
     // The page that it is written in scrolls below it too.
     assert_eq!(seen(&mut window, (230., 300.)), (blue, red));
+    let page = window.host.frame.controls[0].target;
+    let over_button = window.host.scroll_by(255., 225., Amount::Pixels(-60.));
+    assert_eq!(over_button, Some(page));
+    assert_eq!(window.host.top(page), 240);
 }
 
 #[test]

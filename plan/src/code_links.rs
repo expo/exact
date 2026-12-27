@@ -163,6 +163,8 @@ impl Archive {
     /// Whether the archive has the code that `marker` selects in a fixed product.
     pub fn links(&self, marker: &str) -> bool {
         match marker {
+            // Mobile hosts refuse fixed boxes.
+            FIXED_BOXES => false,
             FULL_DATES => self.full_dates,
             FILE_SIZES => self.file_sizes,
             FIRST_DAY => self.first_day,

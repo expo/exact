@@ -72,6 +72,11 @@ pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
         && fixed
 }
 
+/// The registry writer inspects plans even when its own host cannot draw fixed boxes.
+pub fn uses_fixed(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| fixed_position(p, &b))
+}
+
 /// Only external destinations need the URL launcher.
 pub fn plan_uses_hrefs(p: &Plan) -> bool {
     let external = |s: &str| !s.is_empty() && (!s.starts_with('/') || s.starts_with("//"));

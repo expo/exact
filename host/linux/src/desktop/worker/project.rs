@@ -218,8 +218,8 @@ pub(super) fn project<const MOTION: bool>(
             meta.opacity = item.node.drawn_opacity(meta.opacity, meta.disabled_styled);
         }
         if let Some(fixed) = fixed(node) {
-            // Its widget is outside the boxes that would fade it.
-            for id in fixed.path.iter().rev().skip(1) {
+            // Only a window-pinned widget sits outside the holder itself.
+            for id in fixed.path.iter().rev().skip(usize::from(!fixed.pinned)) {
                 let around = scene.item(*id).zip(companion.node(*id));
                 meta.opacity *= around.map_or(1., |(i, m)| {
                     i.node.drawn_opacity(m.opacity, m.disabled_styled)

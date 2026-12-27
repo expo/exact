@@ -121,6 +121,7 @@ mod tests {
         const SQUARE: &str = r##"right=0 bottom=0 width=40 height=40 background-color="#ff0000""##;
         for square in [
             format!(r#"view position=(on ? "fixed" : "absolute") {SQUARE}"#),
+            format!(r#"view position=(on ? "fixed" : "absolute") z-index=1 {SQUARE}"#),
             format!("if on:\n            view position=\"fixed\" {SQUARE}"),
         ] {
             let mut host = boot(&format!(

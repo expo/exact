@@ -931,7 +931,7 @@ Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They chan
 
 ## Pin a header or button to the window
 
-Use `position="fixed"` to keep a box in view while the page, or a `scroll` around it, moves. The web and Linux draw it. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
+Use `position="fixed"` to keep a box in view while the page, or a `scroll` around it, moves. It works on the web and in Linux windows. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
 
 ```contract
 component App:
@@ -946,7 +946,7 @@ component App:
 
 A fixed box creates a stacking context. Set `z-index` on the box to place it above other content. Use `inset=0` to fill the viewport or `inset-inline-end=16` to follow the reading direction.
 
-A transform, perspective, filter, backdrop filter or a transition of a transform or filter on an ancestor pins the box to that ancestor. A dialog, popover or sheet also pins its fixed descendants. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
+A translated ancestor contains its fixed descendants. They move with that ancestor when the page scrolls. On the web, other transforms, perspective, filters, backdrop filters, transitions of transforms or filters, dialogs, popovers and sheets also contain fixed boxes. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
 
 iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
 

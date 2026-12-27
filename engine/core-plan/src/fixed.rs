@@ -1,10 +1,6 @@
 //! Which plans place a `position="fixed"` box, and which hosts draw it.
-use crate::{node_bindings, Links, Mounts};
+use crate::{node_bindings, uses_fixed, Links, Mounts};
 use exact_plan::{NodesRow, Plan};
-
-pub fn uses_fixed(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| crate::fixed_position(p, &b))
-}
 
 impl Links {
     /// Whether layout looks for the boxes that contain fixed ones, also where a browser
