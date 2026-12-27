@@ -53,6 +53,8 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         },
         #[cfg(feature = "context-input")]
         ContextMenu => EventKind::Contextmenu,
+        #[cfg(feature = "intersections")]
+        Intersect { .. } => EventKind::Intersect,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
@@ -370,7 +372,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
         };
         #[cfg(all(
-            any(feature = "form-controls", feature = "context-input"),
+            any(
+                feature = "form-controls",
+                feature = "context-input",
+                feature = "intersections"
+            ),
             exact_dynamic_host,
             not(exact_native)
         ))]
@@ -383,7 +389,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if c.edge != exact_engine_api::ContactEdge::Down);
             #[cfg(not(feature = "contact-input"))]
             let ends = false;
+            // Nobody gives this input, so an inert or a disabled element hears it too.
+            #[cfg(feature = "intersections")]
+            let ends = ends || matches!(action, FieldAction::Intersect { .. });
             let kind = match action {
+                #[cfg(feature = "intersections")]
+                FieldAction::Intersect { .. } => None,
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
                 FieldAction::Hover(_) => None,
