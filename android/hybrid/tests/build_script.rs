@@ -1046,6 +1046,11 @@ echo "$f"
             "fields/Disclosure.kt",
         ),
         (
+            "DialogBackdropStub.kt",
+            "has_dialog_backdrop",
+            "dialogs/DialogBackdrop.kt",
+        ),
+        (
             "RouteSheetsStub.kt",
             "has_route_sheets",
             "dialogs/RouteSheets.kt",

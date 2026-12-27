@@ -497,6 +497,7 @@ mod pressable;
 mod roles;
 mod rows;
 mod sets;
+pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 pub(super) use fields::{editor, Editors};

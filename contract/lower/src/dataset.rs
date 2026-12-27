@@ -688,6 +688,9 @@ impl Lowerer<'_> {
                 Ok(()) => {}
             }
         }
+        if let (Some(sites), "dialog") = (&mut self.sites, tag) {
+            sites.backdrops.extend(crate::sites::Backdrop::of(attrs));
+        }
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
             if a.name == BLOCK_HANDLES {
                 let markdown = tag == "textarea"
@@ -755,9 +758,6 @@ impl Lowerer<'_> {
                         span: a.span,
                     });
                     continue;
-                }
-                if let Some(sites) = &mut self.sites {
-                    sites.backdrop.get_or_insert(a.span);
                 }
             }
             if crate::part_colors::key(&a.name).is_some() {

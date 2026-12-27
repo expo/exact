@@ -301,6 +301,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PhotoTimingTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/HoverLookTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/WindowBarsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -630,6 +631,7 @@ object PlainStubParityTest {
         "ChildOrderStubKt.class",
         "CompositionStubKt.class",
         "ContextPressStubKt.class",
+        "DialogBackdropStubKt.class",
         "DisclosureStubKt.class",
         "ElementActionsStubKt.class",
         "EventStreamsStubKt.class",
@@ -752,6 +754,7 @@ object PlainStubParityTest {
                 "PressFeedbackStubKt",
                 "KeyframesStubKt",
                 "HoverLookStubKt",
+                "\0\u{22}exact/android/DialogBackdropStubKt",
                 "ScrollDragsStubKt",
                 "SnapChangesStubKt",
                 "FieldCommandsStubKt",

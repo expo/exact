@@ -372,8 +372,11 @@ than the beta still needs that reason answered.
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
   editor can use the panel’s typed colors in `::backdrop`, inline or in a
-  reusable style, so a scheme change preserves the open draft. Native
-  backdrop painting remains deferred.
+  reusable style, so a scheme change preserves the open draft.
+
+- **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
+  releases `::backdrop` on Android, with its blur, and the color on Linux.
+  iOS, macOS and Windows still refuse the part.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner

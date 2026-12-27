@@ -135,6 +135,11 @@ pub trait Native {
         false
     }
 
+    /// The host lays the colour of a dialog's `::backdrop` over the page, so the frame has none.
+    fn veils(&self) -> bool {
+        false
+    }
+
     fn replay(&mut self, _frame: &mut Frame, _quads: &[Quad]) {}
 }
 
@@ -158,5 +163,9 @@ impl<F: FnMut(u32, Kind, Rect, Palette) -> bool> Native for Scoped<F> {
 
     fn composes(&self) -> bool {
         self.composes
+    }
+
+    fn veils(&self) -> bool {
+        true
     }
 }
