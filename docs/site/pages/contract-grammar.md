@@ -2022,7 +2022,9 @@ component App
 ```
 
 - A page with a `partition` behaves as a browser tab. It runs scripts and takes no `sandbox`. A link that asks for a new window opens in the same tab.
-- Write the name as a literal after `persist:`, with 1 to 64 of the characters `A-Z a-z 0-9 . _ -`. Android’s WebView has no storage that lasts only for the session, so `exact check android` refuses `partition="work"`.
+- Write the name after `persist:`, with 1 to 64 of the characters `A-Z a-z 0-9 . _ -`. Android’s WebView has no storage that lasts only for the session, so `exact check android` refuses `partition="work"`.
+- To keep the accounts of an app apart, compute the name: ``partition=`persist:${account}` ``. When it changes, the page of the old account leaves and `src` opens with the storage of the new one. A computed name that breaks the rule above loads nothing, and `navigateerror` reports `NotSupportedError`.
+- `clearStorageData("work")` deletes the cookies and storage of the partition of the `iframe` with that `id`, and then loads its page again. Other partitions keep theirs.
 - `src` is an HTTPS address.
 - The device needs a WebView with [profiles](https://developer.android.com/reference/androidx/webkit/WebViewFeature#MULTI_PROFILE()). Without them the tab loads nothing and `navigateerror` reports `NotSupportedError`. It never uses the shared storage instead.
 
@@ -2458,6 +2460,7 @@ and returns immediately.
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows and Linux. iOS and macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows moves only an `iframe` whose `src` is a web page. | Android, Windows |
+| `clearStorageData(id)` | Deletes the cookies and storage of the [`partition`](#give-a-tab-its-own-storage) of an `iframe`, and then loads its page again. | Android |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
 | `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, for a `canvas` |
 | `openDevTools(id)` | Opens the inspector of an `iframe`. | None yet |

@@ -43,6 +43,9 @@ pub enum FrameCommand {
     Traverse(i32),
     #[cfg(exact_android_frames)]
     Stop,
+    /// Empties the partition of the page and loads the page again.
+    #[cfg(exact_android_frames)]
+    Clear,
     /// The answer to a message, by the number that the page host gave it.
     #[cfg(exact_android_frames)]
     Reply(i32, Box<str>),
@@ -226,6 +229,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         }
         #[cfg(all(exact_native, exact_android_frames))]
         ("stopLoading", []) => Some(Frame(id, FrameCommand::Stop)),
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("clearStorageData", []) => Some(Frame(id, FrameCommand::Clear)),
         #[cfg(all(exact_native, exact_android_frames))]
         ("replyMessage", [text]) => {
             // The page host makes the id of a message from its `iframe` and a number.

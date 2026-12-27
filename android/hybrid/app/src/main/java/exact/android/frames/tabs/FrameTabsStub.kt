@@ -10,3 +10,6 @@ internal fun prepareTab(
 
 @Suppress("UNUSED_PARAMETER")
 internal fun saveTab(page: FrameDocument) = Unit
+
+@Suppress("UNUSED_PARAMETER")
+internal fun clearTab(page: FrameDocument, done: () -> Unit) = Unit

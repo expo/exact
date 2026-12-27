@@ -206,6 +206,49 @@ fn a_tab_states_its_storage_and_answers_the_message_by_its_id() {
     );
 }
 
+/// A partition follows the account of the app. A name that is none never becomes the app's storage.
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
+fn a_partition_follows_its_computed_name() {
+    let plan = contract::compile(
+        r#"component App:
+  state account = "ann"
+  action next:
+    account = (account == "ann" ? "bob" : "a b")
+    clearStorageData("tab")
+  view:
+    column:
+      button "Next" press=next
+      iframe id="tab" src="https://example.com/" partition=`persist:${account}` height=200
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    let sent = |session: &mut Session| {
+        let mut bytes = Vec::new();
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            bytes.extend_from_slice(delta.as_ref());
+        }
+        [b"EXWF", b"EXWR"].map(|tag| {
+            let at = bytes.windows(4).position(|four| four == tag);
+            at.map_or(vec![], |at| bytes[at + 8..].to_vec())
+        })
+    };
+    let page = |name: &str| {
+        let texts = ["https://example.com/", name, ""];
+        let texts =
+            texts.map(|text| [&(text.len() as u32).to_le_bytes()[..], text.as_bytes()].concat());
+        [&b"\x41"[..], &texts.concat()].concat()
+    };
+    assert!(sent(&mut session)[0].starts_with(&page("ann")));
+    for name in ["bob", "?"] {
+        press(&mut session, 1);
+        let [shown, asked] = sent(&mut session);
+        assert!(shown.starts_with(&page(name)), "{name}");
+        assert!(asked.starts_with(b"\x05\0\0\0\0\0\0\0\0"));
+    }
+}
+
 #[cfg(all(exact_native, exact_android_frames))]
 #[test]
 fn a_reply_to_anything_but_a_mounted_page_reaches_nobody() {

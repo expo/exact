@@ -12,6 +12,7 @@ internal object FrameTabsTest {
     private const val PAY = "https://pay.example.com"
 
     @JvmStatic
+    @Suppress("UNCHECKED_CAST")
     fun mount(canvas: ExactCanvasView) {
         val scene = canvas.scene
         val root = android.widget.FrameLayout(canvas.context)
@@ -56,6 +57,30 @@ internal object FrameTabsTest {
         check(cookies.hasCookies())
         check(home !== work && work.url == null && WebViewCompat.profile == "exact.home")
 
+        // Only the storage of this partition goes, and the page loads again once it has gone.
+        val storage = android.webkit.WebStorage.getInstance()
+        // The compiler knows the classes of the platform, not these fields of the doubles.
+        fun Any.field(name: String): Any? = javaClass.getField(name).get(this)
+        fun Any.count(name: String) = field(name) as Int
+        fun gone() = (cookies.field("removedForTest") as android.webkit.ValueCallback<Boolean>).onReceiveValue(true)
+        androidx.webkit.Profile.asked = null
+        command(5)
+        check(androidx.webkit.Profile.asked == "exact.home" && storage.count("deletedForTest") == 1 && home.count("reloadsForTest") == 0)
+        gone()
+        check(cookies.hasCookies() && home.count("reloadsForTest") == 1)
+        // A page that left before that does not load.
+        command(5)
+        val away = show("away", "")!!
+        gone()
+        check(home.count("reloadsForTest") == 1 && away.count("reloadsForTest") == 0)
+        // A name that is none loads nothing and has no storage.
+        taken()
+        val nameless = show("?", "")!!
+        command(5)
+        check(nameless.url == null && storage.count("deletedForTest") == 2 && "exact.?" !in ProfileStore.profiles)
+        check(taken().count { "\nNotSupportedError\n" in it.second && "persist:" in it.second } == 2)
+        show("home", "")
+
         // A WebView without a feature loads nothing, now or on command, and says why for each page asked for.
         for ((feature, partition, origins) in listOf(
             Triple(WebViewFeature.MULTI_PROFILE, "other", ""),
@@ -80,6 +105,8 @@ internal object FrameTabsTest {
         val web = show("", "$PAY  https://b.example.com")!!
         check(WebViewCompat.profile == "exact.home" && !web.settings.domStorageEnabled)
         check(web.settings.supportMultipleWindows())
+        command(5)
+        check(storage.count("deletedForTest") == 2 && "needs an iframe with a partition" in taken().single().second)
         check(WebViewCompat.origins == setOf(PAY, "https://b.example.com"))
         check(WebViewCompat.scripted == WebViewCompat.origins)
         val answers = mutableListOf<String>()

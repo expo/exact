@@ -43,7 +43,7 @@ internal fun SceneState.readFrameTail(
         check(id > 0) { "invalid iframe id" }
         if (kind == EXWR) {
             val command = buf.get().toInt()
-            check(command in 0..4) { "invalid iframe command" }
+            check(command in 0..5) { "invalid iframe command" }
             commands.add(FrameCommand(id, command, buf.int, readUtf8(buf)))
         } else {
             val flags = buf.get().toInt()
@@ -217,7 +217,7 @@ internal class ExactFrameHost(
 
         fun run(command: FrameCommand) {
             if (refusal != null) {
-                if (command.kind < 3) refuse(refusal)
+                if (command.kind != 3 && command.kind != 4) refuse(refusal)
                 return
             }
             when (command.kind) {
@@ -237,6 +237,15 @@ internal class ExactFrameHost(
                     if (page.stop()) send(FrameDocument.FAILED, "AbortError", "stopLoading")
                 }
                 4 -> replies[command.delta]?.invoke(command.url)
+                5 -> {
+                    if (page.partition.isEmpty()) return refuse("clearStorageData needs an iframe with a partition")
+                    clearTab(page) {
+                        if (!page.gone && target() != null) {
+                            page.ask()
+                            web.reload()
+                        }
+                    }
+                }
                 else -> {
                     if (command.delta != 0 && !web.canGoBackOrForward(command.delta)) {
                         return send(FrameDocument.FAILED, "InvalidStateError", "no history entry at ${command.delta}")

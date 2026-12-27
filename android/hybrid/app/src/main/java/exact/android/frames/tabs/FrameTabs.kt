@@ -14,6 +14,7 @@ import androidx.webkit.WebViewFeature
 internal fun prepareTab(
     web: WebView, page: FrameDocument, hear: (String, String, (String) -> Unit) -> Unit,
 ): String? {
+    if (page.partition == "?") return "A partition is `persist:` and 1 to 64 of A-Z a-z 0-9 . _ -"
     val needs = buildList {
         if (page.partition.isNotEmpty()) add(WebViewFeature.MULTI_PROFILE)
         if (page.origins.isNotEmpty()) {
@@ -42,6 +43,16 @@ internal fun prepareTab(
 /** WebView writes cookies about every 30 seconds, and the app can end before that. */
 internal fun saveTab(page: FrameDocument) {
     if (page.partition.isNotEmpty()) ProfileStore.getInstance().getProfile(page.profile)?.cookieManager?.flush()
+}
+
+/** Empties the storage that the pages of this partition share, and then runs [done]. */
+internal fun clearTab(page: FrameDocument, done: () -> Unit) {
+    val profile = ProfileStore.getInstance().getOrCreateProfile(page.profile)
+    profile.webStorage.deleteAllData()
+    profile.cookieManager.removeAllCookies {
+        profile.cookieManager.flush()
+        done()
+    }
 }
 
 private val FrameDocument.profile get() = "exact.$partition"
