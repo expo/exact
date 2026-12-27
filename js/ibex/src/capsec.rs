@@ -1003,7 +1003,7 @@ pub(crate) fn http_headroom(vm: &Vm) -> usize {
         .saturating_sub(vm.heap.charged_bytes())
 }
 
-fn http_bytes(vm: &Vm, body: JsValue) -> Option<&[u8]> {
+pub(crate) fn http_bytes(vm: &Vm, body: JsValue) -> Option<&[u8]> {
     use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, TypedArrayCell};
     let view = ibex_vm::dataview::try_dataview_parts(vm, body);
     let source = view.map_or(body, |(buffer, _, _)| JsValue::from_object(buffer));

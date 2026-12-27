@@ -1847,10 +1847,9 @@ Windows take lists and optional values as arguments.
 On Android, `bytes` can also be an argument, a result, or part of a result,
 as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
 `Vec<u8>`. Call such an operation from `app.ts`, where they are a
-`Uint8Array`, because Contract has no bytes. A call copies its bytes several
-times within the 64 MiB of memory that `app.ts` has. On an Android 16 emulator,
-1 MB crossed to a module and back, and 3 MB was too much. Keep a larger file
-under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
+`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory for
+its own arrays, such as a photo of 3 MB and the module's answer of the same
+size. Keep a larger file under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 

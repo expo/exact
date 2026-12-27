@@ -565,11 +565,13 @@ component App:
             std::fs::write(path, text).unwrap();
         }
         let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
-        // What `exact-ts-build` makes of the import above.
+        // What `exact-ts-build` makes of the import above. This host takes arrays, so it opens a
+        // request for them.
         let ibc = compile_module(
             "app.ts",
             r#"let settle
 export function ask() {
+  __exact_turn_host("@open", "")
   __exact_turn_host("local/probe#read", JSON.stringify({ label: "A" }))
   return new Promise((resolve, reject) => { settle = { resolve, reject } })
 }

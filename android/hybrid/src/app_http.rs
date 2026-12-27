@@ -299,7 +299,8 @@ impl AppHttp {
                     next: AtomicU64::new(1),
                 };
                 let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
-                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)));
+                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)))
+                    .map(IbexAppCarrier::with_local_arrays);
                 let Ok(carrier) = carrier else {
                     drop(events);
                     return wake();
