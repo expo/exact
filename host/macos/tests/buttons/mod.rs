@@ -322,7 +322,7 @@ fn caption_window(output: &str, routes: &str, root: &str) {
   view:
     {root}
           button press=toggle testId="badge" aria-label=(open ? "Close" : "Badges") width=64 height=46:
-            image (open ? "symbol:close" : "symbol:sf/hexagon.fill") font-size=19 font-weight=500 -exact-symbol-effect="replace"
+            image (open ? "symbol:close" : "symbol:sf/hexagon.fill") font-size=19 font-weight=500 -exact-tint-color="light-dark(#102030, #d0e0f0)" -exact-symbol-effect="replace"
           button press=toggle testId="trail" width=180 height=48:
             image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=22 font-weight=700 -exact-tint-color="light-dark(#ff0055, #00ff55)"
             text "Trail" font-size=14 font-weight=400
@@ -345,7 +345,8 @@ fn caption_window(output: &str, routes: &str, root: &str) {
               image "symbol:sf/map.fill" font-size=18
               text "Trail" font-size=14
           row:
-            image (open ? "symbol:pause-fill" : "symbol:play-fill") testId="player" alt="" width=40 height=40 -exact-symbol-effect="replace"
+            image (open ? "symbol:pause-fill" : "symbol:play-fill") testId="player" alt="" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="light-dark(red, blue)" -exact-symbol-effect="replace"
+            image (open ? "symbol:pause-fill" : "symbol:play-fill") testId="edged" alt="" width=40 height=40 -exact-safe-area-extend="top" -exact-symbol-effect="replace"
             image "symbol:select-fill" testId="standalone" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="white light-dark(red, blue)"
             button press=toggle testId="unavailable":
               image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=18

@@ -576,14 +576,20 @@ final class MacButtonFace: SceneBitmapView {
     }
   }
 
-  override func draw(_ dirtyRect: NSRect) { cell.draw(withFrame: bounds, in: self) }
+  override func draw(_ dirtyRect: NSRect) { drawMacButtonCell(self) }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func isAccessibilityElement() -> Bool { false }
 }
 
+@MainActor @inline(__always) private func drawMacButtonCell<T: SceneBitmapView>(_ face: T) {
+  guard let face = face as? MacButtonFace else { return }
+  face.cell.draw(withFrame: face.bounds, in: face)
+}
+
 func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
-  NSColor(name: nil) { appearance in
+  // AppKit finds two dynamic colors equal by their name.
+  NSColor(name: "\(light) \(dark)") { appearance in
     packedNSColor(macAppearanceIsDark(appearance) ? dark : light)
   }
 }

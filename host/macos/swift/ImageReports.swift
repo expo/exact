@@ -60,18 +60,9 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
           .withSymbolConfiguration(config)
       }
   cell.image = image.map { view.isRtl && resolved != nil ? macRightToLeft($0) : $0 }
-  defer {
-    if macReplacingSymbol(
-      view, cell, image, (style?.symbol_rendering ?? 0) & 4 != 0 ? resolved : nil, id,
-      node.generation, nil),
-      let image
-    {
-      // A transparent image keeps the cell's title, bezel and intrinsic measurements.
-      let slot = NSImage(size: image.size)
-      slot.alignmentRect = image.alignmentRect
-      cell.image = slot
-    }
-  }
+  _ = macReplacingSymbol(
+    view, cell, image, (style?.symbol_rendering ?? 0) & 4 != 0 ? resolved : nil, id,
+    node.generation, nil)
   if cell.image == nil {
     cell.imagePosition = .noImage
   } else if cell.title.isEmpty {

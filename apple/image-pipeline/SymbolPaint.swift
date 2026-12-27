@@ -19,7 +19,8 @@ private func symbolInk(_ light: UInt32, _ dark: UInt32, _ role: UInt32) -> Symbo
   #if canImport(UIKit)
     return UIColor { rgba($0.userInterfaceStyle == .dark ? dark : light) }
   #else
-    return NSColor(name: nil) {
+    // AppKit finds two dynamic colors equal by their name.
+    return NSColor(name: "\(light) \(dark)") {
       rgba($0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light)
     }
   #endif

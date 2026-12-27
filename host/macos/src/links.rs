@@ -1206,7 +1206,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
 
         let replacement = optional(
             selected.symbol_replace,
-            "replace: (style?.symbol_rendering ?? 0) & 4 != 0,",
+            "replace: style.map { $0.symbol_rendering & 4 != 0 && $0.extend == 0 } ?? false,",
         );
         let status_image = optional(
             selected.status_items,

@@ -1,6 +1,7 @@
 import AppKit
 
-/// The cell or image box still measures the glyph. Only this view draws it.
+/// The cell or image box still measures the glyph. This view draws it, except in a pressed or
+/// disabled button, where the cell draws it with the ink of that state.
 private final class ReplacingSymbol: NSImageView {
   private var name = ""
   private var owner: (UInt32, UInt32)?
@@ -15,6 +16,8 @@ private final class ReplacingSymbol: NSImageView {
     if let box = parent as? SceneImageView, let image {
       room = box.symbolRect(image.size, in: box.bounds)
     } else {
+      // A bezel color puts the cell into another button, whose bounds it would answer for.
+      cellOwner?.controlView = parent
       room = cellOwner?.imageRect(forBounds: parent.bounds) ?? parent.bounds
     }
     if frame != room { frame = room }
@@ -24,9 +27,11 @@ private final class ReplacingSymbol: NSImageView {
 
   func show(_ glyph: NSImage, _ next: String, _ identity: (UInt32, UInt32)) {
     let same = owner.map { $0 == identity } ?? false
-    if #available(macOS 14, *), same, name != next, window != nil,
+    if #available(macOS 14, *), same, name != next, window != nil, cellOwner?.isEnabled != false,
       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     {
+      // The press that changes the glyph has hidden this view.
+      isHidden = false
       setSymbolImage(glyph, contentTransition: .replace)
     } else if !same || name != next || image?.symbolConfiguration != glyph.symbolConfiguration {
       image = glyph
@@ -54,8 +59,39 @@ private final class ReplacingSymbol: NSImageView {
   if view.userInterfaceLayoutDirection != parent.userInterfaceLayoutDirection {
     view.userInterfaceLayoutDirection = parent.userInterfaceLayoutDirection
   }
-  if view.contentTintColor != tint { view.contentTintColor = tint }
+  if cell == nil, view.contentTintColor != tint { view.contentTintColor = tint }
   view.show(image, name, (id, generation))
   view.place()
   return true
+}
+
+@MainActor func drawMacButtonCell(_ face: MacButtonFace) {
+  let cell = face.cell
+  func draw() { cell.draw(withFrame: face.bounds, in: face) }
+  guard let glyph = cell.image,
+    let view = face.subviews.first(where: { $0 is ReplacingSymbol }) as? ReplacingSymbol
+  else { return draw() }
+  view.isHidden = cell.isHighlighted || !cell.isEnabled
+  if view.isHidden { return draw() }
+  view.place()
+  func room(_ fill: @escaping (NSRect) -> Void) -> NSImage {
+    let image = NSImage(size: glyph.size, flipped: false) { rect in
+      fill(rect)
+      return true
+    }
+    (image.alignmentRect, image.isTemplate) = (glyph.alignmentRect, true)
+    return image
+  }
+  // AppKit chooses the ink from the bezel. Draw one pixel of a solid symbol to read it.
+  cell.image = room { $0.fill() }
+  let pixel = macDrawBitmap(CGSize(width: 1, height: 1), 1) { context in
+    context.translateBy(x: -view.frame.midX, y: -view.frame.midY)
+    draw()
+  }
+  let ink = pixel.flatMap { NSBitmapImageRep(cgImage: $0).colorAt(x: 0, y: 0) }
+  if view.contentTintColor != ink { view.contentTintColor = ink }
+  // The view shows the glyph, so the cell keeps only its room.
+  cell.image = room { _ in }
+  draw()
+  cell.image = glyph
 }
