@@ -1315,8 +1315,9 @@ pub fn unread_image_names(
         |id: NodesId| menus.contains(&id) && last_prop(plan, &plan.node(id), Popover).is_some();
     let named = |node: &NodesRow, id: BindingsId| {
         let b = plan.binding(id);
-        let hidden = last_prop(plan, node, AccessibilityElementsHidden)
-            .is_some_and(|b| binding_literal_value(plan, &b) == Some(exact_plan::Value::Bool(true)));
+        let hidden = last_prop(plan, node, AccessibilityElementsHidden).is_some_and(|b| {
+            binding_literal_value(plan, &b) == Some(exact_plan::Value::Bool(true))
+        });
         b.is_prop(AccessibilityLabel) && !hidden && !all_closed_words(plan, &b, str::is_empty)
     };
     let mut names = Vec::new();
