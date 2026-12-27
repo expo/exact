@@ -270,7 +270,7 @@ fn preflight<'a>(
                 }
                 if let Step::Prefer { name, value, .. } = step {
                     if opens_with(name) {
-                        return Err((span, format!("`prefer {name} {value}` sets how the page opens. Move it above the first input, check or `resize` of the test.")));
+                        return Err((span, format!("`prefer {name} {value}` sets how the page opens. Move it to the launch lines, above the first input, check or other step of the test.")));
                     }
                 }
                 let line = source

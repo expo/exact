@@ -148,25 +148,44 @@ export const readSaid = async (way: string): Promise<Said> => {
   return { words: 'never' };
 };
 "#;
+    let early = r#"
+export const grants = 'net.fetch https://api.test';
+const early = fetch('https://api.test/early');
+export const readSaid = async (way: string): Promise<{ words: string }> => ({ words: await (await early).text() });
+"#;
+    let ticking = READER.replace("way == \"beside\"", "true");
     let suite = "test \"hangs\":\n  expect text \"beats\" == \"0\"\n";
-    for (way, reason) in [
+    let nothing = "It waits for nothing that the test can see: no request without a reply, and no timer from `setTimeout` or `setInterval`.";
+    let cases = [
+        (READER, "nothing", module, nothing),
+        (&ticking, "nothing", module, nothing),
         (
-            "nothing",
-            "It waits for nothing that the test can see: no request without a reply and no timer.",
+            &ticking,
+            "early",
+            early,
+            "These requests have no reply: GET https://api.test/early",
         ),
         (
+            READER,
             "busy",
+            module,
             "The page stayed busy. Its next timer is at +700 ms.",
         ),
-    ] {
-        let errors = errors(&READER.replace("WAY", way), module, suite);
-        let [(id, _, message)] = &errors[..] else {
-            panic!("{errors:#?}");
-        };
-        assert_eq!(id, "verify.incomplete");
-        let expected = format!("`readSaid` did not finish in 10 seconds. {reason}");
-        assert!(message.contains(&expected), "{message}");
-    }
+    ];
+    // Each case waits ten seconds.
+    std::thread::scope(|scope| {
+        for (app, way, module, reason) in cases {
+            scope.spawn(move || {
+                let errors = errors(&app.replace("WAY", way), module, suite);
+                let [(id, _, message)] = &errors[..] else {
+                    panic!("{way}: {errors:#?}");
+                };
+                assert_eq!(id, "verify.incomplete");
+                let expected = format!("`readSaid` did not finish in 10 seconds. {reason}");
+                assert!(message.contains(&expected), "{message}");
+            });
+        }
+    });
 }
 
 #[test]

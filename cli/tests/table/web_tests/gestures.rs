@@ -651,6 +651,7 @@ component App:
   view:
     column:
       textarea id="note" value=draft input=edited markup="markdown" atoms="mention" aria-label="Note" testId="note"
+      textarea id="own" markup="markdown" atoms="mention" aria-label="Own" testId="own"
 "#;
     let suite = r#"test "a note is typed" on web:
   size 390x844
@@ -659,6 +660,9 @@ component App:
   expect text "note" == "Hello"
   type "note" " **you** [Ada](ref:1)" append
   expect state draft == "Hello **you** [Ada](ref:1)"
+  type "own" "Its own text"
+  expect text "own" == "Its own text"
+  expect text "own" == "x" // wrong
   type "note" "Bye"
   expect state draft == "Bye"
   type "note" ""

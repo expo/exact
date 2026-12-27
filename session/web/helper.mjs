@@ -202,9 +202,9 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],paths=
     return id;
   };
   self.clearTimeout=self.clearInterval=id=>{if(!tasks.delete(id))cancel(id);};
-  function next(){
+  function next(own){
     let first;
-    for(const [id,task] of tasks)if(!first||task.at<first.at)first={id,...task};
+    for(const [id,task] of tasks)if((!own||task.own)&&(!first||task.at<first.at))first={id,...task};
     return first;
   }
   // Call a function of the app, and remember it until it ends.
@@ -222,18 +222,18 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],paths=
     run,
     busy:()=>calls.size>0,
     // Wait for the app calls that can finish without another reply or a move of the clock. Returns
-    // why a call can do neither.
+    // why a call can do neither. A `task` runs an action, so its timer does not let a call go on.
     async calls(){
       const start=performance.now(),resting=exactWork();
       while(calls.size&&!exactRequests.waiting()&&!exactRequests.open()){
-        const rest=await resting(),due=next();
+        const rest=await resting(),due=next(true);
         if(rest&&due)return;
         if(performance.now()-start<10000)continue;
         const unanswered=exactRequests.unanswered().join(', ');
         return '`'+[...calls.values()][0]+'` did not finish in 10 seconds. '+(
           unanswered?'These requests have no reply: '+unanswered:
           due?'The page stayed busy. Its next timer is at +'+Math.ceil(due.at-time)+' ms.':
-          'It waits for nothing that the test can see: no request without a reply and no timer.');
+          'It waits for nothing that the test can see: no request without a reply, and no timer from `setTimeout` or `setInterval`.');
       }
     },
     read:()=>({now:time,next:next()?.at??null,fired:0,done:true}),
@@ -561,7 +561,7 @@ async function presented(documentId,op,value,check,textGeometry){
       const node=value&&host.node(value);
       if(!node)return {at,missing:true};
       if(node.type==='password')return {at,secure:node.value?'value present':'empty'};
-      if(node.matches('input,textarea'))return {at,texts:[node.value]};
+      if(node.matches('input,textarea')||node._styled)return {at,texts:[node.value]};
       const mounted=node.querySelector('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-exact-editor]');
       const field=mounted?(mounted.dataset.testid||mounted.id||mounted.localName):host.declaredFieldUnder(value);
       if(field)return {at,field};

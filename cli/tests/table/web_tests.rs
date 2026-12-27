@@ -162,7 +162,7 @@ test "late" on web
         (7, "ios"),
         (10, "../etc/hosts"),
         (12, "/etc/hosts"),
-        (15, "Move it above the first input"),
+        (15, "Move it to the launch lines"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {
