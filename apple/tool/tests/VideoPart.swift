@@ -121,11 +121,13 @@ let videoReturns: Notification.Name? = nil
     window.rootViewController!.view.addSubview(view)
     window.isHidden = false
     var updates: [Double] = []
+    var ends: [Double] = []
     VideoReports.attach(view) { [self] event, seconds, _ in
       if event == .timeupdate {
         updates.append(seconds)
         return
       }
+      if event == .ended { ends.append(updates.last ?? -1) }
       if event != .durationchange { log.append("\(event)") }
     }
 
@@ -142,11 +144,16 @@ let videoReturns: Notification.Name? = nil
     precondition(frames.allSatisfy { (30...59).contains($0.number) } && !log.contains("ended"))
     precondition(!updates.isEmpty && updates.allSatisfy { (1...2).contains($0) }, "\(updates)")
     // The system can pause the player without changing the authored pause setting.
-    wait("playback after the repeat") { player.timeControlStatus == .playing && log.last == "play" }
+    wait("playback after the repeat") {
+      view.resumeAt == nil && player.timeControlStatus == .playing && log.last == "play"
+    }
     player.pause()
     wait("the system pause") { log.last == "pause" }
     author(2, 3)
-    wait("a new part during a system pause") { frames.last?.number == 60 && player.rate == 0 }
+    precondition(view.resumeAt == nil && partTime(view, 0) == 1, "lost the queued part")
+    player.play()
+    ended(2)
+    precondition(frames.last?.number == 89, "the queued part never played")
     author(1, 2, paused: true, position: 1.5)
     wait("currentTime in a paused part") { frames.last?.number == 45 && player.rate == 0 }
     // A seek can deliver the previous picture again while the new one loads.
@@ -167,6 +174,15 @@ let videoReturns: Notification.Name? = nil
     author(0, 1)
     ended()
     expect([[0, 29]], ["play", "ended"], "the same part again")
+
+    // Play must replace a pending seek to the end with a rewind.
+    author(0, 1, paused: true, position: 1)
+    author(0, 1, position: 1)
+    precondition(view.resumeAt == .zero, "Play kept the seek to the end")
+    ended()
+    author(0, 1, loop: true)
+    precondition(view.resumeAt == .zero, "no rewind on Repeat")
+    wait("Repeat after the end") { player.timeControlStatus == .playing }
 
     // The next part starts where this one ends, and the picture goes on.
     play(0, 1)
@@ -190,8 +206,10 @@ let videoReturns: Notification.Name? = nil
     for (next, shown) in [((3.0, 4.0), [90, 119]), ((0.0, 0.5), [0, 14])] {
       play(1, 2)
       past(40)
+      ends = []
       author(next.0, next.1)
       ended(2)
+      precondition(ends == [2, next.1], "end times \(ends)")
       expect([[30, 59], shown], ["play", "ended", "ended"], "a part from elsewhere")
     }
 
@@ -321,6 +339,14 @@ let videoReturns: Notification.Name? = nil
     view.resetRecycledVideo()
     precondition(
       !playsPart(view) && early == 1, "recycled part \(playsPart(view)), early time \(early)")
+    frames = []
+    author(nil, nil, loop: true, position: 3)
+    past(95)
+    let whole = player.currentItem
+    author(1, 2, loop: true)
+    precondition(player.currentItem === whole, "replaced the whole file")
+    wait("the queued part") { frames.last.map { (30...59).contains($0.number) } == true }
+    view.resetRecycledVideo()
     print("video part passed")
   }
 }

@@ -141,6 +141,12 @@ final class SceneVideoView: UIView {
 
     let sourceChanged = self.source != source || self.isBundled != bundled
     let loopChanged = self.isLooping != loop
+    let finishPass = loopChanged && playsPart(self) && player?.currentItem != nil
+    if !sourceChanged && finishPass {
+      looper?.disableLooping()
+      looper = nil
+      watchVideo(self, player, source, nil)
+    }
     let pausedChanged = self.isPaused != paused
     let mutedChanged = self.isMuted != muted
     let volumeChanged = self.volume != volume
@@ -164,7 +170,7 @@ final class SceneVideoView: UIView {
       self.source = source
       self.isBundled = bundled
       rebuildPlayer(seekTo: position > 0 ? requested : nil)
-    } else if loopChanged && !source.isEmpty {
+    } else if loopChanged && !finishPass && !source.isEmpty {
       let current = player?.currentTime() ?? .invalid
       rebuildPlayer(seekTo: seeks ? requested : resumeAt ?? (current.isNumeric ? current : nil))
     } else if let player {
@@ -193,7 +199,8 @@ final class SceneVideoView: UIView {
           // A requested frame just before the end is where Play starts.
           if !loop && !seeks && isAtEnd(within: 0.05),
             let item = player.currentItem,
-            requested >= item.duration || (resumeAt == nil && item.currentTime() != requested)
+            partRests(self) == true || requested >= item.duration
+              || (resumeAt == nil && item.currentTime() != requested)
           {
             playsAfterSeek = true
             seek(player, to: .zero)

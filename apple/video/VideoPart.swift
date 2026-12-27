@@ -79,6 +79,11 @@ private final class PartObservers {
     starts = false
     (span, next, rests, moves, observers) = (asked, nil, false, false, nil)
     guard let player else { return }
+    watch(player)
+    follow()
+  }
+
+  private func watch(_ player: AVPlayer) {
     let observers = PartObservers(player)
     func observe(
       _ name: Notification.Name, _ handle: @escaping @MainActor (VideoPart) -> Void
@@ -104,29 +109,31 @@ private final class PartObservers {
       }
     }
     self.observers = observers
-    follow()
   }
 
   /// The app set other times. While the video plays, the new part waits for the end of this one.
   /// Otherwise it starts now, and `goesOn` says whether it plays.
   func change(paused: Bool) -> (start: Double, goesOn: Bool)? {
+    // The first bounds can arrive while the whole file is already playing.
+    if observers == nil, let player = view.player {
+      watch(player)
+      if let item = player.currentItem, item.duration.isNumeric {
+        rests = item.currentTime() >= item.duration
+      }
+    }
     crossed()
+    defer { follow() }
     guard asked != (next ?? span) else {
-      follow()
-      return nil
+      return rests && loops && !paused ? (span.start, true) : nil
     }
     next = nil
-    defer { follow() }
     guard asked != span else { return nil }
-    if !paused, let player = view.player, player.rate != 0,
-      player.currentItem?.status == .readyToPlay
-    {
+    if !paused && !rests {
       next = asked
       return nil
     }
-    let goesOn = rests && !paused
     span = asked
-    return (span.start, goesOn)
+    return (span.start, !paused)
   }
 
   /// Where a move to `time` ends. One into the next part starts that part at once.
@@ -193,26 +200,26 @@ private final class PartObservers {
     guard let next, span.meets(next), !moves,
       let time = observers?.player.currentTime().seconds, time >= span.end - 0.001
     else { return }
-    (span, self.next) = (next, nil)
+    advance(to: next)
+  }
+
+  private func advance(to next: Span) {
     reportEnd(view, goesOn: true)
+    (span, self.next) = (next, nil)
   }
 
   private func reachedEnd() {
     guard view.resumeAt == nil else { return }
     if let next {
-      (span, self.next) = (next, nil)
-      begin()
-      observers?.player.play()
-      reportEnd(view, goesOn: true)
-    } else if loops {
-      begin()
-      observers?.player.play()
-    } else {
+      advance(to: next)
+    } else if !loops {
       rests = true
       observers?.player.pause()
       follow()
-      reportEnd(view, goesOn: false)
+      return reportEnd(view, goesOn: false)
     }
+    begin()
+    observers?.player.play()
   }
 
   /// The system's own controls move the player anywhere in the file.

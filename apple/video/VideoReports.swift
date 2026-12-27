@@ -154,17 +154,11 @@ private final class PlayerObservers {
     return item.duration.isNumeric && item.currentTime() >= item.duration
   }
 
-  private func reachedEnd() {
+  fileprivate func reachedEnd(goesOn: Bool = false) {
     guard looper == nil, !ended else { return }
-    (running, ended) = (false, true)
-    reportTime()
-    send(.ended)
-  }
-
-  /// A part of the file has played. The player can go on with the next one.
-  fileprivate func partEnded(goesOn: Bool) {
-    guard goesOn else { return reachedEnd() }
-    reportTime()
+    if !goesOn { (running, ended) = (false, true) }
+    // The decoder stops just short of the exclusive end. Report the boundary before a seek.
+    reportTime(atEnd: true)
     send(.ended)
   }
 
@@ -192,10 +186,11 @@ private final class PlayerObservers {
     return item.currentTime() != (end.isNumeric ? min(goal, end) : goal)
   }
 
-  private func reportTime() {
-    guard MediaPlayback.videoTicks, !isMoving, let seconds = player?.currentTime().seconds,
-      seconds.isFinite
-    else { return }
+  private func reportTime(atEnd: Bool = false) {
+    guard MediaPlayback.videoTicks, !isMoving, let item = player?.currentItem else { return }
+    let seconds =
+      atEnd && item.duration.isNumeric ? item.duration.seconds : item.currentTime().seconds
+    guard seconds.isFinite else { return }
     let position = max(0, partTime(view, seconds))
     guard position != time else { return }
     time = position
@@ -221,7 +216,7 @@ func watchVideo(
 @MainActor func unwatchVideo(_ view: SceneVideoView) { VideoReports.detach(view) }
 
 @MainActor func reportEnd(_ view: SceneVideoView, goesOn: Bool) {
-  VideoReports.of(view)?.partEnded(goesOn: goesOn)
+  VideoReports.of(view)?.reachedEnd(goesOn: goesOn)
 }
 
 // VideoPart.swift replaces this in an app that plays a part of a video.

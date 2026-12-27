@@ -148,7 +148,13 @@ final class SceneVideoView: NSView, MacBorderSurface {
       self.source = source
       rebuildPlayer()
     } else if previous.looping != playback.looping {
-      requeue()
+      if playsPart(self), player?.currentItem != nil {
+        looper?.disableLooping()
+        looper = nil
+        watchVideo(self, player, source, nil)
+      } else {
+        requeue()
+      }
     }
     if sourceChanged || layoutChanged { updateVideoLayout() }
     // The transport owns play state and volume between authored changes.

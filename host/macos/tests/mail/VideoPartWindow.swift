@@ -99,8 +99,9 @@ extension ExactMacAppDelegate {
     press("again")
     expect([0...59], ["play", "ended", "ended"], "a loop that ends")
     let clip = host.views[find("clip")!] as! SceneVideoView
+    let source = clip.source
     let part =
-      clip.source + "\0" + String(1.0.bitPattern, radix: 16) + "\0"
+      source + "\0" + String(1.0.bitPattern, radix: 16) + "\0"
       + String(2.0.bitPattern, radix: 16)
     clip.configure(source: part, flags: 1024 | 16 | 4 | 1, fit: 0, label: "")
     clip.configure(source: part, flags: 1024 | 16 | 4, fit: 0, label: "")
@@ -108,6 +109,20 @@ extension ExactMacAppDelegate {
     clip.resetForRecycle(newId: clip.nodeId)
     guard let rewind, (1..<1.01).contains(rewind), !playsPart(clip) else {
       fatalError("Replay sought to \(String(describing: rewind)), recycled part \(playsPart(clip))")
+    }
+    frames = []
+    clip.configure(source: source, flags: 16 | 4 | 2, fit: 0, label: "", position: 3)
+    until("the whole file looping") { frames.contains { $0 >= 95 } }
+    let whole = player()?.currentItem
+    clip.configure(source: part, flags: 1024 | 16 | 4 | 2, fit: 0, label: "")
+    guard player()?.currentItem === whole, clip.resumeAt == nil, partTime(clip, 3) == 3 else {
+      fatalError("cut off the whole file: \(frames)")
+    }
+    until("the part after the whole file") { (frames.last ?? 120) < 90 }
+    frames = [frames.last!]
+    until("the part repeating") { zip(frames, frames.dropFirst()).contains { $0 > $1 } }
+    guard frames.allSatisfy({ (30...59).contains($0) }) else {
+      fatalError("loop escaped the part: \(frames)")
     }
     host.teardownForTermination()
     print("Checked that a video plays one part of its file and goes on with the next")
