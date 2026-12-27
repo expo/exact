@@ -14,9 +14,7 @@ use contract_types::{ComponentTypes, Ref, Scope, Ty, Types};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
-/// Note: `scroll` is excluded because `scroll_bounds::check` inspects the caller's enclosing
-/// layout (`parents`), so a `scroll`-bearing component must stay inline to match inline
-/// expansion (`scroll-root-under-row`).
+/// A `list` or a `scroll` passes [`framed_scroller`] instead.
 const FRAMED_BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "button", "link", "input", "svg",
     "g", "path", "circle", "rect", "line", "polyline", "polygon",
@@ -24,8 +22,12 @@ const FRAMED_BODY_TAGS: &[&str] = &[
 
 /// Root tags allowed for a Slice-B framed component.
 const FRAMED_ROOTS: &[&str] = &[
-    "view", "column", "row", "text", "svg", "progress", "button", "link",
+    "view", "column", "row", "text", "svg", "progress", "button", "link", "list", "scroll",
 ];
+
+pub(crate) fn is_scroller(tag: &str) -> bool {
+    matches!(tag, "list" | "scroll")
+}
 
 pub(crate) const SVG_INNER_TAGS: &[&str] =
     &["g", "path", "circle", "rect", "line", "polyline", "polygon"];
@@ -151,7 +153,9 @@ pub(crate) fn framed_candidate<'a>(
     ct: &ComponentTypes,
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
+    styles: &BTreeMap<&str, &[Attr]>,
     (keyed, strict): (bool, bool),
+    tied: &BTreeSet<&str>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
     if ct.actions.iter().any(|params| Ty::list_action(params))
         || ct
@@ -201,6 +205,7 @@ pub(crate) fn framed_candidate<'a>(
     let mut saw_framed_feature =
         !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
+    let mut scrolls = false;
     for n in Node::walk(&c.view) {
         match n {
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg && !icon => {
@@ -224,7 +229,20 @@ pub(crate) fn framed_candidate<'a>(
                     return Err("sized-children");
                 }
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
-                framed_element(tag, attrs, (in_svg, classes, keyed))?;
+                if is_scroller(tag) && !in_svg {
+                    framed_scroller(attrs)?;
+                    // The rows of a list lower by the list around them, and the caller lowers
+                    // `children`.
+                    if holds() {
+                        return Err("scrolled-children");
+                    }
+                    let plain = |a: &&Attr| a.name != "listStyle";
+                    let attrs: Vec<Attr> = attrs.iter().filter(plain).cloned().collect();
+                    framed_element("view", &attrs, (false, classes, keyed))?;
+                    scrolls = true;
+                } else {
+                    framed_element(tag, attrs, (in_svg, classes, keyed))?;
+                }
             }
             // The caller lowers `children` without the body's `with style`.
             Node::WithStyle { body, .. }
@@ -248,7 +266,26 @@ pub(crate) fn framed_candidate<'a>(
             _ => {}
         }
     }
-    Ok((saw_framed_feature, untyped))
+    if scrolls && tied.contains(c.name.as_str()) {
+        return Err("tied-id");
+    }
+    if scrolls && !crate::scroll_bounds::bounded_anywhere(c, styles) {
+        return Err("scroll-without-bound");
+    }
+    Ok((saw_framed_feature || scrolls, untyped))
+}
+
+/// Refuse a `list` or a `scroll` that reads its place or its call: a window of rows, a list
+/// drawn by the platform, or the page's own scroll.
+fn framed_scroller(attrs: &[Attr]) -> Result<(), &'static str> {
+    let reads = |a: &Attr| match a.name.as_str() {
+        "listStyle" => !matches!(&a.value, Expr::Str(style, _) if style == "none"),
+        "virtualized" | "document" => !matches!(a.value, Expr::Bool(false, _)),
+        "appearance" | "bind" | "refresh" => true,
+        name => name.starts_with("reorder"),
+    };
+    let placed = attrs.iter().any(reads);
+    (!placed).then_some(()).ok_or("placed-scroller")
 }
 
 /// The calls that a shared body needs, where `nested` tells that another shared body calls it.

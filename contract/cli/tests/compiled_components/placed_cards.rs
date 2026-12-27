@@ -247,6 +247,11 @@ component App:
             "component Box(id: string, pick: action):\n  action go:\n    pick(id)\n  view:\n    column:\n      text id id=id\n      button press=go testId=id appearance=\"none\":\n        text \"go\"\n",
         ),
         (
+            "a list",
+            two,
+            "component Box(id: string, pick: action(string)):\n  view:\n    list id=id height=90:\n      button press=pick(id) testId=id appearance=\"none\":\n        text id\n",
+        ),
+        (
             "a child that reads the viewport",
             two,
             "component Box(id: string, pick: action(string)):\n  view:\n    column id=id:\n      button press=pick(id) testId=id appearance=\"none\":\n        text id\n      Wide()\ncomponent Wide:\n  resource viewport = exactViewport() as shape Viewport\n  view:\n    row role=\"note\":\n      text `${viewport.width}`\n",

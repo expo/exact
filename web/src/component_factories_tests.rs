@@ -1148,6 +1148,61 @@ require('node:assert/strict').equal(walk(root).filter(t => t === '1024').length,
     runs_alike("Card", source, 5, &events);
 }
 
+#[test]
+fn shared_lists_keep_their_own_rows() {
+    let page = |view: &str| {
+        format!(
+            r#"component App:
+  state end = false
+  state items = ["x", "y"]
+  state log = ""
+  action flip:
+    end = !end
+  action add:
+    items = items.concat(["z"])
+  action pick(id: string):
+    log = `${{log}}${{id}} `
+  view:
+    column:
+      text log
+      button "Flip" press=flip
+      button "Add" press=add
+      Rows(id="a", items=items, end=end, pick=pick)
+      Rows(id="b", items=["x"], end=!end, pick=pick)
+      text "between"
+      Rows(id="c", items=items, end=!end, pick=pick)
+      for id in ["d", "e"] key=id:
+        Rows(id=id, items=items, end=end, pick=pick)
+component Rows(id: string, items: string[], end: bool, pick: action(string)):
+  state picked = ""
+  action choose(item: string):
+    picked = item
+    pick(`${{id}}-${{item}}`)
+  view:
+{view}"#
+        )
+    };
+    let list = r#"    list id=id height=120 listStyle="none":
+      for item in items key=item:
+        button press=choose(item) appearance="none":
+          text `${item}${picked == item ? "!" : ""}`
+"#;
+    let arms = r#"    if end:
+      scroll max-height=90:
+        for item in items key=item:
+          button press=choose(item) appearance="none":
+            text `${item}${picked == item ? "!" : ""}`
+    else:
+      list height=120:
+        for item in items key=item:
+          text `${item}${picked == item ? "!" : ""}`
+"#;
+    for view in [list, arms] {
+        let events = format!("{STEPS}press(2, 3, 1, 4, 5, 0, 2, 4, 1, 0, 3);");
+        runs_alike("Rows", &page(view), 4, &events);
+    }
+}
+
 /// A reference to an `id` in a shared body finds no element, so such a call stays in the page.
 #[test]
 fn a_page_names_an_element_of_a_card_in_its_dialog() {

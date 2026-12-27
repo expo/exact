@@ -5,7 +5,7 @@ use crate::components::{
     component_inputs, component_reads, reads_outer, reads_own_resource, router_read, ContextKey,
     SiteContexts,
 };
-use crate::components_frames::{action_prop_params, Signatures, SVG_INNER_TAGS};
+use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
 use crate::components_inputs::{expanded_style_refusals, shared_inputs, text_menu_needs_caller};
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span};
 #[cfg(test)]
@@ -249,7 +249,8 @@ fn use_contexts<'a>(
             } => {
                 let tint_ok =
                     crate::components_svg_tint::use_tint_proved(name, args, svg_tint_props);
-                let reads_place = at.dialog && around.reads_dialog(name, children);
+                let reads_place = at.dialog && around.reads_dialog(name, children)
+                    || at.scroller && around.scrollers.contains(name.as_str());
                 let (context, bad_kind) = if !fully_bound(name, args) {
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
@@ -306,6 +307,7 @@ fn use_contexts<'a>(
                 at.cell |= virtual_cell;
                 at.boxed |= crate::buttons::boxes_buttons(n);
                 at.dialog |= dialog;
+                at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
             }
             _ => {}
         }
@@ -333,6 +335,8 @@ struct Place {
     /// Where a button is a box.
     boxed: bool,
     dialog: bool,
+    /// Where an element around it changes how a scroller lowers.
+    scroller: bool,
 }
 
 /// The components that read more of their place than the others, also through a component that
@@ -341,6 +345,8 @@ struct Around<'a> {
     /// Those with an `id` that an element elsewhere may name, or that name one. The web finds
     /// the element for a constant reference in the reference's own tree.
     tied: BTreeSet<&'a str>,
+    /// Those with a `list` or a `scroll`.
+    scrollers: BTreeSet<&'a str>,
 }
 
 impl<'a> Around<'a> {
@@ -350,10 +356,12 @@ impl<'a> Around<'a> {
             .map(|c| c.name.as_str())
             .collect();
         let ids = |c: &Component| Node::walk(&c.view).any(|n| attrs_of(n).any(|a| a.name == "id"));
+        let scrolls = |n: &Node| matches!(n, Node::Element { tag, .. } if is_scroller(tag));
         Self {
             tied: holding(components, |c| {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
+            scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
         }
     }
 
@@ -412,6 +420,35 @@ fn holding(components: &[Component], holds: impl Fn(&Component) -> bool) -> BTre
             return found;
         }
     }
+}
+
+/// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, is the
+/// scroller of its route, or decides with a grouped list the ground of its route.
+fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+    let Node::Element {
+        attrs, children, ..
+    } = n
+    else {
+        return false;
+    };
+    let places = |a: &Attr| {
+        a.name.starts_with("-exact-safe-area")
+            || matches!(a.name.as_str(), "navigationScroll" | "viewport-fit")
+    };
+    let grouped = |n: &Node| {
+        matches!(n, Node::Element { tag, attrs, .. }
+            if tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none")
+                && attrs.iter().any(|a| matches!(a.name.as_str(), "listStyle" | "class")))
+    };
+    attrs.iter().any(|a| {
+        places(a)
+            || a.name == "navigationKey" && Node::walk(children).any(grouped)
+            || a.name == "class"
+                && (a.value.walk()).any(|e| {
+                    matches!(e, Expr::Ident(style, _)
+                        if styles.get(style.as_str()).is_some_and(|rows| rows.iter().any(places)))
+                })
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -734,7 +771,9 @@ pub(crate) fn prepare_with_expanded_tier(
                 ct,
                 &signatures,
                 classes,
+                &style_map,
                 (keyed.contains(c.name.as_str()), strict),
+                &around.tied,
             )
         } else if !typed {
             Err("incomplete-or-action-prop-types")

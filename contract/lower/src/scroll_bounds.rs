@@ -7,6 +7,7 @@ use crate::{components::component_inputs, err, LowerError};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use exact_kernel_style::style::IntrinsicSize;
 use exact_kernel_style::StyleId;
+use std::collections::BTreeMap;
 
 /// A native sheet is as tall as its content, up to the height of the screen. A `dialog` that holds
 /// one `scroll` and nothing else becomes a flex column, so the `scroll` shrinks to fit the sheet.
@@ -180,13 +181,55 @@ pub(crate) fn sized_by_call(c: &Component, attrs: &[Attr]) -> bool {
         "max-height",
         "min-height",
     ];
+    (attrs.iter()).any(|a| READ.contains(&a.name.as_str()) && reads_call(c, &a.value))
+}
+
+fn reads_call(c: &Component, value: &Expr) -> bool {
     let from_call = |name: &str| {
         component_inputs(c).any(|p| p.name == name) || c.derives.iter().any(|d| d.name == name)
     };
-    attrs.iter().any(|a| {
-        READ.contains(&a.name.as_str())
-            && (a.value.walk()).any(|e| matches!(e, Expr::Ident(name, _) if from_call(name)))
-    })
+    (value.walk()).any(|e| matches!(e, Expr::Ident(name, _) if from_call(name)))
+}
+
+/// Whether each `scroll` of `c` is bounded wherever `c` is called, by itself or by the boxes of
+/// `c` around it. A flex row that a call sets decides it only there.
+pub(crate) fn bounded_anywhere(c: &Component, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+    let from_call =
+        |a: &Attr| (a.name == "class" || a.name.starts_with("flex")) && reads_call(c, &a.value);
+    let mut pending: Vec<_> = c.view.iter().map(|node| (node, Parents::ROOT)).collect();
+    while let Some((node, parents)) = pending.pop() {
+        let mut inside = parents;
+        if let Node::Element {
+            tag,
+            positional,
+            attrs,
+            span,
+            ..
+        } = node
+        {
+            let style = |name: &str| styles.get(name).copied();
+            let Ok(class) = crate::class::rows(attrs, &style, &[]) else {
+                return false;
+            };
+            let mut rows = class.map_or_else(Vec::new, |(_, rows)| rows);
+            rows.extend(attrs.iter().cloned());
+            let named =
+                (positional.iter()).any(|word| contract_syntax::is_scroll_document(tag, word));
+            let unbounded = tag == "scroll" && check(&rows, named, parents, *span).is_err();
+            if named || unbounded || rows.iter().any(from_call) {
+                return false;
+            }
+            let fixed = crate::tags::tag(tag).map_or(&[][..], |tag| tag.fixed_styles);
+            inside = parents.inside(tag, fixed, &rows);
+        }
+        pending.extend(
+            node.child_lists()
+                .into_iter()
+                .flatten()
+                .map(|child| (child, inside)),
+        );
+    }
+    true
 }
 
 /// Refuses a `scroll` that nothing bounds and that a parent stacks, so it
