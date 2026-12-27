@@ -85,6 +85,8 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     select_geometry(&mut source, cfg!(exact_geometry_observers));
     let mut selected = runtime.catalogue(&source);
     omit(&mut selected, &["tables"], "audio");
+    #[cfg(not(exact_box_edges))]
+    omit(&mut selected, &["tables"], "box_edges");
     omit(&mut selected, &["tables", "records"], "field_decorations");
     #[cfg(not(exact_access_sets))]
     omit(&mut selected, &["tables"], "access_sets");
