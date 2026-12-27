@@ -960,7 +960,6 @@ open class AudioActivity : android.app.Activity()
 class ExactDialogHost
 internal const val FONT_LINES = false
 typealias LabelPaint = android.text.TextPaint
-internal const val FONT_LINES = false
 internal val SceneNode.isRound get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
 class CanvasPrimitives {
     val themeState = this

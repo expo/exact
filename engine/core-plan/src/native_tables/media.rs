@@ -276,6 +276,7 @@ pub fn uses_player_events(plan: &Plan) -> bool {
 }
 
 /// Whether an audio of the app binds `currentTime`.
+#[cfg(not(exact_core_no_std))]
 pub(crate) fn moves_audio(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         is_audio(plan, &node)
