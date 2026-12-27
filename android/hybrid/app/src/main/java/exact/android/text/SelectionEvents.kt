@@ -14,17 +14,16 @@ private const val SELECTION_CHANGE = 44
 /** The most boxes that the engine takes with one range. */
 private const val MAX_BOXES = 256
 
-/** Tells the app the selected range of each paragraph when it changes (LLP 1258.001 D3.1). */
-internal class SelectionReports(private val canvas: ExactCanvasView) {
-    private val last = HashMap<SceneNode, IntRange>()
+internal fun selectionReports(canvas: ExactCanvasView) = SelectionReports(canvas)
 
-    /** The texts whose range the app knows. */
-    val told: Set<SceneNode> get() = last.keys.toSet()
+/** Tells the app the selected range of a text when it changes (LLP 1258.001 D3.1). */
+internal class SelectionReports(private val canvas: ExactCanvasView) {
+    private var last: IntRange? = null
 
     /** Tell the app the [range] of [node], or that nothing in it is selected. */
     fun tell(scene: SceneState, node: SceneNode, range: IntRange?, toView: Matrix, clip: RectF, lines: () -> ShownLines?) {
-        if (last[node] == range) return
-        if (range == null) last.remove(node) else last[node] = range
+        if (last == range) return
+        last = range
         if (scene.nodes[node.id] !== node) return
         val record = buildString {
             append(range?.first ?: 0).append(' ').append(range?.last ?: 0).append(" none change")

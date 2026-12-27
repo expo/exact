@@ -351,6 +351,7 @@ internal fun testShapedSelection(create: (SceneState) -> SelectionDesk, shaped: 
     reader { ligatures() }
     reader { breaks() }
     reader { accents() }
+    reader { shapedReports() }
 }
 
 private fun Reader.shapedWords(shaped: Boolean) {
@@ -438,6 +439,17 @@ private fun Reader.breaks() {
     expect("the start is at the first letter", "b\n")
     check(set(3, 4))
     requireHybridEquals(Rect(35, 120, 37, 140), menuAt(), "a line break alone keeps the menu beside it")
+}
+
+/** The app hears the boxes of the lines that Exact shaped. An empty line has none. */
+private fun Reader.shapedReports() {
+    scene.nodes.getValue(NOTE).height = 60f
+    write("ab\n\ncd")
+    shape("ab\n\ncd", listOf(Glyph(0, 1, 0), Glyph(1, 2, 8)), listOf(), listOf(Glyph(4, 5, 0), Glyph(5, 6, 8)))
+    check(set(0, 5))
+    requireHybridEquals(listOf("2 0 5 none change 20 100 16 20 20 140 8 20\nab\n\nc"), reports(), "two lines around an empty one")
+    check(set(2, 3))
+    requireHybridEquals("2 2 3 none change 35 100 1 20\n\n", reports().last(), "a line break alone")
 }
 
 /** The accent is drawn left of the letter that it marks, and has no width. */
@@ -566,6 +578,30 @@ private fun Reader.pastTheEdge() {
     requireHybridEquals(page.maxScrollY, page.scrollY, "the bottom of the page")
 }
 
+/** A page that the page around it has moved out of view stays where it is. */
+private fun Reader.pastAHiddenPage() {
+    val page = scene.nodes.getValue(PAGE).apply { height = 600f; scrollY = 400f }
+    val inner = scene.nodes.getValue(BUTTON).apply {
+        kind = KIND_SCROLL
+        flags = FLAG_SCROLLS
+        y = 800f
+        height = 100f
+        contentHeight = 1000f
+    }
+    scene.nodes.getValue(LINK).height = 1000f
+    down(60, 410)
+    rest()
+    move(60, 1)
+    check(frames(400) < 400)
+    requireHybridEquals(0f, page.scrollY, "the outer page is at its top")
+    // The inner page is now below the outer one, and the finger is on a bar below both.
+    move(60, 699)
+    check(frames(5) == 5) { "nothing scrolls" }
+    requireHybridEquals(0f, inner.scrollY, "the hidden page")
+    check(page.scrollY > 0f) { "the outer page rests" }
+    up(60, 699)
+}
+
 /** The scene uses the node of a text that is gone for another text. */
 private fun Reader.recycled() {
     check(step(NEXT, CHARACTER, extend = false))
@@ -643,6 +679,7 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
     group {
         hold(140)
         expect("a word in a group", "note")
+        requireHybridEquals(emptyList<String>(), reports(), "a text of a group has no listener")
         menuAt()
         down(170, 130)
         move(30, 330)
@@ -672,6 +709,7 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
     reader { screenReader() }
     reader { recycled() }
     reader { pastTheEdge() }
+    reader { pastAHiddenPage() }
     reader { reported() }
     reader {
         hold(140)

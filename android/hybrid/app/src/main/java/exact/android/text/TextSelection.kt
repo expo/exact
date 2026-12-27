@@ -283,7 +283,7 @@ internal class TextSelection(
     private var anchor = 0
     private var reportedStart = 0
     private var reportedEnd = 0
-    private val reports = if (SELECTION_EVENTS) SelectionReports(canvas) else null
+    private val reports = if (SELECTION_EVENTS) selectionReports(canvas) else null
 
     private fun collect() {
         if (TEXT_GROUPS && document == null) document = scene.selectionOwner(node)?.let { Document(it, scene) }
@@ -478,7 +478,7 @@ internal class TextSelection(
     /** Draw the new range and tell a screen reader and the app about it. */
     private fun changed() {
         tellSelection()
-        if (SELECTION_EVENTS) reports?.report()
+        report()
         redraw()
     }
 
@@ -647,12 +647,15 @@ internal class TextSelection(
                     val top = at.y + at.top * at.scaleY
                     val bottom = at.y + at.bottom * at.scaleY
                     val band = minOf(EDGE_BAND, (bottom - top) * 0.4f)
-                    val up = top + band - y
-                    val down = y - (bottom - band)
-                    val near = (maxOf(up, down) / band).coerceAtMost(1f)
-                    val speed = EDGE_SPEED * (0.25f + 0.75f * near * near)
-                    if (up > 0f && page.scrollY > scene.scrollStart(page, false)) return page to -speed
-                    if (down > 0f && page.scrollY < scene.scrollLimit(page, false)) return page to speed
+                    // A page that another one has moved out of view has no edges.
+                    if (band > 0f) {
+                        val up = top + band - y
+                        val down = y - (bottom - band)
+                        val near = (maxOf(up, down) / band).coerceAtMost(1f)
+                        val speed = EDGE_SPEED * (0.25f + 0.75f * near * near)
+                        if (up > 0f && page.scrollY > scene.scrollStart(page, false)) return page to -speed
+                        if (down > 0f && page.scrollY < scene.scrollLimit(page, false)) return page to speed
+                    }
                 }
                 if (page.id == canvas.renderRootOverride) return null
                 page = scene.nodes[page.parentId]
@@ -736,10 +739,11 @@ internal class TextSelection(
         scene.tellSelection(canvas, node)
     }
 
-    private fun SelectionReports.report() {
-        val shown = scene.selection === this@TextSelection
-        val parts = if (shown) document?.blocks?.keys ?: setOf(node) else emptySet()
-        for (part in told + parts) tell(scene, part, if (shown) local(part) else null, toView, clip) { lines(part) }
+    /** A text that is selected with others has no listener. */
+    private fun report() {
+        if (SELECTION_EVENTS && document == null) {
+            reports?.tell(scene, node, if (scene.selection === this) local(node) else null, toView, clip) { lines(node) }
+        }
     }
 
     private fun redraw() {
@@ -760,7 +764,7 @@ internal class TextSelection(
         if (Build.VERSION.SDK_INT >= 33) back?.let { canvas.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(it) }
         back = null
         tellSelection()
-        if (SELECTION_EVENTS) reports?.report()
+        report()
         redraw()
     }
 
@@ -843,6 +847,9 @@ internal fun SceneState.leaveSelection(canvas: ExactCanvasView, x: Float, y: Flo
 internal fun SceneState.drawHighlight(canvas: ExactCanvasView, target: Canvas, node: SceneNode, shaped: Boolean) {
     selection?.let { if (it.on(canvas)) it.highlight(target, node, shaped) }
 }
+
+/** Whether [node] shows a part of the selection. */
+internal fun SceneState.highlights(canvas: ExactCanvasView, node: SceneNode) = selection?.let { it.on(canvas) && it.shows(node) } == true
 
 internal val SceneState.selectionScrolls get() = selection?.scrolls == true
 

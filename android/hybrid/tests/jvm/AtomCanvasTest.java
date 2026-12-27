@@ -157,6 +157,9 @@ public final class AtomCanvasTest {
         pills("3 0 0 ", 3, "", 1);
         if (!inParagraph) same(List.of("fill", "letters"), PillCanvas.INSTANCE.layers(canvas, node).stream().sorted().toList(), "no selection");
         PillCanvas.INSTANCE.layers(canvas, node);
+        int drawn = node.getCachedLayout().drawsForTest;
+        PillCanvas.INSTANCE.layers(canvas, node);
+        same(drawn + 1, node.getCachedLayout().drawsForTest, "a text without a selection is drawn once");
         same(true, PillCanvas.INSTANCE.select(canvas, node.getId(), 14), "a selection");
         same(List.of("fill", "highlight", "letters"), PillCanvas.INSTANCE.layers(canvas, node), "the selection of a pill");
     }
@@ -171,6 +174,12 @@ public final class AtomCanvasTest {
         same("[Sam Lee](who:1)", hit.getAtom() == null ? "none" : hit.getAtom().getSource(), "the pill under the finger");
         same(TEXT, hit.getPressableId(), "the text that is told");
         same(true, PillCanvas.INSTANCE.hit(scene, 45, 10).getAtom() == null, "the letters before it");
+        outer.setClipEnabled(true);
+        outer.setClipW(400);
+        outer.setClipH(8);
+        same(true, PillCanvas.INSTANCE.hit(scene, 75, 10).getAtom() == null, "the part of a pill that its text cuts off");
+        same(false, PillCanvas.INSTANCE.hit(scene, 75, 5).getAtom() == null, "the part that shows");
+        outer.setClipEnabled(false);
         text.setInert(true);
         same(true, PillCanvas.INSTANCE.hit(scene, 75, 10).getAtom() == null, "an inert text");
     }

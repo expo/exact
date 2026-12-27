@@ -404,9 +404,9 @@ internal fun ExactCanvasView.readyPills(layout: StaticLayout) {
     }
 }
 
-/** Draw a selectable text with its highlight above the fills of its pills. False for a text without pills. */
+/** Draw a selected text with its highlight above the fills of its pills. False for another text, or one without pills. */
 internal fun ExactCanvasView.drawSelectedPills(canvas: Canvas, node: SceneNode): Boolean {
-    val layout = node.cachedLayout?.takeIf { node.hasPills && scene.selectable(node) } ?: return false
+    val layout = node.cachedLayout?.takeIf { node.hasPills && scene.highlights(this, node) } ?: return false
     InlineStyle.drawApart(layout, canvas) { scene.drawHighlight(this, canvas, node, shaped = false) }
     return true
 }

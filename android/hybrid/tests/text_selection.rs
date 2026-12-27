@@ -160,6 +160,10 @@ fn only_a_selectable_text_reports_its_selection() {
             true,
         ),
         (r#"text "One" selectionchange=moved"#, false),
+        (
+            "column user-select=\"text\":\n      text \"One\" selectionchange=moved",
+            false,
+        ),
         (r#"input aria-label="Name" selectionchange=moved"#, false),
     ] {
         let source = format!(
