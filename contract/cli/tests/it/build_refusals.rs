@@ -136,6 +136,62 @@ component App:
     assert!(message.contains("must select one declared root resource"));
 }
 
+/// Only a web page has a server to complete the path of `origin serving`.
+#[test]
+fn a_native_stream_needs_an_absolute_address() {
+    let app = App::new("event-stream-address");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},
+          "event_streams":{"value":{"on_event":"record"}}}"#,
+    );
+    let write = |address: &str, gate: &str| {
+        let source = format!(
+            r#"type Page = {{ platform: string }}
+source updates() -> string:
+  {address}
+component App:
+  resource page = exactPage() as shape Page
+  derive web = page.platform == "web"
+  state open = true
+  resource value = updates(){gate} as shape string else empty()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    text `${{count}} ${{value}}`
+"#
+        );
+        app.write("app.contract", &source);
+    };
+    let run = |address: &str, gate: &str, target: &str| {
+        write(address, gate);
+        app.run(&[PLAIN, &["--target", target]].concat())
+    };
+    let path = "origin serving\n  url \"/updates\"";
+    let full = "url \"https://example.test/updates\"";
+    for target in ["ios", "macos", "android", "linux", "windows"] {
+        assert!(run(full, "", target).status.success(), "{target}");
+        for gate in ["", " when open", " when open || web"] {
+            let errors = diagnostics(&run(path, gate, target), 1);
+            assert_eq!(errors[0]["id"], "source-line", "{target}{gate}: {errors:?}");
+            assert_eq!(errors[0]["line"], 3);
+            let message = errors[0]["message"].as_str().unwrap();
+            assert!(message.contains("write an absolute `url`"), "{message}");
+        }
+        // The gate never opens the stream here.
+        for gate in [" when web", " when open && page.platform == \"web\""] {
+            let run = run(path, gate, target);
+            assert!(run.status.success(), "{target}{gate}: {run:?}");
+        }
+    }
+    for address in [path, full] {
+        write(address, "");
+        let entry = app.0.join("app.contract");
+        contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
+    }
+}
+
 #[test]
 fn the_accept_header_of_a_stream_selects_ndjson_and_nothing_else() {
     let app = App::new("event-stream-accept");

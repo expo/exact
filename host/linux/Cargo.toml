@@ -153,6 +153,7 @@ pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
 hints = ["pointing"]
 # Keep where each element was painted, for assistive technology.
 places = ["pointing", "dialogs"]
+text-links = ["places"]
 # Symbols, vectors and picture results for a window that paints itself (LLP 1271.003).
 artwork = ["smooth-pictures", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/vector-roles", "exact-core-engine/shape-values"]
 smooth-view-pictures = ["smooth-pictures"]

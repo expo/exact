@@ -686,6 +686,10 @@ utterance has ended, also when the voice gave no ranges or the utterance
 was too short for the stream to show it. This article goes on only after
 a finished sentence. Pressing a button again starts it over.
 
+The end of a replaced sentence can still arrive after that press. So
+`advance` compares its ID with the one in `reading`. While the new
+`speak` is pending or after it fails, `reading is Ok` is false.
+
 ```contract
 use speak, speechSynthesisEnd, SpeechUtteranceInfo, SpeechSynthesisEnd from "local/speech-synthesis"
 
@@ -706,7 +710,7 @@ component Article:
   action started(info: SpeechUtteranceInfo):
     send ended = speechSynthesisEnd(utterance=info.id)
   action advance(end: SpeechSynthesisEnd):
-    if end.error == none:
+    if reading is Ok && reading?.id == some(end.utterance) && end.error == none:
       read(line + 1, pace)
   view:
     column:
