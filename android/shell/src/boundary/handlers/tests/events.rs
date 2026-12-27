@@ -1090,6 +1090,67 @@ fn world_surface_decodes_gamepad_buttons_and_joystick_axes_while_ui_filter_stays
     );
 }
 
+/// Most controllers report the directional pad as a hat, which Android turns into keys
+/// only when no view takes the motion.
+#[test]
+fn a_hat_presses_and_releases_the_directional_pad() {
+    let (surface, mut frame) = focused();
+    let post = |input| surface.main.input(input);
+    let mut turn = |x: f32, y: f32| {
+        let axes = |axis| match axis {
+            15 => x,
+            16 => y,
+            _ => 0.0,
+        };
+        assert!(decode_pad_axes(
+            JOYSTICK_SOURCE_BITS,
+            true,
+            19,
+            9,
+            axes,
+            post
+        ));
+        buttons(frame.drain().inputs)
+    };
+    assert_eq!(turn(0.0, 0.0), []);
+    assert_eq!(turn(0.0, -1.0), [(12, true)]);
+    assert_eq!(turn(0.0, -1.0), [], "a held direction is pressed once");
+    assert_eq!(turn(1.0, 1.0), [(12, false), (13, true), (15, true)]);
+    assert_eq!(turn(-1.0, 0.0), [(13, false), (14, true), (15, false)]);
+    assert_eq!(turn(0.0, 0.0), [(14, false)]);
+}
+
+/// A controller that reports its directional pad as keys has a hat that stays centered.
+#[test]
+fn a_centered_hat_releases_no_directional_key() {
+    let (surface, mut frame) = focused();
+    let post = |input| surface.main.input(input);
+    let up = Key {
+        source: 0x0401,
+        key_code: 19,
+        ..key_event()
+    };
+    assert!(decode_world_key!(up, true, claims_test_key, post));
+    let stick = |axis| if axis == 0 { 0.5 } else { 0.0 };
+    assert!(decode_pad_axes(
+        JOYSTICK_SOURCE_BITS,
+        true,
+        19,
+        9,
+        stick,
+        post
+    ));
+    assert_eq!(buttons(frame.drain().inputs), [(12, true)]);
+}
+
+fn buttons(inputs: impl IntoIterator<Item = Input>) -> Vec<(u8, bool)> {
+    let button = |input| match input {
+        Input::PadButton(s) => Some((s.button, s.down)),
+        _ => None,
+    };
+    inputs.into_iter().filter_map(button).collect()
+}
+
 fn buffered_controller_samples(stale_device_present: bool) -> Vec<Input> {
     let (surface, mut frame) = focused();
     let post = |input| surface.main.input(input);
@@ -1098,7 +1159,8 @@ fn buffered_controller_samples(stale_device_present: bool) -> Vec<Input> {
         key_code: 96,
         ..key_event()
     };
-    let motion = |present| decode_pad_axes(JOYSTICK_SOURCE_BITS, present, 19, 9, |_| 1.0, post);
+    let sticks = |axis| if matches!(axis, 15 | 16) { 0.0 } else { 1.0 };
+    let motion = |present| decode_pad_axes(JOYSTICK_SOURCE_BITS, present, 19, 9, sticks, post);
     assert!(motion(true));
     let removed = Input::PadRemoved {
         device: 19,

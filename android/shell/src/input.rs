@@ -93,7 +93,8 @@ pub struct PadButtonSample {
 }
 
 /// Gamepad axis sample decoded from an Android `AINPUT_SOURCE_JOYSTICK` `AMotionEvent`
-/// (`LLP 1226.002 D3`). `axis` indexes canonical `GamepadAxis` (`0..=5`).
+/// (`LLP 1226.002 D3`). `axis` indexes canonical `GamepadAxis` (`0..=5`), or a hat's
+/// direction from `HAT_AXES`, which the queue delivers as a button.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PadAxisSample {
     pub device: i32,
@@ -300,6 +301,10 @@ impl Moves {
     }
 }
 
+/// A hat's up, down, left and right, as axes that are 0 or 1. Each is a control of its own, so a
+/// centered hat releases no button that a key event holds.
+pub(crate) const HAT_AXES: u8 = 6;
+
 /// Each queue books a slot for removal and one for every button up or
 /// axis return it may owe. Only the session interprets the controls.
 #[derive(Clone, Debug, Default)]
@@ -343,6 +348,11 @@ impl PadReservations {
             self.slots = self.slots + booked - freed;
         }
         true
+    }
+
+    fn holds_axis(&self, device: i32, axis: u8) -> bool {
+        let held = self.controls.get(&device).copied().unwrap_or(0);
+        held & (1_u64 << (32 + axis)) != 0
     }
 
     pub fn remove(&mut self, device: i32) -> bool {
@@ -535,12 +545,27 @@ impl Inputs {
                 self.push(Input::PadButton(sample));
                 Queued
             }
+            Input::PadAxis(sample)
+                if sample.axis >= HAT_AXES
+                    && self.pads.holds_axis(sample.device, sample.axis)
+                        == (sample.value != 0.0) =>
+            {
+                Repeat
+            }
             Input::PadAxis(mut sample) => {
                 if !self.pads.admit(input, self.spare()) {
                     return Refused;
                 }
                 sample.at_ns = sample.at_ns.max(self.last_removal_ns);
-                self.push(Input::PadAxis(sample));
+                self.push(match sample.axis.checked_sub(HAT_AXES) {
+                    Some(direction) => Input::PadButton(PadButtonSample {
+                        device: sample.device,
+                        button: 12 + direction,
+                        down: sample.value != 0.0,
+                        at_ns: sample.at_ns,
+                    }),
+                    None => Input::PadAxis(sample),
+                });
                 Queued
             }
             Input::PadRemoved { device, at_ns } if self.pads.remove(device) => {
