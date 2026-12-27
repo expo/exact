@@ -105,8 +105,13 @@ impl SourceMap {
 
 type Location = (PathBuf, [u32; 3]);
 
+/// Where the app imports the source of this name.
+pub(crate) fn import(sources: &Sources, name: &str) -> Option<Span> {
+    Some(sources.imports.iter().find(|i| i.name == name)?.span)
+}
+
 fn module_use(sources: &Sources, name: &str) -> Option<Location> {
-    let at = sources.imports.iter().find(|i| i.name == name)?.span;
+    let at = import(sources, name)?;
     Some((sources.path(at).into(), [at.line, at.col, at.end_col]))
 }
 
@@ -355,6 +360,9 @@ fn check_target_with(
             let name = plan.str(plan.source(row.source).name);
             errors.push(at_use(name, "contract-module-target-unsupported", message));
         }
+    }
+    for (name, message) in clipboard_option_refusals(plan, target) {
+        errors.push(at_use(name, "contract-module-target-unsupported", message));
     }
     errors.is_empty().then_some(()).ok_or(errors)
 }

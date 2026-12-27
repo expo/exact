@@ -402,10 +402,7 @@ impl Loader<'_, '_> {
         }
         let surfaces = manifest.json["surfaces"].as_object();
         if surfaces.is_some_and(|rows| !rows.is_empty()) {
-            for (host, name) in [
-                ("android", "Android"),
-                ("windows", "Windows"),
-            ] {
+            for (host, name) in [("android", "Android"), ("windows", "Windows")] {
                 if crate::preflight::selected_targets(&manifest.json, target).contains(&host) {
                     issues.add(
                         "contract-module-target-unsupported",
@@ -659,17 +656,14 @@ impl Loader<'_, '_> {
         if let Some(host) = target.filter(|host| *host != "web") {
             if self.units.iter().any(|u| !u.file.collections().is_empty()) {
                 self.refuse_calls_beside_collection(&own, host, &mut issues);
-            } else if matches!(host, "ios" | "macos") && manifest.draws_in_rust() {
+            } else if let ("ios" | "macos", Some(feature)) =
+                (host, manifest.rust_drawing_keys().next())
+            {
                 use exact_module_schema::local::browser;
                 let mut own = own.iter().map(|(_, package)| package);
                 if let Some(reader) = own.find(|p| {
                     p.name == browser::PACKAGE_ID && p.operations.contains_key(browser::OPEN)
                 }) {
-                    let worlds = manifest.json["worlds"].as_object();
-                    let feature = match worlds.is_some_and(|rows| !rows.is_empty()) {
-                        true => "worlds",
-                        false => "surfaces",
-                    };
                     needs_standalone(&mut issues, browser::OPEN, reader.name, host, feature);
                 }
             }
@@ -1304,6 +1298,7 @@ impl Loader<'_, '_> {
                     || !reader.operations.contains_key(name)
                     || refused
                     || linked && host == "linux"
+                    || crate::module_targets::clipboard_refusal(reader.name, name, host).is_some()
                 {
                     continue;
                 }

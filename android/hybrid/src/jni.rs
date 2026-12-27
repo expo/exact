@@ -1118,11 +1118,11 @@ session_jni!(Java_exact_android_Native_scroll(
 });
 
 session_jni!(Java_exact_android_Native_quietInterval(
-    env, session: &Session,
+    env, session: &mut Session,
     node: JInt,
     out_arr: JFloatArray,
 ) -> JBoolean, fallback(0), reject(out_arr.is_null()) {
-    let Some((lo, hi)) = session.quiet_interval(node as u32) else {
+    let Some((lo, hi)) = session.hand_quiet_interval(node as u32) else {
         return 0;
     };
     let pair = [lo, hi];
@@ -1378,19 +1378,21 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     env, session: &mut Session,
     id: JLong,
     reply: JByteArray,
-    target_gone: JBoolean,
+    failure: JInt,
     now: JLong,
 ) -> JBoolean, fallback(0) {
-    if target_gone != 0 {
-        return session.lose_command_target(id as u64, now as u64) as JBoolean;
-    }
     // Kotlin sends null for a call that failed.
     let bytes = if reply.is_null() {
         None
     } else {
         read_byte_array(env, reply)
     };
-    session.complete_local_call(id as u64, bytes, now as u64) as JBoolean
+    let failure = match failure {
+        1 => Some("targetGone"),
+        2 => Some("TooLarge"),
+        _ => None,
+    };
+    session.answer_local_call(id as u64, bytes.ok_or(failure), now as u64) as JBoolean
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls), feature = "app-modules"))]
