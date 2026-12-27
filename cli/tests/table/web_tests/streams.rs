@@ -183,15 +183,18 @@ fn the_messages_of_a_socket_follow_the_same_rules() {
 fn a_browser_test_names_a_module_stream_that_it_cannot_replace() {
     let files: super::super::Files = &[
         ("app.json", br#"{"app":{"id":"example.test","name":"Test"},"packages":["local/meter"]}"#),
-        ("app.contract", b"use samples from \"local/meter\"\ncomponent App:\n  resource level = samples() as shape string else empty()\n  view:\n    text (pending(level) ? \"waiting\" : \"on\") testId=\"level\"\n"),
+        ("app.contract", b"use samples from \"local/meter\"\nsource load() -> string:\n  url \"https://api.test/name\"\ncomponent App:\n  resource level = samples() as shape string else empty()\n  resource name = load() as shape string else empty()\n  view:\n    text (pending(level) ? name : \"on\") testId=\"level\"\n"),
         ("modules/meter/module.contract", b"module:\n  stream samples: string latest-value\n"),
         ("modules/meter/web/index.mjs", b"export async function* samples() { yield 'a'; }\n"),
-        ("app.test.contract", b"test \"level\":\n  answer events \"level\" with [at 0 \"b\"]\n  expect text \"level\" == \"on\"\n"),
+        ("app.test.contract", b"test \"level\":\n  answer fetch \"https://api.test/name\" with 200 7\n  clock data\n  answer events \"level\" with [at 0 \"b\"]\n  expect text \"level\" == \"on\"\n"),
     ];
     let (out, _) = run("exact test web", files);
-    let [found] = &out.findings[..] else {
+    let [misfit, found] = &out.findings[..] else {
         panic!("{:#?}", out.findings);
     };
+    // The test stops here, but the answer that the app could not use is still named.
+    assert_eq!(misfit.severity, exact_diag::Severity::Warning, "{misfit:?}");
+    assert_eq!(misfit.range.as_ref().unwrap().line, 2, "{misfit:?}");
     assert_eq!(found.id, "verify.incomplete", "{found:?}");
     assert!(
         found

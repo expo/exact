@@ -943,7 +943,7 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     };
     format!(
         "{init}const moduleCode=e=>{gone}typeof e?.code==='string'&&/^[!-~]{{1,64}}$/.test(e.code)?e.code:'refused';\
-        function moduleRefuse(entry,e){{complete(entry.capability,{{kind:'Refused',code:moduleCode(e),message:String(e?.message??e)}});}}\
+        function moduleRefuse(entry,e){{let code='refused',message='module failure';try{{code=moduleCode(e);message=String(e?.message??e);}}catch{{}}complete(entry.capability,{{kind:'Refused',code,message}});}}\
         function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;{share}\
         {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)moduleRefuse(entry,e);}});}}\

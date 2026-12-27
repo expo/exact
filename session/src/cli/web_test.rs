@@ -996,10 +996,8 @@ pub(super) fn run(
                 }
             }
         }
-        if result.unknown.is_none() {
-            // Only `expect no failures` needs a page whose failures can be read.
-            let _ = checks::observe(&mut **browser, &mut requests);
-        }
+        // Only `expect no failures` needs a page whose failures can be read.
+        let _ = checks::observe(&mut **browser, &mut requests);
         requests.report(finished, result);
         if result.unknown.is_none() {
             result.checkpoint = Some(journal.checkpoint());

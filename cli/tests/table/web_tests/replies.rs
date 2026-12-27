@@ -551,6 +551,50 @@ test "held failure":
 }
 
 #[test]
+#[ignore = "launches a browser"]
+fn a_module_failure_reaches_the_app_whatever_the_module_throws() {
+    let app = br#"use ask from "local/probe"
+component App:
+  state kind = "coded"
+  resource told = ask(kind=kind) as shape string else empty()
+  action read(next: string):
+    kind = next
+  view:
+    column:
+      text (failure(told)?.code ?? "none") testId="code"
+      button "Code" press=read("code") testId="throwing-code"
+      button "Message" press=read("message") testId="throwing-message"
+"#;
+    let module = br#"export async function ask({kind}) {
+  if (kind === 'coded') throw Object.assign(Error('no'), {code: 'busy'});
+  throw {code: 'busy', message: 'no', get [kind]() { throw Error('unreadable'); }};
+}
+"#;
+    let suite = br#"test "codes":
+  expect text "code" == "busy"
+  tap "throwing-code"
+  expect text "code" == "refused"
+  tap "throwing-message"
+  expect text "code" == "busy"
+"#;
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"packages":["local/probe"]}"#,
+        ),
+        ("app.contract", app),
+        (
+            "modules/probe/module.contract",
+            b"module:\n  read ask(kind: string) -> string\n",
+        ),
+        ("modules/probe/web/index.mjs", module),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run("exact test web", files);
+    assert!(out.findings.is_empty(), "{:#?}", out.findings);
+}
+
+#[test]
 #[ignore = "compares a browser publication with the hostless driver"]
 fn seeded_web_answers_of_another_shape_are_named_at_their_lines() {
     let types = r#"type Row = { id: string, size: number }
