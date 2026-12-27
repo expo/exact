@@ -250,7 +250,7 @@ impl State {
         }
         self.settled = true;
         self.event = Some(if accepted {
-            AudioEvent::RateChanged
+            AudioEvent::RateChanged(rate)
         } else {
             AudioEvent::RateRefused
         });

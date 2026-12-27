@@ -36,6 +36,8 @@ mod app_http;
 mod app_surface;
 #[path = "jvm/event_streams.rs"]
 mod event_streams;
+#[path = "jvm/kept_secrets.rs"]
+mod kept_secrets;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;
@@ -1029,6 +1031,16 @@ object PlainStubParityTest {
             .arg(image_cp)
             .arg("exact.android.ImageSizesTest"),
         "java ImageSizesTest (images without handlers)",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([&gesture_classes, &image_classes, &android_jar, &stdlib])
+                    .unwrap(),
+            )
+            .arg("exact.android.CanvasHandoffTest$TurnedBox"),
+        "java turned box without gestures",
     );
     for classes in [&stub_classes, &image_classes] {
         for file in ["ImageEventsStubKt.class", "LayoutPanStubKt.class"] {

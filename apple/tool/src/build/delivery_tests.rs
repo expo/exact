@@ -115,6 +115,8 @@ fn signed_map_update_requires_the_linked_mapkit_view() {
         "app.json",
         "assets/cafe.png",
         "assets/cafe-on.png",
+        "assets/places.geojson",
+        "points.contract",
     ] {
         fs::copy(source.join(file), app.join(file)).unwrap();
     }
@@ -125,6 +127,14 @@ fn signed_map_update_requires_the_linked_mapkit_view() {
     assert_eq!(view.package_id, local::MAPS);
     assert_eq!(view.symbol_name, "Map");
     assert!(candidate.implementations.contains_key(local::MAPS));
+    let points = contract::compile_path(&app.join("points.contract")).unwrap();
+    let full = check_signed_update(app, &map, &points);
+    let key = format!("{}/points", local::MAPS);
+    assert!(!candidate.implementations.contains_key(&key));
+    assert!(full.implementations.contains_key(&key));
+    assert!(candidate
+        .delivery_capabilities()
+        .is_subset(&full.delivery_capabilities()));
 }
 
 #[test]

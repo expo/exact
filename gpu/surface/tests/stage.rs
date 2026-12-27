@@ -141,6 +141,11 @@ fn a_resize_draws_and_a_hidden_surface_does_not() {
     stage.run(REST).unwrap();
     assert_eq!(stage.surface().draws, 2);
     stage.hide(false);
+    stage.hide(false);
+    assert_eq!(
+        stage.surface().heard,
+        ["Visibility(false)", "Focus(false)", "Visibility(true)"]
+    );
     stage.run(REST).unwrap();
     assert_eq!(stage.surface().draws, 3);
 }

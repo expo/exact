@@ -130,7 +130,8 @@ pub(crate) fn row(plan: &Plan, site: usize) -> String {
         return String::new();
     }
     let node = plan.node(exact_plan::NodesId(site as u32));
-    if !plan.repeated(node.arm) {
+    let copied = plan.facts.mounted_refs && plan.facts.dialog_row_ids.borrow().contains_key(&site);
+    if !plan.repeated(node.arm) && !copied {
         return String::new();
     }
     let alias = props::idref::repeated_id(plan, site)

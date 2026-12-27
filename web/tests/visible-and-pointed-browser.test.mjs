@@ -276,7 +276,7 @@ published('elements in one scroller share an observer', 'visible-shared', `compo
 // Publishes `source` as an embed and runs `check` on a page with an empty host, for each root.
 async function embedded(name, source, check) {
   const {site} = publish(name, source, '--embed');
-  const [module] = readdirSync(site);
+  const module = readdirSync(site).find(name => name.endsWith('.js'));
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
     const {pathname} = new URL(request.url);
     return pathname === '/' ? new Response('<!doctype html><body style="margin:0"><div id="host"></div>',
@@ -289,7 +289,7 @@ async function embedded(name, source, check) {
       await page.goto(server.url.href);
       await page.evaluate(async ([module, shadow]) => {
         const {mount} = await import(`/${module}`);
-        window.start = () => mount(document.getElementById('host'), {shadow});
+        window.start = options => mount(document.getElementById('host'), {shadow, ...options});
       }, [module, shadow]);
       await check(page);
       await page.close();
@@ -336,6 +336,70 @@ test('an embedded app ends its observers when it is destroyed', () => embedded('
   await page.evaluate(() => start().destroy());
   await frames(page);
   expect(await page.evaluate(() => watched())).toBe(0);
+}), 60000);
+
+test('an embedded app stops following media and preferences when it is destroyed', () => embedded('preferences-embed', `type Window = {prefersContrast: string}
+component App:
+  resource window = exactViewport() as shape Window
+  state count = 0
+  action seen:
+    count = count + 1
+  view:
+    column:
+      text window.prefersContrast testId="window"
+      text \`\${count}\` testId="count"
+      box width=200 height=40 gesture="swipe(both, knee=64)" swiperight=seen swipeleft=seen:
+        text "Card"
+      video src="/clip.mp4" width=100 height=60 paused=false muted=true playbackVisibilityThreshold=0.5
+`, async page => {
+  await page.route('**/clip.mp4', route => route.abort());
+  await page.evaluate(() => {
+    window.copy = 0;
+    window.asked = [];
+    window.heard = [];
+    const {addEventListener: add, removeEventListener: remove} = MediaQueryList.prototype, own = new Map();
+    MediaQueryList.prototype.addEventListener = function(type, run, options) {
+      const name = `${copy} ${this.media}`, tell = event => { heard.push(name); run.call(this, event); };
+      asked.push(name);
+      own.set(run, tell);
+      add.call(this, type, tell, options);
+    };
+    MediaQueryList.prototype.removeEventListener = function(type, run, options) {
+      remove.call(this, type, own.get(run) ?? run, options);
+    };
+  });
+  const change = async (reducedMotion, contrast) => {
+    await page.evaluate(() => { heard.length = 0; });
+    await page.emulateMedia({reducedMotion, contrast});
+    await frames(page);
+    await frames(page);
+    return page.evaluate(() => heard);
+  };
+  await change('no-preference', 'no-preference');
+  // The app ends by its own call, or with the signal that its host gave, which leaves its elements in place.
+  for (const [copy, end] of [[1, () => view.destroy()], [2, () => stop.abort()], [3, () => view.destroy()]]) {
+    await page.evaluate(() => {
+      window.copy++;
+      window.stop = new AbortController();
+      window.view = start({signal: stop.signal});
+    });
+    const followed = ['prefers-reduced-motion', 'prefers-contrast'];
+    await page.waitForFunction(([copy, followed]) => watched() > 0 &&
+      followed.every(query => asked.some(name => name.startsWith(`${copy} (${query}`))), [copy, followed], {timeout: 5000});
+    const heard = await change('reduce', 'more');
+    for (const query of followed) expect(heard.some(name => name.includes(query)), query).toBe(true);
+    expect(heard.filter(name => !name.startsWith(`${copy} `))).toEqual([]);
+    await page.getByTestId('window').last().getByText('more').waitFor({timeout: 5000});
+    expect(await page.evaluate(`(${end})(), watched()`)).toBe(0);
+    expect(await change('no-preference', 'no-preference')).toEqual([]);
+  }
+  // A signal that ended before the app began leaves the host as it is.
+  const started = await page.evaluate(() => {
+    const host = document.getElementById('host'), count = () => (host.shadowRoot ?? host).childElementCount;
+    const [queries, elements] = [asked.length, count()], dead = start({signal: AbortSignal.abort()});
+    return [dead.url, asked.length - queries, count() - elements];
+  });
+  expect(started).toEqual(['/', 0, 0]);
 }), 60000);
 
 published('a condition turns a pan off and leaves its children alone', 'pan-switch', `component App:

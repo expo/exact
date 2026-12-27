@@ -170,7 +170,7 @@ fn a_live_number_is_linked_in_each_unit() {
     }
     for (value, refused) in [
         ("`${n}vw`", 0),
-        ("`calc(${n}cqw + 1px)`", 1),
+        ("`calc(${n}cqw + 1px)`", 0),
         ("`calc(${n}lh + 1px)`", 1),
     ] {
         let plan = compile(value, "font-size", "", "");

@@ -1129,6 +1129,7 @@ impl Links {
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
                         || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
+                .or_else(|| metadata(players && apple && key == native_tables::SPEED_EVENT.1))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))

@@ -30,6 +30,10 @@ Following `LLP 1236` and `LLP 1239`, two owner-waived follow-ups close the remai
   - **Web:** The browser writes each shaped line or bitmap into an exclusive caller-owned buffer. The bridge reuses a session buffer for serial calls and allocates a temporary buffer when calls overlap. Both paths retry at most once, up to 256 KiB per packet.
   - The game unsafe inventory names the individual CoreText, CoreGraphics and WebAssembly bridge functions that cross the host boundary. Vector Swarm's custom WebAssembly session exports are listed individually.
   - **Android (`ExactWorldGlyphs.java`, `world_surface.rs`):** Session-owned instance on `ExactWorldSurface` compiled strictly when `world_game` is set (`P9` verified in `android/tool/src/hybrid_verify.rs`), using `TextRunShaper.shapeTextRun`, `Font.getGlyphBounds` (with scratch-box + transparent-border trim fallback for color emoji), and `Canvas.drawGlyphs` into `ARGB_8888` bitmaps packed as fail-closed `"EXSL"` / `"EXOG"` buffers (`decode.rs`).
+    Android 10 and 11 give an app no glyphs. There each grapheme cluster is one glyph, measured with
+    [`Paint.getTextWidths`](https://developer.android.com/reference/android/graphics/Paint#getTextWidths(java.lang.String,%20float[]))
+    and drawn with `Canvas.drawText`. Clusters do not join, so connected scripts show their separate forms.
+    A cluster counts as color when its picture has colors, because the system picks its font.
   - **Linux game trial.** Enable `system-text` only for the GTK build.
     Shape a line in visual order with Pango at absolute pixel sizes.
     Rasterize each new glyph with the resolved font and Cairo. Use
