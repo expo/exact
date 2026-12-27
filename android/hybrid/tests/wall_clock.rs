@@ -447,6 +447,40 @@ fn runtime_refresh_updates_exact_time_subtracts_elapsed_and_suppresses_jitter() 
 }
 
 #[test]
+fn a_page_with_only_time_elements_follows_the_device_clock_and_zone() {
+    // 11:17 UTC, two minutes after the launch below.
+    let plan = compile_plan(
+        r#"
+component App:
+  view:
+    column width="100%" height="100%"
+      time datetime=1765883820000 format="time-short" testId="time"
+      time datetime=1765883820000 format="countdown" testId="left"
+"#,
+    );
+    let at = |offset, zone| sample(1_765_883_700_000.0, offset, zone, "en-US", "en-US");
+    let mut session = Session::boot_with_inputs(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        launch(at(480.0, "Asia/Singapore")),
+    )
+    .unwrap();
+    session.set_test_clock_ms(0.0);
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(read_text(&mirror, "time"), "7:17 PM");
+    assert_eq!(read_text(&mirror, "left"), "02:00");
+
+    assert!(session.refresh_wall_clock(at(-210.0, "America/St_Johns"), 0));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(read_text(&mirror, "time"), "7:47 AM");
+    assert_eq!(read_text(&mirror, "left"), "02:00");
+}
+
+#[test]
 fn refresh_uses_non_pausing_loader_clock_while_epoch_uses_session_elapsed_clock() {
     let plan = compile_plan(WALL_CLOCK_FETCH_APP);
     let mut session = Session::boot_with_inputs(
