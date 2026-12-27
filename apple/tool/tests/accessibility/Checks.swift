@@ -184,22 +184,19 @@ final class AccessibilityChecks {
   }
   /// The name, the value and the button trait of each button, as they change and while one saves.
   private func checkValues(_ host: SessionView, _ snapshot: Snapshot) {
-    // The tree names the box that has no view of its own.
+    // Read the group’s children in the order UIKit exposes them.
     let elements = host.accessibleTree(nil).flatMap {
       ($0 as? NSObject)?.accessibilityElements ?? [$0]
     }
     .compactMap { $0 as? NSObject }
-    let buttons = ["Edit reading for 生", "Edit meaning", "Save", "Next"].compactMap { name in
-      elements.first { $0.accessibilityLabel == name }
-    }
-    guard buttons.count == 4 else {
+    let buttons = elements.filter { $0.accessibilityTraits.contains(.button) }
+    guard buttons.count == 5, buttons.last is UIAccessibilityElement else {
       failures.append("only \(elements.map { $0.accessibilityLabel ?? "" })")
       return finish()
     }
     records.append([
       "values": buttons.map { $0.accessibilityValue ?? "none" },
       "names": buttons.map { $0.accessibilityLabel ?? "" },
-      "buttons": buttons.allSatisfy { $0.accessibilityTraits.contains(.button) },
     ])
     guard step < 4 else { return finish() }
     waitingFor = snapshot.header.revision

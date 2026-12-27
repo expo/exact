@@ -91,7 +91,7 @@ component App:
 
 ### Keep a button's name while its value changes
 
-A button that edits something can show the current choice. With the choice in the button's name, the name changes after each edit. On iOS, macOS and Android, give the button a value of its own instead:
+On iOS, macOS and Android, use `aria-label` for the name of a button and `-exact-accessibility-value` for the current choice. Here the name stays “Edit reading for 生” as the reading changes between せい and なま.
 
 ```contract
 component App:
@@ -103,12 +103,11 @@ component App:
       button reading press=edit aria-label="Edit reading for 生" -exact-accessibility-value=reading
 ```
 
-- VoiceOver and TalkBack read the name, then the value, and say that it is a button. Write the choice in the value alone, or a person hears it twice.
-- An empty text means that the button has no value.
-- Use it on a `button`, or on an element with `role="button"`. A slider or a spinbutton takes `aria-valuetext`, which ARIA does not allow on a button, so Exact refuses it there.
-- While a native button shows a `progress` as its spinner, VoiceOver reads the words of the `progress` instead.
-- In a navigation bar, iOS and macOS read only the name of a button. Put the choice into `aria-label` there. `exact check` warns you.
-- The web, Linux and Windows have no value for a button and refuse the attribute. Put the choice into `aria-label`, such as `` aria-label=`Edit reading for 生, ${reading}` ``.
+- Use the attribute on a `button` or an element with `role="button"`. Reserve `aria-valuetext` for controls such as sliders and spinbuttons.
+- Keep the choice out of the label so VoiceOver and TalkBack get it only once. Set the value to `""` to clear it.
+- While a native button shows a `progress` spinner, its description takes the place of the value.
+- On iOS and macOS, a navigation bar button exposes only its name. Put the choice into `aria-label` there.
+- The web, Linux and Windows refuse `-exact-accessibility-value`. Include the choice in the name on those hosts, as in `` aria-label=`Edit reading for 生, ${reading}` ``.
 
 ## Read a title before the label above it
 

@@ -14,7 +14,7 @@ func macAdvice(_ snapshot: Snapshot, _ id: UInt32) -> String { String(parts(snap
 @MainActor func applyMacAccessOptions(_ control: NSView, _ snapshot: Snapshot, _ id: UInt32) {
   let options = parts(snapshot, id).dropFirst()
   // The words of a spinner stay until it stops.
-  if let value = options.dropFirst(2).first, !hasMacButtonSpinner(control) {
+  if let value = options.dropFirst(2).first, (control as? SceneControlView)?.showsSpinner != true {
     control.setAccessibilityValue(value.isEmpty ? nil : String(value))
   }
   guard #available(macOS 14, *) else { return }

@@ -1,20 +1,18 @@
 component App:
   state reading = "せい"
   state saving = false
-  state presses = 0
   action edit:
     reading = reading == "せい" ? "なま, 100%" : ""
-    presses = presses + 1
   action save:
     saving = !saving
   view:
     column role="group" aria-label="Word" padding=80 gap=12:
       button (reading == "" ? "Add" : reading) press=edit testId="edit" aria-label="Edit reading for 生" -exact-accessibility-value=reading
-      column role="button" press=edit testId="meaning" aria-label="Edit meaning" -exact-accessibility-value=(presses == 0 ? "raw" : ""):
+      column role="button" press=edit testId="meaning" aria-label="Edit meaning" -exact-accessibility-value=(reading == "せい" ? "raw" : ""):
         text "Meaning" aria-hidden=true
       button press=save buttonStyle="bordered" testId="save" -exact-accessibility-value="Draft":
         if saving:
           progress aria-label="Saving"
         text "Save"
       button "Next" press=edit testId="next"
-      text `${presses} presses` testId="presses"
+      column role="button" aria-label="Preview" width=80 height=30 -exact-accessibility-value=reading

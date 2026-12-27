@@ -474,9 +474,8 @@ fn a_button_takes_other_spoken_names() -> Result<()> {
 fn a_button_has_a_value_beside_its_name() -> Result<()> {
     let step = |edit: &str, meaning: &str, save: &str| {
         serde_json::json!({
-            "values": [edit, meaning, save, "none"],
-            "names": ["Edit reading for 生", "Edit meaning", "Save", "Next"],
-            "buttons": true,
+            "values": [edit, meaning, save, "none", edit],
+            "names": ["Edit reading for 生", "Edit meaning", "Save", "Next", "Preview"],
         })
     };
     assert_eq!(

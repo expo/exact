@@ -34,7 +34,9 @@ extension ExactMacAppDelegate {
       if !view(name).accessibilityPerformPress() { fatalError("press \(name)") }
     }
 
-    while !host.testIds.values.contains("presses") {
+    let deadline = Date().addingTimeInterval(8)
+    while !host.testIds.values.contains("next") {
+      if Date() > deadline { fatalError("missing reading buttons") }
       _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
     }
     until("first values", ["せい", "raw", "Draft", nil])
@@ -46,6 +48,9 @@ extension ExactMacAppDelegate {
     until("words of the spinner", [nil, nil, "Saving", nil])
     press("save")
     until("value after the spinner", [nil, nil, "Draft", nil])
+    guard let button = view("save") as? SceneControlView else { fatalError("missing Save") }
+    button.resetForRecycle(newId: 0)
+    if button.accessibilityValue() != nil { fatalError("recycled button kept Draft") }
     window.orderOut(nil)
   }
 }

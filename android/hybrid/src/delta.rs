@@ -50,12 +50,21 @@ fn sent_state(n: &Node) -> (u32, bool) {
 }
 
 impl Session {
-    /// The value of a button. It travels where a field has its placeholder, after U+0001.
-    #[cfg(exact_access_options)]
-    fn button_value(&self, id: u32) -> Option<String> {
-        let (_, row) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id)?;
-        let value = row.splitn(4, '\u{1}').nth(3)?;
-        (!value.is_empty()).then(|| format!("\u{1}{value}"))
+    #[cfg(exact_native)]
+    fn placeholder(&self, id: u32) -> &str {
+        // A button uses the field's slot. Keep the delimiter to distinguish its value
+        // from a date picker's placeholder without copying the text.
+        #[cfg(exact_access_options)]
+        if let Some((_, row)) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id) {
+            if let Some((at, _)) = row.match_indices('\u{1}').nth(2) {
+                if at + 1 < row.len() {
+                    return &row[at..];
+                }
+            }
+        }
+        self.snapshot
+            .row::<FieldHints>(id)
+            .map_or("", |(_, hint)| hint)
     }
 
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
@@ -1158,15 +1167,8 @@ impl Session {
                 #[cfg(not(exact_canvas_images))]
                 let image_url = "";
                 push_str(&mut buf, &image_url);
-                #[cfg(exact_access_options)]
-                let value = self.button_value(id);
-                #[cfg(not(exact_access_options))]
-                let value = None::<String>;
                 #[cfg(exact_native)]
-                match value {
-                    Some(value) => push_str(&mut buf, &value),
-                    None => push_row_str(&mut buf, self.snapshot.row::<FieldHints>(id)),
-                }
+                push_str(&mut buf, self.placeholder(id));
                 #[cfg(not(exact_native))]
                 push_str(&mut buf, "");
                 // Optional paint records precede the field tag (0..=7). Missing records

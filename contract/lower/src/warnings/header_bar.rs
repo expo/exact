@@ -403,13 +403,14 @@ fn walk<'a>(parent: &'a Node, bar: &mut Bar<'a>, styles: &[StyleDecl]) {
             Part::Tablist => bar
                 .unplaced
                 .push((span, "a second `role=\"tablist\"`".into())),
-            // A pressable box around the heading is the title, tapped.
-            Part::Pressable if !bar.tap && has_press(node) && holds_heading(node, styles) => {
-                bar.tap = true;
-                walk(node, bar, styles);
-            }
             Part::Pressable => {
-                bar.placed = true;
+                // A pressable box around the heading is the title, tapped.
+                if !bar.tap && has_press(node) && holds_heading(node, styles) {
+                    bar.tap = true;
+                    walk(node, bar, styles);
+                } else {
+                    bar.placed = true;
+                }
                 if let Node::Element { attrs, .. } = node {
                     bar.unspoken.extend(attrs.iter().filter(|a| {
                         matches!(

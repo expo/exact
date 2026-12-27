@@ -78,13 +78,8 @@ fn only_a_button_has_this_value() {
 }
 
 #[test]
-fn a_button_in_the_navigation_bar_is_told_that_only_its_name_is_read() {
-    let app = |button: &str, place: &str| {
-        let (bar, page) = if place == "bar" {
-            (button, "")
-        } else {
-            ("", button)
-        };
+fn warn_when_the_navigation_bar_drops_a_button_value_or_input_labels() {
+    let app = |bar: &str, page: &str| {
         format!(
             r#"routes nav:
   home "/"
@@ -97,19 +92,24 @@ component App:
       for e in stack(nav) key=e.id:
         column navigationKey=`${{e.id}}` position="absolute" inset=0:
           header:
-            text "Reader" role="heading"
             {bar}
           {page}
 "#
         )
     };
+    let title = r#"text "Reader" role="heading""#;
+    let unread = |line| [("lower-header-unplaced".to_owned(), line)];
     for option in [
         "-exact-accessibility-value=reading",
         "-exact-input-labels=[\"Edit\"]",
     ] {
         let button = format!("button \"Edit\" press=edit {option}");
-        let unread = ("lower-header-unplaced".to_owned(), 13);
-        assert_eq!(crate::warnings::warned(&app(&button, "bar")), [unread]);
-        assert_eq!(crate::warnings::warned(&app(&button, "page")), []);
+        let bar = format!("{title}\n            {button}");
+        assert_eq!(crate::warnings::warned(&app(&bar, "")), unread(13));
+        assert_eq!(crate::warnings::warned(&app(title, &button)), []);
     }
+    let tapped_title = format!(
+        "row press=edit role=\"button\" aria-label=\"Edit reading\" -exact-accessibility-value=reading:\n              {title}"
+    );
+    assert_eq!(crate::warnings::warned(&app(&tapped_title, "")), unread(12));
 }
