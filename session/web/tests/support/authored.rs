@@ -84,6 +84,10 @@ fn run_with(
             helper.with_file_name("requests.mjs"),
             include_str!("../../requests.mjs"),
         ),
+        (
+            helper.with_file_name("work.mjs"),
+            include_str!("../../work.mjs"),
+        ),
         (root.join("app.contract"), app),
         (root.join("app.json"), &manifest.to_string()),
     ] {

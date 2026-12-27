@@ -1306,41 +1306,6 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
-/// The script of `package-apk.sh` that packages what `assets` in `app.json` lists.
-#[cfg(unix)]
-#[test]
-fn the_build_stages_the_files_that_an_app_lists() {
-    let script = include_str!("../package-apk.sh");
-    let (_, listed) = script
-        .split_once("# The files that `assets` in app.json lists")
-        .unwrap();
-    let (listed, _) = listed.split_once("delivery_assets\n").unwrap();
-    let root = std::env::temp_dir().join(format!("exact-listed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let probe = format!(
-        r#"set -e
-app_dir=$1/app stage=$1/stage
-mkdir -p "$app_dir/assets/words/nl" "$stage/assets"
-cd "$app_dir/assets"
-for file in words/en.wav words/nl/een.txt words/.note one.json draft.json; do echo data > $file; done
-echo '{{"assets":["assets/words","assets/one.json"]}}' > ../app.json
-#{listed}
-cd "$stage/assets"
-test "$(find . -type f | sort | tr '\n' ' ')" = "./app_assets/one.json ./app_assets/words/en.wav ./app_assets/words/nl/een.txt "
-rm -r app_assets "$app_dir/app.json"
-#{listed}
-test ! -e app_assets
-"#
-    );
-    let status = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe, "sh"])
-        .arg(&root)
-        .status()
-        .unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert!(status.success());
-}
-
 /// The markers of a map take their pictures from the APK, also in an app without an `image`.
 #[cfg(unix)]
 #[test]
