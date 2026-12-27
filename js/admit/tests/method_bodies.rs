@@ -50,10 +50,8 @@ fn a_trap_takes_the_place_of_the_read_alone() {
             .unwrap_or_else(|report| panic!("{src}: {report:?}"))
             .0
     };
-    let trap = |name: &str| {
-        format!(
-            "new function(){{throw new ReferenceError(\"Native code may not read `{name}`\")}}()"
-        )
+    let trap = |what: &str| {
+        format!("new function(){{throw new ReferenceError(\"Native code may not read {what}\")}}()")
     };
     // `new` takes the trap for its constructor. A trap that began with a parenthesis would call
     // what the line before it ends with.
@@ -61,14 +59,14 @@ fn a_trap_takes_the_place_of_the_read_alone() {
         package("class A { constructor() { this.at = new Date(); } }"),
         format!(
             "class A {{ constructor() {{ this.at = new {}(); }} }}",
-            trap("Date")
+            trap("`Date` without the `clock` grant")
         )
     );
     assert_eq!(
         package("class A { m(a) { if (a) b()\nwindow.alert() } }"),
         format!(
             "class A {{ m(a) {{ if (a) b()\n{}.alert() }} }}",
-            trap("window")
+            trap("`window`")
         )
     );
     let src = "class A { m() { return { setTimeout(f) { f(); } }; } }";
@@ -100,4 +98,53 @@ fn code_of_a_package_that_runs_as_it_loads_stays_refused() {
         assert_eq!(refused, ["window"], "{src}");
         assert!(report.admitted_traps.is_empty(), "{src}");
     }
+}
+
+#[test]
+fn a_trap_names_the_grant_that_admits_its_call() {
+    let grants = |clock, crypto_random| GrantedCapabilities {
+        clock,
+        crypto_random,
+        timers: false,
+    };
+    for (read, grant) in [
+        ("Date.now()", Some("clock")),
+        ("new Date()", Some("clock")),
+        ("crypto.randomUUID()", Some("crypto.random")),
+        ("crypto.getRandomValues(a)", Some("crypto.random")),
+        ("crypto.subtle.digest('SHA-256', a)", Some("crypto.random")),
+        ("Math.random()", Some("crypto.random")),
+        ("(0, Math.random)()", None),
+        ("Math.valueOf()", None),
+        ("crypto.subtle.encrypt(a)", None),
+        ("crypto.randomBytes(1)", None),
+        ("setTimeout(a)", None),
+        ("window.name", None),
+    ] {
+        let src = format!("export function run(a) {{ return {read}; }}");
+        let bundle = Bundle::confined_stateless(&src).unwrap();
+        let admit = |grants| {
+            let admitted = bundle.admit_segment(0..src.len(), ModuleOrigin::NodeModules, grants);
+            admitted.unwrap().0
+        };
+        let denied = admit(grants(false, false));
+        match grant {
+            Some(grant) => {
+                let named = format!(" without the `{grant}` grant\")");
+                assert!(denied.contains(&named), "{denied}");
+                let given = grants(grant == "clock", grant == "crypto.random");
+                assert_eq!(admit(given), src);
+            }
+            None => {
+                assert!(denied.contains("may not read"), "{denied}");
+                assert!(!denied.contains("grant"), "{denied}");
+                assert_eq!(admit(grants(true, true)), denied);
+            }
+        }
+    }
+    // Output that every host can load never admits the call.
+    let src = "export function run() { return Math.random(); }";
+    let (shared, _) =
+        admit_and_rewrite_traps(src, ModuleOrigin::NodeModules, grants(false, false)).unwrap();
+    assert!(!shared.contains("grant"), "{shared}");
 }
