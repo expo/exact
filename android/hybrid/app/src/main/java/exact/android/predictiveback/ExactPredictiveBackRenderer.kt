@@ -133,7 +133,10 @@ internal class ExactPredictiveBackRenderer(
             canvas.isHardwareAccelerated &&
             rw <= MAX_EXIT_RENDER_NODE_PX &&
             rh <= MAX_EXIT_RENDER_NODE_PX
-        if (recordExit && pbFrame.outgoingAlpha <= 0f) return
+        if (recordExit && pbFrame.outgoingAlpha <= 0f) {
+            exitFrame = pbFrame
+            return
+        }
         val save = canvas.save()
         canvas.translate(xPx, yPx)
         if (colClipWPx > 0f) {
@@ -229,7 +232,7 @@ internal class ExactPredictiveBackRenderer(
             return
         }
         val eased = ExactPredictiveBack.easeProgress(pb.commitExitProgress)
-        val alpha = (1f - eased).coerceIn(0f, 1f)
+        val alpha = (1f - eased).coerceIn(0f, 1f) * base.outgoingAlpha
         if (alpha <= 0.005f) return
         val edgeSign = if (pb.swipeEdge == ExactPredictiveBack.EDGE_RIGHT) -1f else 1f
         val extraShift = edgeSign * 36f * density * eased
@@ -244,8 +247,11 @@ internal class ExactPredictiveBackRenderer(
             )
         }
         canvas.translate(exitAbsX, exitAbsY)
+        // The page moves on inside its own box, so it covers nothing that stands beside it.
         if (exitColClipW > 0f) {
             canvas.clipRect(0f, 0f, exitColClipW, exitH.coerceAtLeast(exitViewH))
+        } else {
+            canvas.clipRect(0f, 0f, exitW, exitH)
         }
         canvas.translate(base.outgoingTxPx + extraShift, base.outgoingTyPx)
         canvas.scale(base.outgoingScale * extraScale, base.outgoingScale * extraScale, base.pivotXPx, base.pivotYPx)
@@ -272,6 +278,7 @@ internal class ExactPredictiveBackRenderer(
         if (ExactPredictiveBack.computeAncestorClipRect(scene, page, density, clip)) canvas.clipRect(clip[0], clip[1], clip[2], clip[3])
         val origin = ExactPredictiveBack.absOriginPx(scene, page, density)
         canvas.translate(ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
+        canvas.clipRect(0f, 0f, picture.width.toFloat(), picture.height.toFloat())
         picture.alpha = frame.outgoingAlpha
         picture.translationX = frame.outgoingTxPx
         canvas.drawRenderNode(picture)

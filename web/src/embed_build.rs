@@ -351,6 +351,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         crate::scroll_zoom::SCRIPT,
         crate::orientation_lock::SCRIPT,
         crate::swipes::SCRIPT,
+        crate::text_fit::SCRIPT,
     ] {
         if script.selected(plan) {
             adapter.push_str(&script.embedded());

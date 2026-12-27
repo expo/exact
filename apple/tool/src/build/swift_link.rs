@@ -21,8 +21,8 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background || self.picture;
-        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioBuffering = {}\n  static let remoteSeek = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_buffering, self.remote_seek, self.audio_ticks, self.video_ticks, self.audio_level);
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioPart = {}\n  static let audioReports = {}\n  static let audioBuffering = {}\n  static let remoteSeek = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_part, self.audio_reports, self.audio_buffering, self.remote_seek, self.audio_ticks, self.video_ticks, self.audio_level);
         crate::swift_sources! { out;
             self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
             else "import AVFoundation
@@ -481,9 +481,12 @@ pub(super) fn select_opt_in_hosts(
     hooks.slider_thumbless =
         hooks.slider && (reloadable || exact_core_plan::slider_thumbless(plan));
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
-    hooks.suggestions = !canvas
-        && (reloadable || exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text));
-    sources.swift(hooks.suggestions, "search/FieldSuggestions");
+    let suggests = |kind| !canvas && (reloadable || exact_core_plan::suggests(plan, kind));
+    let fields = suggests(exact_core_plan::SuggestionKind::Text);
+    hooks.date_suggestions = suggests(exact_core_plan::SuggestionKind::Date);
+    hooks.suggestions = fields || hooks.date_suggestions;
+    sources.swift(fields, "search/FieldSuggestions");
+    sources.swift(hooks.date_suggestions, "calendar/DateSuggestions");
     sources.swift(hooks.suggestions, "scene/Suggestions");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");

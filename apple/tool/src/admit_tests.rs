@@ -751,7 +751,7 @@ fn an_own_spinbutton_needs_the_focus_and_the_arrow_keys() {
 }
 
 #[test]
-fn an_own_list_box_or_tree_is_refused_with_the_list_that_ios_presents() {
+fn an_own_tree_or_a_grids_cell_is_refused_with_the_list_that_ios_presents() {
     let admit = |group: &str, item: &str| {
         let (dir, plan) = compile_ios_plan(&format!(
             r#"component App:
@@ -766,11 +766,7 @@ fn an_own_list_box_or_tree_is_refused_with_the_list_that_ios_presents() {
         ));
         admit_ios_plan(&plan, dir.path(), false)
     };
-    for (group, item) in [
-        ("listbox", ""),
-        ("tree", ""),
-        ("list", r#"role="gridcell""#),
-    ] {
+    for (group, item) in [("tree", ""), ("grid", r#"role="gridcell""#)] {
         let refused = admit(group, item).unwrap_err();
         assert_eq!(refused.len(), 1, "{group}: {refused:?}");
         assert_eq!(refused[0].guidance.as_deref(), Some(OWN_SET_REPAIR));
@@ -1234,3 +1230,5 @@ mod atom_tests;
 mod decoration_tests;
 #[path = "picker_tests.rs"]
 mod picker_tests;
+#[path = "role_tests.rs"]
+mod role_tests;

@@ -684,3 +684,43 @@ fn a_lane_gets_or_loses_its_automatic_minimum() {
         }
     }
 }
+
+/// Rows as high as their content follow an edit in each of them, and take or lose a height to share.
+#[test]
+fn rows_as_high_as_their_content_follow_edits() {
+    use GridTrackSize::{Fr, MaxContent, MinContent};
+    for rows in [
+        [MinContent, Fr(1.), MinContent],
+        [MaxContent, MinContent, Fr(3.)],
+    ] {
+        for columns in [1, 2] {
+            let mut s = style(Display::Grid);
+            s.grid.columns = vec![GridTrackSize::Length(px(80.)); columns];
+            s.grid.rows = rows.to_vec();
+            let mut tall = s.clone();
+            tall.min_size[1] = px(300.);
+            let mut two = s.clone();
+            two.grid.rows[0] = Fr(1.);
+            // 0 grid > 1 to 6 texts
+            let items = (0..3 * columns).map(|_| text(style(Display::Block), 3));
+            let last = 3 * columns;
+            let edits = [
+                Edit::Text(1, 9),
+                Edit::Text(1, 1),
+                Edit::Text(1 + columns, 7),
+                Edit::Text(1 + columns, 1),
+                Edit::Text(last, 8),
+                Edit::Text(last, 3),
+                Edit::Style(0, tall),
+                Edit::Text(1 + columns, 5),
+                Edit::Style(0, s.clone()),
+                Edit::Text(1, 6),
+                Edit::Style(0, two),
+                Edit::Text(1, 2),
+                Edit::Style(0, s.clone()),
+                Edit::Text(last, 9),
+            ];
+            assert_fresh(node(s, items.collect()), &edits);
+        }
+    }
+}

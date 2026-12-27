@@ -84,7 +84,7 @@ pub(crate) struct Selection {
     pub(crate) motion_end: bool,
     sounds: bool,
     /// A sound that repeats until it is stopped or its page is left.
-    sound_loops: bool,
+    pub(crate) sound_loops: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
@@ -1287,7 +1287,9 @@ pub(crate) fn wire(
             .collect();
         let files = crate::sanitize::escape_inline_script(&serde_json::to_string(&files).unwrap());
         let modal = crate::routes::split::has_presentation(plan);
-        let source = select_template(include_str!("sounds.js"), "loop-modal", modal);
+        let asked = crate::routes::split::has_route_modal(plan);
+        let source = select_template(include_str!("sounds.js"), "loop-asked", asked);
+        let source = select_template(&source, "loop-modal", modal);
         let source = select_template(&source, "loop-routes", activated);
         let source = select_template(&source, "loop", loops);
         script.push_str(&source.replace("SOUND_FILES", &files));

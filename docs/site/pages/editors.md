@@ -8,15 +8,15 @@ A file that the app does not use, such as `app.test.contract`, a widget's entry 
 
 Hover over a tag, attribute or style property to see its type or accepted values. Hover over a component to see its props, or over a prop, state or record type to see its checked type.
 
-Inside a standard function, your own `fn` or a component call, ask for signature help. The editor highlights the current argument even before you type the closing parenthesis. Try `formatNumber(42, ` or a named prop such as `Row(title=`.
+Inside a standard function, a compiler intrinsic such as `path`, your own `fn` or a component call, ask for signature help. The editor highlights the current argument even before you type the closing parenthesis. Try `formatNumber(42, ` or a named prop such as `Row(title=`.
 
-Try **Go to Definition** on a state read, then **Find References**. Definitions also work across files for components, props, styles and record types. Hover and Go to Definition also work for quoted design tokens in the app's saved Forma file. In `color="tone.brand"`, hover over `tone.brand` to see its kind and value, or go to its declaration.
+Try **Go to Definition** on a state read, then **Find References**. Definitions also work across files for components, props, styles and record types. They also work for design tokens from the app's Forma file, its inline `theme` and its packages. In `border="1px solid tone.brand"`, hover over `tone.brand` to see its kind and value, or go to its declaration. If the editor also sends its open `.forma` files to the server, as the VS Code extension does, you see values that you have not saved yet. Errors follow unsaved edits to the app's own Forma file, but use the saved Forma files of its packages.
 
 You can also list document symbols, rename a symbol, format the file or apply a quick fix from `exact fix`. While a file has a syntax error, navigation can use its last parseable text. Repair the error before renaming. In a file that the app does not use, you can rename only the names it declares.
 
 Ask for completion on an indented line in `view:` to see tags and components, including local names from `use`. After `button "Save" `, try `press`. The list skips attributes already on the element, even if another line in the view is unfinished. Type `disabled=` for boolean values or `user.` in an expression for the fields of a record named `user`.
 
-In a `style` block, try `border-r` for `border-radius`. At a property value, the server suggests keywords and compatible tokens from `app.forma`. Completion covers common attributes and values. Use `exact check` to verify the result for your target.
+In a `style` block, try `border-r` for `border-radius`. At a property value, the server suggests keywords and compatible tokens from the same places as hover. Completion covers common attributes and values. Use `exact check` to verify the result for your target.
 
 In `app.test.contract`, try completion after `tap "` or `expect text "` for the app's literal `testId` values. After `expect state `, the list contains state, derive and resource names from the root component.
 
@@ -71,8 +71,8 @@ To see the server's messages, run **dev: open language server logs**.
 Put these lines in `init.lua` for [Neovim 0.11 or later](https://neovim.io/doc/user/lsp).
 
 ```lua
-vim.filetype.add({ extension = { contract = "contract" } })
-vim.lsp.config("exact", { cmd = { "exact", "lsp" }, filetypes = { "contract" }, root_markers = { "app.contract" } })
+vim.filetype.add({ extension = { contract = "contract", forma = "forma" } })
+vim.lsp.config("exact", { cmd = { "exact", "lsp" }, filetypes = { "contract", "forma" }, root_markers = { "app.contract" } })
 vim.lsp.enable("exact")
 ```
 
@@ -89,6 +89,13 @@ args = ["lsp"]
 name = "contract"
 scope = "source.contract"
 file-types = ["contract"]
+roots = ["app.contract"]
+language-servers = ["exact"]
+
+[[language]]
+name = "forma"
+scope = "source.forma"
+file-types = ["forma"]
 roots = ["app.contract"]
 language-servers = ["exact"]
 ```

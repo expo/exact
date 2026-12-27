@@ -148,33 +148,45 @@ pub fn parse(text: &str) -> Result<Option<Dimension>, Refused> {
 }
 
 pub(crate) fn font_length(text: &str, id: crate::StyleId) -> Option<super::Comparison> {
-    font_tree(text, id, None).map(super::Comparison::intern)
+    font_tree(text, id, &[]).map(super::Comparison::intern)
 }
 
-/// Parse the complete box length so the live number participates in dimensional
-/// checks and keeps its position through simplification.
-pub fn box_template(prefix: &str, suffix: &str) -> Option<Node> {
-    let text = format!("{prefix}0{suffix}");
-    let tree = parse_tree(&text, true, Mode::Owner, Some(prefix.len())).ok()?;
-    tree.any(&|n| matches!(n, Node::Env(EnvTerm::Input(_))))
-        .then(|| super::simplify::simplify(tree))
+/// Parse a length between one or two interpolated CSS numbers, so that they take part in
+/// dimensional checks and stay live through simplification. Only a complete token at a join can
+/// supply an input. Two numbers must be terms of one sum in one unit: the tree then keeps one input
+/// for both, and the second result has the terms that this input adds up, as
+/// [`join_inputs`](super::simplify::join_inputs) gives them.
+#[allow(clippy::type_complexity)]
+pub fn length_template(id: crate::StyleId, pieces: &[&str]) -> Option<(Node, Vec<(f64, bool)>)> {
+    let text = pieces.join("0");
+    let mut at = 0;
+    let inputs: Vec<usize> = pieces[..pieces.len().checked_sub(1)?]
+        .iter()
+        .map(|piece| {
+            let start = at + piece.len();
+            at = start + 1;
+            start
+        })
+        .collect();
+    let mut tree = if id == crate::StyleId::FontSize {
+        font_tree(&text, id, &inputs)?
+    } else {
+        super::simplify::simplify(parse_tree(&text, true, Mode::Owner, &inputs).ok()?)
+    };
+    let terms = match (tree.inputs(), inputs.len()) {
+        (1, 1) => Vec::new(),
+        (2, 2) => super::simplify::join_inputs(&mut tree)?,
+        _ => return None,
+    };
+    Some((tree, terms))
 }
 
-/// Parse a font size around one interpolated CSS number. Only a complete
-/// token at the join can supply the input. Keep it live through folding.
-pub fn font_size_template(prefix: &str, suffix: &str) -> Option<Node> {
-    let text = format!("{prefix}0{suffix}");
-    let tree = font_tree(&text, crate::StyleId::FontSize, Some(prefix.len()))?;
-    tree.any(&|n| matches!(n, Node::Env(EnvTerm::Input(_))))
-        .then_some(tree)
-}
-
-fn font_tree(text: &str, id: crate::StyleId, input: Option<usize>) -> Option<Node> {
+fn font_tree(text: &str, id: crate::StyleId, inputs: &[usize]) -> Option<Node> {
     // A live amount needs a reader in every unit, a written one only in a function.
-    if input.is_none() {
+    if inputs.is_empty() {
         math_function(text)?;
     }
-    let tree = parse_tree(text, true, Mode::Font, input).ok()?;
+    let tree = parse_tree(text, true, Mode::Font, inputs).ok()?;
     tree.font_operands(id)
         .then(|| super::simplify::simplify(tree))
 }
@@ -223,14 +235,14 @@ pub(super) fn owner_tree(text: &str, bind_keyboard: bool) -> Option<Node> {
 
 /// One math function or `env()`, the whole of `text`, as a length's tree.
 fn calculation(text: &str, limited: bool, mode: Mode) -> Result<Node, Fail> {
-    parse_tree(text, limited, mode, None)
+    parse_tree(text, limited, mode, &[])
 }
 
-fn parse_tree(text: &str, limited: bool, mode: Mode, pixel: Option<usize>) -> Result<Node, Fail> {
+fn parse_tree(text: &str, limited: bool, mode: Mode, inputs: &[usize]) -> Result<Node, Fail> {
     let mut input = ParserInput::new(text);
     let mut p = Parser::new(&mut input);
     let mut calc = Calc {
-        pixel,
+        inputs,
         values: 0,
         limited,
         mode,
@@ -246,7 +258,8 @@ fn parse_tree(text: &str, limited: bool, mode: Mode, pixel: Option<usize>) -> Re
     if ty != Ty::Length {
         return Err(Fail::Why(refusal::UNITLESS));
     }
-    if matches!(mode, Mode::Owner | Mode::WithoutKeyboard) && !calc.owner_read && pixel.is_none() {
+    if matches!(mode, Mode::Owner | Mode::WithoutKeyboard) && !calc.owner_read && inputs.is_empty()
+    {
         return Err(Fail::Why(refusal::VAR));
     }
     Ok(node)
@@ -272,18 +285,19 @@ fn why<'i, T>(p: &Parser<'i, '_>, why: &'static str) -> Parsed<'i, T> {
 
 /// What a parse counts as it goes: the values written, against §10.8's
 /// limits when `limited`.
-struct Calc {
+struct Calc<'a> {
     values: usize,
     limited: bool,
     mode: Mode,
-    pixel: Option<usize>,
+    /// Where the text has a live number, written as `0`.
+    inputs: &'a [usize],
     owner_read: bool,
     /// The comparisons open around the token being read: a wrong `env()`
     /// inside one says why as the comparison's refusal.
     comparisons: usize,
 }
 
-impl Calc {
+impl Calc<'_> {
     fn count<'i>(&mut self, p: &Parser<'i, '_>) -> Parsed<'i, ()> {
         self.values += 1;
         let limit = if self.limited {
@@ -387,7 +401,7 @@ impl Calc {
         let token = p.next()?.clone();
         let text = p.slice_from(start);
         // The live number stands as `0` here. What follows it is its unit.
-        let input = (text.strip_prefix('0')).filter(|_| self.pixel == Some(start.byte_index()));
+        let input = (text.strip_prefix('0')).filter(|_| self.inputs.contains(&start.byte_index()));
         if self.mode == Mode::Grid
             && matches!(&token, Token::Dimension { unit, .. }
                 if !unit.eq_ignore_ascii_case("px") && !unit.eq_ignore_ascii_case("rem"))

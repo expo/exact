@@ -125,6 +125,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         Refused("Android has no call that sets the number on an icon"),
     ),
     (
+        "@exact/notifications",
+        "settings",
+        Refused("notificationSettings()"),
+    ),
+    (
         "@exact/background",
         "sync",
         Served(
@@ -500,7 +505,7 @@ fn refused_failures(package: &Package, slice: &str, phrase: &str) -> Vec<String>
     let declared = (schema.providers.iter())
         .flat_map(|p| &p.targets)
         .filter(|t| t.target == Target::Android)
-        .find_map(|t| t.refusal_for_slice(slice));
+        .find_map(|t| schema.slice_refusal(t, slice));
     match android_closure(&[schema], &[(&schema.package_id, slice)]) {
         Ok(_) => failures.push(format!("{subject}: links on Android, declared refused")),
         Err(refusal) => {
