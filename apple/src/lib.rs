@@ -330,7 +330,12 @@ impl<E: Engine> SessionState<E> {
 
     /// Borrow the session engine exclusively for one platform turn.
     pub fn engine(&mut self) -> Result<&mut SessionLoader<E>, String> {
-        // The host's next call after a refused reply comes here. `exact dev ios` shows this log.
+        // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
+        #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
+        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
+            eprintln!("exact-macos refusal: {why}");
+        }
+        // `exact dev ios` shows this log.
         #[cfg(exact_ios_development)]
         while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
             unsafe extern "C" {

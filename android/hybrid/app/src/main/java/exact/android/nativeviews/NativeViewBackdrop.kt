@@ -126,6 +126,7 @@ internal fun resolveNativeBackdropPlan(
     rootOverride: Int = 0,
     selfAlphaOverride: Float? = null,
     hiddenReorderRowId: Int = 0,
+    density: Float = 0f,
     cache: OcclusionSyncCache? = null,
     isVideoUnderlay: (Int) -> Boolean = { true },
     transformFor: (Int) -> GestureController.TransformState? = { null },
@@ -190,7 +191,7 @@ internal fun resolveNativeBackdropPlan(
         }
         ancMatrices[i] = m.copy()
         if (p.isScrollable) {
-            m.preTranslate(-p.scrollX, -scene.shownScrollY(p))
+            m.preScroll(scene, p, density)
         }
     }
     val selfCol = scene.columnOf(node.id)
@@ -247,6 +248,7 @@ internal fun resolveNativeBackdropPlan(
                 videoUnderlaysEnabled = rootOverride == 0,
                 isVideoUnderlay = isVideoUnderlay,
                 hiddenReorderRowId = hiddenReorderRowId,
+                density = density,
                 transformFor = transformFor,
                 depth = 0,
                 clipped = false,
@@ -453,7 +455,7 @@ internal fun resolveNativeBackdropPlan(
             if (mAnc != null && anc.children.size > 1) {
                 val pathChildId = if (i == 0) node.id else chain[i - 1]
                 val childBase = mAnc.copy()
-                if (anc.isScrollable) childBase.preTranslate(-anc.scrollX, -scene.shownScrollY(anc))
+                if (anc.isScrollable) childBase.preScroll(scene, anc, density)
                 scanSiblingsAt(
                     parentKey = anc.id,
                     siblings = anc.children,
@@ -496,7 +498,7 @@ internal fun resolveNativeBackdropPlan(
             if (anc.children.size <= 1) continue
             val pathChildId = if (i == 0) node.id else chain[i - 1]
             val childBase = ancMat.copy()
-            if (anc.isScrollable) childBase.preTranslate(-anc.scrollX, -scene.shownScrollY(anc))
+            if (anc.isScrollable) childBase.preScroll(scene, anc, density)
             val cuts = finalCutouts ?: ArrayList<NativeViewProjection.BackdropLayer>(2)
             val canvasExcl = canvasPunchExclusions ?: ArrayList<NativeViewProjection.BackdropLayer>(2)
             val beforeCuts = cuts.size
@@ -714,6 +716,7 @@ private fun collectSubtreeBackdropShapes(
     videoUnderlaysEnabled: Boolean,
     isVideoUnderlay: (Int) -> Boolean,
     hiddenReorderRowId: Int,
+    density: Float,
     transformFor: (Int) -> GestureController.TransformState?,
     depth: Int,
     clipped: Boolean,
@@ -858,7 +861,7 @@ private fun collectSubtreeBackdropShapes(
             }
         }
         if (canDescend) {
-            if (n.isScrollable) mBox.preTranslate(-n.scrollX, -scene.shownScrollY(n))
+            if (n.isScrollable) mBox.preScroll(scene, n, density)
             for (cid in n.children) {
                 collectSubtreeBackdropShapes(
                     scene = scene,
@@ -871,6 +874,7 @@ private fun collectSubtreeBackdropShapes(
                     videoUnderlaysEnabled = videoUnderlaysEnabled,
                     isVideoUnderlay = isVideoUnderlay,
                     hiddenReorderRowId = hiddenReorderRowId,
+                    density = density,
                     transformFor = transformFor,
                     depth = depth + 1,
                     clipped = nextClipped,
