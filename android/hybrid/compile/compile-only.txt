@@ -9,6 +9,7 @@ BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
+CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
 ChildOrderStubKt.class

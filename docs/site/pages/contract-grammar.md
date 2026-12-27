@@ -1943,7 +1943,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows with a web page |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
-| `capture` | `iframe` | | `FrameCapture` | None yet |
+| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
@@ -2095,6 +2095,55 @@ component App
 ```
 
 Give the frame a `height`. The document scrolls to each match and stays there when the person closes the bar. On macOS the bar is in the frame, and on iOS it is at the keyboard. On macOS, with the focus in the document, <kbd>⌘F</kbd> opens the bar again, and <kbd>⌘G</kbd> and <kbd>⇧⌘G</kbd> go to the next and the previous match. If a command of the app has one of these keys, it runs instead. Another document closes the bar.
+
+#### Save a picture of a canvas
+
+On Android, `captureScreenshot` saves the elements inside a `canvas` as a PNG in the app's own files. The `capture` event says when the file is there.
+
+```contract
+component App
+  state strokes = 0
+  state picture = ""
+  state problem = ""
+  action sign
+    let next = strokes + 1
+    strokes = next
+    captureScreenshot("ink", `app:/tmp/picture-${next}.png`)
+  action saved(e: FrameCapture)
+    picture = e.error == "" ? e.path : ""
+    problem = e.message
+  view
+    column
+      canvas id="ink" capture=saved width=200 height=100
+        svg viewBox="0 0 200 100" width=200 height=100
+          path d="M10 30 L190 30" stroke=(strokes > 0 ? "#ff0000" : "none") stroke-width=4 fill="none"
+          path d="M10 70 L190 70" stroke=(strokes > 1 ? "#0000ff" : "none") stroke-width=4 fill="none"
+      button "Sign and save" press=sign
+      if picture != ""
+        image picture alt="The signature" width=200 height=100
+      text problem
+```
+
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check android` checks literal paths, including calls with a clip. Android checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
+
+- The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
+- On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.
+- Where nothing is drawn, the PNG is transparent. The canvas’s own `background-color`, border and `opacity` affect only its appearance on the page. Put a `view` with a colour inside the canvas to have a background.
+- An `image` that is still loading is not in the picture. Wait for its `load` event.
+- `clip=DOMRect(x=0, y=0, width=50, height=50)` saves a part of the canvas, in the units of its `width` and `height`.
+- Two commands in one action save two files, and their events run in the same order. `e.path` says which file an event is about.
+
+When there is no file, `e.error` is one of these and `e.message` gives the reason:
+
+| `e.error` | Reason |
+| --- | --- |
+| `NotAllowedError` | No grant covers the path, or it does not name a file the app can write. |
+| `InvalidStateError` | The canvas has no size. |
+| `IndexSizeError` | The `clip` is not inside the canvas. |
+| `NotSupportedError` | The canvas has a `surface`, or holds a text field, a video, an `iframe`, a native view or a native control. |
+| `UnknownError` | Android could not draw or write the picture. |
+
+Android draws no `surface` that the app declares in `surfaces`, so `exact check android` refuses `captureScreenshot` for a canvas with `surface`. When the app computes the `id`, the command answers `NotSupportedError` and leaves an earlier file as it is. The web saves a canvas with [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) in the app's own browser module. iOS, macOS, Linux and Windows refuse the command.
 
 #### Open a document where the person left it
 
@@ -2374,7 +2423,8 @@ and returns immediately.
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows moves only an `iframe` whose `src` is a web page. | Android, Windows |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
-| `captureScreenshot(id, path[, clip=])`, `openDevTools(id)` | Saves a picture of an `iframe`, or opens its inspector. | None yet |
+| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, for a `canvas` |
+| `openDevTools(id)` | Opens the inspector of an `iframe`. | None yet |
 
 ### Media and MIDI
 

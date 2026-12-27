@@ -12,6 +12,8 @@ import kotlin.math.sqrt
 internal const val IMAGE_BLUR = true
 private const val FIT_BITS = 3
 private const val BLUR_STEPS = 16f
+private const val BLUR_BITS = 13
+private const val BASE_DPI = 160f
 
 open class ImageBlurHost : BorderHost() {
     private class Shown(val url: String, val fit: Int, val image: WeakReference<Bitmap>)
@@ -35,9 +37,11 @@ open class ImageBlurHost : BorderHost() {
         if (radius != (before ?: 0f)) markEnclosingRowDirty(node.id)
     }
 
-    /** The `object-fit` of [node], and above its [FIT_BITS] bits the blur in sixteenths of a pixel. */
-    internal fun imageFit(node: SceneNode, density: Float) =
-        node.objectFit or (((radii[node] ?: 0f) * density * BLUR_STEPS).roundToInt() shl FIT_BITS)
+    /** The `object-fit` of [node], with its blur if it has one. */
+    internal fun imageFit(node: SceneNode, density: Float): Int {
+        val radius = radii[node] ?: return node.objectFit
+        return blurredFit(node.objectFit, radius * density, density)
+    }
 
     /** Another blur decodes the image again. Until it is [ready], draw what the node showed last. */
     internal fun shownImage(node: SceneNode, ready: Bitmap?): Bitmap? {
@@ -49,6 +53,12 @@ open class ImageBlurHost : BorderHost() {
     }
 }
 
+/** The [FIT_BITS] bits of [fit], then [BLUR_BITS] for the blur in sixteenths of a device pixel, then the dots per inch. */
+internal fun blurredFit(fit: Int, sigmaPx: Float, density: Float): Int {
+    val blur = (sigmaPx * BLUR_STEPS).roundToInt().coerceAtMost((1 shl BLUR_BITS) - 1)
+    return if (blur == 0) fit else fit or (blur shl FIT_BITS) or ((density * BASE_DPI).roundToInt() shl FIT_BITS + BLUR_BITS)
+}
+
 /**
  * Blur the picture that will fill a box of [boxW] by [boxH] pixels, as [ImageBlurHost.imageFit] asks. The edges
  * repeat, as on iOS, so the picture still fills its box.
@@ -57,7 +67,9 @@ open class ImageBlurHost : BorderHost() {
  */
 internal fun Bitmap.blurred(boxW: Int, boxH: Int, blurredFit: Int): Bitmap {
     val fit = blurredFit and FIT_MASK
-    val sigma = (blurredFit shr FIT_BITS) / BLUR_STEPS
+    val sigma = (blurredFit shr FIT_BITS and (1 shl BLUR_BITS) - 1) / BLUR_STEPS
+    // The pixels of the picture for each device pixel, first where it shows at its own size.
+    val own = BASE_DPI / (blurredFit shr FIT_BITS + BLUR_BITS)
     val fullW = width
     val fullH = height
     var x = fullW.toFloat() / boxW
@@ -66,8 +78,8 @@ internal fun Bitmap.blurred(boxW: Int, boxH: Int, blurredFit: Int): Bitmap {
         x = when (fit) {
             FIT_COVER -> minOf(x, y)
             FIT_CONTAIN -> maxOf(x, y)
-            FIT_SCALE_DOWN -> maxOf(1f, x, y)
-            else -> 1f
+            FIT_SCALE_DOWN -> maxOf(own, x, y)
+            else -> own
         }
         y = x
     }
