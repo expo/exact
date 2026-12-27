@@ -1,5 +1,6 @@
 //! A realized window placed in the tree: the rows that leave, move, change and arrive.
 use super::*;
+use exact_core::SmallSort;
 
 impl List {
     pub(super) fn place(
@@ -172,7 +173,7 @@ impl List {
                 }
                 let before = &updated_nodes[range];
                 if before != after.as_slice() {
-                    after.sort_unstable();
+                    after.small_sort();
                     dropped.extend(
                         before
                             .iter()

@@ -351,8 +351,12 @@ internal object PlaybackLevelTest {
             val player = room.open(Row(1, payload = source, id = "note"))
             val reader = Reader(room, "note")
             decoded(files + 1)
-            look(reader)
-            check(reader.end?.isFailure == true && !looking) { "$source has a level" }
+            // The reader can meet the failure before its first wait.
+            if (reader.end == null) look(reader)
+            val error = reader.end?.exceptionOrNull() as? ExactCallFailure
+            val reason = if (source.endsWith("gone.mp3")) "cannot be read" else "ends within 10 minutes"
+            check(error?.code == "Unavailable" && reason in error.reason && !looking) { "$source gives ${reader.end}" }
+            check("example.org" !in error.reason) { "the reason names the file" }
             check(player.runs()) { "$source stops" }
             room.onDestroy()
         }

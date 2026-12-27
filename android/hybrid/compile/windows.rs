@@ -58,6 +58,7 @@ pub(crate) struct Features {
     option_groups: bool,
     option_lines: bool,
     toggles: bool,
+    two_states: bool,
     slider: bool,
     own_spinbutton: bool,
     text_groups: bool,
@@ -75,6 +76,7 @@ pub(crate) struct Features {
     access_actions: bool,
     access_sets: bool,
     button_value: bool,
+    descriptions: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -213,6 +215,7 @@ impl Features {
             option_groups: exact_core_plan::option_groups(plan).next().is_some(),
             option_lines: exact_core_plan::option_lines(plan).next().is_some(),
             toggles: exact_core_plan::needs_toggle(plan),
+            two_states: exact_core_plan::two_states(plan),
             slider: exact_core_plan::needs_slider(plan),
             own_spinbutton: exact_core_plan::own_spinbutton(plan),
             text_groups,
@@ -230,6 +233,7 @@ impl Features {
             access_actions: exact_core_plan::access_actions(plan),
             access_sets: exact_core_plan::access_sets(plan),
             button_value: exact_core_plan::button_value(plan),
+            descriptions: exact_core_plan::descriptions(plan),
             // The paragraph's measurer takes the language of a plain text too.
             paragraphs: atoms || language || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
@@ -347,11 +351,13 @@ impl Features {
             (self.access_actions, "press", "ElementActions"),
             (self.access_sets, "controls", "AccessSets"),
             (self.button_value, "controls", "ButtonValue"),
+            (self.descriptions, "controls", "Description"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
+            (self.two_states, "controls", "StateWords"),
             (self.slider, "controls", "Slider"),
             (self.own_spinbutton, "controls", "Spinbutton"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
@@ -615,6 +621,7 @@ pub(crate) fn compile_rust(
         (features.access_actions, "--cfg=exact_access_actions"),
         (features.access_sets, "--cfg=exact_access_sets"),
         (features.button_value, "--cfg=exact_access_options"),
+        (features.descriptions, "--cfg=exact_advisory"),
         (features.key_shortcuts, "--cfg=exact_android_shortcuts"),
         (features.select, "--cfg=exact_select_control"),
         (features.option_groups, "--cfg=exact_option_groups"),
@@ -739,12 +746,7 @@ fn compile_for(
             "Android resource linking requires a plain Contract app with text or images.".into(),
         );
     }
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let providers = scratch.path().join("providers");
-    crate::stage_android_native_views(&plan, app, &providers)?;
-    if providers.exists() {
-        return Err("Android resource linking does not support generated host providers.".into());
-    }
+    crate::native_views::stage_or_check(&plan, app, None, None)?;
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
     images(app, &plan, None)?;
     Ok((plan, pack))

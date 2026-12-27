@@ -120,7 +120,7 @@ pub(crate) struct Census {
     pub styles: BTreeMap<usize, String>,
     pub root_height: bool,
     pub local_insets: u32,
-    pub paired_paint: bool,
+    pub(crate) sides: crate::projection::styles::Sides,
     pub(crate) unreachable_destructive: BTreeSet<exact_plan::NodesId>,
     pub mounted_shadows: BTreeSet<usize>,
     pub literal_window: Option<u32>,

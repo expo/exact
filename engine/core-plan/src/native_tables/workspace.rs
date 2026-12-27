@@ -1,5 +1,6 @@
 //! The shape of a table that a workspace page can show.
 use super::*;
+use exact_core::SmallSort;
 
 /// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
 /// projection. A table has a fixed header and one keyed row template.
@@ -52,7 +53,7 @@ pub fn workspace_table(
         }
     }
     for siblings in &mut children {
-        siblings.sort_by_key(|&id| p.node(id).order);
+        siblings.small_sort_by_key(|&id| p.node(id).order);
     }
     let children = |parent: NodesId| children[parent.0 as usize].as_slice();
     let Some(scroll) = root

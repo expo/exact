@@ -1,6 +1,6 @@
 //! What the widget extension reads of a session (LLP 1126.000 D5).
 use crate::Session;
-use exact_plan::{SlotsId, SlotsRow, Value};
+use exact_plan::{SlotsId, SlotsRow, TypeKind, Value};
 use std::ffi::c_void;
 
 /// A `time` that ticks: 1 for `relative`, 2 for `timer` and 3 for `countdown`, with its instant
@@ -80,7 +80,8 @@ pub unsafe extern "C" fn exact_widget_settle(
 }
 
 /// Show the widget with the choices in `bytes`, each a parameter's name and its value separated
-/// by NUL. A value that this version of the app does not offer leaves the default.
+/// by NUL. A value that this version of the app does not offer leaves the default. A chosen row of
+/// the app is any text, and `none` until the person chooses.
 ///
 /// # Safety
 /// The session is live, open and exclusive. `bytes` is readable for `len`.
@@ -101,11 +102,14 @@ pub unsafe extern "C" fn exact_widget_choose(
         let fields = fields.iter().map(|field| {
             // The first member is the default.
             let field = plan.field(field);
+            let mut choices = choices.chunks_exact(2);
+            let chosen = choices.find(|choice| choice[0] == plan.str(field.name));
+            if plan.type_(field.ty).kind == TypeKind::Option {
+                return chosen.map_or(Value::NONE, |row| Value::some(Value::str(row[1])));
+            }
             let offered = plan.type_(field.ty).fields.iter();
             let mut offered = offered.map(|member| plan.str(plan.field(member).name));
             let default = offered.next().unwrap_or_default();
-            let mut choices = choices.chunks_exact(2);
-            let chosen = choices.find(|choice| choice[0] == plan.str(field.name));
             let chosen = chosen.and_then(|choice| offered.find(|value| *value == choice[1]));
             Value::str(chosen.unwrap_or(default))
         });
