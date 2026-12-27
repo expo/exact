@@ -203,6 +203,29 @@ struct Probe {
       }
     }
 
+    snap.form = ExactSceneFormControl(
+      node: 7, flags: 4, value: 0.2, min: -1, max: 0.3, step: 0.1)
+    snap.valueText = ""
+    host.syncSliderFace(7)
+    let start = host.events.count
+    slider.accessibilityIncrement()
+    let incremented = slider.accessibilityValue!
+    host.syncSliderFace(7)
+    fire(.touchDown)
+    slider.value = slider.maximumValue
+    fire(.valueChanged)
+    fire(.touchUpInside)
+    precondition(
+      incremented == "0.3" && slider.accessibilityValue == "0.3",
+      "Increment reached \(incremented), drag reached \(slider.accessibilityValue!)")
+    snap.form.value = 0.3
+    host.syncSliderFace(7)
+    slider.accessibilityIncrement()
+    precondition(slider.accessibilityValue == "0.3")
+    precondition(
+      host.events[start...] == [.controlinput, .controlchange, .controlinput, .controlchange])
+    precondition(host.values[start...] == [0.3, 0.3, 0.3, 0.3])
+
     // Use integer hundredths for scene replies, independent of the slider's Float arithmetic.
     for low in [0, -100] {
       for step in [10, 1, 25, 30] {

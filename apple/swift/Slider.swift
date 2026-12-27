@@ -33,7 +33,7 @@ final class SceneSlider: UISlider {
       guard linksSliderText(), let scene = host?.snapshot, scene.node(id)?.generation == generation,
         let form: ExactSceneFormControl = scene.row(id, .formcontrol),
         form.min == minimumValue, form.max == maximumValue, form.step == step,
-        step > 0 ? tick(form.value) == tick(lastValue) : form.value == lastValue
+        matchesLastValue(form.value)
       else { return String(lastValue) }
       let text = scene.text(id)
       return text.isEmpty ? String(lastValue) : text
@@ -86,14 +86,28 @@ final class SceneSlider: UISlider {
 
   private func tick(_ x: Float) -> Float { ((x - minimumValue) / step).rounded() }
 
+  private func matchesLastValue(_ x: Float) -> Bool {
+    step > 0 ? tick(x) == tick(lastValue) : x == lastValue
+  }
+
   @objc private func moved() {
     if isTracking && dragStart == nil { begin() }
+    var next = value
     if step > 0 {
-      let snapped = tick(value) * step + minimumValue
-      value = snapped > maximumValue.nextUp ? snapped - step : snapped
+      // Adding a negative minimum can turn one ulp of the span into several at the endpoint.
+      let index = tick(value)
+      let distance = index * step
+      let span = maximumValue - minimumValue
+      if distance > span.nextUp {
+        next = minimumValue + (index - 1) * step
+      } else {
+        next = distance >= span ? maximumValue : minimumValue + distance
+      }
+      // UIKit can read back a different Float even after setting the exact maximum.
+      value = next
     }
-    guard value != lastValue else { return }
-    lastValue = value
+    guard !matchesLastValue(next) else { return }
+    lastValue = next
     let discrete = dragStart == nil
     send(.controlinput)
     if discrete { send(.controlchange) }
@@ -102,7 +116,7 @@ final class SceneSlider: UISlider {
   @objc private func end() {
     let start = dragStart
     dragStart = nil
-    if let start, start != lastValue { send(.controlchange) }
+    if let start, !matchesLastValue(start) { send(.controlchange) }
   }
 }
 
@@ -127,6 +141,6 @@ extension SessionView {
     slider.step = form.step
     if linksSliderNeutral(), #available(iOS 26, *) { slider.fill(form) }
     slider.value = form.value
-    slider.lastValue = slider.value
+    slider.lastValue = form.step > 0 ? form.value : slider.value
   }
 }
