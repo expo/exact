@@ -1004,10 +1004,14 @@ component App:
       button "Second" press=openSecond testId="tab-second"
 
 component First:
+  state presses = 0
+  action add:
+    presses = presses + 1
   view:
     column height="100%":
       Page(name="first")
       text "Only here" testId="only"
+    button "Another root" press=add testId="root"
 
 component Second:
   view:
@@ -1043,6 +1047,7 @@ component Page(name: string):
         "drag:only:9,9",
         "press:gone",
         "wait-for:only:25",
+        "press:root",
     ];
     let report = run_with_probe_and_script(
         &host.executable,
