@@ -673,6 +673,16 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
             "ExactWallClockStub.kt must not reference `{forbidden}`"
         );
     }
+    // A default test build always has deadlines. A product can read the wall clock without timers.
+    let host = include_str!("../src/lib.rs");
+    for item in ["pub mod deadlines;", "let deadline = {"] {
+        let (before, _) = host.split_once(item).unwrap();
+        let guard = before.trim_end().lines().next_back().unwrap();
+        assert!(
+            guard.contains("exact_wall_clock"),
+            "{item} excluded from wall-clock products by {guard}"
+        );
+    }
     assert!(build_sh.contains("--has-wall-clock"));
     assert!(build_sh.contains("--cfg exact_wall_clock"));
     assert!(build_sh.contains("ExactWallClockStub.kt"));
