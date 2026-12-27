@@ -215,6 +215,60 @@ pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<Com
     }.into())
 }
 
+/// The `files=` that `target` cannot drag. The web and Windows refuse the link itself.
+pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) -> Vec<CompileError> {
+    let refusal = |span, message| {
+        contract_lower::LowerError {
+            id: "lower-attr-value",
+            span,
+            message,
+        }
+        .into()
+    };
+    if target == "android" {
+        let message = "`android` does not start drags yet, so `files` in a `DataTransfer` has no effect there. Remove the drag, or use it in an iOS, macOS or Linux entry.";
+        // A component that the app uses twice has two lists in one place.
+        let lists = BTreeSet::from_iter(&sites.drag_files);
+        let lists = lists.into_iter();
+        return lists.map(|&span| refusal(span, message.into())).collect();
+    }
+    if !matches!(target, "ios" | "macos" | "linux") {
+        return Vec::new();
+    }
+    let dragged = |path: &contract_lower::DragPath| {
+        let text = path.text.as_str();
+        if target == "linux" && text.starts_with("app:/data/") {
+            return true;
+        }
+        if !path.whole {
+            return text.starts_with("assets/")
+                || "assets/".starts_with(text)
+                || target == "linux" && "app:/data/".starts_with(text);
+        }
+        let ext = text.rsplit_once('.').map_or("", |(_, ext)| ext);
+        text.starts_with("assets/")
+            && ["jpg", "jpeg", "png"]
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+    };
+    let works = match target {
+        "linux" => "`files` takes JPEG and PNG pictures below `assets/`, and files below `app:/data/`.",
+        _ => "`files` takes JPEG and PNG pictures below `assets/`. Only Linux drags the files that an app keeps in `app:/data/`.",
+    };
+    let refused = sites.drag_paths.iter().filter(|path| !dragged(path));
+    let refused: BTreeMap<_, _> = refused.map(|path| (path.span, path)).collect();
+    refused
+        .into_values()
+        .map(|path| {
+            let rest = if path.whole { "" } else { "…" };
+            refusal(
+                path.span,
+                format!("`{target}` cannot drag `{}{rest}`. {works}", path.text),
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",
