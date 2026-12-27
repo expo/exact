@@ -28,7 +28,7 @@ pub(super) fn decode(app: &api::App) -> Result<Catalogue, String> {
         .collect()
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Graphic {
     record: Arc<Record>,
     current: Ink,

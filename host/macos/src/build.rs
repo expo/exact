@@ -622,6 +622,15 @@ pub fn build_artifacts(
     build_compiled(&app_dir, config, options, compiled, release, None, None)
 }
 
+fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
+    selected.worlds = worlds;
+    selected.archive_plan.worlds = worlds;
+    selected.no_std = selected.archive_plan.uses_no_std();
+    selected.styled_measure = !selected.no_std;
+    // A world supplies its own links. A signed update can replace the label.
+    selected.archive_plan.text_root &= selected.no_std && !updates;
+}
+
 fn build_compiled(
     app_dir: &Path,
     mut config: MacosAppConfig,
@@ -736,13 +745,11 @@ fn build_compiled(
             archive
         })
     };
-    if world_archive.is_some() {
-        selected.worlds = true;
-        selected.archive_plan.worlds = true;
-        selected.no_std = false;
-        selected.styled_measure = true;
-    }
-
+    finish_session(
+        &mut selected,
+        world_archive.is_some(),
+        delivery_json.is_some(),
+    );
     let ordinary_core = !selected.origin && !selected.worlds && delivery_json.is_none();
     if !ordinary_core
         || use_pack

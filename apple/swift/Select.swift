@@ -33,12 +33,22 @@ private func retireChoices(_: some UIButton) {}
 
 extension Snapshot {
   /// The options in their order, each with the group that holds it.
-  fileprivate func selectOptions(_ id: UInt32) -> [SelectOption] {
+  func selectOptions(_ id: UInt32) -> [SelectOption] {
     guard linksOptionGroups() else { return children(id).map { selectOption($0) } }
     return children(id).flatMap { child -> [SelectOption] in
       guard let kind = node(child)?.kind, kind != SceneKind.text.rawValue
       else { return [selectOption(child)] }
       return children(child).map { selectOption($0, in: child) }
+    }
+  }
+
+  func selectIndex(_ id: UInt32, _ options: [SelectOption]) -> Int? {
+    let bound: ExactSceneText? = row(id, .text)
+    if bound != nil {
+      let current = text(id)
+      return options.firstIndex { $0.value.utf8.elementsEqual(current.utf8) }
+    } else {
+      return options.firstIndex { !$0.disabled }
     }
   }
 
@@ -100,14 +110,7 @@ extension SessionView {
     select.isEnabled = node.flags & SceneFlag.disabled == 0
     if let pick = selectPicks[id], select.menu === pick.menu { return }
     let options = snapshot.selectOptions(id)
-    let chosen: Int?
-    let bound: ExactSceneText? = snapshot.row(id, .text)
-    if bound != nil {
-      let current = snapshot.text(id)
-      chosen = options.firstIndex { $0.value.utf8.elementsEqual(current.utf8) }
-    } else {
-      chosen = options.firstIndex { !$0.disabled }
-    }
+    let chosen = snapshot.selectIndex(id, options)
     let generation = node.generation
     let pushes = pushesChoices(self, select, id)
     let actions = (pushes ? [] : options).enumerated().map { index, option in

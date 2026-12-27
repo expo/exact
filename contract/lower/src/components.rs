@@ -489,8 +489,11 @@ impl<'a> Lowerer<'a> {
         let mut root = Mappings::new(self.root);
         self.swap_mappings(&mut root);
         let flags = (self.menu_parent, self.button_context);
+        // Each call can put the body in a different element.
+        let flex = self.parent_horizontal_flex.take();
         let lowered = self.lower_bodies(&root.resources);
         (self.menu_parent, self.button_context) = flags;
+        self.parent_horizontal_flex = flex;
         self.components.active_def = None;
         self.swap_mappings(&mut root);
         lowered
@@ -811,6 +814,8 @@ impl<'a> Lowerer<'a> {
             }
             let parents = self.fill_parents(name, self.parents)?;
             let outer = std::mem::replace(&mut self.parents, parents);
+            // The element around `children` in the body lays the fill out, not the caller's.
+            let outer_flex = self.parent_horizontal_flex.take();
             self.fills.push((fill_arm, (parent, arm)));
             self.nodes_ordered(
                 children,
@@ -823,6 +828,7 @@ impl<'a> Lowerer<'a> {
             );
             self.fills.pop();
             self.parents = outer;
+            self.parent_horizontal_flex = outer_flex;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }

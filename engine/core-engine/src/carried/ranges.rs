@@ -128,6 +128,10 @@ pub(in super::super) fn form_control_row(
         Kind::Select if crate::native::search_control(properties.carried().as_deref()) => {
             Some(FormControl::new(node, 1 << 8, 0., 0., 0., 0.))
         }
+        #[cfg(any(not(exact_core_product), exact_select_wheel))]
+        Kind::Select if properties.flag(PropId::SelectWheel as u16) == Some(true) => {
+            Some(FormControl::new(node, 1 << 10, 0., 0., 0., 0.))
+        }
         #[cfg(any(not(exact_core_product), exact_select_push))]
         Kind::Select
             if properties

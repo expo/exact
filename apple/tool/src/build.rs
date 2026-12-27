@@ -517,6 +517,7 @@ fn build_at(
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_html = commands.share_html;
+        own.config.uikit.show_picker = commands.show_picker;
         own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
@@ -716,7 +717,6 @@ fn build_at(
         };
         let reports = enabled(selection::reports);
         let scroll = reloadable || selection::native(&plan, "Scroll");
-        sources.swift(scroll || app == "notes", "list-placement/ReadingPosition");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
@@ -839,6 +839,7 @@ fn build_at(
             && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
+            && !commands.show_picker
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)
@@ -1247,6 +1248,7 @@ fn build_at(
         let sandbox = simulator || development;
         own.packages
             .link_notifications(sandbox, &mut registry, &mut sources);
+        sources.applier_sources(&hooks, app == "notes");
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
