@@ -34,7 +34,7 @@ impl Level {
         matches!(self, Self::User | Self::PointsAndUser)
     }
 
-    /// The position layer is a web module. Only the Android provider has a native points file.
+    /// The base sources in the pinned declaration. Each native tool adds the position adapter separately.
     pub fn native_source_count(self, target: Target) -> usize {
         let points = target == Target::Android && self.has_points();
         1 + usize::from(self != Self::Camera) + usize::from(points)
@@ -81,6 +81,19 @@ pub fn has_layers(plan: &exact_plan::Plan) -> bool {
 pub const PROVIDER: &str = "mapkit";
 pub const EVENT: &str = "onregionchange";
 pub(super) const LAYERS: &[u8] = include_bytes!("../swift/MapLayers.swift");
+pub(super) const USER: &[u8] = include_bytes!("../swift/MapUser.swift");
+
+/// The position view extends the marker view. Keep its accuracy overlays out of the path diff.
+pub fn markers_for_user() -> String {
+    include_str!("../swift/MapLayers.swift")
+        .replacen("final class MapSurface:", "class MapMarkers:", 1)
+        .replacen(
+            "let old = map.overlays",
+            "let old = map.overlays.filter { !($0 is MKCircle) }",
+            1,
+        )
+}
+
 pub(super) const SWIFT: &[u8] = include_bytes!("../swift/MapProvider.swift");
 
 fn field(name: &str, ty: TypeRef) -> FieldDecl {

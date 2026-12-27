@@ -22,7 +22,7 @@ import enum ExactModules.ModuleCallError
     try map.update(
       .init(
         center: center, zoom: zoom, cameraPaddingBottom: nil, mapType: mapType, polylines: nil,
-        polygons: nil, markers: markers))
+        polygons: nil, markers: markers, users: nil))
   }
   func shop(_ image: String, _ x: Double? = nil, _ priority: Double? = nil) -> MapMarker {
     MapMarker(
@@ -101,13 +101,13 @@ import enum ExactModules.ModuleCallError
       .init(
         center: phone.center, zoom: 4, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
         polygons: nil,
-        markers: [badPin]))
+        markers: [badPin], users: nil))
     precondition(initial == nil && events.isEmpty)
     try map.update(
       .init(
         center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil, mapType: nil,
         polylines: nil,
-        polygons: nil, markers: nil))
+        polygons: nil, markers: nil, users: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
     let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
     precondition(close.zoom == 22)
@@ -116,7 +116,7 @@ import enum ExactModules.ModuleCallError
         .init(
           center: phone.center, zoom: zoom, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
           polygons: nil,
-          markers: nil))
+          markers: nil, users: nil))
     }
 
     // Two moves in a row: the app's answer to the first arrives after the second.
@@ -142,7 +142,7 @@ import enum ExactModules.ModuleCallError
         .init(
           center: center, zoom: zoom, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
           polygons: nil,
-          markers: nil))
+          markers: nil, users: nil))
     }
     try request(first.center, first.zoom)
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
@@ -210,11 +210,12 @@ import enum ExactModules.ModuleCallError
     try map.update(
       .init(
         center: MapCenter(latitude: 10, longitude: 75), zoom: 12,
-        cameraPaddingBottom: nil, mapType: nil, polylines: nil, polygons: nil, markers: nil))
+        cameraPaddingBottom: nil, mapType: nil, polylines: nil, polygons: nil, markers: nil,
+        users: nil))
     try map.update(
       .init(
         center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88, mapType: nil, polylines: nil,
-        polygons: nil, markers: nil))
+        polygons: nil, markers: nil, users: nil))
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
     precondition(abs(regions.last!.zoom - 12) < 0.001 && camera.safeAreaInsets.bottom == 88)
@@ -225,13 +226,13 @@ import enum ExactModules.ModuleCallError
     let moveEast = MapInstance.Props(
       center: MapCenter(latitude: 10, longitude: 90), zoom: 13, cameraPaddingBottom: 88,
       mapType: nil,
-      polylines: nil, polygons: nil, markers: nil)
+      polylines: nil, polygons: nil, markers: nil, users: nil)
     try map.update(moveEast)
     try map.update(
       .init(
         center: current.center, zoom: current.zoom, cameraPaddingBottom: 88, mapType: nil,
         polylines: nil,
-        polygons: nil, markers: nil))
+        polygons: nil, markers: nil, users: nil))
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
     precondition(abs(regions.last!.zoom - 12) < 0.001)
@@ -271,7 +272,7 @@ import enum ExactModules.ModuleCallError
         .init(
           center: center, zoom: second.zoom, cameraPaddingBottom: nil, mapType: nil,
           polylines: points.isEmpty ? [] : [line],
-          polygons: [area], markers: [pin]))
+          polygons: [area], markers: [pin], users: nil))
     }
     func wait(_ line: UInt = #line, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
@@ -302,7 +303,7 @@ import enum ExactModules.ModuleCallError
       .init(
         center: outside, zoom: 0, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
         polygons: nil,
-        markers: nil))
+        markers: nil, users: nil))
     precondition(events.count == count + 1 && events.last!.contains("unavailable"))
     precondition(
       camera.centerCoordinate.longitude == panned.center.longitude && camera.overlays[0] === line)
@@ -347,6 +348,43 @@ import enum ExactModules.ModuleCallError
     wait { events.contains { $0.contains("markerpress") && $0.contains("flat") } }
 
     try pictures(map, camera, center, second.zoom, wait)
+
+    for (accuracy, heading, valid) in [
+      (nil as Double?, nil as Double?, true), (0, 360, true), (12, 80, true),
+      (-1, nil, false), (.nan, nil, false), (.infinity, nil, false),
+      (nil, 361, false), (nil, -.infinity, false),
+    ] {
+      let user = MapUser(center: center, accuracy: accuracy, heading: heading)
+      precondition((MapSurface.invalid([user]) == nil) == valid)
+    }
+    func locate(_ longitude: Double, _ radius: Double?, _ heading: Double?) throws {
+      let user = MapUser(
+        center: .init(latitude: 10, longitude: longitude), accuracy: radius, heading: heading)
+      try map.update(
+        .init(
+          center: center, zoom: 12, cameraPaddingBottom: nil, mapType: nil,
+          polylines: nil, polygons: nil, markers: nil, users: [user]))
+    }
+    try locate(60, 400, 90)
+    wait { camera.annotations.count == 1 && camera.view(for: camera.annotations[0]) != nil }
+    let dot = camera.view(for: camera.annotations[0])!
+    precondition(dot.accessibilityLabel() == camera.userLocation.title && !camera.showsUserLocation)
+    precondition((camera.overlays.first as? MKCircle)?.radius == 400)
+    func x() -> CGFloat { dot.convert(dot.bounds, to: camera).midX }
+    wait { abs(x() - camera.bounds.midX) < 2 }
+    let start = x()
+    let rect = camera.visibleMapRect
+    try locate(60.01, nil, nil)
+    wait { x() > start + 50 && !dot.isHidden }
+    let after = camera.visibleMapRect
+    precondition(
+      camera.overlays.isEmpty && after.minX == rect.minX && after.minY == rect.minY
+        && after.width == rect.width && after.height == rect.height)
+    try locate(61, 100, 361)
+    precondition(
+      events.last!.contains("heading") && camera.annotations[0].coordinate.longitude == 60.01)
+    try request(center, 12)
+    precondition(camera.annotations.isEmpty)
 
     window.contentView = nil
     map.destroy()

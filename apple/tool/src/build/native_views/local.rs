@@ -1169,6 +1169,15 @@ impl Packages {
             let glue = ctx.out.join(format!("{name}Bindings.swift"));
             fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
             let mut files = provider.sources.clone();
+            if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
+            {
+                let layers = files
+                    .iter_mut()
+                    .find(|p| p.ends_with("MapLayers.swift"))
+                    .ok_or("Missing map layers")?;
+                *layers = ctx.out.join("MapMarkers.swift");
+                fs::write(layers, local::maps::markers_for_user()).map_err(|e| e.to_string())?;
+            }
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)
                 .map_err(readable)

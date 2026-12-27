@@ -1378,27 +1378,36 @@ leaves the last valid map in place. On Android, `unavailable` also says once
 that the style did not load, and the map appears by itself when the network
 returns. On a device without OpenGL ES 3 it says so, and no map appears.
 
-On the web, `map-user` draws a dot at a position the app supplies. The map
-never requests location access. Set `accuracy` to a radius in meters to add
-a circle and `heading` to an angle from 0 to 360 degrees clockwise from true
-north to add a cone. Omit either value when it is unknown. The dot sits
-above routes and clustered places and below markers.
+On iOS, macOS, Android and the web, `map-user` draws a dot at the position
+your app supplies. The map never requests location access. If your app reads
+a position with `@exact/location`, pass its latitude and longitude as a
+`MapCenter`. Leave out the child until you have a position.
 
-On iOS, macOS and Android, `exact check` refuses `map-user`. A shared map
-can show a marker there. Replace `here` with the position your app has.
+Set `accuracy` to a nonnegative radius in meters to add a circle. Zero
+draws just the dot. Set `heading` to an angle from 0 to 360 degrees clockwise
+from true north to add a cone. Omit either value when it is unknown.
+
+Changing `here` moves the dot. To let the person pan freely and return to
+their position with a button, save the center and zoom after each move.
+Only the button copies `here` into the camera state.
 
 ```contract
-use Map, MapCenter from "@exact/maps"
-type Page = { platform: string }
+use Map, MapCenter, MapRegion from "@exact/maps"
+
 component App:
-  resource page = exactPage() as shape Page
-  derive here = MapCenter(latitude=37.78, longitude=-122.42)
+  state center = MapCenter(latitude=37.78, longitude=-122.42)
+  state zoom = 12
+  state here = MapCenter(latitude=37.78, longitude=-122.40)
+  action moved(region: MapRegion):
+    center = region.center
+    zoom = region.zoom
+  action recenter:
+    center = here
   view:
-    map center=here zoom=13 width="100%" height=320:
-      if page.platform == "web":
-        map-user center=here accuracy=400 heading=90
-      else:
-        map-marker id="me" coordinate=here label="You"
+    column:
+      map center=center zoom=zoom width="100%" height=320 onregionchange=moved:
+        map-user center=here accuracy=12 heading=80
+      button "Recenter" press=recenter
 ```
 
 #### Many places from one file

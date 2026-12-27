@@ -831,13 +831,14 @@ pub fn apple_provider(
         } else if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};
             let digest = Sha256::digest(include_bytes!("../../../registry/declarations/maps.json"));
-            let layers = maps::has_layers(plan);
-            let prefix = if layers { maps::OVERLAYS } else { maps::CAMERA };
+            let level = maps::Level::of(plan);
+            let prefix = level.prefix();
             let expected = format!("{prefix}{digest:x}");
             let mut views = plan.views.iter().filter(|v| plan.str(v.package) == id);
-            if views
-                .next()
-                .is_none_or(|v| plan.str(v.extension) != expected)
+            if level.has_points()
+                || views
+                    .next()
+                    .is_none_or(|v| plan.str(v.extension) != expected)
                 || views.next().is_some()
             {
                 return Err(format!("Recompile {MAPS} with the installed camera schema").into());
@@ -849,7 +850,7 @@ pub fn apple_provider(
                     "{MAPS} needs the matching MapProvider.swift. Reinstall the Apple toolchain with the MapKit provider."
                 ).into());
             }
-            if layers
+            if maps::has_layers(plan)
                 && fs::read(folder.join("swift/MapLayers.swift"))
                     .as_deref()
                     .ok()
@@ -857,16 +858,24 @@ pub fn apple_provider(
             {
                 return Err(format!("Reinstall {MAPS} with the matching MapLayers.swift.").into());
             }
-            (maps::projected(maps::Level::of(plan)), folder)
+            if level.has_user()
+                && fs::read(folder.join("swift/MapUser.swift")).as_deref().ok() != Some(maps::USER)
+            {
+                return Err(format!("Reinstall {MAPS} with the matching MapUser.swift.").into());
+            }
+            (maps::projected(level), folder)
         } else {
             (load(app, id, target)?, app.join("modules").join(slug(id)?))
         };
-        let sources = schema.slices[0]
+        let mut sources: Vec<_> = schema.slices[0]
             .adapter_sources(target)
             .ok_or_else(|| format!("{id} needs Swift sources for {}", target.as_str()))?
             .iter()
             .map(|path| folder.join(path))
             .collect();
+        if id == MAPS_PROVIDER && maps::Level::of(plan).has_user() {
+            sources.push(folder.join("swift/MapUser.swift"));
+        }
         (schema, folder, sources)
     };
     let grants: Vec<_> = schema

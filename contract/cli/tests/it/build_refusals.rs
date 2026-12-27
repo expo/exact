@@ -1163,7 +1163,7 @@ fn the_word_points_brings_no_records_of_points() {
 }
 
 #[test]
-fn only_the_web_draws_a_supplied_position() {
+fn maps_draw_a_supplied_position_on_every_provider() {
     use exact_module_schema::local::maps::Level;
     let app = App::new("map-user");
     app.write("app.json", r#"{"app":{"id":"example.position","name":"Position"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"https://example.com/style.json"}}}"#);
@@ -1202,18 +1202,8 @@ component Places:
     let portable = check(&unguarded, "web").unwrap();
     for target in ["ios", "macos", "android"] {
         assert_eq!(Level::of(&check(source, target).unwrap()), Level::Layers);
-        let errors = check(&unguarded, target).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e
-                .file
-                .as_deref()
-                .is_some_and(|f| f.ends_with("places.contract"))
-                && e.message.contains("`map-user`")
-                && e.message.contains("`map-marker`")),
-            "{target}: {errors:?}"
-        );
-        let saved = contract::check_plan_target(&portable, target, None, &path).unwrap_err();
-        assert!(saved[0].message.contains("`map-user`"), "{saved:?}");
+        assert_eq!(Level::of(&check(&unguarded, target).unwrap()), Level::User);
+        contract::check_plan_target(&portable, target, None, &path).unwrap();
     }
     let both = source.replace(
         "        map-user",

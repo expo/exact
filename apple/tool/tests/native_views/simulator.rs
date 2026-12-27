@@ -153,6 +153,37 @@ fn an_app_with_an_origin_limits_its_fields() -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "moves an app-supplied position on an owned iOS simulator"]
+fn map_position_moves_without_the_camera() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build;
+    let name = "d-maps-position";
+    let product = build::build_app_core_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &repo_root().join("modules/packages/maps/tests/places/user.contract"),
+    )?;
+    let plist = exact_apple_tool::run(
+        "plutil",
+        &[
+            "-p".into(),
+            product.bundle.join("Info.plist").display().to_string(),
+        ],
+    )?;
+    assert!(!plist.contains("NSLocation"), "{plist}");
+    check_product_on(
+        Simulator::fresh_named,
+        name,
+        &product,
+        "testPosition",
+        include_str!("../../../../modules/packages/maps/tests/places/Position.swift"),
+    )
+}
+
+#[test]
 #[ignore = "drags a MapKit view on an owned iOS simulator"]
 fn map_reports_a_pan_and_a_camera_change_across_the_date_line() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -220,6 +251,17 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
         assert!(!provider(&hello, &dir).unwrap().selected());
     }
     use exact_module_schema::{local as schema, Target};
+    let user = contract::compile_path(&dir.join("user.contract")).unwrap();
+    for target in [Target::Ios, Target::Macos] {
+        let markers = schema::inspect(&dir, &placed, target).unwrap();
+        let positions = schema::inspect(&dir, &user, target).unwrap();
+        assert!(positions.grants.is_empty());
+        assert!(markers
+            .check(&positions)
+            .unwrap_err()
+            .contains("@exact/maps/user"));
+        positions.check(&markers).unwrap();
+    }
     let missing = tempfile::tempdir().unwrap();
     let error = schema::apple_provider(
         &dir,
@@ -255,7 +297,7 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
     let package = repo_root().join("modules/packages/maps");
     let app = package.join("tests/places");
-    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let plan = contract::compile_path(&app.join("user.contract")).unwrap();
     let temp = tempfile::tempdir()?;
     let out = temp.path();
     let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
@@ -293,7 +335,8 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
             "-lExactModules",
             out.join("ExactMapsBindings.swift").to_str().unwrap(),
             package.join("swift/MapProvider.swift").to_str().unwrap(),
-            package.join("swift/MapLayers.swift").to_str().unwrap(),
+            out.join("MapMarkers.swift").to_str().unwrap(),
+            package.join("swift/MapUser.swift").to_str().unwrap(),
             package.join("tests/Viewport.swift").to_str().unwrap(),
             "-o",
             bin.to_str().unwrap(),

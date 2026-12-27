@@ -1,0 +1,19 @@
+use Map, MapCenter, MapRegion from "@exact/maps"
+
+component App:
+  state center = MapCenter(latitude=37.78, longitude=-122.42)
+  state zoom = 12
+  state here = MapCenter(latitude=37.78, longitude=-122.42)
+  action moved(region: MapRegion):
+    center = region.center
+    zoom = region.zoom
+  action recenter:
+    center = here
+  action east:
+    here = MapCenter(latitude=37.78, longitude=-122.40)
+  view:
+    column padding-top="env(safe-area-inset-top)":
+      map center=center zoom=zoom width="100%" height=320 onregionchange=moved:
+        map-user center=here accuracy=400 heading=90
+      button "Move east" press=east
+      button "Recenter" press=recenter

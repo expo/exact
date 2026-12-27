@@ -55,6 +55,11 @@ class Paint(flags: Int) {
 }
 
 class Canvas(private val bitmap: Bitmap) {
+    fun drawArc(rect: RectF, start: Float, sweep: Float, center: Boolean, paint: Paint) {
+        bitmap.said = "$start $sweep"
+        bitmap.ink = paint.color
+    }
+
     fun drawText(text: String, x: Float, y: Float, paint: Paint) {
         bitmap.said = text
         bitmap.ink = paint.color
