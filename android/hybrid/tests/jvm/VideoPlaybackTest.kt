@@ -503,8 +503,9 @@ internal object VideoPlaybackTest {
     private fun onePart() {
         val clip = partClip(PLAYING, 2.0..5.0)
         val heard = clip.heard
-        clip.told("volume 1.0,1.0 seek 2000 closest start", "the start")
+        clip.told("volume 1.0,1.0 seek 2000 closest", "the start")
         clip.player.finishSeek(2_000)
+        clip.told("start", "the player is at the start")
         check(clip.waits == 2_958L) { "the end is ${clip.waits} ms away" }
         clip.reach(4_000)
         check(clip.waits == 958L) { "after a pause for data the end is ${clip.waits} ms away" }
@@ -613,8 +614,9 @@ internal object VideoPlaybackTest {
         clip.row(PLAYING or TICKS, part = 8.0..10.0)
         clip.leaveAndReturn()
         clip.player.prepare()
-        clip.told("volume 1.0,1.0 seek 3000 closest start", "the return to the page")
+        clip.told("volume 1.0,1.0 seek 3000 closest", "the return to the page")
         clip.player.finishSeek(3_000)
+        clip.told("start", "the player is back at its place")
         clip.reach(4_960)
         clip.told("pause seek 8000 closest", "the part that waited")
         clip.player.finishSeek(8_000)
@@ -625,8 +627,24 @@ internal object VideoPlaybackTest {
         clip.told("volume 1.0,1.0 seek 9999 closest", "a video that ended off screen")
         clip.leaveAndReturn { clip.row(PLAYING or TICKS, part = 1.0..2.0) }
         clip.player.prepare()
-        clip.told("volume 1.0,1.0 seek 1000 closest start", "a new part for it")
+        clip.told("volume 1.0,1.0 seek 1000 closest", "a new part for it")
         clip.host.onDestroy()
+
+        // The first part comes while the whole file plays, before the video leaves or as it does.
+        for (early in listOf(true, false)) {
+            val whole = heardClip(PLAYING)
+            whole.player.position = 3_000
+            val first = { whole.row(PLAYING or TICKS, part = 8.0..10.0) }
+            if (early) first()
+            whole.leaveAndReturn(if (early) whole.host::sync else first)
+            whole.player.prepare()
+            whole.told("volume 1.0,1.0 seek 3000 closest", "the return to the whole file, early $early")
+            whole.player.finishSeek(3_000)
+            whole.told("start", "the whole file goes on, early $early")
+            whole.player.complete()
+            whole.told("seek 8000 closest", "the first part, early $early")
+            whole.host.onDestroy()
+        }
     }
 
     private fun partsAtRest() {
@@ -656,7 +674,7 @@ internal object VideoPlaybackTest {
         val other = partClip(PLAYING, 2.0..5.0)
         other.row(PLAYING or TICKS, file = "other.mp4", part = 7.0..9.0)
         MediaPlayer.latest.prepare()
-        check(MediaPlayer.latest.take().endsWith("seek 7000 closest start")) { "another file starts with its own part" }
+        check(MediaPlayer.latest.take().endsWith("seek 7000 closest")) { "another file starts with its own part" }
         other.host.onDestroy()
     }
 
@@ -1061,6 +1079,15 @@ internal object VideoPlaybackTest {
         clip.player.finishSeek(0)
         clip.told("start", "scrub back to the end before Play")
         replayFromThePausedEnd()
+        if (VIDEO_PART) {
+            val part = partClip(PAUSED or CONTROLS, 2.0..5.0)
+            part.player.take()
+            ExactVideoControls.latest.onSeekTo(0)
+            ExactVideoControls.latest.onSeekTo(4_000)
+            // The picture before 4 s from which a player can start may lie before the part.
+            part.told("seek 2000 closest seek 4000 closest", "a scrub in a part")
+            part.host.onDestroy()
+        }
     }
 
     /** A person can drag the bar of a video that never ended to its end. */

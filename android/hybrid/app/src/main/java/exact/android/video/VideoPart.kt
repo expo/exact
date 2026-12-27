@@ -62,9 +62,10 @@ internal class VideoPart(private val look: () -> Unit) : Runnable {
         next = null
     }
 
-    /** True for the first times of a player that had none. It plays the whole file until then. */
-    fun joins(): Boolean {
+    /** True for the first times of a video that played [of] without any. It plays the whole file until then. */
+    fun joins(of: Any): Boolean {
         if (span != null) return false
+        file = of
         span = WHOLE
         return true
     }

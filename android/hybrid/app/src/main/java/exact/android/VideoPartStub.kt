@@ -11,7 +11,7 @@ internal val VideoPart.start get() = 0
 internal val VideoPart.changed get() = false
 internal fun VideoPart.take(raw: String?) = ""
 internal fun VideoPart.enter(of: Any) {}
-internal fun VideoPart.joins() = false
+internal fun VideoPart.joins(of: Any) = false
 internal fun VideoPart.turns(plays: Boolean) = false
 internal fun VideoPart.advance(): Boolean? = null
 internal fun VideoPart.end(length: Int) = length
