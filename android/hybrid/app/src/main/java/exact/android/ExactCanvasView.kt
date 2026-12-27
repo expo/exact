@@ -148,6 +148,7 @@ class ExactCanvasView(
 
     private val scroller = OverScroller(context)
     private val drags = if (SCROLL_DRAGS) scrollDrags(this, scene) else null
+    internal val swipes = if (SWIPE_ROWS) swipeRows(this, scene) else null
     internal val edges = ScrollEdges(context)
     private var velocityTracker: VelocityTracker? = null
 
@@ -167,7 +168,8 @@ class ExactCanvasView(
     internal var onMotion: (() -> Unit)? = null
     internal val inMotion: Boolean
         get() = flinging || gestures.isAnimating() || scene.layoutMotion.running ||
-            (ExactPredictiveBack.ENABLED && predictiveBack?.isActive == true) || EXIT_MOTION && scene.exits.running
+            (ExactPredictiveBack.ENABLED && predictiveBack?.isActive == true) || EXIT_MOTION && scene.exits.running ||
+            SWIPE_ROWS && swipes?.rowCloses == true
     private var lastGesturesVersion: Int = -1
     internal inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
     internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling()
@@ -269,9 +271,9 @@ class ExactCanvasView(
         reports.sendPending(renderRootOverride, capturedScroll, movingScroll)
     }
 
-    internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
+    internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true, keepRipple: Boolean = false) {
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
-        if (ripple.targetId != 0) ripple.cancel()
+        if (ripple.targetId != 0 && !keepRipple) ripple.cancel()
         if (syncOverlays) onLocalScroll()
         // Also a move along the axis that `scroll` does not report.
         if (SNAP_CHANGES) snaps?.moved(node)
@@ -444,6 +446,7 @@ class ExactCanvasView(
         if (node.id == activeScrollId && wheeling) stopScroll()
         else if (!LIST_PLACEMENT || node.id == activeScrollId) stopFling()
         if (SCROLL_SNAP) scene.cancelSnapSettle(node, step.nextX != node.scrollX, step.nextY != node.scrollY)
+        if (SWIPE_ROWS && step.nextX != node.scrollX) swipes?.rowMoves(node)
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node, syncOverlays)
         if (report) reports.offer(node, force = true)
@@ -460,6 +463,15 @@ class ExactCanvasView(
         reports.complete(nodeId, hasDelta, quietLo, quietHi)
         reports.sendPending(renderRootOverride, capturedScroll, movingScroll)
         reports.flush(renderRootOverride, !isScrolling, capturedScroll)
+    }
+
+    /** Moves a row that closes by itself. The tap that closes it can press a control, which keeps its ripple. */
+    internal fun slideRow(node: SceneNode, x: Float, rested: Boolean) {
+        val report = node.moveScroll(x, node.scrollY)
+        scrolledLocally(node, keepRipple = true)
+        if (report) reports.offer(node, force = rested)
+        reports.slid(node, rested)
+        invalidate()
     }
 
     private fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
@@ -484,6 +496,7 @@ class ExactCanvasView(
                 activeScrollId = node.id
                 activeScrollAxis = axis
                 scene.holdForWheel(node, axis, hit)
+                if (SWIPE_ROWS && axis == SCROLL_AXIS_X) swipes?.rowMoves(node)
                 if (SCROLL_SNAP) scene.beginSnap(node, axis == SCROLL_AXIS_X, scroller, density)
                 wheelEnd = Runnable {
                     wheelEnd = null
@@ -1098,6 +1111,9 @@ class ExactCanvasView(
                 }
             }
         }
+        if (SWIPE_ROWS && action == MotionEvent.ACTION_UP && !dragging &&
+            !exceededTouchSlop(event.x - downX, event.y - downY, touchSlop.toFloat())
+        ) swipes?.rowTap(downTargetId)
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
         if (CONTEXT_MENUS && action != MotionEvent.ACTION_DOWN && scene.touchContext(this, event)) return true
@@ -1155,6 +1171,8 @@ class ExactCanvasView(
                 activeScrollAxis = SCROLL_AXIS_NONE
                 val hits = handoffHit ?: hitTest(event.x / density, event.y / density)
                 if ((WEB_FRAMES || nativeViewsEnabled || EXACT_VIDEO_CONTROLS_ENABLED) && handoffHit == null && hits.nativeViewId != 0) {
+                    // The canvas does not see the end of this touch.
+                    if (SWIPE_ROWS) swipes?.closeRows()
                     downTargetId = 0
                     downTargetGen = 0
                     activeScrollId = 0
@@ -1233,6 +1251,7 @@ class ExactCanvasView(
                             scene.keyboardDismissal.dragBegan(this, it, lock.axis == SCROLL_AXIS_X)
                         }
                         if (SCROLL_DRAGS) scene.nodes[lock.nodeId]?.let { drags?.began(it) }
+                        if (SWIPE_ROWS && lock.axis == SCROLL_AXIS_X) scene.nodes[lock.nodeId]?.let { swipes?.rowMoves(it) }
                         if (LIST_PLACEMENT && lock.axis == SCROLL_AXIS_Y) {
                             downHit?.let { scene.placements.begin(scene, activeScrollId, it) }
                         }
@@ -1440,6 +1459,7 @@ class ExactCanvasView(
     override fun onDetachedFromWindow() {
         touchOwner = -1
         if (TEXT_SELECTION) scene.endSelection(this)
+        if (SWIPE_ROWS) swipes?.finishRows()
         cancelActiveInteractionForPredictiveBack()
         if (ExactPredictiveBack.ENABLED) cancelPredictiveBackImmediate(clearGestureFence = true)
         if (PRESS_FEEDBACK) press?.clear()

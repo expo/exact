@@ -1,6 +1,7 @@
 //! `toggle` on a row with `delete=`, from the wire bit to the action (LLP 1263.004 D14).
 
 use super::*;
+use exact_android::FLAG_SWIPE_ROW;
 
 /// A row in each of the three places that take `delete=`.
 fn app(list: &str, toggle: &str) -> String {
@@ -246,4 +247,25 @@ fn a_row_without_toggle_asks_for_no_report() {
     let app = App::new(&app(GROUPED, ""));
     let scroll = &app.scene.nodes[&app.swipe("a").0];
     assert!(!scroll.autofocus && !scroll.reports_scroll_x);
+}
+
+/// The canvas closes the open one of the marked rows, whether or not the app hears it.
+#[test]
+fn each_swipe_and_no_other_scroller_is_marked_for_the_canvas() {
+    for list in [GROUPED, PLAIN, CARDS] {
+        for toggle in [TOGGLE, ""] {
+            let strip = "scroll height=40 scroll-snap-type=\"x mandatory\" overflow-x=\"auto\" testId=\"strip\":\n        text \"Strip\"\n      text `log";
+            let app = App::new(&app(list, toggle).replace("text `log", strip));
+            let mut marked = Vec::new();
+            for (&id, node) in &app.scene.nodes {
+                if node.flags & flag::SCROLLS != 0 && node.flags & FLAG_SWIPE_ROW != 0 {
+                    marked.push(id);
+                }
+            }
+            marked.sort_unstable();
+            let mut rows = ["a", "b", "c"].map(|item| app.swipe(item).0);
+            rows.sort_unstable();
+            assert_eq!(marked, rows, "{list} {toggle}");
+        }
+    }
 }

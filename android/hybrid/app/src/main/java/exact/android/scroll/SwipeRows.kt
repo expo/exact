@@ -1,0 +1,76 @@
+package exact.android
+
+import android.animation.ValueAnimator
+import android.widget.OverScroller
+import kotlin.math.roundToInt
+
+internal const val SWIPE_ROWS = true
+
+internal fun swipeRows(view: ExactCanvasView, scene: SceneState) = SwipeRows(view, scene)
+
+private val SceneNode.isSwipeRow get() = kind == KIND_SCROLL && flags and FLAG_SWIPE_ROW != 0
+
+/**
+ * Closes a row's swipe actions when the person drags another row or taps elsewhere (LLP 1263.004 D14).
+ * A row closes on a scroller of its own, because the finger can move another row meanwhile.
+ */
+internal class SwipeRows(private val view: ExactCanvasView, private val scene: SceneState) : Runnable {
+    private val scroller = OverScroller(view.context)
+    private var closing: ScrollOwner? = null
+    private var at = 0f
+
+    val rowCloses get() = closing != null
+
+    /** A finger, a wheel or an accessibility action scrolls [node] sideways. */
+    fun rowMoves(node: SceneNode) {
+        if (!node.isSwipeRow) return
+        if (closing?.matches(node) == true) stop()
+        closeRows(except = node.id)
+    }
+
+    /** A press on a row's own action leaves the row to the app. */
+    fun rowTap(pressed: Int) {
+        val row = scene.nodes[pressed]?.let { scene.nodes[it.parentId] }?.takeIf { it.isSwipeRow }
+        closeRows(except = if (row != null && row.children.first() != pressed) row.id else 0)
+    }
+
+    fun closeRows(except: Int = 0) {
+        val open = scene.nodes.values.filter {
+            it.isSwipeRow && it.id != except && closing?.matches(it) != true && it.showsActions() &&
+                scene.canReplayScroll(it, view.renderRootOverride)
+        }
+        for (row in open) {
+            finishRows()
+            closing = ScrollOwner(row)
+            at = row.scrollX
+            val density = view.density
+            val from = (at * density).roundToInt()
+            scroller.startScroll(from, 0, (row.closedOffset() * density).roundToInt() - from, 0)
+            if (ValueAnimator.areAnimatorsEnabled()) view.postOnAnimation(this) else finishRows()
+        }
+    }
+
+    override fun run() = step(jump = false)
+
+    fun finishRows() = step(jump = true)
+
+    private fun step(jump: Boolean) {
+        val row = closing?.let { owner -> scene.nodes[owner.id]?.takeIf(owner::matches) } ?: return stop()
+        // The app or a new layout can move the row meanwhile. Its own place for the content counts then.
+        val glides = !jump && scroller.computeScrollOffset() && !scroller.isFinished && row.scrollX == at
+        at = if (glides) scroller.currX / view.density else row.closedOffset()
+        if (glides) view.postOnAnimation(this) else stop()
+        view.slideRow(row, at, rested = !glides)
+    }
+
+    private fun stop() {
+        closing = null
+        view.removeCallbacks(this)
+    }
+
+    private fun SceneNode.closedOffset() = scene.nearestStop(this, true, if (leftward) maxScrollX else 0f)
+
+    /** A row that nobody dragged can stand before the inset of its content. */
+    private fun SceneNode.showsActions() =
+        if (leftward) scrollX <= closedOffset() - 1f else scrollX >= closedOffset() + 1f
+}

@@ -35,6 +35,11 @@ pub fn has_swipe(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(PropId::SwipeContent))
 }
 
+/// Whether a row has swipe actions.
+pub fn has_swipes(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| has_swipe(plan, &n))
+}
+
 /// The place of the content among the children of a row's swipe, whose leading buttons come first.
 pub fn swipe_content(plan: &Plan, id: exact_plan::NodesId) -> Option<usize> {
     let node = plan.node(id);
