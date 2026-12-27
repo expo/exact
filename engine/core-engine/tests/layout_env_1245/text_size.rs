@@ -397,14 +397,26 @@ fn a_grouped_value_moves_below_a_title_with_a_size_of_its_own() {
 #[test]
 fn grouped_row_tracks_the_uikit_cell_at_each_body_size() {
     let plan = compile(
-        r#"component App:
+        r#"style Tall:
+  height=120
+style Plain:
+  color="red"
+component App:
+  state tall = false
+  action toggle:
+    tall = !tall
   view:
     list listStyle="inset-grouped":
       section:
         row testId="row":
           text "Trail"
+        row testId="choice" class=(tall ? Tall : Plain):
+          text "Trail"
+        column testId="tinted" background-color="red":
+          text "Trail" testId="label"
         row testId="custom" min-height=120:
           text "Trail"
+        button "Toggle" testId="toggle" press=toggle
 "#,
     );
     let at = |font| Viewport {
@@ -436,5 +448,22 @@ fn grouped_row_tracks_the_uikit_cell_at_each_body_size() {
         let row = node_frame(&mut engine, &scene, "row").3;
         assert!((row - height).abs() <= 1. / 3., "{font}: {row} vs {height}");
         assert_eq!(node_frame(&mut engine, &scene, "custom").3, 120.);
+        assert_eq!(node_frame(&mut engine, &scene, "choice").3, row);
+        let label = node_frame(&mut engine, &scene, "label").3;
+        assert_eq!(
+            node_frame(&mut engine, &scene, "tinted").3,
+            label.max(52.),
+            "{font}"
+        );
+    }
+    for expected in [120., node_frame(&mut engine, &scene, "row").3] {
+        let node = node_id(&mut engine, "toggle");
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "choice").3, expected);
     }
 }

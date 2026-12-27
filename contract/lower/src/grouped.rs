@@ -1216,24 +1216,9 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     // a subtitle cell's space above and below (on iOS 15, 52 high for one
     // line). One or two texts are the subtitle cell's lines, which the kernel
     // reads as one; anything else is the author's own layout.
-    // UIKit's fitted label height sets the floor only for standard content.
-    // A custom box or a row with an authored height keeps its own sizing.
-    let cell_height = |labels: bool, fallback| {
-        let fitted = labels
-            && !class.written(attrs).iter().any(|a| {
-                matches!(
-                    a.name.as_str(),
-                    "height" | "padding" | "padding-block" | "padding-top" | "padding-bottom"
-                )
-            });
-        m(
-            "min-height",
-            if fitted { "cell-min-height" } else { fallback },
-            span,
-        )
-    };
     if column_row(tag, attrs) {
         let stack = cell_lines(children);
+        let (height, padding) = cell::spacing(attrs, children, class, true, stack, span);
         let mut rows = context;
         rows.extend([
             s("display", "flex", span),
@@ -1241,15 +1226,14 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             s("justify-content", "center", span),
             m("gap", if stack { "stack-gap" } else { "row-gap" }, span),
             s("box-sizing", "border-box", span),
-            cell_height(stack, "stack-min-height"),
+            height,
             m("padding-left", "row-inset", span),
             m("padding-right", "row-padding-end", span),
-            m("padding-top", "stack-padding-block", span),
-            m("padding-bottom", "stack-padding-block", span),
             s("font-size", BODY, span),
             attr("color", tint(label()), span),
             s("text-align", "start", span),
         ]);
+        rows.extend(padding);
         rows.extend(separator(separated, span));
         rows.extend(attrs.iter().cloned());
         let Node::Element {
@@ -1284,7 +1268,14 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             )
         });
     let standard = standard(class.cx, children);
-    let padding = cell::row_padding(class.cx, attrs, children, class, span);
+    let (height, padding) = cell::spacing(
+        attrs,
+        children,
+        class,
+        false,
+        standard && !destructive,
+        span,
+    );
     // A label beside a field: the row wraps, so where both do not fit (the accessibility text
     // sizes) the field goes under the label, as in a `Form`, rather than squeezing the label
     // to nothing.
@@ -1297,7 +1288,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
         if destructive {
             m("min-height", "button-min-height", span)
         } else {
-            cell_height(standard && !padding.is_empty(), "row-min-height")
+            height
         },
     ];
     sheet.extend(padding);

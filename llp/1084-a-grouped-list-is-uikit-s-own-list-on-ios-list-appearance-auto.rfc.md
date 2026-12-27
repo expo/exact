@@ -11,4 +11,4 @@ A section's `header` that holds one `strong` is a prominent heading in the look'
 
 Its public text has not been written. Cite it by number, and do not rely on content it does not yet have.
 
-On iOS the minimum height of a standard labelled cell follows Dynamic Type. The platform table records the fitted heights of a one-line UIKit inset-grouped cell at each body size. The three sizes below the default give 49, 50 and 51 points. The default gives 52 and the largest gives 93⅓. A taller label still expands the row. Custom rows and rows with their own height or vertical padding keep their sizing.
+On iOS the minimum height of a standard labelled cell follows Dynamic Type. The platform table records the fitted heights of a one-line UIKit inset-grouped cell at each body size. The three sizes below the default give 49, 50 and 51 points. The default gives 52 and the largest gives 93⅓. A taller label still expands the row. For rows and columns, the active class determines whether the cell supplies vertical padding and the fitted minimum. A tinted or rounded box keeps the ordinary minimum, as does a row with its own height or vertical padding.
