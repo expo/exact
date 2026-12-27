@@ -543,6 +543,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             source_map,
             &module,
             &declarations.text,
+            exact_core_plan::secret_header_names(&plan),
         ) {
             Ok(built) => Some(built),
             Err(refusal) => return report_all(session, &[refusal], &warnings, json, 1),

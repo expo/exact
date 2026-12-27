@@ -258,6 +258,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation",
+ "objc2-io-surface",
  "objc2-metal",
  "objc2-metal-performance-shaders",
  "objc2-quartz-core",
@@ -714,6 +715,7 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-foundation",
+ "objc2-io-surface",
 ]
 
 [[package]]

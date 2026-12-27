@@ -11,6 +11,7 @@ read_plan_features() {
         has_atom_press:--has-atom-press \
         has_audio:--has-audio \
         has_backdrop_blur:--has-backdrop-blur \
+        has_background_layers:--has-background-layers \
         has_background_playback:--has-background-playback= \
         has_border_patterns:--has-border-patterns \
         has_shadows:--has-box-shadows \

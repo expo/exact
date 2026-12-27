@@ -65,6 +65,8 @@ internal object ExactIbexBoot {
         waker: AuthFenceWaker,
     ): Long {
         val ibcBytes = context.releaseFiles().open("app.ibc").use { it.readBytes() }
+        // Each window's carrier finds the store as it opens.
+        if (KEEPS_SECRETS) installKeptSecrets(context.applicationContext)
         check(ibcBytes.isNotEmpty()) { "assets/app.ibc is empty" }
         if (EXACT_WALL_CLOCK) return createWithWallClock(
             plan, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav, keptBytes,

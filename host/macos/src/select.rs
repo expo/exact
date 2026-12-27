@@ -514,6 +514,7 @@ selection_flags! {
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
+        shrinking_titles: true from exact_core_plan::shrinking_titles(plan),
         button_accent: true derived(base.button_face && uses_button(plan, "push-accent")),
         button_tint: true derived(base.button_face
             && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent"))
@@ -544,6 +545,7 @@ selection_flags! {
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
         swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight]),
         wheel: true from handles(plan, &[Wheel]),
+        swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
         double_clicks: true [shown] from handles(plan, &[Dblclick]),

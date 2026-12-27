@@ -658,6 +658,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         paints |= paint;
         bound_paint |= paint;
         for (v, d) in forms {
+            lengths |= matches!(d, Declaration::Set(StyleValue::LengthRamp(_)));
             if !baked
                 && !p.regions.is_empty()
                 && operand.is_some_and(|prop| exact_core_plan::baked::needs_table(prop, &v, &d))

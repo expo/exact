@@ -10,7 +10,6 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.util.IdentityHashMap
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val EXACT_NATIVE_VIEWS_ENABLED: Boolean = true
@@ -969,17 +968,10 @@ internal class ExactNativeViewHost private constructor(
         binding.container.syncedWidthPx = widthPx
         binding.container.syncedHeightPx = heightPx
 
-        val maxRadius = min(projection.widthDp, projection.heightDp) * 0.5f
-        val rTL = node.radiusTL.coerceIn(0f, maxRadius) * density
-        val rTR = node.radiusTR.coerceIn(0f, maxRadius) * density
-        val rBR = node.radiusBR.coerceIn(0f, maxRadius) * density
-        val rBL = node.radiusBL.coerceIn(0f, maxRadius) * density
-        if (binding.rTLPx != rTL || binding.rTRPx != rTR || binding.rBRPx != rBR || binding.rBLPx != rBL) {
-            binding.rTLPx = rTL
-            binding.rTRPx = rTR
-            binding.rBRPx = rBR
-            binding.rBLPx = rBL
-            binding.container.applyCornerRadiiPx(rTL, rTR, rBR, rBL)
+        val radiiPx = node.fittedRadii(projection.widthDp, projection.heightDp)?.scaled(density, density)
+        if (!binding.radiiPx.contentEquals(radiiPx)) {
+            binding.radiiPx = radiiPx
+            binding.container.applyCornerRadiiPx(radiiPx)
         }
 
         val quadDp = projection.localClipQuadDp

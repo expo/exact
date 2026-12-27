@@ -132,7 +132,7 @@ const SYMBOL: u32 = 2;
 const WIDEST: u32 = 8192;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
-const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
+pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
 
 impl Shape {
     /// The scene's box in device pixels. Radii that overlap are reduced together

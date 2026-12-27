@@ -208,6 +208,7 @@ final class SessionView: UIView {
   #endif
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
+  var pendingPops: [UInt32: UIViewController] = [:]
   var navigation: [UInt32: UINavigationController] = [:]
   var controllers: [UInt64: UIViewController] = [:]
   var acknowledgement: AnyObject?

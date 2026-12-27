@@ -950,6 +950,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
     internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?) = fieldTouch(event, hit)
     override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
+    internal fun oldPageTakes(event: android.view.MotionEvent) = false
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var passThroughUnclaimedTouches = false
     internal var videoPaint: VideoPaint? = null
