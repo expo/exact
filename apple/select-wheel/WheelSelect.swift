@@ -8,27 +8,50 @@ final class WheelSelect: UIPickerView, UIPickerViewDataSource, UIPickerViewAcces
   private var generation: UInt32 = 0
   private var options: [SelectOption] = []
   private var blank = false
+  private var disabled = false
+
+  // The scene treats a select as a menu button. Leave the enabled column to UIKit.
+  // A disabled picker must speak its own value because the column stays adjustable.
+  override var isAccessibilityElement: Bool {
+    get { disabled }
+    set {}
+  }
+
+  override var accessibilityTraits: UIAccessibilityTraits {
+    get { disabled ? .notEnabled : [] }
+    set {}
+  }
+
+  @available(iOS 17.0, *)
+  override var automationElements: [Any]? {
+    get { disabled ? [] : super.automationElements }
+    set {}
+  }
 
   func removeOptions() {
     host = nil
     delegate = nil
     dataSource = nil
     options = []
+    disabled = false
+    accessibilityValue = nil
   }
 
   func apply(_ host: SessionView, _ id: UInt32) {
     guard let scene = host.snapshot, let node = scene.node(id) else { return }
     self.host = host
     generation = node.generation
-    isAccessibilityElement = false
+    let off = node.flags & SceneFlag.disabled != 0
     let next = scene.selectOptions(id)
     let index = scene.selectIndex(id, next)
     // A wheel always centers a row. An unmatched value needs a blank one.
     let reload =
-      dataSource == nil || blank != (index == nil)
+      dataSource == nil || disabled != off || blank != (index == nil)
       || !options.elementsEqual(next) {
         $0.label == $1.label && $0.name == $1.name && $0.disabled == $1.disabled
       }
+    disabled = off
+    accessibilityValue = off ? index.map { next[$0].name ?? next[$0].label } : nil
     options = next
     blank = index == nil
     if dataSource == nil {
@@ -64,7 +87,7 @@ final class WheelSelect: UIPickerView, UIPickerViewDataSource, UIPickerViewAcces
     label.textAlignment = .center
     label.text = option?.label
     label.accessibilityLabel = option?.name ?? option?.label
-    label.textColor = option?.disabled == true ? .tertiaryLabel : .label
+    label.textColor = disabled || option?.disabled == true ? .tertiaryLabel : .label
     return label
   }
 

@@ -234,7 +234,7 @@ impl Lowerer<'_> {
             }
         }
         let class = expanded.as_deref().unwrap_or(&[]);
-        crate::attrs::check_slider_appearance(tag, class, attrs)?;
+        crate::attrs::check_control_appearance(tag, class, attrs)?;
         let mut button =
             self.button_appearance(tag, class, attrs, children, button_context, *span)?;
         // The platform presents an alert, so its buttons are the platform's.

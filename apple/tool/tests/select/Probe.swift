@@ -343,6 +343,26 @@ struct Probe {
     scene.options = [3, 2, 4]
     scene.values[4] = "s"
     wheel.apply(host, 1)
+    // On mount the host applies the menu traits after configuring the wheel.
+    wheel.isAccessibilityElement = true
+    wheel.accessibilityTraits = .button
+    wheel.automationElements = []
+    precondition(!wheel.isAccessibilityElement && wheel.automationElements == nil)
+    func firstColour() -> UIColor {
+      wheel.layoutIfNeeded()
+      let label = wheel.view(forRow: 0, forComponent: 0) as! UILabel
+      return label.textColor
+    }
+    scene.select.flags = SceneFlag.disabled
+    wheel.apply(host, 1)
+    precondition(firstColour() == .tertiaryLabel)
+    precondition(wheel.isAccessibilityElement && wheel.accessibilityTraits.contains(.notEnabled))
+    precondition(wheel.accessibilityValue == "Portrait")
+    turn(2)
+    precondition(host.choices.isEmpty && wheel.selectedRow(inComponent: 0) == 0)
+    scene.select.flags = 0
+    wheel.apply(host, 1)
+    precondition(firstColour() == .label && !wheel.isAccessibilityElement)
     turn(1)
     precondition(host.choices == ["s"], "skip the disabled option")
     host.posted?(true)

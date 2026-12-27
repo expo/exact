@@ -122,3 +122,31 @@ fn a_wheel_belongs_to_a_plain_ios_select() {
         );
     }
 }
+
+#[test]
+fn a_select_resolves_the_wheel_only_from_a_literal() {
+    let optional = r#"component App:
+  view:
+    Delay(look=none)
+component Delay(look: string?):
+  state seconds = "5"
+  view:
+    select bind=seconds appearance=(look ?? "-exact-wheel") aria-label="Delay in seconds":
+      option "5" value="5"
+"#;
+    let conditional = SETTINGS.replace(
+        r#"navigationPresentation="push""#,
+        r#"appearance=(voice == "Alto" ? "-exact-wheel" : "auto")"#,
+    );
+    for source in [optional, &conditional] {
+        let error = contract::compile(source).unwrap_err().to_string();
+        assert!(
+            error.contains("-exact-wheel") && error.contains("literal"),
+            "{error}"
+        );
+    }
+    contract::compile(
+        &conditional.replace(r#""Alto" ? "-exact-wheel""#, r#""-exact-wheel" ? "none""#),
+    )
+    .unwrap();
+}
