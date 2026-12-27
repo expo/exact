@@ -38,6 +38,8 @@ impl Options {
             drain_on_close: true,
             #[cfg(feature = "commands")]
             commands: _commands.then(|| commands::Policy::read(_plan)),
+            #[cfg(feature = "commands")]
+            slider: exact_core_plan::needs_slider(_plan),
             #[cfg(feature = "tray")]
             tray: tray::Spec::read(_id, _plan),
             ..Default::default()
@@ -60,7 +62,7 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
         return Ok(());
     };
     let (app, plan) = bundle.decode(|bytes| decode(bytes, provider))?;
-    entry.check(plan.plan())?;
+    entry.admit(plan.plan())?;
     if dev && !app.dev {
         return Err("wrong Linux host or launch mode".into());
     }
@@ -485,11 +487,14 @@ impl Display {
                 typed: &self.typed,
                 #[cfg(feature = "slider")]
                 slider: None,
+                #[cfg(feature = "slider")]
+                suggestions: None,
                 pictures: &self.pictures,
                 #[cfg(feature = "artwork")]
                 artwork: None,
                 #[cfg(feature = "dialogs")]
                 actions: None,
+                plan: engine.engine().plan(),
                 #[cfg(feature = "places")]
                 places: false,
                 focus: None,

@@ -83,6 +83,12 @@ fn tab_stop_publications() {
         ),
         ("local-widgets", include_str!("widgets.contract").into()),
         ("local-keyed-widgets", KEYED_WIDGETS.into()),
+        ("local-wrapped-tabs", WRAPPED_TABS.into()),
+        ("local-fragment-wrapped", WRAPPED_TABS.into()),
+        (
+            "local-wrapped-groups",
+            include_str!("wrapped-groups.contract").into(),
+        ),
         (
             "local-fragment-widgets",
             KEYED_WIDGETS.replace(" keydown=hear", ""),
@@ -130,7 +136,8 @@ fn tab_stop_publications() {
                         "local-fragment"
                         | "local-fragment-live"
                         | "local-fragment-recovery"
-                        | "local-fragment-widgets" => Some("mount".into()),
+                        | "local-fragment-widgets"
+                        | "local-fragment-wrapped" => Some("mount".into()),
                         "local-fragment-second" => Some("second".into()),
                         _ => None,
                     },
@@ -229,6 +236,20 @@ const LIVE: &str = r#"component App
         text "After"
       input type="checkbox" checked=removed change=toggle aria-label="Hide first tab"
       text lastKey testId="last-key"
+"#;
+
+const WRAPPED_TABS: &str = r#"component App:
+  state heard = 0
+  action hear(key: string):
+    heard = heard + 1
+  view:
+    main:
+      column keydown=hear:
+        row role="tablist" aria-label="Views":
+          button "One" role="tab" testId="tab-one"
+          button "Two" role="tab" testId="tab-two"
+          button "Three" role="tab" testId="tab-three"
+      text heard.toString() testId="heard"
 "#;
 
 fn wake_popover() -> String {

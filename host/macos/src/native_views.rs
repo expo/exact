@@ -23,7 +23,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     }
     if selected.imports_files() || selected.archive_plan.paste {
         swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
-@discardableResult @MainActor func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String]) -> Bool {
+@discardableResult @MainActor func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool {
   let host = AppModuleHost.owned(by: view)
   let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
   host.services = services
@@ -33,7 +33,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
 @MainActor func forgetPickedFiles(_ view: SessionView, _ directory: URL) {
   (AppModuleHost.attached(to: view)?.services as? ExactSDKHost)?.forgetPickedFiles(directory)
 }
-"#] else r#"@discardableResult @inline(__always) func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String]) -> Bool { false }
+"#] else r#"@discardableResult @inline(__always) func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool { false }
 @inline(__always) func forgetPickedFiles(_ view: SessionView, _ directory: URL) {}
 "#);
     }

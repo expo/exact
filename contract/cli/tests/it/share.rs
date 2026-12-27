@@ -142,3 +142,37 @@ fn a_send_beside_an_own_share_names_the_file_that_declares_it() {
     let plan = compiled(&head, "send(url=\"a\")").unwrap();
     assert!(sources(&plan).contains(&(exact_plan::SHARE_SEND, 5)));
 }
+
+#[test]
+fn copy_image_names_one_element_on_apple() {
+    let path = std::path::Path::new("app.contract");
+    let source = r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    button "Copy" id="chart" press=copy
+"##;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "web", "android", "windows", "linux"] {
+        for sites in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, sites, path);
+            if matches!(host, "ios" | "macos") {
+                result.unwrap();
+            } else {
+                let errors = result.unwrap_err();
+                let error = &errors[0];
+                assert!(
+                    error.message.contains("copyImage") && error.message.contains("copyText"),
+                    "{error}"
+                );
+                if sites.is_some() {
+                    assert_eq!(error.span.line, 3);
+                }
+            }
+        }
+    }
+    for arg in ["", "1", r#""chart""#, r##""#""##, r##""#other""##] {
+        let error = contract::compile(&source.replace(r##""#chart""##, arg)).unwrap_err();
+        assert!(error.message.contains("copyImage"), "{error}");
+    }
+}

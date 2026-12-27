@@ -48,7 +48,8 @@ fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
     (out.len() == expected).then_some(out)
 }
 
-pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
+/// The record of a press, its flags and its place in the padding box, if the sample has one.
+pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<(Value, u8, Option<[f64; 2]>)> {
     // Four-field samples carry only the window point, modifiers and count.
     let count = if value.matches(',').count() == 3 {
         4
@@ -60,26 +61,22 @@ pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
         return None;
     };
     let offset = match nums[4..] {
-        [u, v] => [u - edge[0], v - edge[1]],
-        _ => [0.; 2],
+        [u, v] => Some([u - edge[0], v - edge[1]]),
+        _ => None,
     };
-    if ![x, y, offset[0], offset[1]]
-        .iter()
-        .all(|&n| (n as f32).is_finite())
-        || !(0.0..=15.0).contains(&flags)
+    let [u, v] = offset.unwrap_or_default();
+    if ![x, y, u, v].iter().all(|&n| (n as f32).is_finite())
+        || !(0.0..=255.0).contains(&flags)
         || flags.fract() != 0.0
+        || flags as u8 >> 4 & 3 > 2
         || detail < 1.0
         || detail != detail as u32 as f64
     {
         return None;
     }
-    Some(exact_core_plan::mouse_record(
-        flags as u8,
-        x,
-        y,
-        detail,
-        offset,
-    ))
+    let flags = flags as u8;
+    let record = exact_core_plan::mouse_record(flags, x, y, detail, [u, v]);
+    Some((record, flags, offset))
 }
 
 /// Whether the pointer is over an element, and the `HoverEvent`: the box under the pointer, or
@@ -156,6 +153,7 @@ pub(super) fn parse_core_gesture_commit(
             };
             // As in a browser, only a pointer's own events have a primary pointer.
             let primary = names_primary.then_some(Value::Bool(kind != Contextmenu));
+            let optional = primary.into_iter().chain(character);
             vec![super::pointer_record(
                 pointer,
                 [x, y],
@@ -164,7 +162,7 @@ pub(super) fn parse_core_gesture_commit(
                 buttons,
                 pressure,
                 flags,
-                [primary, character],
+                optional,
             )]
         }
         _ => {

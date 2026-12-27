@@ -945,7 +945,17 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 ### Read a resource
 
-A request that follows a form field, such as a search, lives in the root together with the field's `state`. Pass the state and the answer to the form as props. A component in a tab panel, an `if` or a `for` row cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`). A [route's screen](#routes-and-overlays) can, unless the request also reads another resource. A task that waits until the person stops typing also lives in the root: neither a tab panel nor a route's screen can own one.
+A request that follows a form field, such as a search, can live in the root together with the field's `state`. Pass the state and the answer to the form as props.
+
+A component can also ask with its own state in three places:
+
+- On a [route's screen](#routes-and-overlays), unless the request also reads another resource.
+- At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
+- Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
+
+A component in a `for` row, or under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
+
+A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. A route's screen cannot own one.
 
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
@@ -964,7 +974,7 @@ Until the new answer arrives, `name` still reads the last one, which answered th
       text "Loading"
 ```
 
-`current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
+`current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. A stream of a module is different: a `refresh` opens a new call, and `current(name)` is false until that call sends a value, and again after it fails. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
 
 Test `current(name)` before you use the answer for more than display: before an action or a task writes or sends it, in an editable field that shows it, and in the `when` of another resource that is asked with it. Otherwise one record's data can be saved under another's id. For a resource of a declared `source`, `exact check` warns about such a use (`lower-stale-answer`).
 
@@ -1058,7 +1068,7 @@ component App:
 - The limit covers the whole request, from when it leaves until the last byte of the answer arrives. The smallest is 100.
 - At the limit the request fails with the code `timeout`. The last answer stays, and a reply that comes later is ignored.
 - The `code` of `failure(names)` (read with `match failure(names)` or `failure(names)?.code`) is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
-- After a `shape` failure, the `message` of `failure(names)` says where the answer differs in a native app. On the web it says so on a page that also uses a mutation, a resource with `pages` or an event stream, but it is empty when a server rendered the page with that answer. On any other page the web build can refuse to read `message` from `failure(names)`, so show `code` there.
+- After a `shape` failure, the `message` of `failure(names)` says where the answer differs, in a native app and on the web. On the web it is empty when a server rendered the page with that answer.
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
@@ -1465,7 +1475,17 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding an unkeyed child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
 
-A route's screen, a tab panel and an optional `match` arm cannot own a task (`syntax-child-request-place`). The timer runs in the root, which cannot read the state of one screen in the stack. Declare the task and the state that it uses in the root. Pass them to a tab panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
+A component in a tab panel can own a task when all of these are true:
+
+- The panel is outside every route's screen and every other tab panel.
+- No `for`, `if` or `match` surrounds the panel or the component.
+- Neither the component nor a component around it has a `key=`.
+
+Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
+
+A route's screen and an optional `match` arm cannot own a task (`syntax-child-request-place`). The timer runs in the root, which cannot read the state of one screen in the stack.
+
+When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 
 ```contract
 routes nav:

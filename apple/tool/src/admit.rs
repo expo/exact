@@ -15,7 +15,7 @@ use exact_core_plan::{
 };
 use exact_diag::Range;
 use exact_module_schema::local as modules;
-use exact_plan::{NodesId, NodesRow, Plan};
+use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
 use exact_schema::{ControlKind, NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,6 +62,7 @@ const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
+pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` and `playing` on an `audio` in a standalone iOS app or on the web. Remove them from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
@@ -106,6 +107,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
         ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder. Only the web takes other types and lists of them."),
+        ("handlers.audio-target", AUDIO_BUFFER_HINT),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
@@ -118,6 +120,36 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         return_if!(raw.contains(key) => (Some(key.into()), Some(hint.into())));
     }
     (None, None)
+}
+
+/// The guidance for a refused key. For a transition, it names the properties at `sites` that the
+/// host cannot animate.
+pub fn refusal_guidance<'a>(
+    plan: &Plan,
+    key: &str,
+    sites: impl IntoIterator<Item = &'a AdmissionSite>,
+) -> Option<String> {
+    if key == "value.style.transition" {
+        let bindings = sites.into_iter().filter_map(|site| site.binding(plan));
+        return Some(transition_guidance(plan, bindings));
+    }
+    format_refusal_guidance(key).1
+}
+
+fn transition_guidance(plan: &Plan, bindings: impl Iterator<Item = BindingsRow>) -> String {
+    let names: BTreeSet<_> = bindings
+        .flat_map(|b| exact_core_plan::presentation::refused_transitions(plan, &b))
+        .collect();
+    if names.is_empty() {
+        return TRANSITION_HINT.into();
+    }
+    let list = Vec::from_iter(names.iter().map(|name| format!("`{name}`"))).join(", ");
+    let instead = if names.contains("transform") {
+        " Instead of `transform`, set and transition `translate`, `scale` or `rotate`."
+    } else {
+        ""
+    };
+    format!("This host cannot transition {list}. It can transition `translate`, `scale`, `rotate`, `opacity`, `background-color` and a numeric `height`. Remove the other properties from the list.{instead}")
 }
 
 /// The iOS archive omits the scene colour table, even when the build host has one.
@@ -181,7 +213,7 @@ fn collect_product_refusals(
             key: Some(key.into()),
             site,
             message: format!("The iOS product does not support `{key}` here."),
-            guidance: format_refusal_guidance(key).1,
+            guidance: refusal_guidance(plan, key, &site),
             ..Default::default()
         })
     };
@@ -434,6 +466,8 @@ pub struct Playback {
     /// The app follows or moves the player, which then watches its item.
     pub audio_reports: bool,
     pub audio_ticks: bool,
+    pub audio_buffering: bool,
+    pub remote_seek: bool,
     /// The app reads how loud its audio plays.
     pub audio_level: bool,
     pub video_seek: bool,
@@ -497,6 +531,11 @@ pub(crate) fn playback(
         ));
     }
     let audio = unlinked_audio(plan);
+    let buffering =
+        |h: &exact_plan::HandlersRow| exact_core_plan::native_tables::buffer_event(h.event);
+    reject_if!(!standalone && audio.is_none() && plan.handlers.iter().any(buffering) => (
+        "handlers.audio-target", AUDIO_BUFFER_HINT,
+    ));
     let is_audio = |n: &_| exact_core_plan::native_tables::is_audio(plan, n);
     let players = || plan.nodes.iter().filter(is_audio);
     let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
@@ -533,7 +572,7 @@ pub(crate) fn playback(
         });
     };
     if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
-        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, pause, ended, error, timeupdate or durationchange."));
+        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, waiting, playing, pause, ended, error, timeupdate or durationchange."));
     }
     let continues = policy.is_some()
         && plan.nodes.iter().enumerate().any(|(i, node)| {
@@ -552,6 +591,11 @@ pub(crate) fn playback(
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
         audio_ticks: players().any(|n| ticks(&n)),
+        audio_buffering: players()
+            .any(|n| n.handlers.iter().map(|id| plan.handler(id)).any(buffering)),
+        remote_seek: background
+            && session == Some("playback")
+            && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
         audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),
@@ -653,7 +697,12 @@ pub fn check_ios_plan(
         refusals.push(app_error(Some("event_streams".into()), message, None));
     }
     if let Err(message) = build::clipboard::select(plan, &manifest.json, standalone) {
-        refusals.push(app_error(Some("command.copyText".into()), message, None));
+        let key = if exact_core_plan::copy_image_required(plan) {
+            "command.copyImage"
+        } else {
+            "command.copyText"
+        };
+        refusals.push(app_error(Some(key.into()), message, None));
     }
     if let Some((key, message)) =
         build::delivery::check_ios(plan, || build::delivery::configured(app_dir))
@@ -778,7 +827,9 @@ pub fn check_ios_plan(
                     format!("Remove {attr} from this node or use a product without a Canvas drawer.")
                 }
                 "rotate" | "rotate_axis" => ROTATION_HINT.into(),
-                "transition" => TRANSITION_HINT.into(),
+                "transition" => {
+                    transition_guidance(plan, binding.map(|id| plan.binding(id)).into_iter())
+                }
                 "transform_origin" => SCALE_ORIGIN_HINT.into(),
                 _ => format!("remove {name} from this node"),
             }),
@@ -959,6 +1010,15 @@ pub fn unplaced_tabs(
     let text = "On iOS 16 the native tab bar cannot locate this tab for `contextPopover`, `contextmenu` or drag and drop. UIKit reports tab positions from iOS 17. Set `host.ios.minimumOS` to \"17.0\" in app.json to leave iOS 16 out, or offer the action in the page too.";
     selection::tab_targets(plan)
         .map(|node| (AdmissionSite::Node(node), text.to_owned()))
+        .collect()
+}
+
+/// The names of row images that a menu does not read.
+pub fn unread_menu_images(plan: &Plan) -> Vec<(AdmissionSite, String)> {
+    let text = "An iOS menu names a row by its text and does not read the `alt` or `aria-label` of the row's image. Write `alt=\"\"` on the image, or put the whole name in an `aria-label` on the row.";
+    popovers::unread_image_names(plan, inactive_site)
+        .into_iter()
+        .map(|(image, name)| (NodeBinding(image, name), text.to_owned()))
         .collect()
 }
 

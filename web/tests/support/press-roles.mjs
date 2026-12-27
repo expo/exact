@@ -185,17 +185,57 @@ export function registerPressRoles(publish, visit, build) {
       await page.evaluate(() => getSelection().selectAllChildren(document.body));
       await page.getByText('Grace').click();
       await heard('ROOOOOG');
+      const log = page.getByTestId('log');
+      if (engine === 'webkit') {
+        // WebKit clears a selection when the row gains focus. Focus it before selecting the log.
+        await row.focus();
+        await log.evaluate(node => getSelection().selectAllChildren(node));
+      } else await select(page, log);
+      const selected = () => page.evaluate(() => String(getSelection()));
+      expect(await selected()).toBe('ROOOOOG');
+      await name.click({modifiers: ['Shift'], position: {x: 20, y: 5}});
+      const short = await selected();
+      expect(short).toContain('Lind');
+      await name.click({modifiers: ['Shift'], position: {x: 5, y: 5}});
+      expect((await selected()).length).toBeGreaterThan(short.length);
+      await heard('ROOOOOG');
+      await name.click();
+      await heard('ROOOOOGO');
+      await row.press('Enter');
+      await heard('ROOOOOGOO');
+      // Shift-click presses a row whose text cannot be selected.
+      await page.getByText('Grace').click({modifiers: ['Shift']});
+      await heard('ROOOOOGOOG');
     };
     try {
       await visit(html, check, undefined, host);
       if (!host && !dev) for (const [from, to] of [
-        ['selects=true', 'selects=false'], ['if(selects&&', 'if('], ['e.detail===1&&', ''],
+        ['selects=true', 'selects=false'], ['selects=false', 'selects=true'], ['e.detail===1&&', ''],
       ]) {
         const seeded = visit(once(html, from, to), check);
         expect(await seeded.then(() => 'accepted', () => 'refused'), from).toBe('refused');
       }
     } finally {
       await host?.close();
+    }
+  }, 60000);
+
+  test('Shift can select the same letters on the other side of the anchor in Firefox', async () => {
+    const html = publish('widget-same-text', table.replace('Ada Lind', 'aaaaaa'), false);
+    const host = await suiteBrowser('firefox');
+    try {
+      await visit(html, async (page, url) => {
+        await page.goto(url.href);
+        const name = page.getByText('aaaaaa');
+        await page.getByTestId('ada').focus();
+        await name.evaluate(({firstChild: text}) => getSelection().setBaseAndExtent(text, 3, text, 6));
+        await name.click({modifiers: ['Shift'], position: {x: 1, y: 5}});
+        expect(await page.evaluate(() => [String(getSelection()), getSelection().focusOffset])).toEqual(['aaa', 0]);
+        await name.click();
+        expect(await page.getByTestId('log').textContent()).toBe('O');
+      }, undefined, host);
+    } finally {
+      await host.close();
     }
   }, 60000);
 

@@ -338,7 +338,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             break;
         }
         due = false;
-        const LIMIT: usize = 2 * 1024 * 1024;
+        // The most pixels to keep for the next frame, enough for a window of 5120 by 2880.
+        const LIMIT: usize = 16 * 1024 * 1024;
         let (width, height) = if native { dest } else { host.size() };
         let count = width as usize * height as usize;
         let limit = LIMIT.min(count.saturating_mul(2));
@@ -387,12 +388,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             ) => {
                 commands.clear();
                 labels.begin(display::frame::Grid::new(host.size(), dest));
+                labels.records = !COLLECT;
                 #[cfg(feature = "forms")]
                 forms.tops(&mut labels.tops);
                 let painted = host.stage_native_layers::<HARDWARE>(
                     pixels,
                     labels,
-                    COLLECT.then_some(&mut commands),
+                    Some(&mut commands),
                     |id| effects.as_ref().map_or_else(Effect::default, |e| e.get(id)),
                 );
                 let pending = std::mem::take(&mut labels.pending);

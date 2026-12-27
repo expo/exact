@@ -15,9 +15,11 @@ fn css(declarations: &str) -> StyleSite {
         .map(|(name, of)| {
             let property = match name.trim() {
                 "align-items" => StylePropId::ALIGN,
+                "align-self" => StylePropId::ALIGN_SELF,
                 "display" => StylePropId::DISPLAY,
                 "flex-direction" => StylePropId::FLEX_DIRECTION,
                 "flex-grow" => StylePropId::FLEX_GROW,
+                "flex-wrap" => StylePropId::WRAP,
                 "height" => StylePropId::HEIGHT,
                 "max-height" => StylePropId::MAX_HEIGHT,
                 "max-width" => StylePropId::MAX_WIDTH,
@@ -55,6 +57,70 @@ fn lay_out(page: &Page) -> (CoreSession, Vec<SlotId>) {
         })
         .unwrap();
     (s, ids)
+}
+
+/// A row of a grid is as high as the vertical text in it, not as that is wide, also after an
+/// edit of the text below: the boxes of Chromium and Firefox.
+#[test]
+fn an_edit_below_vertical_text_in_a_grid_keeps_its_row() {
+    use exact_core_layout::templates::{install, Breadth::Px, Track::Size};
+    let mut s = CoreSession::new(1);
+    let columns = [(1, vec![Size(Px(40.))])];
+    let driver = install(driver_all_without_inline(), columns.into()).unwrap();
+    s.set_layout_driver(Some(driver));
+    let ids = s
+        .turn(|t| {
+            let grid = site(&[
+                (StylePropId::DISPLAY, StyleValue::Display(Display::Grid)),
+                (StylePropId::GRID_COLUMNS, StyleValue::GridTracks(1)),
+            ]);
+            let space = Constraints::new(320 * 64, 480 * 64);
+            let page = t.layout_node("", None, LayoutKind::Container, space, css(""))?;
+            let grid = t.layout_node("", Some(page), LayoutKind::Container, NONE, grid)?;
+            let mut ids = vec![page];
+            for style in ["", "", "writing-mode: vertical-rl", ""] {
+                ids.push(t.layout_node("one", Some(grid), LayoutKind::Text, NONE, css(style))?);
+            }
+            Ok(ids)
+        })
+        .unwrap();
+    s.turn(|t| t.set_text(ids[4], "one two")).unwrap();
+    let rows = [(0, 16), (16, 16), (32, 24), (56, 32)].map(|(y, height)| in_px(0, y, 40, height));
+    assert_eq!(
+        boxes(&s, &ids),
+        [&[in_px(0, 0, 320, 88)], &rows[..]].concat()
+    );
+}
+
+/// The first line of a list, which vertical text is not, gives the baseline for the text beside it,
+/// also after an edit further down: Chromium's boxes. Firefox takes the upper edge of the
+/// vertical text.
+#[test]
+fn a_text_beside_a_list_stays_on_its_first_horizontal_line() {
+    let row = "display: flex; align-items: baseline";
+    let mut page: Page = vec![(None, "", ""), (Some(0), "", row)];
+    page.extend([(Some(1), "", "width: 80px"), (Some(1), "one", "")]);
+    page.push((Some(2), "", "height: 10px"));
+    page.push((Some(2), "one", "writing-mode: vertical-rl"));
+    page.extend([(Some(2), "one", ""); 14]);
+    let boxes = edited(page, &[(19, "one two six ten", "")]);
+    assert_eq!(boxes[3], in_px(80, 34, 24, 16));
+}
+
+/// Vertical text that starts a wrapping row gives it its lower edge for a baseline, also after an
+/// edit beside it: Chromium's boxes.
+#[test]
+fn a_text_beside_a_wrapping_row_stays_on_the_edge_of_its_vertical_text() {
+    let row = "display: flex; align-items: baseline";
+    let wraps = "display: flex; flex-wrap: wrap; width: 100px";
+    let vertical = "writing-mode: vertical-rl; align-self: flex-start";
+    let mut page: Page = vec![(None, "", ""), (Some(0), "", row)];
+    page.extend([(Some(1), "", wraps), (Some(1), "one", "")]);
+    page.push((Some(2), "one", vertical));
+    page.extend([(Some(2), "", "width: 40px"); 15]);
+    page.extend((5..20).map(|item| (Some(item), "one", "")));
+    let boxes = edited(page, &[(20, "one two", "")]);
+    assert_eq!(boxes[3], in_px(100, 12, 24, 16));
 }
 
 /// The boxes of the page after `edits`, each a turn, which are those of a fresh layout.

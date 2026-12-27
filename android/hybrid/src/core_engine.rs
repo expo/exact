@@ -220,12 +220,15 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "aria-keyshortcuts requires --cfg exact_native --cfg exact_android_shortcuts"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date and time inputs require --cfg exact_native --cfg exact_date_input"
-    } else if let Err(error) =
-        link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
-    {
+    } else if let Err(error) = link::check_android_commands(
+        plan,
+        cfg!(exact_field_commands),
+        cfg!(exact_list_reveals),
+        native && cfg!(exact_canvas_capture),
+    ) {
         error
     } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
-        "a canvas or box with tabindex and keydown requires --cfg exact_native --cfg exact_key_routes"
+        "keydown, keyup or keycapture for a field, canvas or box requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {
@@ -264,6 +267,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && link::plan_uses_focus_pairs(plan)
     {
         "An action that takes a FocusEvent requires --cfg exact_native --cfg exact_focus_pairs"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_event_facts))
+        && plan.reads_event_facts()
+    {
+        "This action reads a field of its event that requires --cfg exact_native --cfg exact_event_facts"
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
         "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {

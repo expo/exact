@@ -384,8 +384,8 @@ mod payloads;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 pub(super) use payloads::*;
 
-#[cfg(exact_native)]
-fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
+#[cfg(any(exact_native, not(exact_core_no_std)))]
+pub(super) fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
     set.and_then(|s| column_text(s, key))
         .and_then(|text| text.with_str(|name| names.iter().position(|&s| s == name)))
         .map_or(0, |index| (index + 1) as u32)
@@ -536,7 +536,11 @@ pub(super) fn button_face_row(
             face.image_padding = val;
             face.flags |= 1 << 4;
         }
-        face.corner_style = s.control_corner_style();
+        // Face 6 carries an explicit radius, so the sixth named style uses 7.
+        face.corner_style = match s.control_corner_style() {
+            6 => 7,
+            other => other,
+        };
     }
     let styles = || computed_style.into_iter().chain(caption_style);
     if let Some(s) = styles().find(|s| s.written(P::TEXT_ALIGN)) {
@@ -1370,9 +1374,13 @@ pub(super) fn display_fields(
         }
     }
     // The label row of an option carries its value. An accessible name follows it after a NUL.
-    // A product without selects has no option to find under a name.
     if kind == Kind::Text
-        && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
+        && (fields.label.is_none()
+            || cfg!(any(
+                not(exact_core_product),
+                exact_select_control,
+                exact_suggestions
+            )))
         && row
             .properties
             .string(StringProperty::SemanticTag)

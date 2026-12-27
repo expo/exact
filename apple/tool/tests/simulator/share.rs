@@ -51,6 +51,26 @@ fn a_share_survives_the_sender_and_opens_once() -> Result<()> {
     result
 }
 
+#[test]
+#[ignore = "presents the system share sheet between two standalone apps"]
+fn a_share_queue_is_reviewed_in_one_visit() -> Result<()> {
+    let fixtures = root().join("apple/tool/tests/simulator/share");
+    let build =
+        |name: &str| build::build_simulator_app(name, &fixtures.join(name).join("app.contract"));
+    let apps = [build("sender")?, build("queue")?];
+    let mut device = Simulator::named_for_automation("share-queue")?;
+    for app in &apps {
+        device.install(app)?;
+    }
+    let result = ui::run_xctest(
+        &device,
+        "testReviewQueue",
+        include_str!("share/Observe.swift"),
+    );
+    device.delete()?;
+    result
+}
+
 /// Reads one request and answers by the text that it carries.
 fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>) -> std::io::Result<()> {
     let mut bytes = Vec::new();

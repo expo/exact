@@ -8,7 +8,7 @@ import {siteFor} from '../routes-browser.mjs';
 import {serveStatic} from '../../serve/serve.mjs';
 import {fixtureReady} from '../support/browser.mjs';
 import {once} from '../support/differential.mjs';
-import {widgetKeys, keyedWidgets} from './widget-keys.mjs';
+import {widgetKeys, keyedWidgets, wrappedGroups} from './widget-keys.mjs';
 
 const node = id => `document.querySelector('[data-testid="${id}"]')`;
 const active = p => p.evaluate('document.activeElement.dataset.testid');
@@ -1196,6 +1196,18 @@ export function tabStopTests({test,tab,afterAll}) {
       test(`tab lists widget keys ${name}/${mode}`,()=>serve('local-widgets',mode,run),300000);
     }
     test(`tab lists widget keys an app's own keys stay/${mode}`,()=>serve('local-keyed-widgets',mode,keyedWidgets(tools)),300000);
+    for(const kind of ['tabs','groups']){
+      test(`tab lists widget keys inside an action, ${kind}/${mode}`,()=>serve(`local-wrapped-${kind}`,mode,
+        wrappedGroups(tools,kind==='groups')),300000);
+    }
+    test(`tab lists widget keys inside an action in a shadow root/${mode}`,()=>serve('local-static',mode,async p=>{
+      await mountFragment(p,readFileSync(join(output,'local-fragment-wrapped',mode,'index.html'),'utf8'),true);
+      await p.evaluate(`embeddedTabs.querySelector('[data-testid=tab-one]').focus()`);
+      for(const id of ['tab-two','tab-three','tab-one']){
+        await key(p,'ArrowRight');
+        assert.equal(await p.evaluate('embeddedTabs.activeElement?.dataset.testid'),id);
+      }
+    }),300000);
     test(`tab lists widget keys in a shadow root/${mode}`,()=>serve('local-static',mode,async p=>{
       await mountFragment(p,readFileSync(join(output,'local-fragment-widgets',mode,'index.html'),'utf8'),true);
       const inside=()=>p.evaluate('embeddedTabs.activeElement?.dataset.testid');

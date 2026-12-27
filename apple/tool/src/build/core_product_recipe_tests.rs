@@ -353,18 +353,24 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
 }
 
 #[test]
-fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
+fn slider_options_link_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
     let slider =
         |description| format!(r#"input type="range" value=50 aria-label="Volume" {description}"#);
     let group = r#"box role="group" tabindex=0 keydown=adjust aria-label="N" aria-valuenow=n"#;
-    for (body, text, neutral) in [
-        (slider(""), false, false),
-        (slider(r#"aria-valuetext="Half""#), true, false),
-        (slider("-exact-enabled-max=75"), false, false),
-        (slider("-exact-neutral-value=50"), false, true),
-        (group.to_owned(), false, false),
-        (group.replace("group", "spinbutton"), true, false),
+    for (body, text, neutral, thumbless) in [
+        (slider(""), false, false, false),
+        (slider(r#"aria-valuetext="Half""#), true, false, false),
+        (slider("-exact-enabled-max=75"), false, false, false),
+        (slider("-exact-neutral-value=50"), false, true, false),
+        (group.to_owned(), false, false, false),
+        (group.replace("group", "spinbutton"), true, false, false),
+        (
+            slider(r#"appearance="-exact-thumbless""#),
+            false,
+            false,
+            true,
+        ),
     ] {
         let app = contract::compile(&format!(
             r#"component App:
@@ -394,6 +400,7 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             hooks.emit(&mut swift);
             own.config.slider_text = hooks.slider_text;
             own.config.slider_neutral = hooks.slider_neutral;
+            own.config.uikit.slider_thumbless = hooks.slider_thumbless;
             own.config.slider_limits = hooks.slider_limits;
             let mut header = String::new();
             if hooks.slider {
@@ -411,6 +418,7 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             for (name, cfg, written) in [
                 ("Text", "exact_slider_text", text),
                 ("Neutral", "exact_slider_neutral", neutral),
+                ("Thumbless", "exact_slider_thumbless", thumbless),
                 (
                     "Limits",
                     "exact_slider_limits",
@@ -1396,5 +1404,44 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
             args.iter().any(|a| a.contains("exact_button_subtitles")),
             stacks
         );
+    }
+}
+
+#[test]
+fn only_a_field_with_a_list_links_suggestions() {
+    let fixture = include_str!("../../tests/navigation/search_title.contract");
+    let dir = tempfile::tempdir().unwrap();
+    for enabled in [false, true] {
+        let source = if enabled {
+            fixture.to_owned()
+        } else {
+            fixture.replace(" list=\"cities\"", "")
+        };
+        let app = contract::compile(&source).unwrap();
+        crate::admit::admit_ios_plan(&app, dir.path(), false).unwrap();
+        let session = crate::build::session_archive::SessionArchive::for_plan(&app, false, None);
+        assert_eq!(session.is_some_and(|s| s.suggestions), enabled);
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let mut sources = Vec::new();
+        let hooks = swift_link::select_opt_in_hosts(
+            &app,
+            dir.path(),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        own.config.suggestions = hooks.suggestions;
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_suggestions")),
+            enabled
+        );
+        for file in ["Suggestions.swift", "FieldSuggestions.swift"] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), enabled);
+        }
     }
 }

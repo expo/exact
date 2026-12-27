@@ -105,12 +105,16 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
             let sends = match plan.handler(id).event {
-                EventKind::Key | EventKind::Keycapture if heard.contains(&id) => continue,
+                EventKind::Key | EventKind::Keycapture | EventKind::Keyup
+                    if heard.contains(&id) =>
+                {
+                    continue
+                }
                 // TalkBack sends it the arrow keys.
                 EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
-                EventKind::Key => "sends `keydown` only to a `canvas` or `view` with `tabindex`, and to what is around it",
-                EventKind::Keycapture => "sends `keycapture` only around a `canvas` or `view` with `tabindex` and `keydown`",
-                EventKind::Keyup => "does not send `keyup`",
+                EventKind::Key => "sends `keydown` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
+                EventKind::Keycapture => "sends `keycapture` only around a text field, or a `canvas` or `view` with `tabindex` and `keydown` or `keyup`",
+                EventKind::Keyup => "sends `keyup` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
                 _ => continue,
             };
             let site = AdmissionSite::Handler(NodesId(index as u32), id);
@@ -151,26 +155,34 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     uses
 }
 
-/// The `keydown` and `keycapture` handlers on the way of a key to a canvas or box that takes it.
+/// The key handlers on the way to and from each field, canvas or box that takes keys.
 fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
+    use EventKind::{Key, Keycapture, Keyup};
     let mut index = exact_core_plan::ComponentCache::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     let bubbling = exact_core_plan::bubbling_keys(plan);
     let mut heard = BTreeSet::new();
-    for surface in exact_core_plan::key_surfaces(plan, &[EventKind::Key]) {
-        let around = mounts.ancestors(&surface);
-        let mut bubbles = true;
-        for node in [surface]
+    let surfaces = exact_core_plan::key_surfaces(plan, &[Key, Keyup]);
+    for target in surfaces.chain(exact_core_plan::text_fields(plan)) {
+        let around = mounts.ancestors(&target);
+        let handlers: Vec<_> = (target.handlers.iter())
+            .chain(around.iter().flat_map(|&id| plan.node(id).handlers.iter()))
+            .map(|id| (id, plan.handler(id)))
+            .collect();
+        let captures = handlers.iter().filter(|(_, h)| h.event == Keycapture);
+        let captures: Vec<_> = captures.map(|(id, _)| *id).collect();
+        let own = [Key, Keyup]
             .into_iter()
-            .chain(around.iter().map(|&id| plan.node(id)))
-        {
-            for id in node.handlers.iter() {
-                let handler = plan.handler(id);
-                if handler.event == EventKind::Keycapture {
-                    heard.insert(id);
-                } else if handler.event == EventKind::Key && bubbles {
-                    heard.insert(id);
-                    bubbles = bubbling.contains(&handler.action);
+            .any(|event| exact_core_plan::handles(plan, &target, event));
+        if !own && captures.is_empty() {
+            continue;
+        }
+        heard.extend(captures);
+        for event in [Key, Keyup] {
+            for (id, handler) in handlers.iter().filter(|(_, h)| h.event == event) {
+                heard.insert(*id);
+                if !bubbling.contains(&handler.action) {
+                    break;
                 }
             }
         }
@@ -207,8 +219,13 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "event_facts.rs"]
+mod event_facts;
 #[path = "press_detail.rs"]
 mod press_detail;
+
+#[path = "backdrops.rs"]
+mod backdrops;
 
 /// The first image that can request a cache-only read, including an inactive choice.
 pub fn cache_only_image(plan: &Plan) -> Option<usize> {
@@ -426,7 +443,7 @@ fn pressed_child_refusal(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Option<CompileError> {
-    let some = matches!(target, "ios" | "android" | "macos");
+    let some = matches!(target, "ios" | "android" | "macos" | "linux");
     let kept = |name: &str| {
         target == "web" || some && matches!(name, "background-color" | "opacity" | "scale")
     };
@@ -441,7 +458,7 @@ fn pressed_child_refusal(
     let message = if some {
         format!("`{target}` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.")
     } else {
-        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS and Android do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
+        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS, Android and Linux do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
     };
     let mut rows = map.iter().flat_map(|m| &m.sites.pressed_children);
     let refusal = contract_lower::LowerError {
@@ -454,7 +471,7 @@ fn pressed_child_refusal(
     Some(refusal.into())
 }
 
-/// iOS and Android show one press on an element, and give a child one factor for both axes.
+/// iOS, Android and Linux show one press on an element, and give a child one factor for both axes.
 fn second_press_refusal(
     plan: &Plan,
     target: &str,
@@ -462,7 +479,7 @@ fn second_press_refusal(
 ) -> Option<CompileError> {
     use exact_core_plan::{literal_value, node_bindings, BindingKey as _};
     use StyleId::{PressBackgroundColor, PressOpacity, PressOpacityTo, PressScale};
-    if !matches!(target, "ios" | "android") {
+    if !matches!(target, "ios" | "android" | "linux") {
         return None;
     }
     let of_press = |b: exact_plan::BindingsRow| {
@@ -755,6 +772,17 @@ impl SourceMap {
         &self.sites.expansions
     }
 
+    /// What `target` leaves out of the `::backdrop` blocks that it accepts, with the place of each.
+    pub fn backdrop_notes(&self, target: &str) -> Vec<(exact_diag::Range, &'static str)> {
+        let notes = backdrops::notes(target, &self.sites.backdrops).into_iter();
+        let place = |(span, message)| {
+            let (file, _, _) = self.source_at(span)?;
+            let mut ranges = self.site_ranges([(file, span)].into()).into_iter();
+            Some((ranges.next()?, message))
+        };
+        notes.filter_map(place).collect()
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
@@ -818,7 +846,7 @@ impl SourceMap {
         for (word, &span) in &sites.list_looks {
             errors.extend(list_look_error(target, word, span));
         }
-        for only in &crate::module_targets::APPLE_ONLY {
+        for only in crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
         if let Some(span) = sites
@@ -833,10 +861,15 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        for (site, range) in [(sites.slider_marks, true), (sites.text_suggestions, false)] {
+        use exact_core_plan::SuggestionKind;
+        for (site, kind) in [
+            (sites.slider_marks, SuggestionKind::Range),
+            (sites.field_suggestions, SuggestionKind::Text),
+            (sites.picker_suggestions, SuggestionKind::Picker),
+        ] {
             errors.extend(
                 site.and_then(|span| {
-                    crate::module_targets::suggestions_refusal(target, range, span)
+                    crate::module_targets::suggestions_refusal(target, kind, span)
                 }),
             );
         }
@@ -858,16 +891,6 @@ impl SourceMap {
             .and_then(|span| crate::module_targets::max_zoom_refusal(target, span))
         {
             errors.push(error);
-        }
-        // A browser moves its own keyboard, so a shared editor needs no change there.
-        if let Some(span) = sites
-            .textarea_dismissal
-            .filter(|_| !matches!(target, "ios" | "web"))
-        {
-            errors.push(refusal(
-                "lower-attr-tag", span,
-                format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
-            ));
         }
         if let Some(error) = sites
             .list_action
@@ -1040,14 +1063,8 @@ impl SourceMap {
                 format!("{drawn} is drawn on the web only. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name, or target web."),
             ));
         }
-        if let Some(span) = sites.backdrop {
-            errors.push(refusal(
-                "lower-attr-tag",
-                span,
-                format!(
-                    "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
-                ),
-            ));
+        for (span, message) in backdrops::refusals(target, full, &sites.backdrops) {
+            errors.push(refusal("lower-attr-tag", span, message));
         }
         if target != "macos" {
             for &span in &sites.alert_checkboxes {
@@ -1089,6 +1106,11 @@ impl SourceMap {
                     format!("`{target}` cannot locate a press within its element. Omit `{field}` or use a web or native window target."),
                 ));
             }
+        }
+        if !sites.event_fields.is_empty() {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            let refused = event_facts::refusals(&sites.event_fields, plan, sites, target);
+            errors.extend(refused.into_iter().map(CompileError::from));
         }
         let character = sites.event_fields.get("PointerEvent.characterRange");
         if let Some(read) = character.filter(|_| !matches!(target, "macos" | "ios")) {
@@ -1311,6 +1333,7 @@ impl SourceMap {
             ins.op == Opcode::Command
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
+                    "scrollBy" => called == name && arity == 3,
                     "scrollBy.page" => called == "scrollBy" && arity == 2,
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),

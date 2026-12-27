@@ -87,3 +87,68 @@ test('the handler keeps its reply when the mutation is cleared before it runs', 
     await page.evaluate(() => { document.body.exact.deferLanding = false; });
     await shows('log', 'kept,');
   }), 60000);
+
+const routed = `type Ack = { error: string }
+type Item = { id: string, start: number }
+
+api desk:
+  url "https://desk.example"
+  source decide(id: string) -> Ack:
+    post "/decide"
+    body json
+
+routes nav:
+  board "/" Board render=build
+  about "/about" About render=build
+  notfound render=build
+
+component App:
+  view:
+    column:
+      outlet
+
+component About:
+  view:
+    text "About"
+
+component Child(id: string, start: number):
+  state log = ""
+  derive key = \`\${id}:\${start}\`
+  mutation sent as shape Ack
+    then landed
+    on failed(e):
+      log = \`\${key} \${start} \${e.code}\`
+  action ask:
+    send sent = desk.decide(id)
+  action landed:
+    log = \`\${key} \${start} \${sent?.error ?? ""}\`
+  view:
+    column:
+      button \`Send \${id}\` press=ask
+      text log testId=id
+
+component Board:
+  state item: Item? = some(Item(id="one", start=1))
+  state rows: Item[] = [Item(id="two", start=2)]
+  view:
+    column:
+      match item:
+        some(it):
+          Child(id=it.id, start=it.start)
+          for row in rows key=row.id:
+            if row.start > it.start:
+              Child(id=row.id, start=it.start)
+        none:
+          text "empty"
+`;
+
+test('a handler in a row of a routed page reads the values of the row', () =>
+  exerciseSource(routed, [[], ['--dev']], async (page, {click}) => {
+    const answers = [{json: {error: 'yes'}}, {status: 500}], shows = reads(page);
+    await page.route('https://desk.example/**', route => route.fulfill(answers.shift()));
+    await page.goto('https://app.test/');
+    await click('Send one');
+    await shows('one', 'one:1 1 yes');
+    await click('Send two');
+    await shows('two', 'two:1 1 error');
+  }), 60000);

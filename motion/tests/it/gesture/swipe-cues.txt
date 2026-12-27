@@ -24,3 +24,13 @@ both both 90! =none 30 90 =both 30! none
 both both 90! =none 80 right
 both outward 90* =both 30! none
 both both 90! =outward 30 90* right
+# A knee within 4 of the start still plays at the distance that commits, and again from rest.
+knee=3 both outward 2 0 none
+knee=3 both outward 3* 0 3* right
+knee=3 both outward -3* 3* right
+knee=4 left outward 4 -4* left
+knee=4 both outward 3 none
+knee=4 both both 4! 1! none
+knee=5 both outward 5* 0 none
+knee=5 right outward 4 none
+knee=1% both outward 2 3* right

@@ -1,6 +1,7 @@
 //! Target admission for the exact declaration recorded by the compiler.
 
 use crate::{
+    map::SurfaceCalls,
     plan_digest, resolve,
     sources::{name_error, Sources},
     CompileError, Origin, SourceMap,
@@ -469,6 +470,8 @@ struct SavedAdmission<T> {
     declarations: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_template: Option<String>,
+    #[serde(default, skip_serializing_if = "SurfaceCalls::is_empty")]
+    surface_calls: SurfaceCalls,
 }
 
 /// The build-only package record for a saved plan.
@@ -483,8 +486,26 @@ pub fn saved_package_admission(
     bytes: &[u8],
     map: &SourceMap,
     declarations: Option<String>,
+    surface_calls: SurfaceCalls,
 ) -> String {
-    encode_admission(bytes, map.parts().1, "app", None, declarations, None)
+    let sources = map.parts().1;
+    encode_admission(
+        bytes,
+        sources,
+        "app",
+        None,
+        (declarations, None, surface_calls),
+    )
+}
+
+/// The surface calls in the record beside a saved plan.
+pub fn saved_surface_calls(plan: &Path) -> Result<SurfaceCalls, String> {
+    let path = package_admission_path(plan);
+    let failed = |e: &dyn std::fmt::Display| format!("cannot read {}: {e}", path.display());
+    let text = std::fs::read(&path).map_err(|e| failed(&e))?;
+    let saved: SavedAdmission<serde::de::IgnoredAny> =
+        serde_json::from_slice(&text).map_err(|e| failed(&e))?;
+    Ok(saved.surface_calls)
 }
 
 pub(crate) fn saved_entry_admission(
@@ -493,7 +514,8 @@ pub(crate) fn saved_entry_admission(
     role: &str,
     template: Option<String>,
 ) -> String {
-    encode_admission(&plan.encode(), sources, role, Some(plan), None, template)
+    let extra = (None, template, SurfaceCalls::new());
+    encode_admission(&plan.encode(), sources, role, Some(plan), extra)
 }
 
 /// A saved action keeps a built-in command's opcode even when it has no module row.
@@ -501,38 +523,41 @@ fn uses_clipboard_writer(plan: &Plan, package: &str) -> bool {
     if package != CLIPBOARD {
         return false;
     }
-    let Some(command) = exact_core_plan::builtin_clipboard_command(plan) else {
-        return false;
-    };
+    let image = exact_core_plan::COPY_IMAGE;
+    let commands = [
+        exact_core_plan::builtin_clipboard_command(plan),
+        plan.module_named(image).is_none().then_some(image),
+    ];
     plan.actions.iter().any(|action| {
         let code = plan.read_code(plan.code(action.body)).0;
         exact_plan::bytecode::instructions(code)
             .flatten()
             .any(|op| {
                 op.op == Opcode::Command
-                    && plan
-                        .strings
-                        .get(op.args[0] as usize)
-                        .is_some_and(|name| name == command)
+                    && plan.strings.get(op.args[0] as usize).is_some_and(|name| {
+                        commands.iter().flatten().any(|command| name == *command)
+                    })
             })
     })
 }
 
 #[test]
 fn a_saved_copy_action_without_a_handler_needs_no_native_writer() {
-    let mut plan = crate::compile(
-        r#"component App:
+    for command in [r#"copyText("tea")"#, r##"copyImage("#tea")"##] {
+        let mut plan = crate::compile(&format!(
+            r#"component App:
   action copy:
-    copyText("tea")
+    {command}
   view:
-    button "Copy" press=copy
-"#,
-    )
-    .unwrap();
-    assert!(exact_core_plan::clipboard_writer_required(&plan));
-    plan.handlers.clear();
-    assert!(!exact_core_plan::clipboard_writer_required(&plan));
-    assert!(uses_clipboard_writer(&plan, CLIPBOARD));
+    button "Copy" id="tea" press=copy
+"#
+        ))
+        .unwrap();
+        assert!(exact_core_plan::clipboard_writer_required(&plan));
+        plan.handlers.clear();
+        assert!(!exact_core_plan::clipboard_writer_required(&plan));
+        assert!(uses_clipboard_writer(&plan, CLIPBOARD));
+    }
 }
 
 fn encode_admission(
@@ -540,8 +565,7 @@ fn encode_admission(
     sources: &Sources,
     role: &str,
     entry: Option<&Plan>,
-    declarations: Option<String>,
-    text_template: Option<String>,
+    (declarations, text_template, surface_calls): (Option<String>, Option<String>, SurfaceCalls),
 ) -> String {
     let mut packages = sources.package_admission.clone();
     if let Some(plan) = entry {
@@ -587,6 +611,7 @@ fn encode_admission(
         packages,
         declarations,
         text_template,
+        surface_calls,
     })
     .expect("package admission is serializable")
 }

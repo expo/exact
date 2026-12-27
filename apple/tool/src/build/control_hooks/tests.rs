@@ -352,12 +352,13 @@ fn writing_suggestions_link_only_where_a_field_sets_them() {
 }
 
 #[test]
-fn smart_typing_links_only_for_quotes_and_dashes() {
+fn smart_typing_links_only_for_quotes_dashes_and_spaces() {
     for (attribute, linked) in [
         ("", false),
         ("-exact-text-replacement=false", false),
         ("-exact-smart-quotes=curly", true),
         ("-exact-smart-dashes=false", true),
+        ("-exact-smart-insert-delete=false", true),
     ] {
         let source = format!(
             r#"component App:

@@ -758,6 +758,10 @@ fn select_groups_publish_as_optgroup_elements() {
             include_str!("fixtures/select-group-default.contract"),
         ),
         (
+            "select-unbound",
+            include_str!("fixtures/select-unbound.contract"),
+        ),
+        (
             "select-group-heading",
             include_str!("fixtures/select-group-heading.contract"),
         ),
@@ -1347,7 +1351,7 @@ fn a_multiple_select_takes_its_choices_from_its_options() {
 fn an_input_publishes_its_suggestions_as_a_datalist() {
     let source = include_str!("fixtures/suggestions.contract");
     let html = publish("suggestions", source, true);
-    for list in ["goals", "fruits"] {
+    for list in ["goals", "fruits", "days", "starts", "times", "inks"] {
         assert!(html.contains(&format!(" list=\"{list}\"")), "{html}");
         let mut tags = (html.split("<datalist").skip(1)).map(|n| n.split_once('>').unwrap().0);
         let tag = tags.find(|tag| tag.contains(&format!(" id=\"{list}\"")));

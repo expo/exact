@@ -139,6 +139,9 @@ pub(super) fn linux_findings(
             &sites,
             |key, _, _| {
                 let remove = || format!("Remove `{key}` from the Linux entry.");
+                if key == "value.style.fit" {
+                    return Some(exact_apple_tool::admit::TEXT_FIT_HINT.into());
+                }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
                 }
@@ -171,7 +174,7 @@ fn picture_in_picture(key: &str) -> bool {
     )
 }
 
-/// iOS and macOS also shrink a text that wraps, and say so themselves.
+/// iOS, macOS and Linux also shrink a text that wraps, and have a repair of their own.
 const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 const GRID_REPAIR: &str = r#"Write one literal track list, which can fit its columns to the width: `repeat(auto-fill, minmax(160px, 1fr))`. For other tracks in a wide window, put a grid for each width under an `if` that reads `exactViewport()`, not in `@media`. A `state` of type `bool` can choose between two literals, as in `(open ? "1fr 1fr" : "1fr")`, in an app that sets no `grid-column` or `grid-row`."#;
@@ -193,7 +196,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "handlers.event.compositionstart" => exact_core_link::COMPOSITION_START_REPAIR,
         "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
-        "handlers.event.toggle" => "Remove `toggle` here. On a row with swipe actions, only iOS, Android and macOS report it. For a popover, change your state in the action that shows or hides it.",
+        "handlers.event.toggle" => "Remove `toggle` here. On a row with `delete=`, only iOS, Android and macOS report it, and on a `scroll` with `SwipeActions` iOS, macOS and the web. For a popover, change your state in the action that shows or hides it.",
         "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag.",
@@ -205,6 +208,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
+        "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android. No other native host saves a picture of a `canvas` yet.",
         "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS and macOS can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
@@ -218,14 +222,14 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         _ if key.ends_with(exact_core_link::COMPUTED) => "Write a literal value here, or put an element for each value under an `if`.",
         "style-binding.control-inheritance" => "Give this control a fixed `appearance`.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
-        exact_core_plan::presentation::CANCEL_PRESS => "Omit `cancel-press`. A drag on this host cancels the press after a few pixels.",
         exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host. The web and Android paint them in a `textarea` and an `input`, and a standalone iOS app in a `textarea`.",
-        "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
+        "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS, macOS or the web.",
         "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit `currentTime`.",
         "timers.wait.1" => "No host runs `wait=frame` yet. Remove it, and the timer runs at its deadline. To act on the next frame, use `every(frame, action)` in a task with `when`, and let the action end that condition.",
         "timers.wait.2" => "Only macOS runs `wait=update`. Remove it, and the timer runs at its deadline.",
         "timers.wait.3" | "timers.wait.4" => "No host runs `wait=scrollend` or `wait=idle` yet. Remove `wait=` and `max=`, and the timer runs at its deadline.",
+        "handlers.audio-target" | "handlers.event.waiting" | "handlers.event.playing" => exact_apple_tool::admit::AUDIO_BUFFER_HINT,
         "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
@@ -408,6 +412,7 @@ pub(super) fn push_admission_missing(
     guidance_for: impl Fn(&str, usize, Option<&BTreeSet<AdmissionSite>>) -> Option<String>,
     findings: &mut Vec<Diagnostic>,
 ) {
+    use exact_core_plan::native_tables::{is_audio, listeners, BUFFER_EVENTS};
     let sources: BTreeMap<&Path, &str> = ctx.map.compiled_sources().collect();
     let mut module = admission_sites
         .get("modules.send")
@@ -422,6 +427,15 @@ pub(super) fn push_admission_missing(
             continue;
         }
         let host = ctx.host;
+        // Removing an unsupported audio element also removes its buffering handlers.
+        if host == "macos"
+            && missing.contains_key("node.Audio")
+            && BUFFER_EVENTS.iter().any(|&(event, name)| {
+                key == name && listeners(ctx.plan, event).all(|(_, n)| is_audio(ctx.plan, &n))
+            })
+        {
+            continue;
+        }
         let mut sites = admission_sites.get(key);
         let remaining;
         if let Some(ids) = sites.filter(|_| contract::percentages::applies(key)) {

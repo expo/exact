@@ -163,13 +163,6 @@ pub(super) fn project<const MOTION: bool>(
             .map(|id| paint::label(scene, id));
         texts.collect::<Vec<_>>().join(" ")
     };
-    #[cfg(feature = "commands")]
-    let marks = |node: u32, state: &exact_core_engine::forms::FormState| {
-        let list = host.engine.suggestion_list(node)?;
-        let named = companion.nearest(scene, |id| id == list);
-        let options = exact_core_engine::forms::options(scene, named.find(scene, node, &list)?)?;
-        Some(state.marks(&options))
-    };
     let mut dialog = None;
     let mut in_dialog = false;
     let mut controls = Vec::new();
@@ -178,8 +171,9 @@ pub(super) fn project<const MOTION: bool>(
     let mut unsupported = None;
     let mut unread = None;
     let mut movers = std::collections::HashSet::new();
-    let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty();
-    let owners = native::hover::owners(scene);
+    let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty()
+        || companion.nodes.values().any(|m| m.held.is_some());
+    let owners = native::hover::owners(scene, companion);
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -238,6 +232,7 @@ pub(super) fn project<const MOTION: bool>(
             in_dialog = true;
             if top == Some(node) {
                 dialog = Some(Modal {
+                    veil: paint::veil(&host.view, node, palette),
                     material: material(palette, &meta),
                     radius: scene
                         .row::<exact_scene::Paint>(node)
@@ -317,7 +312,7 @@ pub(super) fn project<const MOTION: bool>(
             }
             ancestor = scene.parent(id);
         }
-        let hovered = paint::hover_paints(scene, node);
+        let hovered = paint::hover_paints(scene, companion, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
         // that has lost its last child can still hold that child's exit. An image is a box too,
@@ -333,7 +328,7 @@ pub(super) fn project<const MOTION: bool>(
         if motion.is_some() || hovered || fades {
             movers.insert(node);
         }
-        // A label that moves, or changes under the pointer, keeps a widget of its own.
+        // A label that moves, or changes with a state, keeps a widget of its own.
         let labels_move = MOTION
             && item.children.iter().any(|&id| {
                 let label = companion.nodes.get(&id);
@@ -342,7 +337,7 @@ pub(super) fn project<const MOTION: bool>(
             || item
                 .children
                 .iter()
-                .any(|&id| paint::hover_paints(scene, id));
+                .any(|&id| paint::hover_paints(scene, companion, id));
         let raised = scene
             .row::<exact_scene::PaintOrder>(node)
             .is_some_and(|(r, _)| r.rank > 1);
@@ -357,9 +352,18 @@ pub(super) fn project<const MOTION: bool>(
                 || matches!(kind, Kind::Pressable | Kind::Button)
                 || (raised && p.background_light & 255 == 255 && meta.opacity == 1.)
         });
-        let inner = whole
-            .then(|| Inner::read(host, item.node, background))
-            .flatten();
+        let multiline =
+            flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
+        let inner = if whole {
+            Inner::read(host, item.node, background)
+        } else if kind == Kind::Field && multiline {
+            companion
+                .insets
+                .get(&node)
+                .map(|&text| Box::new(Inner { clip: None, text }))
+        } else {
+            None
+        };
         #[cfg(feature = "showcase")]
         let region = registry
             .filter(|_| {
@@ -409,7 +413,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut drawn = None;
         let title = match kind {
             #[cfg(feature="commands")]
-            Kind::Date | Kind::Time | Kind::File => {
+            Kind::Date | Kind::Time | Kind::File | Kind::Color => {
                 let Some(field) = host.engine.picker(node) else {
                     unsupported = Some(kind);
                     return false;
@@ -634,8 +638,6 @@ pub(super) fn project<const MOTION: bool>(
         let style = scene
             .row::<exact_scene::TextStyle>(style_node)
             .map(|(r, _)| *r);
-        let multiline =
-            flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
         let menu = layers::Command::read(host, node);
         let resolved = root || meta.popover.is_none() || menu.is_some();
         // A draggable link can lift even without a router.
@@ -679,7 +681,8 @@ pub(super) fn project<const MOTION: bool>(
                 .then(|| host.engine.form_state(node))
                 .flatten()
                 .map(|state| {
-                    let marks = marks(node, &state).unwrap_or_default();
+                    let marks = host.engine.track_marks(scene, companion, node);
+                    let marks = marks.map(|(_, marks)| marks).unwrap_or_default();
                     Box::new(forms::Form { state, marks })
                 }),
             #[cfg(feature = "commands")]
@@ -741,13 +744,14 @@ pub(super) fn project<const MOTION: bool>(
             },
             hover: native::hover::Hover::read(
                 scene,
+                companion,
                 palette,
                 node,
                 style_node,
                 owners.contains(&node),
             ),
             // What moves in a box, or leaves it, is cut off only where the app asks for that.
-            spills,
+            spills: if kind == Kind::Text { !clips } else { spills },
             fades,
         });
         true

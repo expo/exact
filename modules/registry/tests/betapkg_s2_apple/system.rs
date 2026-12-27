@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "notifications.swift",
         support: &[],
         rust_core: None,
-        checks: 33,
+        checks: 50,
     },
     Probe {
         name: "background",
@@ -421,7 +421,10 @@ pub const SEEDS: &[Seed] = &[
         probe: "notifications",
         dir: "notifications",
         file: "ExactNotifications.swift",
-        edits: &[("if owned, reminder.time == nil {", "if owned {")],
+        edits: &[(
+            "if reminder.time == nil { scheduledIdentifiers.insert(ids.added) }",
+            "scheduledIdentifiers.insert(ids.added)",
+        )],
         message: "a reminder with a time left with its session",
     },
     // A window cancels only what it scheduled itself.
@@ -431,8 +434,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "targetCenter?.withdraw([own, exactAppReminder(id)])",
-            "targetCenter?.withdraw([own])",
+            "center.withdraw([own, app])",
+            "center.withdraw([own])",
         )],
         message: "another window could not cancel the reminder",
     },
@@ -443,10 +446,42 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "claimed.map { newest[reminder.id]?.call != $0 } ?? false",
-            "false",
+            "guard !destroyed, router.pending[id]?.contains(call) == true else {",
+            "guard !destroyed else {",
         )],
         message: "a reminder came back after the question",
+    },
+    // Windows without tap handlers each keep their own claims.
+    Seed {
+        tag: "notifications-window-claims",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[(
+            "(center.delegate as? ExactNotificationsCenterRouter)",
+            "(proxy == nil ? nil : center.delegate as? ExactNotificationsCenterRouter)",
+        )],
+        message: "the center kept",
+    },
+    // A replacement displaces the first call before it has permission to post.
+    Seed {
+        tag: "notifications-refused-replacement",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[(
+            "router.pending[ids.added, default: []].append(router.nextCall)",
+            "router.pending[ids.added] = [router.nextCall]",
+        )],
+        message: "a refused replacement displaced the first reminder",
+    },
+    Seed {
+        tag: "notifications-overlapping-adds",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[("        guard router.posting[id] == nil else { return false }\n", "")],
+        message: "the replacement did not wait for the first add",
     },
     Seed {
         tag: "notifications-host-allowlist",

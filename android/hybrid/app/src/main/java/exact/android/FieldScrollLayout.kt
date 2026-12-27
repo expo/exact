@@ -118,7 +118,7 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
 
     private inline fun fit(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
         val field = scene.nodes[id] ?: return false
-        if (!field.isEditable || field.isDisabled || field.width <= 0f || field.height <= 0f ||
+        if (field.isDisabled || field.width <= 0f || field.height <= 0f ||
             !isCanvasTargetLive(scene, id, generation, root)
         ) return false
         val above = (field.fieldHints?.scrollMarginTop ?: 0f).coerceAtLeast(0f)
@@ -299,6 +299,9 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (ExactPredictiveBack.ENABLED) {
+            for (i in 0 until childCount) if ((getChildAt(i) as? ExactCanvasView)?.oldPageTakes(event) == true) return true
+        }
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) contact = null
         val c = contact ?: return super.dispatchTouchEvent(event)

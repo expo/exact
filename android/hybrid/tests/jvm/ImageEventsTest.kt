@@ -18,6 +18,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 
@@ -480,18 +481,60 @@ internal object ImageEventsTest {
             // An image of the app's own file that moves or comes back shows its picture at once.
             val own = "app:/data/own.png"
             fun shown() = store.getOrFetch(own, 32, 32)?.getPixel(0, 0)
+            var painted = 0L
             fun paint(color: Int) {
                 val image = BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).also { it.setRGB(0, 0, color) }
-                ImageIO.write(image, "png", File(data, "own.png"))
-                Thread.sleep(1_100) // A file written later than this is read again (AppImages.kt).
+                val file = File(data, "own.png")
+                ImageIO.write(image, "png", file)
+                painted += 1_000
+                check(file.setLastModified(painted))
             }
             fun loaded(id: Int) {
                 drain()
                 expect("${scene.revision}/$id/1/$IMAGE_LOAD")
             }
-            paint(blue)
-            show(1 to own)
-            loaded(1)
+            val appImages = ImageStore::class.java.getDeclaredField("appImages").apply { isAccessible = true }.get(store)
+            fun member(name: String) = appImages.javaClass.getDeclaredField(name).apply { isAccessible = true }
+            // A worker asks for the time before it reads a file, so each permit lets one file be read.
+            // The time is ahead, so a file just written counts as old enough to be kept (AppImages.kt).
+            val reads = Semaphore(0)
+            val clock = member("now").get(appImages)
+            member("now").set(appImages, {
+                check(reads.tryAcquire(30, TimeUnit.SECONDS)) { "no permit to read $own" }
+                System.currentTimeMillis() + 2_000
+            })
+            fun paintedBlue() {
+                show()
+                paint(blue)
+                reads.release()
+                show(1 to own)
+                loaded(1)
+                check(shown() == blue)
+            }
+            /** [early] lets the new file load before the first frame, which is blank otherwise. */
+            fun replaced(early: Boolean, interfere: () -> Unit = {}) {
+                show()
+                paint(orange)
+                interfere()
+                if (early) reads.release()
+                show(1 to own)
+                fun frame() = shown().also {
+                    check(it == null || it == orange) { "a replaced file came back as ${Integer.toHexString(it!!)}" }
+                }
+                if (early) {
+                    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                    while (frame() == null) {
+                        check(System.nanoTime() < end) { "the replaced file did not load" }
+                        Thread.sleep(1)
+                    }
+                } else {
+                    check(frame() == null) { "the replaced file loaded without a permit" }
+                    reads.release()
+                }
+                loaded(1)
+                check(shown() == orange)
+            }
+            paintedBlue()
             show(2 to own)
             check(shown() == blue) { "a picture that moved was blank" }
             loaded(2)
@@ -499,12 +542,20 @@ internal object ImageEventsTest {
             show(1 to own)
             check(shown() == blue) { "a picture that came back was blank" }
             loaded(1)
-            show()
-            paint(orange)
-            show(1 to own)
-            check(shown() == null) { "a replaced file came back" }
+            replaced(early = false)
+            paintedBlue()
+            replaced(early = true)
+
+            // The same check refuses the old bitmap when the store is made to keep it.
+            paintedBlue()
+            @Suppress("UNCHECKED_CAST")
+            val decodes = member("held").get(appImages) as MutableMap<Any, Any>
+            val (key, old) = decodes.entries.single { (it.key as ImageCacheKey).url == own }.toPair()
+            val refusal = runCatching { replaced(early = false) { decodes[key] = old } }.exceptionOrNull()?.message
+            check(refusal == "a replaced file came back as ${Integer.toHexString(blue)}") { "the old bitmap gave: $refusal" }
             loaded(1)
-            check(shown() == orange)
+            check(reads.availablePermits() == 0)
+            member("now").set(appImages, clock)
 
             // A scroll can retry the same missing file before the owner handles the first miss.
             show(1 to "app:/data/missing.png")
@@ -664,6 +715,26 @@ internal object ImageEventsTest {
             node.imageUrl = "assets/good.png"
             check(scene.shownImage(node, null) == null)
             node.imageUrl = twice
+
+            // The store blurs by layout units on every screen where the picture keeps its own size.
+            ImageIO.write(halves, "png", File(assets, "halves.png"))
+            val local = "assets/halves.png"
+            for (fit in listOf(FIT_NONE, FIT_SCALE_DOWN)) {
+                show()
+                show(1 to local, width = 64f, height = 64f, fit = fit, blurs = mapOf(1 to 4f))
+                drain()
+                expect("${scene.revision}/1/1/$IMAGE_LOAD")
+                scene.revision++
+                syncSceneImageDemands(scene, store, 2.625f, 100f, 100f)
+                // The node has had its load event, so only the decode is announced.
+                check(batch().single() == local && delivered.isEmpty()) { "another density gave $delivered" }
+                for (density in listOf(1f, 2.625f)) {
+                    val side = (64 * density).toInt()
+                    val image = checkNotNull(store.getOrFetch(local, side, side, scene.imageFit(scene.nodes.getValue(1), density)))
+                    val at = row(image)
+                    check(image.width == 64 && at[1] in 44..53 && at[2] in 110..122) { "fit $fit at $density: $at" }
+                }
+            }
 
             // A blurred image without a width still loads, as its file may give it one.
             show(good, width = 0f, fit = FIT_CONTAIN, blurs = mapOf(1 to 4f))
