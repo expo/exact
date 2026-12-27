@@ -72,8 +72,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         Ok(Answered::Node(Some(node))) => node,
         other => panic!("missing {id}: {other:?}"),
     };
-    let [player, clip, short, film, next, cover, back, log] =
-        ["player", "clip", "short", "film", "next", "cover", "back", "log"].map(|id| find(&mut engine, id));
+    let [player, clip, short, film, next, cover, back, log] = [
+        "player", "clip", "short", "film", "next", "cover", "back", "log",
+    ]
+    .map(|id| find(&mut engine, id));
     let time =
         |engine: &mut CoreEngine, snapshot: &Snapshot, node, kind, seconds: f64, source: &str| {
             let generation = snapshot.item(node).unwrap().node.generation;

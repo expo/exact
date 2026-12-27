@@ -881,10 +881,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }
-                event if reports && apple && event == native_tables::SPEED_EVENT.0 => {
-                    (!player || native_tables::is_audio(p, &n))
-                        .then_some("handlers.ratechange-target")
-                }
+                event if reports && apple && event == native_tables::SPEED_EVENT.0 => (!player
+                    || native_tables::is_audio(p, &n))
+                .then_some("handlers.ratechange-target"),
                 event
                     if VIDEO_PICTURE
                         && (apple || host == AdmissionHost::AndroidCanvas)

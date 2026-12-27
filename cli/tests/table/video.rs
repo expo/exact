@@ -109,7 +109,9 @@ fn a_video_can_keep_the_system_from_floating_it() {
 #[test]
 fn an_app_hears_the_speed_that_a_person_chose() {
     let run = |host: &str, player: &str, action: &str| {
-        let source = format!("component App:\n  state speed = 1\n  {action}\n  view:\n    column:\n      {player} playbackRate=speed ratechange=changed\n      text `${{speed}}`\n");
+        let source = format!(
+            "component App:\n  state speed = 1\n  {action}\n  view:\n    column:\n      {player} playbackRate=speed ratechange=changed\n      text `${{speed}}`\n"
+        );
         run(
             &format!("exact check {host} --strict"),
             &[("app.contract", source.as_bytes()), POSTER[1]],
@@ -144,7 +146,11 @@ fn an_app_hears_the_speed_that_a_person_chose() {
             );
         }
     }
-    let wrong = run("ios", video, "action changed(a: number, b: number):\n    speed = a");
+    let wrong = run(
+        "ios",
+        video,
+        "action changed(a: number, b: number):\n    speed = a",
+    );
     assert!(
         wrong.findings[0].message.ends_with("calls `changed` with the media's `playbackRate` (number) when the action takes it; declare `action changed` or `action changed(playbackRate: number)`"),
         "{:?}",
