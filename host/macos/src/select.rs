@@ -218,8 +218,7 @@ selection_flags! {
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
-        mac_paragraph_menus: true derived(base.text_selection
-            && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
+        mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
         paste: true [shown] derived(base.field && handles(plan, &[Paste])),
@@ -780,6 +779,7 @@ pub(crate) fn select_with_modules(
     let context_popover = has_prop(PropId::ContextPopover);
     use exact_plan::EventKind::*;
     s.context_menus = context_popover || handles(plan, &[Contextmenu]);
+    s.archive_plan.mac_paragraph_menus = s.text_selection && s.context_menus;
     s.dialogs = selection::alerts(plan)
         || s.dialog_commands
         || s.toggle_events

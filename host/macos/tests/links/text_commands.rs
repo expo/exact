@@ -422,6 +422,13 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
     let dir = tempfile::tempdir().unwrap();
     for (app, paired) in [
         (source.to_owned(), true),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "row contextmenu=aim:\n      text \"Read\" user-select=\"text\"",
+            ),
+            true,
+        ),
         (source.replace(" user-select=\"text\"", ""), false),
         (source.replace(" contextmenu=aim", ""), false),
         (source.replace("marked = true", "preventDefault()"), true),
