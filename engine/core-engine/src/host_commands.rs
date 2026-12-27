@@ -524,12 +524,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(all(exact_native, exact_document_commands))]
             name if exact_core_plan::document_command(name, n) => !authored,
             "setScheme" | "blur" => true,
-            // The test viewport handles field focus but cannot present a window or a selection.
+            // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
             "share" => NATIVE_SHARE,
             #[cfg(exact_mac_text_export)]
             "saveFile" => n == 4,
-            "selectText" | "setRangeText" | "format" => apple && !authored,
+            "selectText" => apple || authored,
+            "setRangeText" | "format" => apple && !authored,
             "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
