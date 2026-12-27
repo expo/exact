@@ -143,7 +143,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
-        P::SmartQuotes | P::SmartDashes | P::TextReplacement =>
+        P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Accept => Attribute("accept", Printer::String, Target::Input),
         P::Min => Attribute("min", Printer::String, Target::Input),

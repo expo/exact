@@ -1213,7 +1213,7 @@ The web, Android, Linux and Windows refuse this `appearance`. Remove it there fo
 ## color-picker: the platform's own picker for a color
 names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
 
-`input type="color"` opens the picker of the browser, iOS or macOS. Its value is
+`input type="color"` opens the picker of the browser, iOS, macOS or Linux. Its value is
 `#rrggbb` text without opacity. `input` runs for each color a person tries and
 `change` once, when the picker closes on another color:
 
@@ -1231,8 +1231,9 @@ component App:
       text "Highlighted text" background-color=tint
 ```
 
-Android and Windows refuse it, and Linux shows a text field. Offer the colors as
-buttons or in a `select` there.
+On Linux it opens GTK's color dialog, which gives one color when the person
+presses Select, so `input` and `change` run once each. Android and Windows refuse
+it. Offer the colors as buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient

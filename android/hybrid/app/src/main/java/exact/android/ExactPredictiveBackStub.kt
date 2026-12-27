@@ -38,6 +38,9 @@ internal object ExactPredictiveBack {
         val borderAlpha: Float = 0f,
         val incomingTxPx: Float = 0f,
         val incomingScale: Float = 1f,
+        val outgoingAlpha: Float = 1f,
+        val incomingAlpha: Float = 1f,
+        val over: Boolean = false,
     )
 
     fun isReducedMotion(): Boolean = false
@@ -78,6 +81,10 @@ internal class PredictiveBackController {
     val inProgress get() = false
     val isActive: Boolean = false
     val sliding get() = false
+    val slidesOver get() = false
+    val leavesOver get() = false
+    val coveredNodeId get() = 0
+    val incomingNodeId get() = 0
     val outgoingNodeId: Int = 0
     val movingNodeId get() = 0
     val lastInvokedExpectedVisit: Long = ExactPredictiveBack.UNSET_VISIT
@@ -153,6 +160,8 @@ internal class ExactPredictiveBackRenderer(
     onStep: () -> Unit,
 ) {
     val stepRunnable: Runnable = Runnable {}
+    val recording get() = false
+    var takesTouch = false
 
     fun drawIncomingPreview(
         canvas: Canvas,
@@ -193,9 +202,19 @@ internal class ExactPredictiveBackRenderer(
         pb: PredictiveBackController,
     ) {}
 
-    fun discardExitSnapshot() {}
+    fun discardExitSnapshot(resized: Boolean = false) {}
 
-    fun recordLeaving(widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit) {}
+    fun drawOver(canvas: Canvas, scene: SceneState, page: Int, frame: ExactPredictiveBack.StackFrame) {}
+
+    fun recordLeaving(
+        scene: SceneState,
+        page: SceneNode,
+        widthPx: Float,
+        heightPx: Float,
+        isDarkMode: Boolean,
+        over: Boolean,
+        drawBody: (Canvas) -> Unit,
+    ) {}
     fun settleLeaving(shows: Boolean) {}
 }
 

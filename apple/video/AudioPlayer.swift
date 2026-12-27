@@ -24,8 +24,9 @@ import AVFoundation
   private var owesPause = false
   /// This player was told to run. A rate of zero then means that the system stopped it.
   private var started = false
-  /// The app has seen the player run since its last stop.
-  private var running = false
+  /// A stall and a visit to the background keep the same play interval.
+  private enum Playback { case idle, starting, waiting, playing }
+  private var playback = Playback.idle
   enum Phase { case suspended, foreground, background }
   private(set) var phase = Phase.suspended
   private var rate: Float = 1
@@ -56,8 +57,15 @@ import AVFoundation
     guard let player, !ended, !held, !isWaitingToSeek, !isWaitingToMeasure else { return }
     if Self.isAudible(player) { activate?() }
     player.rate = rate
-    started = true
+    began()
     story.follow(player)
+  }
+
+  private func began() {
+    (held, started) = (false, true)
+    guard playback == .idle else { return }
+    playback = .starting
+    send(.play)
   }
 
   private func pause() {
@@ -98,6 +106,13 @@ import AVFoundation
     }
     guard let player else { return }
     if MediaPlayback.background && player.defaultRate != rate { player.defaultRate = rate }
+    if MediaPlayback.remoteSeek, changed || (position >= 0) != (previousPosition >= 0) {
+      story.allowSeeking(position >= 0) { [weak self] seconds, relative in
+        guard let self, let player = self.player else { return }
+        let base = relative ? (goal ?? player.currentTime().seconds) : 0
+        seek(to: base + seconds)
+      }
+    }
     let muted = flags & 4 != 0
     let wasSilent = !Self.isAudible(player)
     if player.isMuted != muted { player.isMuted = muted }
@@ -118,7 +133,7 @@ import AVFoundation
     }
     // Reapplying the same paused value must not undo a Play from the system controls.
     if phase == .suspended || (paused && (changed || !wasPaused)) {
-      let stops = paused && (running || player.rate != 0)
+      let stops = paused && (playback != .idle || player.rate != 0)
       pause()
       if stops { stopped() }
     } else if phase == .foreground && (changed || pressedPlay) {
@@ -141,8 +156,9 @@ import AVFoundation
     guard MediaPlayback.audioReports else { return }
     let current = load
     observers = [
-      player.observe(\.timeControlStatus) { [weak self] _, _ in
-        self?.later(current) { $0.statusChanged() }
+      player.observe(\.timeControlStatus) { [weak self] observed, _ in
+        let status = observed.timeControlStatus
+        self?.later(current) { $0.statusChanged(status) }
       },
       item.observe(\.duration) { [weak self] _, _ in
         self?.later(current) { $0.reportDuration() }
@@ -226,7 +242,10 @@ import AVFoundation
     // The end reports the time itself, unless the player goes on from the beginning.
     if atEnd && player.rate != 0 && !looping { return reachedEnd() }
     reportTime()
-    guard atEnd else { return }
+    guard atEnd else {
+      if MediaPlayback.remoteSeek && phase != .suspended { story.follow(player) }
+      return
+    }
     if player.rate != 0 { return reachedEnd() }
     ended = true
     story.follow(nil)
@@ -267,19 +286,25 @@ import AVFoundation
     if looping { return player.seek(to: .zero) }
     ended = true
     story.follow(nil)
-    running = false
+    playback = .idle
     pause()
     reportTime()
     send(.ended)
   }
 
-  private func statusChanged() {
-    guard let player, phase != .suspended else { return }
-    if player.timeControlStatus == .paused { return holdIfStopped() }
-    // Waiting for data is neither.
-    guard player.timeControlStatus == .playing, !running, !ended else { return }
-    (held, started, running) = (false, true, true)
-    send(.play)
+  private func statusChanged(_ status: AVPlayer.TimeControlStatus) {
+    guard let player, phase != .suspended, !ended else { return }
+    if status == .paused { return holdIfStopped() }
+    guard player.rate != 0 else { return }
+    began()
+    guard MediaPlayback.audioBuffering else { return }
+    if status == .waitingToPlayAtSpecifiedRate && playback != .waiting {
+      playback = .waiting
+      send(.waiting)
+    } else if status == .playing && playback != .playing {
+      playback = .playing
+      send(.playing)
+    }
   }
 
   /// Headphones that come off, a call and another app all stop a player that should run.
@@ -297,7 +322,7 @@ import AVFoundation
   }
 
   private func stopped() {
-    running = false
+    playback = .idle
     reportTime()
     send(.pause)
   }
@@ -338,7 +363,7 @@ import AVFoundation
     load += 1
     length = 0
     ended = false
-    running = false
+    playback = .idle
     started = false
     goal = nil
   }

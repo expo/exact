@@ -835,7 +835,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             image.questions = Some(&questions);
             image.shared = core::mem::take(&mut shared);
             let value = match evaluator(&body, p, &mut image) {
-                Err(e) if e.refused() && field.unsets_on_refusal() => None,
+                Err(e)
+                    if e.refused()
+                        && (field.unsets_on_refusal() || settlement::mode_pin(field)) =>
+                {
+                    None
+                }
                 v => Some(v.map_err(|e| format!("binding {}: {e:?}", index.0))?),
             };
             let patched_body = patched.then(|| alloc::rc::Rc::<[Step]>::from(body));

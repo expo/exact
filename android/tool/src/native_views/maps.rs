@@ -47,7 +47,7 @@ pub(super) fn sources(
     app: &Path,
 ) -> Result<Vec<(&'static str, Cow<'static, str>)>> {
     let level = Level::of(plan);
-    points(plan, config)?;
+    points(plan, config, app)?;
     let mut style = format!(
         "package {KOTLIN_PACKAGE}\n\ninternal const val STYLE = {}\n",
         protocol::literal(&style(config, app)?)?
@@ -75,7 +75,11 @@ const CLOSED: &str = "internal class MapSurface(";
 const OPEN: &str = "internal open class MapMarkers(";
 
 /// The files of points that the map names. The app takes them with it only if `app.json` lists them.
-pub(super) fn points(plan: &exact_plan::Plan, config: &serde_json::Value) -> Result<()> {
+pub(super) fn points(
+    plan: &exact_plan::Plan,
+    config: &serde_json::Value,
+    app: &Path,
+) -> Result<()> {
     if !Level::of(plan).has_points() {
         return Ok(());
     }
@@ -94,13 +98,35 @@ pub(super) fn points(plan: &exact_plan::Plan, config: &serde_json::Value) -> Res
         .nodes
         .iter()
         .filter(|&node| strings(node, PropId::NativeViewModuleName).any(|name| Some(name) == tag));
-    for name in maps.flat_map(|node| strings(node, PropId::NativeViewProps)) {
+    let is_data = |name: &str| {
         let file = Path::new(name).extension().and_then(|ext| ext.to_str());
-        if name.starts_with("assets/") && matches!(file, Some("geojson" | "json")) {
+        name.starts_with("assets/") && matches!(file, Some("geojson" | "json"))
+    };
+    for node in maps {
+        let props = node.bindings.iter();
+        let props = props.filter(|&id| plan.binding(id).is_prop(PropId::NativeViewProps));
+        let paths = props.flat_map(|id| exact_core_link::record_texts(plan, id, "src"));
+        for (name, certain) in paths.filter(|(name, _)| name.starts_with("assets/")) {
+            let plain = plain_path(&name);
+            // A state that starts empty leaves the name out until the app chooses a file.
+            let unnamed = name == "assets/";
+            // A condition can rule out a path that is not certain.
+            reject_if!(certain && !plain && !unnamed => "Invalid map-points path {name:?}. Write `src` under assets/ with no empty, `.` or `..` segments and use `/` between them.");
+            let exists = app.join(&name).is_file();
+            if plain && is_data(&name) && (certain || exists) {
+                packed(config, &name)?;
+                reject_if!(!exists => "The app has no file {name:?}, which a map-points can name. Add it, or change the `src`.");
+            }
+        }
+        for name in strings(node, PropId::NativeViewProps).filter(|name| is_data(name)) {
             packed(config, name)?;
         }
     }
     Ok(())
+}
+
+fn plain_path(name: &str) -> bool {
+    !name.contains('\\') && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 /// The address that MapLibre reads. An installed app has no page that a relative one starts from.
@@ -112,8 +138,7 @@ pub(super) fn style(config: &serde_json::Value, app: &Path) -> Result<String> {
     {
         return Ok(url.into());
     }
-    let plain = url.split('/').all(|part| !matches!(part, "" | "." | ".."));
-    let bundled = plain && url.starts_with("assets/") && app.join(url).is_file();
+    let bundled = url.starts_with("assets/") && plain_path(url) && app.join(url).is_file();
     reject_if!(!bundled => "`styleUrl` of {ID} is {url:?}. On Android, write the whole https:// address of the style, or a file under assets/ without `..` in its path.");
     packed(config, url)?;
     // The host names the app's `assets` folder `app_assets`.
