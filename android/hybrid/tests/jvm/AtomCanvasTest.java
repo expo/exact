@@ -79,7 +79,7 @@ public final class AtomCanvasTest {
                 + "[23,3,\"3 0 0 \",3,\"\",\"[new](who:2)\",0,-1,null,null,null,0,0,\"\",[1,30,42]]]";
         byte[] wire = (Base64.getEncoder().encodeToString(runs.array()) + "\n" + rows).getBytes(StandardCharsets.UTF_8);
         var tail = bytes(21 + wire.length).put("ATOM".getBytes(StandardCharsets.UTF_8)).putInt(0).putInt(1);
-        AtomsKt.readAtoms(scene, tail.putInt(TEXT).put((byte) 0).putInt(wire.length).put(wire).flip());
+        TextRunsKt.readAtoms(scene, tail.putInt(TEXT).put((byte) 0).putInt(wire.length).put(wire).flip());
     }
 
     private List<String> actions() { return actions(TEXT); }

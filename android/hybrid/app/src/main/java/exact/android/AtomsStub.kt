@@ -39,7 +39,8 @@ internal inline fun CanvasHitResult.pressAtom(node: SceneNode, sx: Float, sy: Fl
 internal inline fun SceneState.describeAtoms(info: AccessibilityNodeInfo, node: SceneNode) {}
 internal inline fun SceneState.spokenPills(node: SceneNode): CharSequence? = null
 internal inline fun SceneNode.atomPaint(measurer: TextMeasurer, ink: Int): LabelPaint? = null
-internal inline fun CanvasPrimitives.textLeading(node: SceneNode, layout: StaticLayout) = leading(node, layout.paint as LabelPaint)
+internal inline fun CanvasPrimitives.textLeading(node: SceneNode, layout: StaticLayout) =
+    if (FONT_LINES && lineOf(node.lineHeight) == 0f && layout.text is Spanned) 0f else leading(node, layout.paint as LabelPaint)
 internal inline fun SceneState.atomNamed(node: SceneNode, action: Int): Pair<SceneNode, Atom>? = null
 internal inline fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) {}
 internal inline fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {}

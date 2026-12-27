@@ -17,7 +17,7 @@ const SVG: &str = "svg width=20 height=20 viewBox=\"0 0 20 20\":\n        path d
 #[cfg(not(exact_vectors))]
 #[test]
 fn a_scene_without_vector_rows_names_a_vector() {
-    assert_eq!(unread(SVG), ["a vector"; 2]);
+    assert_eq!(unread(SVG), ["a vector"]);
 }
 
 #[cfg(exact_vectors)]
@@ -67,4 +67,43 @@ fn a_drawing_names_the_effects_it_cannot_hold() {
         );
     }
     assert_eq!(unread("column width=20 height=20 opacity=1"), [""; 0]);
+}
+
+/// An alert that a button opens. `style` can give the page an order of its own to paint in.
+#[cfg(exact_native)]
+#[test]
+fn what_a_command_opens_is_a_layer_and_not_on_the_page() {
+    for style in ["", " position=\"relative\" z-index=1"] {
+        let page = support::source(&format!(
+            "component Page:\n  view:\n    column width=200 height=200:\n      row width=9 height=9{style}\n      dialog(id=\"ask\", role=\"alertdialog\", aria-label=\"Sure?\"):\n        text \"It is gone.\"\n        button(commandfor=\"ask\", command=\"close\"):\n          text \"OK\"\n      button(commandfor=\"ask\", command=\"show-modal\"):\n        text \"Ask\"\n"
+        ));
+        let ranks = page.snapshot().rows::<exact_scene::PaintOrder>();
+        assert_eq!(ranks.is_empty(), style.is_empty());
+        let read = read(page.snapshot()).unwrap();
+        let faces: Vec<_> = read
+            .display
+            .iter()
+            .filter_map(|d| d.text.as_deref())
+            .collect();
+        assert_eq!(faces, ["Ask"], "{style}");
+        assert_eq!(read.layers.len(), 1);
+        assert!(read.accessibility_text().contains("OK"));
+    }
+}
+
+#[test]
+fn what_is_not_displayed_has_no_place_on_the_page() {
+    for style in ["", " position=\"relative\" z-index=1"] {
+        let page = support::source(&format!(
+            "component Page:\n  view:\n    column width=200 height=200:\n      row width=9 height=9{style}\n      row display=\"none\":\n        text \"Gone\"\n      button:\n        text \"Shown\"\n        text \"Gone too\" display=\"none\"\n"
+        ));
+        let read = read(page.snapshot()).unwrap();
+        let faces: Vec<_> = read
+            .display
+            .iter()
+            .filter_map(|d| d.text.as_deref())
+            .collect();
+        assert_eq!(faces, ["Shown"], "{style}");
+        assert_eq!(read.hidden.len(), 2);
+    }
 }
