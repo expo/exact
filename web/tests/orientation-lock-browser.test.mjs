@@ -121,7 +121,8 @@ async function open(run, init = phone) {
   }
 }
 
-test('a lock begins with full screen, follows the page and ends with full screen', () => open(async ({ page, press, log, warnings, enter, leave }) => {
+// A browser gives full screen to one page at a time.
+test.serial('a lock begins with full screen, follows the page and ends with full screen', () => open(async ({ page, press, log, warnings, enter, leave }) => {
   await press('portrait');
   expect(await log()).toEqual([]);
   await enter();
@@ -151,7 +152,7 @@ test('a lock begins with full screen, follows the page and ends with full screen
   expect(warnings).toEqual([]);
 }), 60000);
 
-test('a covered page lets go, a sheet and the page under it both count, and a conflict asks for nothing', () => open(async ({ press, log, warnings, enter }) => {
+test.serial('a covered page lets go, a sheet and the page under it both count, and a conflict asks for nothing', () => open(async ({ press, log, warnings, enter }) => {
   await press('portrait');
   await enter();
   expect(await log()).toEqual(['portrait']);
@@ -170,7 +171,7 @@ test('a covered page lets go, a sheet and the page under it both count, and a co
   expect(await log()).toEqual(['portrait']);
 }), 60000);
 
-test('a refused or missing lock says so once, and a replaced one says nothing', async () => {
+test.serial('a refused or missing lock says so once, and a replaced one says nothing', async () => {
   await open(async ({ page, press, log, warnings, enter }) => {
     await page.evaluate(() => { refuse = 'NotSupportedError'; });
     await press('portrait');
