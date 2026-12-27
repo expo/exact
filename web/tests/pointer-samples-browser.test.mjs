@@ -13,8 +13,11 @@ test('a pointer batch keeps the corner once, then lift and cancellation separate
       let first = true;
       node.addEventListener('pointermove', e => {
         if (!e.buttons) return;
+        const x = box.left + node.clientLeft + 20, y = box.top + node.clientTop;
         const history = first ? [
-          {clientX: box.left + node.clientLeft + 20, clientY: box.top + node.clientTop + 70, timeStamp: 10},
+          {clientX: x, clientY: y + 10, timeStamp: 9},
+          {clientX: x, clientY: y + 70, timeStamp: 10},
+          {clientX: x, clientY: y + 70, timeStamp: 10.5},
           {clientX: e.clientX, clientY: e.clientY, timeStamp: 11},
         ] : [];
         first = false;

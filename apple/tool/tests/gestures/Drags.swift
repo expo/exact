@@ -30,7 +30,10 @@ final class Observe: XCTestCase {
       XCTAssertEqual(last[0], Double(n * 70 + 80), accuracy: 2)
       XCTAssertEqual(last[1], 180, accuracy: 2)
       XCTAssertLessThan(first[2], last[2])
-      XCTAssertTrue(zip(points, points.dropFirst()).allSatisfy { $0[2] <= $1[2] })
+      for (a, b) in zip(points, points.dropFirst()) {
+        XCTAssertLessThanOrEqual(a[2], b[2])
+        XCTAssertTrue(a[0] != b[0] || a[1] != b[1], "Repeated position at \(a)")
+      }
     }
   }
 

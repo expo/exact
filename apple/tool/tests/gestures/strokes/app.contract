@@ -12,8 +12,8 @@ component Pad:
       pending = pending.concat(e.samples.slice(0, 512)).slice(0, 512)
   action finish(e: PointerEvent):
     if contact == e.pointerId:
-      let same = match pending.at(-1) { case some(p) => p.offsetX == e.offsetX && p.offsetY == e.offsetY, case none => false }
-      let points = same ? pending : pending.concat(e.samples.slice(0, 1)).slice(0, 512)
+      let samples = pending.concat(e.samples.slice(0, 1)).slice(0, 512)
+      let points = samples.filter((p, i) => i == 0 || match samples.at(i - 1) { case some(q) => p.offsetX != q.offsetX || p.offsetY != q.offsetY, case none => true })
       saved = points.map(p => `${p.offsetX},${p.offsetY},${p.timeStamp}`).join("/")
       strokes = strokes + 1
       lastContact = contact
@@ -24,7 +24,7 @@ component Pad:
     contact = -1
   view:
     column padding=36 gap=12:
-      view testId="pad" aria-label="Pad" width=280 height=240 border="6px solid red" background-color="-exact-fill" touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+      view testId="pad" aria-label="Pad" width=280 height=240 border="6px solid -exact-separator" background-color="-exact-fill" touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
       text `${strokes} saved, ${pending.length} pending` testId="status"
       text saved testId="points"
       text `${lastContact}` testId="last-contact"
