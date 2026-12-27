@@ -2027,11 +2027,12 @@ Gradle on `PATH` and downloads Firebase once. Only an app that calls
 `subscribePush()` asks for permission if needed and returns the registration
 token of this phone. Firebase can
 [replace it](https://firebase.google.com/docs/cloud-messaging/manage-tokens),
-and the next call returns the new one. `unsubscribePush()` deletes it. When
-Firebase refuses either call, it fails with the code `Unavailable`, and its
-`message` says what to do, such as trying again later or checking
-`google-services.json`. The log has the error of Firebase under the tag
-`ExactPush`.
+and the next call returns the new one. `unsubscribePush()` deletes it. If Firebase
+reports a failure while fetching or deleting a token, the call fails with
+`Unavailable`. For a known error, the message suggests what to do, such as
+trying again later or checking `google-services.json`. The `ExactPush` log
+shows the exception types and any recognized error code. It omits Firebase
+messages because they can contain credentials.
 
 Send messages with the [HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api):
 

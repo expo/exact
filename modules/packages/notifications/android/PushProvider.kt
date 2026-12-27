@@ -57,14 +57,15 @@ internal class PushProvider(private val reminders: ReminderProvider) {
         }
     }
 
-    /** The app gets only a word that is known here. The log gets the errors without what can be a token or a key. */
+    /** Firebase messages can contain credentials of any length. Keep only known codes and exception types. */
     private fun refused(error: Throwable): ExactCallFailure {
-        val texts = generateSequence(error) { it.cause }.take(8).map { "${it.javaClass.simpleName} ${it.message.orEmpty()}" }
-        val text = texts.joinToString(": ").replace(Regex("[\\w-]{32,}"), "…")
-        Log.w("ExactPush", "Firebase refused the call: $text")
-        val (word, step) = advice.entries.find { it.key in text }
-            ?: return ExactCallFailure("Unavailable", "Firebase refused the call. The log of the phone has its error")
-        return ExactCallFailure("Unavailable", "Firebase refused the call with $word. $step")
+        val causes = generateSequence(error) { it.cause }.take(8).toList()
+        val known = advice.entries.find { (code, _) -> causes.any { code in it.message.orEmpty() } }
+        val problem = "Firebase refused the call" + (known?.let { " with ${it.key}" } ?: "")
+        val types = causes.joinToString(" > ") { it.javaClass.simpleName }
+        Log.w("ExactPush", "$problem ($types)")
+        val step = known?.value ?: "Check the exception type in the ExactPush log"
+        return ExactCallFailure("Unavailable", "$problem. $step")
     }
 }
 

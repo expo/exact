@@ -14,7 +14,12 @@ object FirebaseMessaging {
     fun getInstance() = apply { check(FirebaseApp.starts > 0) { "Default FirebaseApp is not initialized" } }
     val token: Task<String>
         get() = Task(runCatching { current ?: throw refusal }).also { asked++ }
-    fun deleteToken(): Task<Void?> = Task<Void?>(Result.success(null)).also { current = null }
+    var deletionFailure: Exception? = null
+    fun deleteToken(): Task<Void?> = Task(runCatching {
+        deletionFailure?.let { throw it }
+        current = null
+        null
+    })
 }
 
 open class FirebaseMessagingService : Service() {
