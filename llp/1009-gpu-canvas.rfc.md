@@ -21,6 +21,7 @@
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/glyphs-by-name` | A surface draws in the font that it names: the system's monospaced one, whose ASCII characters are all as wide as its metrics say, or one that the Contract declares (D11). | `cargo test --manifest-path game/Cargo.toml -p exact-game-os-text apple_glyphs` | holds |
 | `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture (D3, D16). | `xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
+| `1009/linux-canvas-wayland` | On Wayland, at scales of 1, 1.25, 1.5 and 2, a surface has the monitor's pixels, each drawn in one pixel of the monitor, and hears a press in the pixel under the pointer. After a change of scale or of its place it is right again. At rest and without opacity it draws nothing and asks for no frame. In a minimised window it draws only the single frames that the shell asks for (D3, D16). | `python3 host/linux/trials/gtk/surface_wayland_test.py "$EXACT"` | holds |
 | `1009/web-rests` | In a browser a surface at rest asks for no animation frame, and one without WebGPU tells `error=` once (D17). | `bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
 
 ## Summary
@@ -191,6 +192,11 @@ SPIR-V to `surface.so` and writes the digest of that file into the app, which th
 it loads the file. The window and the library meet at a versioned C interface, as for a game (LLP
 1231.000 D11). The surface draws on a Vulkan device of its own, on its own thread, and hands the window
 a copy of the pixels in the canvas's physical size. A surface at rest hands over nothing.
+
+At a scale such as 1.25 a canvas can start between two pixels of the monitor. The window draws the copy
+from the nearest pixel on and does not resize it, so a line of one pixel stays one. A pointer's place
+counts from there too. The copy can therefore reach up to half a pixel past the canvas, and the window
+cuts it only where the app clips.
 
 **D17. A browser runs a surface in a worker, over `gpu/ring`.** `gpu/surface/web` is a WebAssembly host
 for any `Surface`. It drives `Runner` itself, because the mount of D2 paces a native frame thread and

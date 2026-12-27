@@ -8128,7 +8128,9 @@ Read the full message for this ID in the compiler output for your program.
 ### `lower-option-parent`
 
 ```text
-`…` belongs in a `select`
+`optgroup` belongs in a `select`
+`option` belongs in a `select` or a `datalist`
+a `datalist` holds `option`s, not `…`
 a `select` holds `option`s and `optgroup`s, not `…`
 an `optgroup` holds `option`s, not `…`
 an `optgroup` holds no other `optgroup`: put both directly in the `select`
