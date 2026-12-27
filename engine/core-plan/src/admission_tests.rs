@@ -604,13 +604,13 @@ fn only_a_host_that_plays_a_swipe_cue_takes_the_choice() {
     let built = "`swipe(both, haptic=${n > 1 ? \"both\" : \"none\"})`";
     for (gesture, refused) in [
         (r#""swipe(both)""#, &[][..]),
-        (both, &[UIKit, AppKit, Gtk]),
-        (none, &[UIKit]),
-        (bound, &[UIKit, AppKit, Gtk]),
-        (quiet, &[UIKit]),
-        (cut, &[UIKit]),
-        (built, &[UIKit, AppKit, Gtk]),
-        (r#""swipe(both, haptic=outward)""#, &[UIKit, AppKit, Gtk]),
+        (both, &[Gtk]),
+        (none, &[]),
+        (bound, &[Gtk]),
+        (quiet, &[]),
+        (cut, &[]),
+        (built, &[Gtk]),
+        (r#""swipe(both, haptic=outward)""#, &[Gtk]),
     ] {
         let source =
             format!("component App:\n  state n = 0\n  view:\n    column gesture={gesture}\n");

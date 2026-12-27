@@ -917,16 +917,19 @@ component App:
     check(&mut engine, 460, 240);
     engine.resize(viewport(500.));
     check(&mut engine, 500, 500);
-    assert_eq!(engine.set_split_width(1, 410), Verdict::AppRefused);
+    assert_eq!(engine.set_split_width(1, 410), Verdict::StaleGeneration);
     engine.resize(viewport(1200.));
     check(&mut engine, 500, 700);
     let node = node_id(&mut engine, "switch");
+    // The width was measured before the queued press closes the split.
     engine.post(Event::Press { node });
-    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.set_split_width(1, 410), Verdict::StaleGeneration);
     assert_eq!(engine.url(), "/other");
-    assert_eq!(engine.set_split_width(1, 410), Verdict::AppRefused);
+    assert_eq!(engine.set_split_width(2, 410), Verdict::AppRefused);
     engine.reset("/article");
     check(&mut engine, 500, 700);
+    assert_eq!(engine.set_split_width(1, 410), Verdict::Accepted);
+    check(&mut engine, 410, 790);
 }
 
 #[test]

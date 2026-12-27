@@ -463,7 +463,12 @@ internal class ExactFieldHost(
             val node = scene.nodes[id] ?: continue
             val binding = bindings[id]
             if (place(node, cv.renderRootOverride, density) != (binding != null)) return sync(cv.isDarkMode)
-            if (binding != null) syncGeometry(binding, node, density)
+            if (binding == null) continue
+            syncGeometry(binding, node, density)
+            if (KEYFRAMES && node.hasKeyframes && binding.bgColorSet && binding.bgColor != node.bgColor) {
+                binding.bgColor = node.bgColor
+                (binding.view.background as GradientDrawable).setColor(node.bgColor)
+            }
         }
         if (LAYOUT_MOTION && ExactPredictiveBack.ENABLED && predictiveBackFrame != null) refreshPredictiveBackTransforms()
     }
@@ -536,7 +541,7 @@ internal class ExactFieldHost(
             } else {
                 syncGeometry(binding, node, density)
             }
-            if (HOVER_LOOK && canvasView != null) {
+            if ((HOVER_LOOK || KEYFRAMES && node.hasKeyframes) && canvasView != null) {
                 canvasView.withLooks { syncVisualStyle(binding, node, axHidden, darkMode, density) }
             } else syncVisualStyle(binding, node, axHidden, darkMode, density)
             syncTraitsAndPolicy(binding, node, forceApply = isNewBinding)
@@ -1107,7 +1112,8 @@ internal class ExactFieldHost(
             binding.hintColor = hColor
             edit.setHintTextColor(hColor)
         }
-        val bg = resolveFieldBackground(node, darkMode)
+        // A transparent frame is a colour in its own right. The resting field already has its surface.
+        val bg = if (KEYFRAMES && node.hasKeyframes) node.bgColor else resolveFieldBackground(node, darkMode)
         val rad = node.radiusTL * density
         val bPx = if (node.borderTop > 0f && node.borderColorTop != 0) {
             (node.borderTop * density).roundToInt().coerceAtLeast(1)

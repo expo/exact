@@ -14,7 +14,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref();
         session.map_or(vec![], |session| session.journal().to_vec())
     }
-    fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
+    pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
         let id = self
             .view
@@ -1374,9 +1374,13 @@ pub(super) fn display_fields(
         }
     }
     // The label row of an option carries its value. An accessible name follows it after a NUL.
-    // A product without selects has no option to find under a name.
     if kind == Kind::Text
-        && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
+        && (fields.label.is_none()
+            || cfg!(any(
+                not(exact_core_product),
+                exact_select_control,
+                exact_suggestions
+            )))
         && row
             .properties
             .string(StringProperty::SemanticTag)

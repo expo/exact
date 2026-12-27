@@ -492,16 +492,15 @@ fi
 if [ "$has_text_decoration" = 1 ]; then
     rustflags="--cfg exact_text_decoration $rustflags"
 fi
-if [ "$has_hover_look" = 1 ]; then
-    rustflags="--cfg exact_hover_look $rustflags"
-fi
+# Scene rows that the app and its link tool are both built with.
+scene_cfg=""
+if [ "$has_hover_look" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_hover_look"; fi
 if [ "$has_text_language" = 1 ]; then
     has_font_typography=1
-    rustflags="--cfg exact_text_language $rustflags"
+    scene_cfg="$scene_cfg --cfg exact_text_language"
 fi
-if [ "$has_scroll_clip" = 1 ]; then
-    rustflags="--cfg exact_scroll_clip $rustflags"
-fi
+if [ "$has_scroll_clip" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_scroll_clip"; fi
+rustflags="$rustflags$scene_cfg"
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
     has_images=1
@@ -647,21 +646,16 @@ for option in \
     "$has_shared_settings:shared_settings" \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
-    "$has_wakelock:wakelock"
+    "$has_wakelock:wakelock" \
+    "$has_transforms:transforms" \
+    "$has_gradients:gradients" \
+    "$has_background_layers:background_layers" \
+    "$has_backdrop_blur:backdrop_blur"
 do
     if [ "${option%%:*}" = 1 ]; then
         rustflags="--cfg exact_${option#*:} $rustflags"
     fi
 done
-if [ "$has_transforms" = "1" ]; then
-    rustflags="--cfg exact_transforms $rustflags"
-fi
-if [ "$has_gradients" = "1" ]; then
-    rustflags="--cfg exact_gradients $rustflags"
-fi
-if [ "$has_backdrop_blur" = "1" ]; then
-    rustflags="--cfg exact_backdrop_blur $rustflags"
-fi
 if [ "$has_hrefs" = "1" ]; then
     rustflags="--cfg exact_hrefs $rustflags"
 fi
@@ -745,7 +739,7 @@ jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
-    "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_play;" \
+    "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
@@ -822,9 +816,7 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-if [ "$has_hover_look" = "1" ]; then
-    link_cfg="$link_cfg --cfg exact_hover_look"
-fi
+link_cfg="$link_cfg$scene_cfg"
 selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_hover_look}-${has_placement}"
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"
@@ -1231,6 +1223,10 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+case "$has_gradients$has_background_layers" in
+    10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
+    11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
+esac
 if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi

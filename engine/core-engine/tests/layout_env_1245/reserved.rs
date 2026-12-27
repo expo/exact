@@ -1014,9 +1014,16 @@ component App:
 /// The controller fills the window behind a tab bar that the app draws. The page ends above it.
 #[test]
 fn a_page_ends_with_the_box_around_the_outlet() {
-    for (fit, place) in [
-        ("cover", r#"position="absolute" inset=0"#),
-        ("auto", "class=Page"),
+    for (fit, place, size) in [
+        ("cover", r#"position="absolute" inset=0"#, ""),
+        ("auto", "class=Page", ""),
+        ("auto", r#"position="absolute" inset=0"#, r#"height="100%""#),
+        (
+            "auto",
+            r#"position="absolute" bottom=0"#,
+            r#"height="100%""#,
+        ),
+        ("auto", r#"position="absolute" inset=0"#, r#"height="50%""#),
     ] {
         let plan = compile(
             &r#"
@@ -1040,7 +1047,7 @@ component App:
         button "Capped" role="tab" aria-controls="panel-capped" aria-selected=(nav.tab == "capped") press=pick("capped")
 component Home:
   view:
-    column testId="page" PLACE display="flex" flex-direction="column" padding-top="var(--exact-safe-area-inset-top, 0px)":
+    column testId="page" PLACE SIZE display="flex" flex-direction="column" padding-top="var(--exact-safe-area-inset-top, 0px)":
       column testId="chart" flex=1 min-height=0
 component Loose:
   view:
@@ -1052,7 +1059,8 @@ component Capped:
       text "Capped"
 "#
             .replace("FIT", fit)
-            .replace("PLACE", place),
+            .replace("PLACE", place)
+            .replace("SIZE", size),
         );
         let window = sample_at(402., 874.);
         let cover = u32::from(fit == "cover");
@@ -1078,7 +1086,9 @@ component Capped:
                 assert_ne!(verdict, Verdict::AppRefused, "{fit} {name} {top}");
                 sync_snapshot(&mut e, &mut s);
                 let (_, y, _, height) = node_frame(&mut e, &s, name);
-                if name == "page" {
+                if name == "page" && size == r#"height="50%""# {
+                    assert_eq!((y, height), (top, (840. - top) / 2.));
+                } else if name == "page" {
                     assert_eq!(y + height, 784., "{fit} {top}");
                     let (_, chart, _, height) = node_frame(&mut e, &s, "chart");
                     assert_eq!((y + chart, y + chart + height), (top, 784.), "{fit}");
@@ -1091,5 +1101,102 @@ component Capped:
                 }
             }
         }
+    }
+}
+
+#[test]
+fn controller_resizes_a_short_route_within_the_content_area() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  state half = true
+  action toggle:
+    half = !half
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" top=0 height=(half ? "50%" : "180px") testId="page":
+          button "Toggle" testId="toggle" press=toggle
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "page");
+    for (top, height, toggle) in [
+        (168., 336., false),
+        (116., 362., false),
+        (116., 180., true),
+        (116., 362., true),
+    ] {
+        if toggle {
+            let node = node_id(&mut engine, "toggle");
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+        } else {
+            let owner = OwnerSample {
+                width: 402.,
+                height: 874.,
+                cover: 0,
+                safe_area: SafeAreaInsets {
+                    top,
+                    bottom: 34.,
+                    ..Default::default()
+                },
+            };
+            assert_eq!(
+                engine.update_controller(page, owner, None, [16.; 2]),
+                Verdict::Accepted
+            );
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        let (_, y, _, h) = node_frame(&mut engine, &scene, "page");
+        assert_eq!((y, h), (top, height));
+    }
+}
+
+#[test]
+fn route_height_uses_layout_lengths() {
+    for (value, expected) in [
+        ("10rem", 160.),
+        ("calc(200px - env(safe-area-inset-top))", 138.),
+        ("min(200px, 250px)", 200.),
+        ("max(200px, 250px)", 250.),
+        ("calc(10vh + 10px)", 97.4),
+        ("min(50%, 400px)", 336.),
+    ] {
+        let plan = compile(&SOURCE.replace("inset=0", &format!("top=0 height=\"{value}\"")));
+        let mut window = sample_at(402., 874.);
+        window.safe_area.top = 62.;
+        let mut engine = CoreEngine::new(&plan, 1, host(window.viewport())).unwrap();
+        engine.resize_with_sample(window);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let page = mounted(&mut engine, &scene, "owner");
+        let owner = OwnerSample {
+            width: 402.,
+            height: 874.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                top: 168.,
+                bottom: 34.,
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            engine.update_controller(page, owner, None, [16.; 2]),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        let (_, y, _, h) = node_frame(&mut engine, &scene, "owner");
+        assert_eq!(y, 168.);
+        assert!((h - expected).abs() < 0.1, "{value}: {h}");
     }
 }

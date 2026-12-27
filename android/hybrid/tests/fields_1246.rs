@@ -668,6 +668,8 @@ component App
         search,
         false,
         true,
+        #[cfg(all(exact_native, exact_android_slider))]
+        Default::default,
         #[cfg(exact_dynamic_colours)]
         false,
         #[cfg(exact_dynamic_colours)]
@@ -685,6 +687,8 @@ component App
         search,
         false,
         false,
+        #[cfg(all(exact_native, exact_android_slider))]
+        Default::default,
         #[cfg(exact_dynamic_colours)]
         false,
         #[cfg(exact_dynamic_colours)]

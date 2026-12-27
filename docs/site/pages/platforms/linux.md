@@ -42,6 +42,14 @@ An app with [translations](../contract.md#translated-text), `exactTime()` or a c
 cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
 ```
 
+If it also makes requests or has sample rows, it needs core presenters with the `wall-clock` feature. Install them again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,wall-clock,wayland-desktop --bins
+```
+
+Requests and sample rows do not work beside `exactDelivery()` on Linux. An app that reads `exactDelivery()` together with [`exactPage()`](../../../@main/modules/BUILTINS.md), or that has a status item, needs `exact-linux-timed-commands` too.
+
 An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. Install the core presenters again with it:
 
 ```sh
@@ -54,7 +62,7 @@ An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-decl
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,event-streams,wayland-desktop --bins
 ```
 
-The feature enlarges every app you build. Leave it out if none of your apps declares a stream.
+The feature enlarges every app you build. Leave it out if none of your apps declares a stream. For an app with an account, add `account` to the features. Its stream can [send the sign-in credential](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 
@@ -112,7 +120,7 @@ The icon is the button's first `image` or `svg`. A symbol such as `star-fill`, `
 
 While a panel shows the icon, closing the window hides it and `hideWindow()` works. KDE Plasma, Cinnamon and Xfce show such icons, and Ubuntu's GNOME does too. GNOME on other systems needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). On a desktop that shows no icon, closing the window ends the app, `hideWindow()` leaves the window open and prints the reason in the terminal, and the rest of the app works. If the panel stops while the window is hidden, the window comes back. Keep the menu's actions in the page as well, because some people never see the icon.
 
-The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have a status item on Linux.
+The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, signed updates, server regions or a game cannot have a status item on Linux.
 
 An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
 
@@ -280,6 +288,8 @@ In `live` mode, the app can check for an update with `deliveryCheck()` and switc
 ```
 
 To carry state across live updates, map each transferable root `state` name to a unique, nonblank ID of at most 128 UTF-8 bytes, such as `"slots": { "filter": "filter.v1" }`. Keep the ID stable while the value has the same meaning.
+
+An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
 Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)`. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 

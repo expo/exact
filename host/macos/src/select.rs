@@ -279,6 +279,7 @@ selection_flags! {
         slider_text: true from exact_core_plan::own_spinbutton(plan)
             || exact_core_plan::needs_slider_text(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
+        suggestions: false,
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
@@ -544,6 +545,7 @@ selection_flags! {
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
         swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight]),
         wheel: true from handles(plan, &[Wheel]),
+        swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
         double_clicks: true [shown] from handles(plan, &[Dblclick]),

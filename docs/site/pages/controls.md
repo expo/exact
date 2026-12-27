@@ -278,7 +278,7 @@ test "an amount is read as one sum or refused":
 
 ### Offer suggestions under a field
 
-On the web, a text field can offer suggestions while a person types. The field takes any other text too:
+On the web and iOS, a text field can offer suggestions while a person types. The field takes any other text too:
 
 ```contract
 component App:
@@ -295,7 +295,9 @@ component App:
 
 The options can come from state or a `resource` through a `for`. Give an `option` a `value` when the field should hold something else than its text. A field with `type="password"` takes no `list`.
 
-On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. The other hosts refuse `list` on all these fields and on a text field. Show a `button` for each suggestion below the field there.
+On iOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and tap the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. The browser chooses how to show suggestions on the web.
+
+On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Only the web offers suggestions in these pickers. Hosts other than the web and iOS refuse `list` on a text field. Show a `button` for each suggestion below the field there.
 
 ## Edit a record field
 
@@ -744,7 +746,7 @@ component App:
 
 On iOS and Android, use `input` to preview each new value and `change` to save it on release. On iOS, lifting outside the slider track or stepper button still commits a changed value. If the system cancels a drag or a hold, the control returns to its starting value and sends no `change`. If the preview has changed, one last `input` carries the starting value.
 
-On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. Tab reaches the slider, and the arrow keys, Page Up, Page Down, Home and End move it. Each key sends `input` and `change`.
+On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. Tab reaches the slider, and the arrow keys, Page Up, Page Down, Home and End move it. Each key sends `input` and `change`. [`::slider-track`, `::slider-fill` and `::slider-thumb`](styles.md#parts) colour its parts and set the height of the track and the width of the thumb, which is then round. A part without a style keeps the Material look, and a disabled slider keeps only the colour of its track.
 
 ```contract
 component App:

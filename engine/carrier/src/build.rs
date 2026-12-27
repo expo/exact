@@ -570,7 +570,7 @@ impl Inputs {
         product: &Path,
         built: [&Path; 2],
     ) -> Result<BTreeSet<PathBuf>, String> {
-        let home = self.home()?;
+        let own: BTreeSet<_> = self.own_files()?.collect();
         let folder = |name, folder| tool_home(&self.data, &self.env, name, folder);
         let cargo = folder("CARGO_HOME", ".cargo");
         let cargo = cargo.map(|cargo| [cargo.join("registry"), cargo.join("git")]);
@@ -583,7 +583,7 @@ impl Inputs {
         Ok(rust::build::recorded(&record)
             .filter(|path| {
                 let real = real(path);
-                let compared = self.files.contains(&real) && real.starts_with(home);
+                let compared = own.contains(&real);
                 let inside = self.inside(path) || self.inside(&real);
                 !compared && !inside && !pinned.iter().any(|folder| real.starts_with(folder))
             })
@@ -596,28 +596,40 @@ impl Inputs {
         crates.filter(|folder| **folder == self.data || !folder.starts_with(&self.tree))
     }
 
-    /// The nearest folder that holds the app and its crates. What is above it belongs to the
-    /// computer.
+    /// The nearest folder that holds the app and its crates, which can be the root.
     fn home(&self) -> Result<&Path, String> {
         let mut above = self.data.ancestors().skip(1);
         let holds = |folder: &&Path| {
             let mut inside = self.own_crates().chain([&self.lock_folder]);
-            folder.parent().is_some() && inside.all(|path| path.starts_with(folder))
+            inside.all(|path| path.starts_with(folder))
         };
         above
             .find(holds)
             .ok_or_else(|| format!("{} and its crates share no folder", self.data.display()))
     }
 
+    /// Those of `files` that the app brings. The others belong to Exact or to the computer, as
+    /// everything above the app's home does. In the root, the app has only its workspace and the
+    /// top folders of its crates.
+    fn own_files(&self) -> Result<impl Iterator<Item = &PathBuf>, String> {
+        let home = self.home()?;
+        let top = move |path: &Path| Some(path.strip_prefix(home).ok()?.iter().next()?.to_owned());
+        let tops: BTreeSet<_> = self.own_crates().filter_map(|folder| top(folder)).collect();
+        Ok(self.files.iter().filter(move |file| {
+            let own = home.parent().is_some()
+                || file.parent() == Some(&self.lock_folder)
+                || top(file).is_some_and(|top| tops.contains(&top));
+            own && file.starts_with(home) && !file.starts_with(&self.tree)
+        }))
+    }
+
     /// The digest of what the app brings: its lock, its local crates and Cargo's files beside
     /// them. A copy of the app in another folder has the same one.
     pub fn sources(&self) -> Result<[u8; 32], String> {
         let home = self.home()?;
-        let files = self.files.iter();
-        let files = files.filter(|file| file.starts_with(home) && !file.starts_with(&self.tree));
         let mut hash = CacheKey::default();
         hash.frame(self.app_lock.as_deref().unwrap_or_default().as_bytes());
-        hash_inputs(files, self.own_crates(), home, &mut hash)?;
+        hash_inputs(self.own_files()?, self.own_crates(), home, &mut hash)?;
         Ok(hash.0.finalize().into())
     }
 

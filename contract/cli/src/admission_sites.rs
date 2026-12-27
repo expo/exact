@@ -144,8 +144,8 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 && (presentation::may_have_gesture(plan, &node) || photos.contains(&owner))
             {
                 "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
-            } else if paints {
-                "Android does not play `background-color` keyframes. The view keeps its resting background."
+            } else if exit && paints {
+                "Android does not play the `background-color` of an exit animation. The view keeps its background."
             } else {
                 continue;
             };
@@ -861,10 +861,15 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        for (site, range) in [(sites.slider_marks, true), (sites.field_suggestions, false)] {
+        use exact_core_plan::SuggestionKind;
+        for (site, kind) in [
+            (sites.slider_marks, SuggestionKind::Range),
+            (sites.field_suggestions, SuggestionKind::Text),
+            (sites.picker_suggestions, SuggestionKind::Picker),
+        ] {
             errors.extend(
                 site.and_then(|span| {
-                    crate::module_targets::suggestions_refusal(target, range, span)
+                    crate::module_targets::suggestions_refusal(target, kind, span)
                 }),
             );
         }

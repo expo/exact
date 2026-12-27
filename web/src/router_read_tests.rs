@@ -620,36 +620,55 @@ assert.deepEqual(walk(root), ['Show', 'Ready', 'Ready']);
 
 #[test]
 fn cold_split_only_sizes_the_last_visit_in_the_first_column() {
+    cold_visits(
+        "  folders \"/\" ?folder: uint = 1 split width=240 minWidth=600:\n    note \"/note\"",
+        &["/?folder=2", "/note"],
+        &[(0, false), (0, true), (1, false)],
+    );
+}
+
+/// The page that opens the split can stand on another page in its column.
+#[test]
+fn cold_split_opens_beside_the_pages_already_in_its_column() {
+    cold_visits(
+        "  home \"/\":\n    folder \"/folder\" split width=240 minWidth=600:\n      note \"/folder/note\"",
+        &["/folder", "/folder/note"],
+        &[(0, false), (0, true), (1, false)],
+    );
+    cold_visits(
+        "  home \"/\" split width=240 minWidth=600:\n    note \"/note\"",
+        &["/note", "/", "/note"],
+        &[(0, true), (1, false), (1, true), (2, false)],
+    );
+}
+
+/// The column of each visit, and whether it is a list there, after pushing `urls` over "/".
+fn cold_visits(rows: &str, urls: &[&str], expected: &[(usize, bool)]) {
     use super::{split::append_cold_split_attrs, Plan};
     use exact_core_engine::project_static_snapshot_at;
 
-    let source = r#"routes nav:
-  folders "/" ?folder: uint = 1 split width=240 minWidth=600:
-    note "/note"
-component App:
-  view:
-    text top(nav).url
-"#;
-    let raw = contract::compile(source).unwrap();
+    let source = format!("routes nav:\n{rows}\ncomponent App:\n  view:\n    text top(nav).url\n");
+    let raw = contract::compile(&source).unwrap();
     let routes = exact_core_route::Routes::new(&raw).unwrap();
     let table = &routes.table;
     let (mut router, _) = table.launch("/", false);
-    for url in ["/?folder=2", "/note"] {
+    for url in urls {
         let (next, refusal) = exact_route::push(table, router, url);
         assert!(refusal.is_none());
         router = next;
     }
     let slots = [("nav", routes.value(&router))];
-    let snapshot = project_static_snapshot_at(&raw, "/note", None, &slots).unwrap();
+    let snapshot = project_static_snapshot_at(&raw, urls.last().unwrap(), None, &slots).unwrap();
     let plan = Plan::new(&raw);
-    for (visit, col, list) in [("0", 0, false), ("1", 0, true), ("2", 1, false)] {
+    for (visit, &(col, list)) in expected.iter().enumerate() {
+        let visit = visit.to_string();
         let mut attrs = String::new();
         append_cold_split_attrs(
             &plan,
             &snapshot,
-            Some(visit),
+            Some(&visit),
             false,
-            col == 0,
+            visit != urls.len().to_string(),
             None,
             &[],
             &mut attrs,
