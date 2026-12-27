@@ -147,12 +147,13 @@ class SurfaceHostTest {
         expect(listOf("4 message one"), heard())
         SurfaceNative.scene = emptyList()
         mounted().sends("two")
+        mounted().sends("pending")
         mounted().listener.onFailure("lost")
         activity.settle()
         expect(emptyList<String>(), heard())
         SurfaceNative.scene = SurfaceNative.shown
         turn()
-        expect(listOf("4 message two", "4 error lost"), heard())
+        expect(listOf("4 message two", "4 message pending", "4 error lost"), heard())
         expect(2, activity.drains)
 
         mounted().sends("three")
