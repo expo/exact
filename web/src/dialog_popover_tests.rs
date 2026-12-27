@@ -393,3 +393,36 @@ fn only_a_dialog_with_copies_ships_the_copy_lookup() {
         }
     }
 }
+
+#[test]
+fn a_close_command_names_the_dialog_of_the_component_that_wrote_it() {
+    let source = "component App
+  state pending: string? = none
+  action stop
+    close(\"remove\")
+  view
+    dialog id=\"remove\" bind=pending aria-label=\"Outer\"
+      Child(stop=stop)
+component Child
+  props
+    stop: action
+  state pending: string? = none
+  action both
+    stop()
+  action own
+    close(\"remove\")
+  view
+    dialog id=\"remove\" bind=pending aria-label=\"Inner\"
+      button \"Stop\" press=stop
+      button \"Both\" press=both
+      button \"Own\" press=own
+";
+    for development in [false, true] {
+        let html = published_with(source, development, None, true);
+        let closes = |site: usize| {
+            let command = format!("[mountedDialog,['close',\"remove\",{site}],k]");
+            html.matches(&command).count()
+        };
+        assert_eq!([closes(0), closes(1)], [2, 1], "development {development}");
+    }
+}

@@ -585,7 +585,7 @@ pub(crate) fn dialog_command(plan: &Plan, i: &exact_plan::bytecode::Instruction)
 pub(crate) struct DialogRows {
     ids: std::collections::BTreeMap<usize, String>,
     handlers: std::collections::BTreeSet<u32>,
-    copies: Option<std::sync::Arc<[idref::ComponentCopy]>>,
+    copies: Option<std::sync::Arc<idref::ComponentCopies>>,
 }
 
 pub(crate) fn prove_row_ids(plan: &Plan) {

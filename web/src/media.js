@@ -560,6 +560,12 @@ function mediaSyncAll() {
   for (const [el, st] of [...mediaStates]) el.isConnected ? mediaSyncPlayback(el, st) : mediaUnmount(el);
 }
 
+/*modal{*/
+// A dialog that opens or closes can do so without a turn of the app, and changes whether an `inert`
+// ancestor stops what plays in it.
+r.addEventListener('toggle', e => { if (e.target.localName === 'dialog') mediaSyncAll(); }, true);
+/*}else{*//*}modal*/
+
 function mediaUnmount(node) {
   const st = mediaStates.get(node);
   // A closing picture keeps its entry until the browser returns the window.

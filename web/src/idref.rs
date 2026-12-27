@@ -638,7 +638,14 @@ pub(crate) struct ComponentCopy {
     chain: Vec<serde_json::Value>,
 }
 
-fn component_copies<'a>(plan: &'a Plan<'_>) -> Result<&'a std::sync::Arc<[ComponentCopy]>, String> {
+/// What the source map tells about the copies of components.
+pub(crate) struct ComponentCopies {
+    nodes: Vec<ComponentCopy>,
+    /// A node of the copy that wrote the dialog command at an offset of an action.
+    commands: BTreeMap<(exact_plan::ActionsId, usize), usize>,
+}
+
+fn component_copies<'a>(plan: &'a Plan<'_>) -> Result<&'a std::sync::Arc<ComponentCopies>, String> {
     if let Some(copies) = plan.facts.dialog_copies.get() {
         return Ok(copies);
     }
@@ -651,7 +658,12 @@ fn component_copies<'a>(plan: &'a Plan<'_>) -> Result<&'a std::sync::Arc<[Compon
         .ok_or("showModal needs mapped component copies")?;
     let copies: Sites = serde_json::from_str(&map.json(&plan.encode()))
         .map_err(|why| format!("showModal needs mapped component copies: {why}"))?;
-    Ok(plan.facts.dialog_copies.get_or_init(|| copies.nodes.into()))
+    Ok(plan.facts.dialog_copies.get_or_init(|| {
+        std::sync::Arc::new(ComponentCopies {
+            nodes: copies.nodes,
+            commands: map.dialog_commands(),
+        })
+    }))
 }
 
 pub(crate) fn share_dialog_copies(plan: &Plan, authored: &Plan) -> Result<(), String> {
@@ -705,7 +717,7 @@ pub(crate) fn copied_dialog(
     slots
         .find_map(|slot| named().find(|&site| bound_slot(plan, site) == Some(slot)))
         .or_else(|| {
-            let copies = component_copies(plan).ok()?;
+            let copies = &component_copies(plan).ok()?.nodes;
             let own = copies.get(source?)?;
             // A footer can name its card's dialog. The source map lists callers nearest first.
             let mut component = own.component.as_str();
@@ -731,29 +743,54 @@ pub(crate) fn copied_command(
     plan: &Plan,
     (name, args): (&str, &[String]),
     source: Option<usize>,
+    action: Option<exact_plan::ActionsId>,
     ops: &[exact_plan::bytecode::Instruction],
     at: usize,
 ) -> Option<String> {
     let [argument] = args else { return None };
-    if !matches!(name, "showModal" | "close") {
+    if !matches!(name, "showModal" | "close")
+        || !plan.facts.mounted_refs
+        || plan.facts.dialog_row_ids.borrow().is_empty()
+    {
         return None;
     }
     let target = serde_json::from_str::<String>(argument).ok()?;
     let writes = (ops[at..].iter())
         .filter(|i| i.op == Opcode::StoreSlot)
         .map(|i| i.args[0]);
-    let copy = copied_dialog(plan, source, writes, &target)?;
+    // The id belongs to the component that wrote the command, which can be a parent of `source`.
+    let author = action
+        .zip(component_copies(plan).ok())
+        .and_then(|(action, copies)| copies.commands.get(&(action, ops[at].pc)).copied());
+    let copy = copied_dialog(plan, author.or(source), writes, &target)?;
     let key = crate::commands::row_key(source.is_some());
     Some(format!(
         "browserCommands.push([mountedDialog,['{name}',{argument},{copy}],{key}]);"
     ))
 }
 
-/// The dialog that an invoker in `source` names with `text`.
-pub(crate) fn invoked_copy(plan: &Plan, source: usize, id: PropId, text: &str) -> Option<usize> {
-    (id == PropId::Commandfor)
-        .then(|| copied_dialog(plan, Some(source), std::iter::empty(), text))
-        .flatten()
+/// The names that `commandfor` of `source` can have, each with the dialog it means there, as JSON
+/// pairs. `text` is the only name of a constant `commandfor`. Another one can change to any name.
+pub(crate) fn invoked_copies(
+    plan: &Plan,
+    source: usize,
+    id: PropId,
+    text: Option<&str>,
+) -> Option<String> {
+    if id != PropId::Commandfor {
+        return None;
+    }
+    let names: BTreeSet<_> = match text {
+        Some(text) => BTreeSet::from([text.to_owned()]),
+        None => (plan.facts.dialog_row_ids.borrow().values().cloned()).collect(),
+    };
+    let copies: Vec<_> = (names.into_iter())
+        .filter_map(|name| {
+            let copy = copied_dialog(plan, Some(source), std::iter::empty(), &name)?;
+            Some((name, copy))
+        })
+        .collect();
+    (!copies.is_empty()).then(|| serde_json::to_string(&copies).unwrap())
 }
 
 pub(crate) struct DialogTarget {
@@ -792,7 +829,7 @@ pub(crate) fn command_target(
             scoped: false,
         });
     };
-    let copies = component_copies(plan)?;
+    let copies = &component_copies(plan)?.nodes;
     let sites = declarations(plan)
         .constants
         .get(name)
@@ -957,10 +994,11 @@ pub(super) fn expression(
         spaces?;
     }
     if plan.facts.mounted_refs {
-        let copy = serde_json::from_str::<String>(value)
-            .ok()
-            .and_then(|text| invoked_copy(plan, site, id, &text));
-        let copy = copy.map_or_else(String::new, |copy| format!(",'data-exact-copy':{copy}"));
+        let text = serde_json::from_str::<String>(value).ok();
+        let copies = invoked_copies(plan, site, id, text.as_deref());
+        let copy = copies.map_or_else(String::new, |copies| {
+            format!(",'data-exact-copy':{}", quote(&copies))
+        });
         return Ok(format!("'data-exact-ref-{name}':{value}{copy}"));
     }
     let resolve = |text: &str| -> Result<String, String> {

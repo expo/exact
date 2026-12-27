@@ -52,9 +52,9 @@ function mountedReferences(records){
       const raw=node.getAttribute(attr);
       if(raw===null)continue;
       const ids=raw.match(/[^\t\n\f\r ]+/g)??[];
-      const names=[];
+      const names=[]/*copies{*/,copies=refNames[i]==='commandfor'?JSON.parse(node.dataset.exactCopy??'[]'):[]/*}else{*//*}copies*/;
       for(const id of ids){
-        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,'')/*copies{*/,false,refNames[i]==='commandfor'?node.dataset.exactCopy:null/*}else{*//*}copies*/);
+        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,'')/*copies{*/,false,copies.find(([name])=>name===id)?.[1]/*}else{*//*}copies*/);
         if(!target){if(i>1)break;continue;}
         names.push(target.id);
       }

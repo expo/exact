@@ -1197,8 +1197,9 @@ pub(crate) fn attribute_at(
         }
         if plan.facts.mounted_refs {
             let mut out = html_attribute(&format!("data-exact-ref-{name}"), text);
-            if let Some(copy) = idref::invoked_copy(plan, site, id, text) {
-                out.push_str(&html_attribute("data-exact-copy", &copy.to_string()));
+            let constant = literal(plan, site, id);
+            if let Some(copies) = idref::invoked_copies(plan, site, id, constant.as_deref()) {
+                out.push_str(&html_attribute("data-exact-copy", &copies));
             }
             return Ok(out);
         }

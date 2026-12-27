@@ -1044,6 +1044,7 @@ pub(super) fn lower_ops(
                             return Err(format!("The action that `then=` names cannot make the same call again. {fix}"));
                         }
                         let mut own = scope.for_another_action();
+                        own.action = Some(action);
                         own.results.push(action.0);
                         let run = lower(plan, plan.action(action).body, &own)?;
                         statements.push_str(&crate::commands::lower_result(
@@ -1057,6 +1058,7 @@ pub(super) fn lower_ops(
                         plan,
                         (command, &args),
                         scope.command_site.as_ref().map(|site| site.node),
+                        scope.action,
                         ops,
                         at,
                     ) {

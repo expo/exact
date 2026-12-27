@@ -540,6 +540,8 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "media.session", media.metadata);
     let source = crate::routes::select_template(&source, "media.background", media.background)
         .replace("/*media.sounds*/", sounds);
+    let modal = cold.inert != crate::control::Inert::Ancestors;
+    let source = crate::routes::select_template(&source, "modal", modal);
     crate::events::compact_script(&cold.inert.guard(&source))
 }
 

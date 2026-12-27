@@ -463,6 +463,7 @@ impl Census {
     ) -> String {
         let mut scope = scope.clone();
         scope.shares_fns = true;
+        scope.action = action;
         let (value, errors) = crate::expr::collect_with_sites(plan, code, &scope);
         #[cfg(test)]
         let errors = if self.first_expression_refusal {

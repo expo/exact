@@ -238,7 +238,7 @@ list id="${place}-items" width=200 display="flex" flex-direction="row" flex-wrap
     column width=100 height=30:
       button "Move" reorderFor="${place}-items" touch-action="none" testId=\`${place}-\${item}\` aria-label=item
 button "Buzz" press=note("press") -exact-press-haptic="selection" testId="${place}-buzz"
-column drop=note("drop") testId="${place}-drop" height=30 width=200:
+column dragenter=note("enter") drop=note("drop") testId="${place}-drop" height=30 width=200:
   text "Drop"
 video "assets/tone.wav" muted=true loop=true paused=false testId="${place}-media" width=20 height=20
 demo-view message=told width=60 height=20 testId="${place}-view"`.replace(/^/gm, ' '.repeat(indent));
@@ -265,8 +265,9 @@ const acts = `component App:
   view:
     column:
       button "Open" testId="open" press=open
+      button "Show" testId="show" commandfor="panel" command="show-modal"
       text log testId="read"
-      column inert=true drop=note("behind"):
+      column inert=true dragenter=note("behind-enter") drop=note("behind"):
 ${zone('behind', 8)}
         dialog id="panel" testId="panel" aria-label="Panel":
           button "Lock" press=lock testId="lock"
@@ -595,19 +596,25 @@ const act = async (page, node, read, place) => {
 const plays = node => node.evaluate(media => !media.paused);
 for (const engine of engines) for (const mode of modes) {
   test(`${engine} ${mode}: drags, media, views and cues work in the dialog alone`, async () => {
-    const site = resolve(app, 'acts', mode), all = 'swipe,pan,height,order,press,drop,view';
+    const site = resolve(app, 'acts', mode), all = 'swipe,pan,height,order,press,enter drop,view';
     const check = async (page, node, read) => {
       await page.evaluate(() => { window.cues = 0; navigator.vibrate = () => { cues++; return true; }; });
       await page.waitForFunction(() => document.querySelector('[data-testid=live-swipe]').$gestureDetach);
+      // The browser opens and closes the dialog without a turn of the app.
+      const media = paused => page.waitForFunction(paused => document.querySelector('[data-testid=live-media]').paused === paused, paused);
+      await node('show').click();
+      await media(false);
+      await page.keyboard.press('Escape');
+      await media(true);
       await node('open').click();
-      await page.waitForFunction(() => !document.querySelector('[data-testid=live-media]').paused);
+      await media(false);
       expect(await plays(node('behind-media'))).toBe(false);
       expect(await act(page, node, read, 'live')).toBe(all);
       expect(await page.evaluate(() => cues)).toBe(1);
       // The dialog covers the page, so the pointer finds the dialog there. Only the drop comes from a script.
       expect(await act(page, node, read, 'behind')).toBe(',,,,,,');
       await press(page, node('lock'));
-      await page.waitForFunction(() => document.querySelector('[data-testid=live-media]').paused);
+      await media(true);
       expect(await act(page, node, read, 'live')).toBe(',,,,,,');
       expect(await page.evaluate(() => cues)).toBe(1);
     };
