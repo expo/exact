@@ -25,6 +25,8 @@ pub mod canvas;
 mod clipboard_read;
 #[cfg(feature = "commands")]
 mod commands;
+#[cfg(feature = "commands")]
+mod contacts;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
 pub mod data;
 #[cfg(feature = "wayland-desktop")]

@@ -185,7 +185,7 @@ pub(super) fn button_around(widget: &Widget) -> Option<Button> {
 
 /// Gives the contact to the gesture, which cancels the press of a button. GTK shows everything
 /// under a held pointer as pressed until the release, so that look ends here.
-fn claim(gesture: &GestureDrag, hit: &Widget) -> bool {
+pub(super) fn claim(gesture: &GestureDrag, hit: &Widget) -> bool {
     let claimed = gesture.set_state(EventSequenceState::Claimed);
     let mut shown = claimed.then(|| hit.clone());
     while let Some(widget) = shown {

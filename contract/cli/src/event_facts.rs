@@ -4,8 +4,14 @@ use contract_lower::{EventFields, LowerError, Sites};
 use exact_plan::Plan;
 
 /// Only these hosts send the fields of a key and of a press. The web answers for all of them.
-fn sends(target: &str, record: &str) -> bool {
-    target == "macos" || matches!(target, "ios" | "android" | "linux") && record != "PointerEvent"
+fn sends(target: &str, record: &str, field: &str) -> bool {
+    match target {
+        "macos" => true,
+        // GTK does not measure a contact.
+        "linux" => record != "PointerEvent" || !matches!(field, "target" | "width" | "height"),
+        "ios" | "android" => record != "PointerEvent",
+        _ => false,
+    }
 }
 
 fn remedy(record: &str, field: &str) -> &'static str {
@@ -35,8 +41,9 @@ pub(super) fn refusals(
         if matches!(field, "isPrimary" | "characterRange") {
             continue;
         }
-        if !sends(target, record) {
+        if !sends(target, record, field) {
             let hosts = match record {
+                "PointerEvent" if sends("linux", record, field) => "web, macOS or Linux",
                 "PointerEvent" => "web or macOS",
                 _ => "web, macOS, iOS, Android or Linux",
             };

@@ -792,7 +792,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (buttons, pressure) = if sample.pressed { (1., 0.5) } else { (0., 0.) };
         let session = self.session.as_ref().ok_or("no session")?;
         let id = self.view.numbers.resolve(&session.reader(), node);
-        let facts = id.map_or_else(Vec::new, |id| session.pointer_facts(id, [0.; 2]));
+        let facts = id.map_or_else(Vec::new, |id| session.pointer_facts(id, [0.; 2], 0));
         let record = super::input::pointer_record(
             ("mouse", 1.),
             sample.border.map(f64::from),
@@ -1166,6 +1166,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Submit => meta.has_submit = true,
                             _ => {}
                         }
+                    }
+                    #[cfg(feature = "pointer-events")]
+                    if meta.pointer.any() {
+                        meta.pointer.keeps_touch = declaration.bindings.iter().any(|id| {
+                            let b = self.plan.binding(id);
+                            b.is_style(exact_schema::StyleId::TouchAction)
+                                && b.direct_text(&self.plan) == Some("none")
+                        });
                     }
                 }
             }

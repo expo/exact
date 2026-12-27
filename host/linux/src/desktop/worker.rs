@@ -941,6 +941,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         }
                         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                         (Some(Action::CanvasSize(old)), Action::CanvasSize(next)) => *old = *next,
+                        #[cfg(feature = "commands")]
+                        (Some(Action::Contact(a, prev)), Action::Contact(b, next))
+                            if a == b && prev.joins(next) =>
+                        {
+                            let [x, y] = prev.moved;
+                            **prev = **next;
+                            prev.moved[0] += x;
+                            prev.moved[1] += y;
+                        }
                         (Some(Action::Size(w, h)), Action::Size(x, y)) => {
                             (*w, *h) = (*x, *y);
                         }
@@ -1090,12 +1099,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Contact(t, contact)
-                    if shown(*t) == Some(Kind::Range)
-                        // A press also ends on a slider that is disabled or covered by now.
-                        || contact.edge != exact_engine_api::ContactEdge::Down
-                            && surface.view.snapshot.item(t.node).is_some_and(|i| {
-                                i.node.generation == t.generation
-                            }) => {}
+                    if surface.view.snapshot.item(t.node).is_some_and(|i| {
+                        // A press also ends on an element that is disabled or covered by now.
+                        contact.edge.ends() && i.node.generation == t.generation
+                            || live(*t) && i.node.flags & flag::DISABLED == 0
+                    }) => {}
                 #[cfg(feature = "commands")]
                 Action::Pick(t, picker, text) => {
                     changed = true;

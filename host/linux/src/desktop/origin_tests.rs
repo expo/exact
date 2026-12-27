@@ -636,6 +636,7 @@ fn seeded_collection_range_ends_a_press_that_disables_it() {
                     at,
                     pointer: PointerType::Touch,
                     pressure: 0.,
+                    moved: [0.; 2],
                 };
                 input.send(Action::Contact(t, Box::new(contact))).unwrap();
             }
