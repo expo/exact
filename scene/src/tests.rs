@@ -944,3 +944,22 @@ fn switch_role_uses_optional_accessibility_traits_without_growing_core_traits() 
         ACCESSIBILITY_SWIFT.contains("if #available(iOS 17.0, *) { t.formUnion([.toggleButton]) }")
     );
 }
+
+/// A container is no element, so what it holds stays reachable. Only `modal` hides the page beside it.
+#[test]
+fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
+    let group = "element: false, traits: [], container: .semanticGroup, named: true";
+    for (role, access) in [
+        ("dialog", group),
+        ("grid", group),
+        ("log", group),
+        ("listbox", "element: false, traits: [], container: .list, named: false"),
+        ("search", "element: false, traits: [], container: .landmark, named: true"),
+        ("searchbox", "element: true, traits: [.searchField], container: .none, named: false"),
+    ] {
+        let case = format!(
+            "\n        case .`{role}`: return SceneAccess({access}, modal: false, percent: false)\n"
+        );
+        assert!(ACCESSIBILITY_SWIFT.contains(&case), "{role} is not{case}");
+    }
+}
