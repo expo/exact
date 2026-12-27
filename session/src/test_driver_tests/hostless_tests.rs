@@ -765,6 +765,93 @@ test "no preference":
 }
 
 #[test]
+fn aria_disabled_refuses_the_input_that_a_browser_test_refuses() {
+    let source = r#"component App:
+  state said = ""
+  action press:
+    said = "press"
+  action edit(value: string):
+    said = value
+  view:
+    column aria-disabled=true:
+      button "Under" press=press testId="under"
+      input value=said input=edit aria-label="Draft" testId="draft"
+      column width=40 height=40 pointerdown=press testId="pad"
+"#;
+    passes(
+        source,
+        r#"test "refused":
+  tap "under" expect refusal
+  type "draft" "b" expect refusal
+  expect enabled "under"
+  expect state said == ""
+"#,
+    );
+    let pad = run_fixture(source, "test \"pad\":\n  tap \"pad\" drag 0 9\n");
+    assert!(format!("{:?}", failures(&pad)).contains("is unavailable"));
+}
+
+#[test]
+fn a_touch_goes_out_from_its_target_until_a_handler_stops_it() {
+    let source = r#"component App:
+  state said = ""
+  action tell(what: string):
+    said = `${said} ${what}`
+  action keep(what: string):
+    said = `${said} ${what}`
+    stopPropagation()
+  action place(e: PointerEvent):
+    said = `${said} page+${e.offsetX},${e.offsetY}`
+  view:
+    column width=300 padding-top=10 padding-left=20 pointerdown=place pointerup=tell("page-") testId="page":
+      column width=100 height=40 pointerdown=tell("tip+") pointerup=tell("tip-") testId="tip"
+      column width=100 height=40 pointerdown=tell("held+") pointerup=keep("held-") testId="held"
+      column width=100 height=40 pointerdown=keep("shut+") pointerup=keep("shut-") testId="shut"
+      column pointerup=tell("around-"):
+        column width=100 height=40 pointerup=keep("lift-") testId="lift"
+"#;
+    passes(
+        source,
+        r#"test "pairs":
+  tap "tip" drag 0 9
+  expect state said == " tip+ page+70,30 tip- page-"
+test "a stopped lift":
+  tap "held" drag 0 9
+  expect state said == " held+ page+70,70 held- page-"
+test "a stopped touch":
+  tap "shut" drag 0 9
+  expect state said == " shut+ shut-"
+test "a lift alone":
+  tap "lift" drag 0 9
+  expect state said == " page+70,150 page- lift-"
+"#,
+    );
+}
+
+#[test]
+fn a_plain_text_has_the_baseline_that_layout_measured() {
+    let source = r#"component App:
+  view:
+    column align-items="flex-start":
+      text "Words" font-size=16 testId="words"
+      text "Words" font-size=32 padding-top=10 testId="large"
+      column height=10 testId="box"
+"#;
+    passes(
+        source,
+        r#"test "baseline":
+  expect layout "words" baseline >= layout "words" top + 12
+  expect layout "words" baseline <= layout "words" bottom
+  expect layout "large" baseline >= layout "large" top + 34
+  expect layout "large" baseline <= layout "large" bottom
+"#,
+    );
+    let none = "test \"box\":\n  expect layout \"box\" baseline == 0\n";
+    let said = format!("{:?}", failures(&run_fixture(source, none)));
+    assert!(said.contains("no reported text baseline"), "{said}");
+}
+
+#[test]
 fn a_key_a_tap_and_a_drag_say_what_they_were_meant_for() {
     let source = r#"component App:
   state log = ""

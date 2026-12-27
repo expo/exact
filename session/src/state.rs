@@ -835,6 +835,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let sinks = Some((work, &mut self.cancelled, &mut self.asked));
         self.books.take(&mut self.engine, generation, sinks);
         if self.cancelled.len() > cancelled {
+            self.record_timeouts(cancelled);
             self.drop_cancelled_replies();
         }
         let turns = self.engine.turns(self.turns());

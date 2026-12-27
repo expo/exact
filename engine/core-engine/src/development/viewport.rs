@@ -5,16 +5,7 @@ use exact_core::style_ir::{literal::scroll_snap_type_axes, StylePropId};
 use exact_core_plan::{
     native_tables::scroll_edges, presentation::may_drag_along, range_input, BindingKey,
 };
-use exact_engine_api::{Touch, TouchPhase};
 use exact_plan::Value;
-
-pub(super) fn pointer_kind(phase: TouchPhase) -> EventKind {
-    match phase {
-        TouchPhase::Down => EventKind::Pointerdown,
-        TouchPhase::Move => EventKind::Pointermove,
-        TouchPhase::Up => EventKind::Pointerup,
-    }
-}
 
 #[derive(Clone, Default)]
 pub(super) struct Sizes {
@@ -228,22 +219,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.reveal_mount(row.id, block, inline, writes).map(Some)
     }
 
-    /// A synthetic touch needs pointer handlers or a complete view fixture.
-    pub fn pointer_mount(&self, node: u32) -> Result<Option<u32>, Verdict> {
-        let session = self
-            .session
-            .as_ref()
-            .filter(|_| self.authored_test())
-            .ok_or(Verdict::AppRefused)?;
-        let id = session.reader().resolve(node).ok_or(Verdict::Dropped)?;
-        let mount = self.focusable_mount(id).ok_or(Verdict::Dropped)?;
-        let bound = [TouchPhase::Down, TouchPhase::Move, TouchPhase::Up]
-            .into_iter()
-            .any(|phase| session.handler(id, pointer_kind(phase)).is_some());
-        let mapped = self.view_binding(id, EventKind::Pointerdown).is_some();
-        Ok((bound || mapped).then_some(mount))
-    }
-
     /// The axis along which a plain drag scrolls this box, or `None` if a finger does not scroll it.
     pub fn test_scroll_horizontal(&self, node: u32) -> Option<bool> {
         let (session, id) = self.mounted_node(node).filter(|_| self.authored_test())?;
@@ -345,45 +320,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.test_scroll_horizontal(node) == Some(horizontal)
         };
         bound || takes_all || moves || may_drag_along(&self.plan, &site, horizontal)
-    }
-
-    pub(crate) fn authored_touch(&mut self, touch: Touch, writes: &mut Vec<Write>) -> Verdict {
-        let (phase, local, client) = (touch.phase, touch.offset, touch.client);
-        if self.pointer_mount(touch.node) != Ok(Some(touch.mount))
-            || !local.iter().chain(&client).all(|x| (*x as f32).is_finite())
-        {
-            return Verdict::Dropped;
-        }
-        let session = self.session.as_ref().unwrap();
-        let id = session.reader().resolve(touch.node).unwrap();
-        let kind = pointer_kind(phase);
-        let bound = session.handler(id, kind).is_some();
-        if let Some(verdict) = self.deliver_view_message(id, kind, Some(local), writes) {
-            return verdict;
-        }
-        if !bound {
-            return Verdict::Accepted;
-        }
-        let button = if phase == TouchPhase::Move { -1. } else { 0. };
-        let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
-        let dev = self.inspect.dev.as_mut().expect("an authored test");
-        let last = dev
-            .touched
-            .replace(client)
-            .filter(|_| phase != TouchPhase::Down);
-        let moved = last.map_or([0.; 2], |[x, y]| [client[0] - x, client[1] - y]);
-        let facts = self.session.as_ref().unwrap().pointer_facts(id, moved);
-        let record = crate::input::pointer_record(
-            "touch",
-            local,
-            client,
-            button,
-            buttons,
-            buttons / 2.,
-            0,
-            facts,
-        );
-        self.deliver_action_args(id, kind, &[record], writes)
     }
 
     pub(crate) fn authored_reveal(&mut self, node: u32, writes: &mut Vec<Write>) -> Verdict {

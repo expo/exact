@@ -24,6 +24,7 @@ mod mounts;
 mod named;
 mod offline_images;
 mod streams;
+mod touch;
 mod unlaid;
 mod viewport;
 mod views;
@@ -267,8 +268,10 @@ pub(super) struct DevState {
     pub(super) authored: bool,
     views: Option<Rc<BTreeMap<String, views::View>>>,
     focused: Option<Mount>,
-    /// Where the last touch was in the window.
-    touched: Option<[f64; 2]>,
+    /// The finger of a test's drag, from its touch to its lift.
+    contact: Option<touch::Contact>,
+    /// The requests that their time limit ended.
+    pub(super) timed_out: Vec<u64>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
@@ -298,7 +301,8 @@ impl DevState {
             authored: false,
             views: None,
             focused: None,
-            touched: None,
+            contact: None,
+            timed_out: Vec::new(),
             autofocus: None,
             tracks_context: false,
             open_menu: None,
@@ -485,6 +489,24 @@ impl CoreEngine {
         Ok(seek.and_then(|(until_ms, _)| {
             (self.now_ms() < until_ms).then_some(TestClock::Resume { until_ms, fired })
         }))
+    }
+
+    /// Whether its time limit ended this request.
+    pub fn timed_out(&self, ticket: u64) -> bool {
+        let dev = self.inspect.dev.as_ref();
+        dev.is_some_and(|dev| dev.timed_out.contains(&ticket))
+    }
+
+    /// Whether this names a mutation, whose requests are sends.
+    pub fn sends(&self, name: &str) -> bool {
+        let mut rows = self.plan.mutations.iter();
+        rows.any(|row| self.plan.str(row.name) == name)
+    }
+
+    /// The first baseline that layout measured, from the top of this box.
+    pub fn measured_baseline(&self, node: u32) -> Option<f32> {
+        let (session, id) = self.mounted_node(node)?;
+        Some(session.core().layout_output(id)?.points()[4])
     }
 
     /// Preserve the live viewport and unrelated host facts across authored changes.
@@ -899,7 +921,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
             Event::Reveal { node } => (*node, EventKind::Scroll),
-            Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
+            Event::Touch(touch) => (touch.node, touch::pointer_kind(touch.phase)),
             Event::View(sent) => (sent.node, EventKind::Message),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),

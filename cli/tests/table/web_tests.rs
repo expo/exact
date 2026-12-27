@@ -1,5 +1,7 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/agreement.rs"]
+mod agreement;
 #[path = "web_tests/function_requests.rs"]
 mod function_requests;
 #[path = "web_tests/gestures.rs"]

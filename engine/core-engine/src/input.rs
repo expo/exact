@@ -560,6 +560,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
                     return Verdict::Dropped;
                 }
+                // A key goes to the focused element, which can have `aria-disabled`.
+                #[cfg(exact_engine_development)]
+                if !matches!(event, Event::Enter { .. }) && self.aria_disabled(&reader, id) {
+                    return Verdict::Dropped;
+                }
                 let paste = matches!(event, Event::Paste { .. });
                 let (kind, payload) = if let Event::Text { text, .. } | Event::Paste { text, .. } =
                     event
