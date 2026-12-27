@@ -721,6 +721,7 @@ component Chapters:
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
 - On the web, iOS and macOS, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
+- On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
 ### Hold new rows while a finger drags a list
@@ -935,7 +936,7 @@ component Slides:
 - "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
 - `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
 - An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
-- The web, macOS and standalone iOS apps send `intersect`. `exact check` refuses it for Android, Linux and Windows. `exact test` accepts it and never runs its action.
+- The web, macOS and iOS send `intersect`. `exact check` refuses it for Android, Linux and Windows, and for an iOS app with a `canvas` drawer or `worlds`. `exact test` accepts it and never runs its action.
 
 ### Pull to refresh
 
