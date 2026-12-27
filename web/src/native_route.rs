@@ -449,7 +449,7 @@ fn check_expr_reason_inner(
 
 /// Whether `gate` reads a `pending` flag. A page shows a read as pending until the app settles
 /// its gate, so the page cannot tell whether such a gate is closed.
-fn reads_pending(plan: &Plan, gate: exact_plan::Code) -> bool {
+pub(crate) fn reads_pending(plan: &Plan, gate: exact_plan::Code) -> bool {
     plan.any_instruction(vec![gate], |i| i.op == Opcode::PendingResource)
 }
 
