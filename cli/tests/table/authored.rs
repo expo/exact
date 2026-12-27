@@ -61,6 +61,43 @@ fn linux_and_macos_admit_an_error_action_on_a_file_input() {
 }
 
 #[test]
+fn only_finder_drop_targets_admit_import_errors() {
+    let check = |host: &str, attributes: &str| {
+        let source = format!(
+            r#"component App:
+  state result = ""
+  action receive:
+    result = "Done"
+  action failed(message: string):
+    result = message
+  view:
+    column drop=receive {attributes}:
+      link href="/notes" draggable=true dataTransfer=DataTransfer(text="Tea", type="x-exact/card", data="42"):
+        text "Tea"
+      text result
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        )
+        .0
+    };
+    let files = r#"dropAccept="x-exact/file" error=failed"#;
+    let out = check("macos", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["ios", "android", "linux", "macos"] {
+        let local = r#"dropAccept="x-exact/card" error=failed"#;
+        let out = check(host, if host == "macos" { local } else { files });
+        let refusal = finding(&out, "handlers.drop-error").expect(host);
+        assert!(refusal.message.contains("Remove `error`"), "{refusal:?}");
+    }
+    let out = check("macos", "");
+    let refusal = finding(&out, "handlers.drop-target").unwrap();
+    assert!(refusal.message.contains("text/csv,.csv"), "{refusal:?}");
+}
+
+#[test]
 fn android_rotation_requires_a_leaf_after_mounting() {
     let source = br#"component App:
   state shown = true

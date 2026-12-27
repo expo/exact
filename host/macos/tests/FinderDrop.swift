@@ -51,6 +51,10 @@ func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(Strin
 func forgetPickedFiles(_ view: SessionView, _ directory: URL) {
   view.registered.removeAll { $0 == directory.lastPathComponent }
 }
+final class AppRoutePane: NSView {}
+final class MacRouteSheet: NSWindow {
+  weak var host: SessionView?
+}
 final class SessionView: NSView {
   var views: [UInt32: NSView] = [:]
   var snapshot: Snapshot? = Snapshot()
@@ -144,16 +148,24 @@ try MainActor.assumeIsolated {
   drag.draggingLocation.x += 1
   precondition(accepts() && drag.reads == reads, "A move read the files again")
   let other = SessionView(frame: frame)
-  let second = NSWindow(
+  let second = MacRouteSheet(
     contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-  second.contentView = other
+  second.host = other
+  let pane = AppRoutePane(frame: frame)
+  second.contentView = pane
+  pane.addSubview(other)
   let sibling = SceneBoxView(frame: frame)
   other.addSubview(sibling)
   other.views[7] = sibling
   drag.draggingDestinationWindow = second
   precondition(other.localLinkDrop(drag, commit: false) == true)
-  other.exitLocalDrag(drag)
+  pane.draggingEnded(drag)
   precondition(other.events.last == .localleave && host.events.last == .localover)
+  // Reuse the sequence number to detect a retained pasteboard offer.
+  let afterEnd = drag.reads
+  precondition(other.localLinkDrop(drag, commit: false) == true)
+  precondition(drag.reads > afterEnd, "The sheet kept the previous drag's files")
+  pane.draggingEnded(drag)
   drag.draggingDestinationWindow = window
   host.exitLocalDrag(drag)
   precondition(host.events.last == .localleave)
@@ -353,9 +365,20 @@ try MainActor.assumeIsolated {
   host.views[7] = box
   release(Array(repeating: a, count: 500))
   _ = drops()
+
+  // Finder's file type can identify a file without a filename extension.
+  let picture = folder.appendingPathComponent("Picture")
+  try Data("picture".utf8).write(to: picture)
+  try manager.setAttributes(
+    [.hfsTypeCode: NSHFSTypeCodeFromFileType("'PNGf'")], ofItemAtPath: picture.path)
+  filter("image/*")
+  release([picture])
+  let images = try drops().map(contents)
+  precondition(images == ["picture"] && host.values.last!.contains("\0image/png\0"))
+
   let removed = removals.load()
   atexit_b {
-    precondition(removals.load() == removed + 5)
+    precondition(removals.load() == removed + 6)
     precondition((try? manager.contentsOfDirectory(atPath: picked.path)) == [])
     try? manager.removeItem(at: folder)
   }

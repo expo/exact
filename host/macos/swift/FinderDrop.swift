@@ -31,8 +31,11 @@ private struct FinderFilter {
       }
     }
     guard needsType else { return false }
-    guard let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-    else { return hovering }
+    var type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+    if type == nil && !hovering {
+      type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType
+    }
+    guard let mime = type?.lowercased() else { return hovering }
     return types.contains { token in
       token.hasSuffix("/*") ? mime.hasPrefix(token.dropLast()) : token == mime
     }
@@ -53,7 +56,7 @@ final class MacFileDrops {
     exit(nil)
   }
 
-  fileprivate func ended(_ sender: NSDraggingInfo) {
+  func ended(_ sender: NSDraggingInfo) {
     if offer?.number == sender.draggingSequenceNumber { offer = nil }
   }
 
@@ -190,12 +193,5 @@ final class MacFileDrops {
       }
     }
     return true
-  }
-}
-
-extension SessionView {
-  override func draggingEnded(_ sender: NSDraggingInfo) {
-    fileDrops.ended(sender)
-    exitLocalDrag(sender)
   }
 }
