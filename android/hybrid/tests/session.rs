@@ -1408,6 +1408,10 @@ mod scroll_end;
 mod scroll_drag;
 
 #[cfg(exact_native)]
+#[path = "session/pinch.rs"]
+mod pinch;
+
+#[cfg(exact_native)]
 #[path = "session/pointer.rs"]
 mod pointer;
 #[path = "session/scroll_zoom.rs"]

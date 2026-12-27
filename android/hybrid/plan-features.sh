@@ -62,6 +62,7 @@ read_plan_features() {
         has_layout_motion:--has-layout-motion \
         has_line_room:--has-line-room \
         has_link_role:--has-link-role \
+        has_pinch:--has-pinch \
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
         has_live_options:--has-live-options \

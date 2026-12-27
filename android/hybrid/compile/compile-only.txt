@@ -74,6 +74,7 @@ OffsetWakeStubKt.class
 OpenUrlStubKt.class
 OptionGroupsStubKt.class
 OptionLinesStubKt.class
+PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
 PointerInputStubKt.class
@@ -117,6 +118,7 @@ TextDecorationStubKt.class
 TextGroupsStubKt.class
 TextLanguageStubKt.class
 TextSelectionStubKt.class
+TextureHolderKt.class
 TileReorderStubKt.class
 TimePickerStubKt.class
 TogglesStubKt.class
