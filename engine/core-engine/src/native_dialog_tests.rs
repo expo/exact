@@ -23,6 +23,8 @@ fn dialog_rows_follow_published_positions() {
                 closes: 0,
                 detents: String::new(),
                 grabber: 0,
+                #[cfg(exact_apple_backdrop)]
+                backdrop: None,
                 #[cfg(exact_popover_side)]
                 side: 0,
                 popover: false,

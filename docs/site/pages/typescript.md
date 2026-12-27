@@ -569,7 +569,7 @@ A `secret.keep` name needs a simpler value in two places:
 - A source in an iOS app with `auth` in `app.json` [uses the secret in a header](sign-in.md#use-another-secret-in-a-header).
 - A hostless test names the secret in `stored secret`, `expect stored secret` or `fail secret`.
 
-There, write all the grants in one plain string literal, such as `export const grants = "secret.keep device.key"`, or in one template without `${…}`. If you use `+`, `join` or a constant, or include a `clock` or `crypto.random` line, the compiler reports `app-auth-source-secret` for the header, and `exact test` refuses the test steps.
+There, write all the grants in one plain string literal, such as `export const grants = "secret.keep device.key"`, or in one template without `${…}`. If you use `+`, `join` or a constant, the compiler reports `app-auth-source-secret` for the header, and `exact test` refuses the test steps.
 
 Named sources receive no `Storage` object. Native builds and the hostless runner refuse `sqlite.open` in `grants`. For [data kept on the device](data.md), check which hosts support `persist` and `collection`. If your iOS app needs SQLite, [keep the connection on a Swift module](#keep-a-client-for-one-ios-session) and expose each transaction as one async operation.
 

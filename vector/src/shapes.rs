@@ -66,6 +66,39 @@ impl Drawing {
         Ok(Self { record: Arc::new(record), path_lengths, templates })
     }
 
+    /// Reads what [`crate::bake_uikit`] and its like write: each site's drawing.
+    pub fn read_catalogue(bytes: &[u8]) -> Result<Vec<(u32, Self)>, &'static str> {
+        const SHORT: &str = "a catalogue of drawings is cut short";
+        let mut rest = bytes;
+        let number = |rest: &mut &[u8]| {
+            let (four, after) = rest.split_first_chunk().ok_or(SHORT)?;
+            *rest = after;
+            Ok::<u32, &'static str>(u32::from_le_bytes(*four))
+        };
+        let mut drawings: Vec<(u32, Self)> = vec![];
+        for _ in 0..number(&mut rest)? {
+            let (site, length) = (number(&mut rest)?, number(&mut rest)? as usize);
+            // A drawing like an earlier one names the site of that.
+            let (from, mut drawing) = if length == 0 {
+                let earlier = number(&mut rest)?;
+                let (from, drawing) = drawings
+                    .iter()
+                    .find(|(site, _)| *site == earlier)
+                    .ok_or("a drawing names one that is not there")?;
+                (*from, drawing.clone())
+            } else {
+                let record = rest.split_at_checked(length).ok_or(SHORT)?;
+                rest = record.1;
+                (0, Self::read(record.0)?)
+            };
+            for row in &mut Arc::make_mut(&mut drawing.record).rows {
+                row.site = row.site - from + site;
+            }
+            drawings.push((site, drawing));
+        }
+        Ok(drawings)
+    }
+
     /// The values that follow state, colours among them.
     pub fn rows(&self) -> &[Row] {
         &self.record.rows

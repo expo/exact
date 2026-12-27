@@ -4,6 +4,7 @@ public interface WindowManager {
     class LayoutParams extends ViewGroup.LayoutParams {
         public static final int FLAG_BLUR_BEHIND = 0x4;
         public int flags;
+        public float dimAmount = -1f;
         private int blur;
 
         public LayoutParams() { super(MATCH_PARENT, MATCH_PARENT); }

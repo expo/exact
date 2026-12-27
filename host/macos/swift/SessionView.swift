@@ -65,7 +65,7 @@ final class SessionView: SessionViewBase {
   var wakeStorage, imageLoaderStorage, vectorStoreStorage, fontRegistryStorage: AnyObject?
   var originStartupStorage, toolbarHostStorage, controlServerStorage: AnyObject?
   var menuHostStorage, dialogHostStorage, dragDropHostStorage: AnyObject?
-  var workspaceStorage, boxShadowHostStorage: AnyObject?
+  var workspaceStorage, boxShadowHostStorage, canonicalStorage: AnyObject?
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
   let fileDrops = MacFileDrops()
@@ -209,6 +209,7 @@ final class SessionView: SessionViewBase {
     retiredViews = MacRetiredViews()
     glassBackdrops = MacGlassBackdrops()
     fieldMaterials = MacFieldMaterials()
+    closeMacCanonical(self)
     closeClipboardWriter(self)
     cancelAppClock(self)
     callsStorage = nil
@@ -401,6 +402,7 @@ final class SessionView: SessionViewBase {
       return
     }
     resizeViewport(session)
+    showMacCanonical(self)
   }
 
   private func resizeViewport(_ session: UnsafeMutableRawPointer) {
@@ -418,6 +420,7 @@ final class SessionView: SessionViewBase {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     refreshAllAppearances()
+    showMacCanonical(self)
   }
 
   private(set) var textScale: CGFloat = 1
@@ -969,7 +972,9 @@ final class SessionView: SessionViewBase {
         content.layer?.backgroundColor = (own ?? .windowBackgroundColor).cgColor
       }
     }
+    let still = stillMacCanonical(self)
     cacheMacDisplay(self, content, area, picture)
+    for (layer, contents) in still { layer.contents = contents }
     if bare { content.layer?.backgroundColor = nil }
   }
 

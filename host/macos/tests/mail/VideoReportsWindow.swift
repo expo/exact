@@ -1,4 +1,4 @@
-import AVFoundation
+import AVKit
 
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
@@ -74,6 +74,15 @@ extension ExactMacAppDelegate {
     press("toggle")
     clear()
 
+    // The speed menu changes a stopped video without starting it.
+    let video = host.views[find("clip")!] as! SceneVideoView
+    let transport = video.controls as! AVPlayerView
+    for rate: Float in [1.5, 1] {
+      transport.selectSpeed(transport.speeds.first { $0.rate == rate }!)
+      expect(["x\(rate == 1 ? "1" : "1.5")"], "the speed \(rate)")
+      guard player().rate == 0, player().defaultRate == rate else { fatalError("speed \(rate)") }
+    }
+
     for _ in 0..<2 {
       press("last")
       expect(["7.7"], "a move of a paused video")
@@ -117,6 +126,7 @@ extension ExactMacAppDelegate {
       if loops {
         press("rewind")
         expect(["length", "8"], "a video after a broken one")
+        precondition(player().defaultRate == 1.25)
         press("loop")
       }
     }
