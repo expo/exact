@@ -121,6 +121,7 @@ pub(super) fn bridges(
         ("VideoAlphaStubKt", false, &[]),
         ("PictureNative", picture, &["unavailable"]),
         ("VideoPictureStubKt", false, &[]),
+        ("VideoPosterStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),

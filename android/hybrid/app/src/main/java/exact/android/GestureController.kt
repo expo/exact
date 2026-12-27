@@ -463,12 +463,16 @@ class GestureController(
 
     /**
      * Give an element with a gesture its authored value, and return whether it now plays. A property that a finger
-     * holds ignores the value.
+     * holds ignores the value. The translation of [box] also has the percentages of its style.
      */
-    private fun observe(id: Int, prop: Int, x: Float, y: Float, now: Double, still: Boolean): Boolean {
-        val changed = Native.gestureObserveStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), now)
+    private fun observe(id: Int, prop: Int, x: Float, y: Float, now: Double, still: Boolean, box: SceneNode? = null): Boolean {
+        val z = if (box != null && prop == 0) scene.transforms.txPct(id).toDouble() else 0.0
+        val w = if (box != null && prop == 0) scene.transforms.tyPct(id).toDouble() else 0.0
+        val width = box?.shownWidth?.toDouble() ?: 0.0
+        val height = box?.shownHeight?.toDouble() ?: 0.0
+        val changed = Native.gestureObserveStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), z, w, width, height, now)
         if (MOTION_TRANSACTION && still && changed) {
-            check(Native.gestureSetBoxStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), 0.0, 0.0, 0.0, 0.0,
+            check(Native.gestureSetBoxStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), z, w, width, height,
                 LAND, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, now))
             return false
         }
@@ -476,7 +480,7 @@ class GestureController(
     }
 
     private fun syncTransform(node: SceneNode, now: Double, still: Boolean = false) =
-        node.observeTransform { property, x, y -> observe(node.id, property, x, y, now, still) }
+        node.observeTransform { property, x, y -> observe(node.id, property, x, y, now, still, node) }
 
     private fun syncAuthored(node: SceneNode, binding: MotionBinding, now: Double, still: Boolean = false): Boolean {
         if (binding.kind != 0) {
@@ -520,7 +524,9 @@ class GestureController(
         for ((id, sample) in transforms) {
             if (Native.gestureSampleTransform(handle, id.toLong(), now, sampled)) active = true
             sample.readSample(sampled)
-            val photo = registrations[id]?.takeIf { it.kind == PHOTO_HANDLE }?.target ?: continue
+            val binding = registrations[id] ?: continue
+            if (binding.kind == 0) scene.nodes[id]?.let { sample.leaveAuthored(it) }
+            val photo = binding.target.takeIf { binding.kind == PHOTO_HANDLE } ?: continue
             // The scene applies the authored translation of a photo to the sample.
             if (scene.transforms.hasTransform(photo)) scene.nodes[photo]?.motion?.let {
                 sample.tx -= it.tx
@@ -556,8 +562,7 @@ class GestureController(
             sample.readSample(sampled, authored = true)
             // The scene applies the authored translation and angle to the sample.
             if (m.observesTranslate) {
-                sample.tx = sample.tx + node.shownWidth * sampled[6].toFloat() * 0.01f - scene.transforms.dx(node)
-                sample.ty = sample.ty + node.shownHeight * sampled[7].toFloat() * 0.01f - scene.transforms.dy(node)
+                sample.leaveAuthored(node)
             } else if (!scene.transforms.hasTransform(id)) {
                 sample.tx = m.tx
                 sample.ty = m.ty
@@ -579,6 +584,12 @@ class GestureController(
             if (styles.isNotEmpty()) (hostView as? ExactCanvasView)?.onFadeEnded()
         }
         return active
+    }
+
+    /** Resolve the sampled percentages, and leave out the translation that the scene applies to [node]. */
+    private fun TransformState.leaveAuthored(node: SceneNode) {
+        tx += node.shownWidth * sampled[6].toFloat() * 0.01f - scene.transforms.dx(node)
+        ty += node.shownHeight * sampled[7].toFloat() * 0.01f - scene.transforms.dy(node)
     }
 
     private fun syncReorderToNative(h: Long) {

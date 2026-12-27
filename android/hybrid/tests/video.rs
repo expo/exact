@@ -470,6 +470,71 @@ component App:
         );
     }
 
+    #[cfg(all(exact_canvas_images, exact_video_poster))]
+    #[test]
+    fn a_poster_is_an_image_of_its_video() {
+        let plan = compile_plan(
+            r##"
+component App
+  state cover = "assets/one.png"
+  action next
+    cover = "https://example.org/two.png"
+  action drop
+    cover = ""
+  view
+    column
+      video "assets/a.mp4" poster=cover color="#ff0000" width=320 height=180
+      video "assets/b.mp4" poster="assets/b.png" object-fit="cover" width=320 height=180
+      video "assets/c.mp4" color="#ff0000" width=320 height=180
+      button press=next
+        text "Next"
+      button press=drop
+        text "Drop"
+"##,
+        );
+        assert!(exact_core_plan::native_tables::video_poster(
+            &exact_plan::Plan::decode(&plan).unwrap()
+        ));
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = crate::wire::Mirror::default();
+        let first = session.take_and_acknowledge_delta().unwrap();
+        let videos = mirror.apply(&first).video.unwrap().upserts;
+        let seen = |mirror: &crate::wire::Mirror| {
+            videos
+                .iter()
+                .map(|video| {
+                    let node = &mirror.nodes[&video.node];
+                    (node.image_url.clone(), node.object_fit, node.has_text_color)
+                })
+                .collect::<Vec<_>>()
+        };
+        // Fit 1 is contain and 2 is cover, as on an image. The colour does not tint the poster.
+        let rest = [("assets/b.png".into(), 2, false), (String::new(), 0, false)];
+        let with = |source: &str, fit| {
+            let mut all = vec![(source.to_owned(), fit, false)];
+            all.extend(rest.clone());
+            all
+        };
+        assert_eq!(seen(&mirror), with("assets/one.png", 1));
+        for (label, source, fit) in [("Next", "https://example.org/two.png", 1), ("Drop", "", 0)] {
+            let (id, generation) = find_button(&session, label);
+            assert!(session.press(session.snapshot().header.revision, id, generation, 10));
+            let frame = session.take_and_acknowledge_delta().unwrap();
+            assert!(
+                mirror.apply(&frame).video.is_none(),
+                "{label}: the player stays"
+            );
+            assert_eq!(seen(&mirror), with(source, fit), "{label}");
+        }
+    }
+
     #[cfg(exact_android_canvas)]
     #[test]
     fn video_controls_projects_bit5_and_toggles_dynamically_in_exvd() {
@@ -754,7 +819,6 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     assert!(canvas_kt.contains("videoPreLayerPunch"));
     assert!(canvas_kt.contains("node.isCovered"));
     assert!(real.contains("punchVideoDescendants"));
-    assert!(real.contains("MAX_SCENE_DEPTH"));
     assert!(real.contains("projectVideoGeometry"));
     assert!(real.contains("planPreparedPlayback"));
     assert!(real.contains("collectVideoPaintOrder"));
@@ -813,6 +877,10 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/VideoGeometry.kt"),
     )
     .unwrap();
+    let (_, traversal) = video_geom
+        .split_once("fun collectVideoPaintOrder(")
+        .unwrap();
+    assert!(traversal.contains("MAX_SCENE_DEPTH"));
     for (name, text) in [
         ("ExactCanvasView.kt", &canvas_kt),
         ("CanvasPrimitives.kt", &primitives_kt),
