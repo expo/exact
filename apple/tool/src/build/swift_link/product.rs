@@ -201,6 +201,7 @@ pub(super) fn link_and_finalize(
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "the sources in apple/share" => ["ShareInbox", "receiveSharedText", "AccountShare"];
         hooks.shortcuts && hooks.pad_buttons, "a controller button in `aria-keyshortcuts`", "PadKeys.swift" => ["PadKeys"];
+        ctx.own.packages.reminder_paths, "`tapUrl`", "ReminderTap.swift" => ["ReminderTap"];
         hooks.icon_rows, "a row in the menu of the app's icon", "IconMenu.swift" => ["IconMenu"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];

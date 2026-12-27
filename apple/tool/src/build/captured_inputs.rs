@@ -305,6 +305,14 @@ pub(super) fn add_event_sources(
 }
 
 impl super::swift_hooks::SwiftHooks {
+    pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
+        sources.swift(
+            keyboard || self.viewport || self.growing_textarea,
+            "keyboard/LayoutAnimation",
+        );
+        sources.swift(self.growing_textarea, "keyboard/FieldResize");
+    }
+
     pub(crate) fn select_editors(
         &mut self,
         header: bool,
@@ -332,6 +340,7 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes, "controls/SearchSegments");
         sources.swift(detail, "search/SearchResults");
         sources.swift(keyboard, "keyboard/KeyboardHost");
+        self.layout_sources(keyboard, sources);
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/DecoratedTextArea");

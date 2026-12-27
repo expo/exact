@@ -60,6 +60,7 @@ final class Snapshot {
 func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
 
 @MainActor final class SessionView: UIView {
+  var joinsLayout = false
   let snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   let reports = ScrollReports()
