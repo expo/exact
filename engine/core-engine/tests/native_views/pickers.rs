@@ -528,7 +528,7 @@ fn date_suggestions_follow_the_list_without_changing_the_day() {
     }
 }
 
-#[cfg(exact_show_picker)]
+#[cfg(any(exact_show_picker, not(exact_core_product)))]
 #[test]
 fn only_a_press_can_open_one_picker() {
     use exact_core_engine::HostCommand::{Blur, ShowPicker};

@@ -64,7 +64,7 @@ pub enum HostCommand<Id = u32, Target = u32> {
     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
     Frame(Id, FrameCommand),
     SelectText(Id),
-    #[cfg(exact_show_picker)]
+    #[cfg(any(exact_show_picker, not(exact_core_product)))]
     ShowPicker(Id),
     ReplaceText(Id, Box<TextReplacement>),
     /// A Markdown command and its argument, for the selection of the named editor.
@@ -515,7 +515,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         input: Option<(exact_core::SlotId, exact_plan::EventKind)>,
     ) {
         let origin = input.map(|(id, _)| id);
-        #[cfg(exact_show_picker)]
+        #[cfg(any(exact_show_picker, not(exact_core_product)))]
         let mut activation = matches!(input, Some((_, exact_plan::EventKind::Press)));
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {
             return;
@@ -543,7 +543,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_mac_text_export)]
             "saveFile" => n == 4,
             "selectText" => apple || authored || cfg!(exact_field_commands),
-            #[cfg(exact_show_picker)]
+            #[cfg(any(exact_show_picker, not(exact_core_product)))]
             "showPicker" => n == 1,
             "setRangeText" | "format" => apple && !authored,
             "setSelectionRange" => {
@@ -622,7 +622,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             let command = match (name.as_str(), args.as_slice()) {
-                #[cfg(exact_show_picker)]
+                #[cfg(any(exact_show_picker, not(exact_core_product)))]
                 ("showPicker", [id]) => {
                     let Some(id) = id.as_str().filter(|s| !s.is_empty()) else {
                         continue;
@@ -985,7 +985,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),
-                #[cfg(exact_show_picker)]
+                #[cfg(any(exact_show_picker, not(exact_core_product)))]
                 ShowPicker(id) => node(&id).map(ShowPicker),
                 RemoveAllRanges => Some(RemoveAllRanges),
                 TextRange(id, mut range) => {

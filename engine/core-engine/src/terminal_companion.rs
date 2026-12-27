@@ -327,7 +327,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
-                    #[cfg(exact_show_picker)]
+                    #[cfg(any(exact_show_picker, not(exact_core_product)))]
                     ShowPicker(_) => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                     Frame(..) => continue,

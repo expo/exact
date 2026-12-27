@@ -9,6 +9,8 @@ final class Observe: XCTestCase {
     let clock = app.buttons["Clock"].firstMatch
     XCTAssertTrue(clock.waitForExistence(timeout: 15), app.debugDescription)
     let wheel = app.pickerWheels.firstMatch
+    app.buttons["Hidden"].tap()
+    XCTAssertFalse(app.buttons["Second"].exists, app.debugDescription)
     clock.tap()
     XCTAssertFalse(wheel.exists)
     app.buttons["Blocked"].tap()

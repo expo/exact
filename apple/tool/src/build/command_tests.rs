@@ -652,7 +652,10 @@ fn only_a_callable_image_copy_needs_the_grant_and_capture() {
 
 #[test]
 fn only_uikit_links_the_picker_command_and_only_on_demand() {
-    use crate::build::{core_product::Selected, BuildAction};
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
     let standalone = |plan: &Plan| {
         let mut product = Selected::of(&BuildAction::Link);
         product
@@ -690,6 +693,14 @@ fn only_uikit_links_the_picker_command_and_only_on_demand() {
                 .missing;
             assert!(gaps.contains_key("command.showPicker"), "{gaps:?}");
         }
+        let mut seed = Selected::of(&BuildAction::LinkOwn(Own::Seed));
+        let error = seed
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap_err();
+        assert!(
+            error.contains("showPicker") && error.contains("core-seed"),
+            "{error}"
+        );
         let product = standalone(&plan);
         assert!(
             product.is_core(),

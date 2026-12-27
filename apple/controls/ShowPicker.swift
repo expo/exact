@@ -9,6 +9,15 @@ extension SessionView {
       snapshot.acceptsTarget(id, generation: node.generation),
       isSystemPicker(self, button) || node.kind == SceneKind.select.rawValue
     else { return }
+    // A select needs a rendered menu anchor. Inputs can use a separate button.
+    if node.kind == SceneKind.select.rawValue {
+      guard !button.isHidden else { return }
+      var current: UInt32? = id
+      while let key = current {
+        if snapshot.displayNone(key) { return }
+        current = UInt32(exactly: snapshot.parent(key))
+      }
+    }
     if #available(iOS 17.4, *) {
       button.performPrimaryAction()
     } else if button.showsMenuAsPrimaryAction {
