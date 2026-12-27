@@ -1029,6 +1029,28 @@ fn push_through_generated_calls() {
 }
 
 #[test]
+#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
+fn timed_reminders_through_generated_calls() {
+    set_link_inputs();
+    let main = "exact.android.TimedReminderTestKt";
+    run_with_doubles("notifications", "timed", main, &["android", "alarms"]);
+
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/timed");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("staged");
+    stage_package(&app, &out);
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    for part in [
+        "exact.modules.exact_notifications.ReminderReceiver",
+        "android.intent.action.BOOT_COMPLETED",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+    ] {
+        assert!(manifest.contains(part), "{part} is not in {manifest}");
+    }
+}
+
+#[test]
 #[ignore = "requires the Android SDK, Gradle and Java 17 or newer"]
 fn only_an_iframe_with_a_tab_setting_links_webkit() {
     set_link_inputs();

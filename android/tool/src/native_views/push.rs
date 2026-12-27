@@ -1,4 +1,5 @@
-//! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`, or reads `pushEvents`.
+//! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`, or reads `pushEvents`,
+//! and the alarms of one that sets a time for a reminder.
 
 use super::{libraries::Libraries, library, maps, scanner, webkit, write, Result};
 use exact_module_schema::{local, Target};
@@ -9,23 +10,26 @@ use std::path::Path;
 
 const SETTINGS: &str = "google-services.json";
 
-/// The package that serves the push calls of an app.
-fn provider(plan: &exact_plan::Plan) -> Option<&str> {
-    let mut calls = plan.modules.iter().filter_map(|row| {
-        let push = matches!(local::request_slice(plan.str(row.request)), Some("push" | "events"));
-        push.then(|| plan.str(row.package))
-    });
-    calls.find(|id| local::provider_interface(id) == notifications::PACKAGE_ID)
+pub(crate) fn used(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|row| {
+        local::provider_interface(plan.str(row.package)) == notifications::PACKAGE_ID
+            && matches!(
+                local::request_slice(plan.str(row.request)),
+                Some("push" | "events")
+            )
+    })
 }
 
-pub(crate) fn used(plan: &exact_plan::Plan) -> bool {
-    provider(plan).is_some()
+/// Whether a reminder of the app waits for a time.
+pub(super) fn waits(plan: &exact_plan::Plan) -> bool {
+    let mut times = local::REMINDER_TIMES.iter();
+    times.any(|option| local::reminds_with(plan, option))
 }
 
 /// The packages in the release record: those with libraries that the build links.
 pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     let mut ids = library::app_modules(plan);
-    ids.extend(provider(plan).map(local::provider_interface));
+    ids.extend((used(plan) || waits(plan)).then_some(notifications::PACKAGE_ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
     ids.extend(maps::used(plan).then_some(maps::ID));
@@ -35,21 +39,27 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
 /// The release record. It ties the APK to the libraries of this package too.
 pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u8>>> {
     let mut linked = Vec::new();
-    if let Some(id) = provider(plan) {
-        let schema = local::reminder_provider(plan, id, notifications::schema())?;
-        let settings =
-            std::fs::read_to_string(app.join(SETTINGS)).map_err(|e| format!("{SETTINGS}: {e}"))?;
-        let files = notifications::ANDROID_PUSH_PROJECT.map(|(_, text)| text);
+    if used(plan) || waits(plan) {
+        let id = format!("local/{}", notifications::PACKAGE_ID);
+        let schema = local::reminder_provider(plan, &id, notifications::schema())?;
         let mut hash = Sha256::new();
-        for text in [
-            notifications::ANDROID_PUSH_SOURCE,
-            notifications::ANDROID_PUSH_MANIFEST,
-            &settings,
-        ]
-        .into_iter()
-        .chain(files)
-        {
-            hash.update(Sha256::digest(text));
+        if used(plan) {
+            let settings = std::fs::read_to_string(app.join(SETTINGS))
+                .map_err(|e| format!("{SETTINGS}: {e}"))?;
+            for text in [
+                notifications::ANDROID_PUSH_SOURCE,
+                notifications::ANDROID_PUSH_MANIFEST,
+                &settings,
+            ]
+            .into_iter()
+            .chain(notifications::ANDROID_PUSH_PROJECT.map(|(_, text)| text))
+            {
+                hash.update(Sha256::digest(text));
+            }
+        }
+        if waits(plan) {
+            hash.update(Sha256::digest(notifications::ANDROID_ALARMS_SOURCE));
+            hash.update(Sha256::digest(notifications::ANDROID_ALARMS_MANIFEST));
         }
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(notifications::PACKAGE_ID.into(), digest)].into()));
@@ -131,6 +141,12 @@ pub(super) fn link(libraries: &mut Libraries, dir: &Path, min_sdk: u32) -> Resul
             min_sdk,
         )
         .map_err(|e| format!("Push on Android links Firebase with Gradle. {e}"))
+}
+
+/// Declare the receiver that Android wakes for a reminder.
+pub(super) fn link_alarms(libraries: &mut Libraries, dir: &Path, min_sdk: u32) -> Result<()> {
+    let manifest = notifications::ANDROID_ALARMS_MANIFEST;
+    libraries.link_package(notifications::PACKAGE_ID, &[], manifest, None, dir, min_sdk)
 }
 
 #[cfg(test)]

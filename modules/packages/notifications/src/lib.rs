@@ -29,6 +29,9 @@ pub use exact_module_schema::local::NOTIFICATIONS as PACKAGE_ID;
 pub const ANDROID_MANIFEST_PATH: &str = "android/AndroidManifest.xml";
 /// The provider that an app's build links for `scheduleLocal`. It needs no receiver.
 pub const ANDROID_SOURCE: &str = include_str!("../android/ReminderProvider.kt");
+/// What the build adds for a reminder with a time: the alarms, and the receiver that they wake.
+pub const ANDROID_ALARMS_SOURCE: &str = include_str!("../android/ReminderAlarms.kt");
+pub const ANDROID_ALARMS_MANIFEST: &str = include_str!("../android/alarms/AndroidManifest.xml");
 /// The provider and the service that the build adds for the push calls.
 pub const ANDROID_PUSH_SOURCE: &str = include_str!("../android/PushProvider.kt");
 /// What Firebase may declare in an app's manifest.
@@ -412,7 +415,8 @@ fn push_event() -> ShapeDecl {
                 doc: String::new(),
             })
             .into(),
-        doc: "A push that arrived while the page was open, or on the web a notification click.".into(),
+        doc: "A push that arrived while the page was open, or on the web a notification click."
+            .into(),
     }
 }
 
@@ -672,13 +676,13 @@ pub fn schema() -> ModuleSchema {
                         name: "at".into(),
                         ty: TypeRef::Float { min: None, max: None },
                         optional: true,
-                        doc: "Epoch milliseconds at which iOS and macOS show this reminder.".into(),
+                        doc: "Epoch milliseconds at which iOS, macOS and Android show this reminder.".into(),
                     },
                     FieldDecl {
                         name: "daily".into(),
                         ty: TypeRef::String { max_bytes: Some(16) },
                         optional: true,
-                        doc: "Local time, as in 08:30, at which iOS and macOS show this reminder every day.".into(),
+                        doc: "Local time, as in 08:30, at which iOS, macOS and Android show this reminder every day.".into(),
                     },
                 ],
                 result: TypeRef::Unit,

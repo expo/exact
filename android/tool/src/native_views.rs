@@ -582,6 +582,14 @@ pub(crate) fn stage_or_check(
                 push::sources(dir, &channels, !schema.streams.is_empty())?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
+            if push::waits(plan) {
+                write(dir, "ReminderAlarms.kt", notifications::ANDROID_ALARMS_SOURCE)?;
+                channels = format!(
+                    "{}, {}.ReminderAlarms()",
+                    Some(channels.as_str()).filter(|c| !c.is_empty()).unwrap_or("emptyList()"),
+                    notifications::KOTLIN_PACKAGE
+                );
+            }
             held.push_str(&format!("    private val reminders = exact.modules.exact_notifications.ReminderProvider({channels})\n"));
             closes.push("reminders.close()");
             let mut targets = Vec::new();
@@ -761,6 +769,9 @@ pub(crate) fn stage_or_check(
     if pushes {
         // After the app's modules, so that none of them uses what only this package approves.
         push::link(&mut libraries, dir, min_sdk)?;
+    }
+    if push::waits(plan) {
+        push::link_alarms(&mut libraries, dir, min_sdk)?;
     }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;

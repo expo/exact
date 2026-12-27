@@ -84,10 +84,29 @@ class Notification {
     }
 }
 
+/** Holds one alarm, as the platform does for one pending intent. The test decides when it goes off. */
+class AlarmManager {
+    companion object { const val RTC_WAKEUP = 0 }
+
+    var due: Long? = null
+    var exact: Boolean? = null
+    var wake: PendingIntent? = null
+    fun canScheduleExactAlarms() = false
+    fun setExactAndAllowWhileIdle(type: Int, due: Long, wake: PendingIntent) = set(due, wake, true)
+    fun setAndAllowWhileIdle(type: Int, due: Long, wake: PendingIntent) = set(due, wake, false)
+    fun cancel(wake: PendingIntent) { due = null }
+    private fun set(due: Long, wake: PendingIntent, exact: Boolean) {
+        this.due = due
+        this.wake = wake
+        this.exact = exact
+    }
+}
+
 class PendingIntent private constructor(val intent: Intent, val flags: Int) {
     companion object {
         const val FLAG_IMMUTABLE = 1
         const val FLAG_UPDATE_CURRENT = 2
         fun getActivity(context: Context, code: Int, intent: Intent, flags: Int) = PendingIntent(intent, flags)
+        fun getBroadcast(context: Context, code: Int, intent: Intent, flags: Int) = PendingIntent(intent, flags)
     }
 }

@@ -39,12 +39,14 @@ fn location_service(c: &Component) -> bool {
     c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
 }
 
-/// Whether a component is a service in the Kotlin of a local module or a standard package.
-pub(super) fn module_service(c: &Component) -> bool {
-    c.element == "service"
-        && ["exact.local.", "exact.modules."]
-            .iter()
-            .any(|package| c.name.starts_with(package))
+/// Whether the build compiles the component's class: a service in the Kotlin of a local module, or a
+/// service or a receiver in that of a standard package.
+pub(super) fn module_class(c: &Component) -> bool {
+    match c.element.as_str() {
+        "service" => c.name.starts_with("exact.local.") || c.name.starts_with("exact.modules."),
+        "receiver" => c.name.starts_with("exact.modules."),
+        _ => false,
+    }
 }
 
 pub(super) fn playback_permission(item: &BundleContribution) -> bool {

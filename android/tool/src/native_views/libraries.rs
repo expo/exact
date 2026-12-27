@@ -268,7 +268,7 @@ impl Runtime {
                 }
             } else if !matches!(
                 kind,
-                "service interface" | "service provider" | "module service"
+                "service interface" | "service provider" | "module class"
             ) {
                 errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
             }
@@ -287,9 +287,9 @@ impl Runtime {
                         "activity-alias" | "permission" | "uses-library"
                     ) =>
                 {
-                    // The class of a module's own service is compiled later, with the release class.
-                    let own = approvals::module_service(c);
-                    retain(if own { "module service" } else { &c.element }, &c.name);
+                    // The class of a module's own component is compiled later, with the release class.
+                    let own = approvals::module_class(c);
+                    retain(if own { "module class" } else { &c.element }, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
                             if value == "androidx.startup" {
@@ -324,26 +324,32 @@ impl Runtime {
     }
 }
 
-/// The release class. It creates each service of a module, so the compiler checks their classes.
+/// The release class. It creates each service and receiver of a module, so the compiler checks their
+/// classes.
 pub(super) fn release_source(marker: &str, selected: &[BundleContribution]) -> String {
-    let services: Vec<_> = selected
-        .iter()
-        .filter_map(|item| match item {
-            BundleContribution::AndroidComponent(c) if approvals::module_service(c) => {
+    let mut members = String::new();
+    for (element, class) in [
+        ("service", "android.app.Service"),
+        ("receiver", "android.content.BroadcastReceiver"),
+    ] {
+        let own = selected.iter().filter_map(|item| match item {
+            BundleContribution::AndroidComponent(c)
+                if c.element == element && approvals::module_class(c) =>
+            {
                 Some(format!("`{}`()", c.name.replace(['.', '$'], "`.`")))
             }
             _ => None,
-        })
-        .collect();
-    let mut source = format!("package exact.android.app\n\ninternal class {marker}");
-    if !services.is_empty() {
-        let services = services.join(", ");
-        source.push_str(&format!(
-            " {{\n    fun services() = listOf<android.app.Service>({services})\n}}"
-        ));
+        });
+        let own = own.collect::<Vec<_>>().join(", ");
+        if !own.is_empty() {
+            members.push_str(&format!("    fun {element}s() = listOf<{class}>({own})\n"));
+        }
     }
-    source.push('\n');
-    source
+    let source = format!("package exact.android.app\n\ninternal class {marker}");
+    if members.is_empty() {
+        return source + "\n";
+    }
+    format!("{source} {{\n{members}}}\n")
 }
 
 // JVMS 4.1, 4.4 and 4.6. Only a method declared on this concrete class

@@ -1727,7 +1727,7 @@ and registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS and macOS), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -1761,7 +1761,7 @@ replaces it.
 
 #### Remind at a set time
 
-On iOS and macOS, pass `at` to show a reminder once, as epoch milliseconds, or
+On iOS, macOS and Android, pass `at` to show a reminder once, as epoch milliseconds, or
 `daily` to show it every day at a local time.
 
 ```contract
@@ -1792,11 +1792,18 @@ also shows while the app is in front.
   reminder stays at 08:30 when the time zone or daylight saving time changes.
 - iOS keeps [the 64 reminders](https://developer.apple.com/documentation/uikit/uilocalnotification)
   of an app that are due first. One with `daily` counts once.
+- Android 12 and later can show a reminder
+  [up to an hour late](https://developer.android.com/develop/background-work/services/alarms#inexact),
+  or later while the phone saves battery. No reminder shows early.
+- A reminder that came due while an Android phone was off shows when the phone
+  starts. For this the build adds the permission `RECEIVE_BOOT_COMPLETED`, which
+  shows no request. After a person force-stops the app in Settings, its
+  reminders wait until the app next calls `scheduleLocal` or `cancelLocal`.
 
-`exact check` refuses `at` and `daily` for Android, Linux and the web, where a
-reminder shows when the call runs. Windows has no `scheduleLocal`. An app that
-also ships for one of them makes the call under
-`if page.platform == "ios" || page.platform == "macos":`, as
+`exact check` refuses `at` and `daily` for Linux and the web, where a reminder
+shows when the call runs. Windows has no `scheduleLocal`. An app that also ships
+for one of them makes the call under
+`if page.platform == "ios" || page.platform == "android":`, as
 [Call a package on some platforms only](#call-a-package-on-some-platforms-only)
 shows.
 
@@ -1805,8 +1812,8 @@ under `permissions` in `app.json`. Android 13 and later show the
 [system request](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
 after a press that passes `requestPermission=true`. Earlier versions allow
 notifications from installation. The call fails while notifications are
-off for the app or for the channel. A reminder shows at once. Reuse an id
-to replace a reminder.
+off for the app or for the channel. Without `at` or `daily`, a reminder shows
+at once. Reuse an id to replace a reminder.
 
 A reminder shows on an Android channel with the app's name. To give some
 reminders their own importance and sound, declare a channel in `app.json`

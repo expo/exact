@@ -1,5 +1,6 @@
 package android.content
 
+import android.app.AlarmManager
 import android.app.NotificationManager
 import android.net.Uri
 
@@ -24,8 +25,27 @@ abstract class BroadcastReceiver {
 
 class IntentFilter(val action: String)
 
+/** One preference file, which holds strings. */
+class SharedPreferences {
+    val all = mutableMapOf<String, Any?>()
+    fun edit() = Editor()
+
+    inner class Editor {
+        private val next = all.toMutableMap()
+        fun clear() = apply { next.clear() }
+        fun putString(name: String, value: String) = apply { next[name] = value }
+        fun apply() {
+            all.clear()
+            all.putAll(next)
+        }
+    }
+}
+
 open class Context {
-    companion object { const val RECEIVER_NOT_EXPORTED = 4 }
+    companion object {
+        const val RECEIVER_NOT_EXPORTED = 4
+        const val MODE_PRIVATE = 0
+    }
 
     var broadcasts = Broadcasts()
     fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter, permission: String?, handler: Any?, flags: Int): Intent? {
@@ -42,8 +62,10 @@ open class Context {
     val packageManager = PackageManager()
     val applicationInfo = ApplicationInfo()
     val notifications = NotificationManager()
-    @Suppress("UNCHECKED_CAST")
-    fun <T> getSystemService(type: Class<T>): T = notifications.also { check(type.isInstance(it)) } as T
+    val alarms = AlarmManager()
+    private val preferences = mutableMapOf<String, SharedPreferences>()
+    fun getSharedPreferences(name: String, mode: Int) = preferences.getOrPut(name, ::SharedPreferences)
+    fun <T> getSystemService(type: Class<T>): T = listOf(notifications, alarms).firstNotNullOf { if (type.isInstance(it)) type.cast(it) else null }
 }
 
 class Intent(var action: String) {
@@ -53,6 +75,9 @@ class Intent(var action: String) {
         const val FLAG_ACTIVITY_CLEAR_TOP = 2
     }
 
+    constructor(context: Context, component: Class<*>) : this("") { this.component = component }
+
+    var component: Class<*>? = null
     var data: Uri? = null
     var flags = 0
     var identifier: String? = null
