@@ -1,4 +1,4 @@
-@file:Suppress("DEPRECATION")
+@file:Suppress("DEPRECATION", "UNCHECKED_CAST")
 package exact.android
 
 import android.app.Activity
@@ -116,6 +116,23 @@ class WindowEdgesTest {
         assertEquals(NAVIGATION, icons())
         scene.readStatus(header, ByteBuffer.wrap(byteArrayOf(0x40)))
         assertEquals(STATUS, icons(dark = true))
+        // While it fades in or out, it has them from halfway.
+        val fade = GestureController.TransformState()
+        val gestures = canvas.gestures
+        fun samples(name: String) =
+            GestureController::class.java.getDeclaredField(name).apply { isAccessible = true }.get(gestures) as MutableMap<Any, Any>
+        samples("photos")[header.id] = 99
+        samples("transforms")[99] = fade
+        for ((target, drawn, wins) in listOf(
+            Triple(1f, 0f, false), Triple(1f, 0.4f, false), Triple(1f, 0.6f, true), Triple(1f, Float.NaN, true),
+            Triple(0f, 1f, true), Triple(0f, 0.6f, true), Triple(0f, 0.4f, false), Triple(0f, Float.NaN, false),
+            Triple(0.4f, 0.1f, false), Triple(0.4f, 0.3f, true), Triple(0.4f, Float.NaN, true),
+        )) {
+            header.opacity = target
+            fade.opacityOverride = drawn
+            assertEquals("toward $target, drawn at $drawn", if (wins) STATUS else 0, icons(dark = true))
+        }
+        header.opacity = 1f
         // Below the bar it has no say.
         header.y = 100f
         assertEquals(0, icons(dark = true))

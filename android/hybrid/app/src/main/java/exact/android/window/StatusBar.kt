@@ -97,12 +97,18 @@ internal class StatusProjection : Canvas() {
         return b < 0
     }
 
+    /** A box that fades takes the icons, or gives them up, halfway. Until then the page behind it shows more. */
+    private fun shows(node: SceneNode, sample: GestureController.TransformState?): Boolean {
+        val drawn = sample.opacityOr(node.opacity)
+        return drawn > 0f && drawn >= (if (node.opacity > 0f) node.opacity else 1f) / 2
+    }
+
     private fun intersects(start: SceneNode, scene: SceneState, view: ExactCanvasView, paint: CanvasPrimitives): Boolean {
         val d = paint.density
         var n = start
         while (true) {
-            if (n.isCovered || n.isDialogRoot || n.id == view.hiddenReorderRowId() || n.opacity <= 0f) return false
             val sample = view.gestureTransform(n.id)
+            if (n.isCovered || n.isDialogRoot || n.id == view.hiddenReorderRowId() || !shows(n, sample)) return false
             val gt = sample?.takeIf { it.hasNonIdentity() }
             if (gt != null && (gt.opacity <= 0f || gt.collapsed)) return false
             val w = n.shownWidth * d

@@ -99,6 +99,9 @@ intersects the status bar chooses its icons. Use the first content pixel
 when the window reserves the top inset. Apply the displayed transform,
 height, scroll position and ancestor clips before testing the intersection.
 A covered page, closed dialog or transparent branch cannot win.
+A branch that fades in can win once it is drawn at half its opacity, and one
+that fades out until it is down to half, so the icons stay readable during a
+delay and a fade. `thePageChoosesTheStatusIconsAndTheThemeTheButtons` checks both.
 A dialog with its own canvas uses its root declaration in its own window.
 The page keeps its choice while the dialog is open.
 
