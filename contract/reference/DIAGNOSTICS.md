@@ -6269,6 +6269,20 @@ component App:
 10:9 warning [lower-back-twice] this is the route's Back control (`id="close"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role="heading"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar="none"` on the route (docs/recipes/navigation-stack.md)
 ```
 
+### `lower-border-no-style`
+
+```contract
+component App:
+  state name = ""
+  view:
+    column:
+      input bind=name aria-label="Name" border-width=1 border-color="-exact-separator"
+```
+
+```text
+5:41 warning [lower-border-no-style] this `input` has a `border-width` and no `border-style`, so no border is drawn: as in CSS, `border-style` starts as `none`. Add `border-style="solid"`
+```
+
 ### `lower-button-content`
 
 ```contract
@@ -10275,8 +10289,9 @@ No `…` has id `…`
 ```text
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
-Use map-marker, map-polyline, map-polygon or map-points under map. An if or a for can hold them, and nothing can be inside them.
+Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
 `map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.
+`map-user` needs the web. On `…`, show the position with a `map-marker`. Use `if page.platform == "web":` with the resource `page = exactPage()` to draw `map-user` only on the web.
 `mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`

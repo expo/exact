@@ -310,6 +310,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
         (s.surfaces, "apple/surface/swift/MouseInput.swift"),
+        (s.surfaces, "apple/surface/swift/MouseReader.swift"),
         (
             s.vectors || s.template_icons,
             "apple/vectors/swift/VectorRecord.swift",
@@ -1296,6 +1297,7 @@ pub fn build_dev_generation_observing(
     let mut config = MacosAppConfig::load(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs, false)?;
     reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning);
+    crate::admit::warn_unsaved(&compiled.plan, generation);
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
     if !compatible {

@@ -314,6 +314,28 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         .collect()
 }
 
+pub(crate) fn map_user_refusal(
+    plan: &Plan,
+    target: &str,
+    sources: Option<&Sources>,
+) -> Option<CompileError> {
+    if !matches!(target, "ios" | "macos" | "android") || !local::maps::Level::of(plan).has_user() {
+        return None;
+    }
+    let span = sources
+        .and_then(|s| s.map_view()?.map_user)
+        .unwrap_or_default();
+    let error = name_error(
+        "contract-view-prop",
+        format!("`map-user` needs the web. On `{target}`, show the position with a `map-marker`. Use `if page.platform == \"web\":` with the resource `page = exactPage()` to draw `map-user` only on the web."),
+        span,
+    );
+    Some(match sources {
+        Some(sources) => sources.resolve(error),
+        None => error,
+    })
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",

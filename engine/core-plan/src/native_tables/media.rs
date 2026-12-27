@@ -100,7 +100,7 @@ pub(crate) fn check_video(
             continue;
         }
         match PropId::from_wire(b.id) {
-            Some(Disablepictureinpicture) if matches!(host, UIKit | AppKit) => continue,
+            Some(Disablepictureinpicture) => continue,
             Some(Alpha) if host == AndroidCanvas => continue,
             Some(
                 Poster
@@ -109,7 +109,6 @@ pub(crate) fn check_video(
                 | Crossorigin
                 | Controlslist
                 | Disableremoteplayback
-                | Disablepictureinpicture
                 | PreservesPitch
                 | PlaybackVisibilityThreshold
                 | StartTime
@@ -184,7 +183,6 @@ pub(crate) fn picture_event(event: EventKind) -> bool {
 }
 
 /// Whether the app floats a video itself or hears of it.
-#[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub fn drives_picture(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| picture_event(h.event))
         || crate::any_command(plan, |name, _| {
