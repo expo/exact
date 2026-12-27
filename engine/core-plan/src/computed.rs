@@ -576,6 +576,26 @@ pub fn math_px(value: &Value, prefix: &str, suffix: &str) -> Option<[u8; 8]> {
     Some((px + 0.).to_le_bytes())
 }
 
+/// Read two live numbers of one sum as one amount. `terms` has the sum in source order: a written
+/// value (`false`) or the sign of the next live number (`true`).
+pub fn math_px_sum(
+    value: &Value,
+    prefix: &str,
+    between: &str,
+    suffix: &str,
+    terms: &[(f64, bool)],
+) -> Option<[u8; 8]> {
+    let words = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    let (first, second) = words.split_once(between)?;
+    let mut numbers = [first, second].into_iter().map(parse_css_number_open);
+    let mut px = 0.;
+    for &(term, live) in terms {
+        px += if live { term * numbers.next()?? } else { term };
+    }
+    // An infinite sum stays so: the calculation around it can still bring it into range.
+    Some((px + 0.).to_le_bytes())
+}
+
 // Keep the kernel and the wide-colour machinery out of generated products.
 #[path = "../../../color/src/legacy.rs"]
 mod legacy;

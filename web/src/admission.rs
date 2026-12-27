@@ -240,6 +240,23 @@ fn authored_nodes(
     use crate::projection::props;
     use exact_kernel_style::{NodeType, PropId};
     for (site, node) in plan.view_nodes() {
+        if exact_core_plan::native_tables::is_audio(plan, &node) {
+            for (id, name) in [
+                (PropId::StartTime, "startTime"),
+                (PropId::EndTime, "endTime"),
+            ] {
+                if let Some(binding) = first_prop(plan, &node, id) {
+                    let mut diagnostic = refusal(
+                        STATIC,
+                        format!("Audio `{name}` requires a standalone iOS app."),
+                        format!("Remove `{name}` from the audio"),
+                    );
+                    diagnostic.range =
+                        provenance::binding(map, site, &binding, app).map(|(_, range)| range);
+                    census.record_refusal(format!("node:{site}:{name}"), diagnostic);
+                }
+            }
+        }
         if node.node_type == NodeType::TextInput as u8 {
             if let Err(why) = props::password_type(plan, site) {
                 let mut diagnostic = refusal(

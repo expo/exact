@@ -1250,7 +1250,7 @@ private let axRoles: [SceneRole: MacAXRole] = [
   .complementary: axGroup("AXLandmarkComplementary"), .search: axGroup("AXLandmarkSearch"),
   .article: axGroup("AXDocumentArticle"), .note: axGroup("AXDocumentNote"),
   .tooltip: axGroup("AXUserInterfaceTooltip"), .application: axGroup("AXWebApplication"),
-  .code: axGroup("AXCodeStyleGroup"),
+  .code: axGroup("AXCodeStyleGroup"), .log: axGroup("AXApplicationLog"),
 ]
 
 // A whole revision resets the system faces. The window resolves custom faces separately.

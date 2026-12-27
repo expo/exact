@@ -13,4 +13,6 @@ A `poster` shows in the video's box, with the video's `object-fit`, until the vi
 
 On the web and in standalone iOS and macOS apps, `startTime` and `endTime` select a part of a video in seconds. The end is exclusive. A playing video takes a new part at the next boundary unless a seek into it starts it sooner. When the parts touch, the Apple player extends the end of the same item and reports the boundary without seeking. A repeat stays inside the part and sends no `ended` until it gives way to another part or stops at the end. The Apple tests `a_video_plays_one_part_of_its_file_and_then_the_next` read the numbers in decoded frames and count events.
 
+In standalone iOS apps an `audio` takes the same times in seconds. A new range replaces the playing range immediately. Seeks stay within it, Play after completion starts it again and a loop repeats it. Without a loop the player stops at the exclusive end and sends one `ended`. Omitting both times restores the whole file.
+
 Its public text has not been written. Cite it by number, and do not rely on content it does not yet have.
