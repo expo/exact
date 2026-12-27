@@ -14,21 +14,21 @@
     /*login{*/if (accountHold) return;
     const gen = accountGen, host = await $modReady;
     if (gen !== accountGen) return;
-    const app = await host.dataSources();
-    if (gen !== accountGen) return;/*}else{*/const app = pickerHost ??= await (await $modReady).dataSources();/*}login*/
-    if (!node.isConnected || node._retired || !r.contains(node) || (node._k ?? node.dataset.k) !== key) return;
+    const app = await host.dataSources();/*}else{*/const app = pickerHost ??= await (await $modReady).dataSources();/*}login*/
+    const gone = () => /*login{*/gen !== accountGen || /*}else{*//*}login*/!node.isConnected || node._retired || !r.contains(node) || (node._k ?? node.dataset.k) !== key;
+    if (gone()) return;
     if (!app.pickFiles) throw Error('Provide pickFiles on app-sources');
-    return handler.call(this, {...data, picked: app.pickFiles(data.files), stopPropagation() {}});
+    const picked = await app.pickFiles(data.files);
+    if (gone()) return;
+    if (!Array.isArray(picked)) throw Error('pickFiles must return an array');
+    return handler.call(this, {...data, picked, stopPropagation() {}});
   };
 }
 /*drag{*/function fileDrop(handler) {
   return async function (event) {
     const data = readDrop(event);
     try {
-      await fileChange(dropped => {
-        if (!Array.isArray(dropped.picked)) throw Error('pickFiles must return an array');
-        return handler.call(this, dropped);
-      }, () => data)(event);
+      await fileChange(handler, () => data).call(this, event);
     } catch (error) {
       // The action did not hear the drop, so the target must not stay marked.
       data.target._drag?.dragleave?.(data);

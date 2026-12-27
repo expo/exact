@@ -634,7 +634,8 @@ test('a drop that the app cannot take leaves its target', async () => {
       await page.getByText('Received 0').waitFor();
     };
     await refused('too many files');
-    await refused('late', 'pickFiles must return an array');
+    await refused('late');
+    await refused('pickFiles must return an array');
     // A paste that fails says nothing about a drag.
     for (const type of ['dragEnter', 'dragOver']) await drag(type);
     await page.getByText('Drop it here').waitFor();
@@ -652,10 +653,11 @@ test('a drop that the app cannot take leaves its target', async () => {
   }, `let calls = 0;
 export const implementation = () => ({pickFiles() {
   if (++calls === 2) return Promise.reject(Error('late'));
+  if (calls === 3) return Promise.resolve('a.pdf');
   throw Error(calls === 1 ? 'too many files' : 'no paste');
 }});`, [
     ['data.target._drag?.dragleave?.(data);', ''],
-    ["if (!Array.isArray(dropped.picked)) throw Error('pickFiles must return an array');", ''],
+    ["if (!Array.isArray(picked)) throw Error('pickFiles must return an array');", ''],
     ['return function (event) { return (event.files.length ? take : handler).call(this, event); };',
       'return function (event) { return take.call(this, event).catch(error => {event.target._drag.dragleave(event); throw error;}); };'],
   ]);
