@@ -423,6 +423,9 @@ impl<'a> NodeContext<'a> {
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
         }
+        if crate::text_fit::wraps(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::text_fit::ATTRIBUTE));
+        }
         if crate::scroll_clip::margin(plan, &node).is_some() {
             attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
         }
