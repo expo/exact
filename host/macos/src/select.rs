@@ -162,7 +162,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
-                    // The Mac has no shared text session: a fixed text compiles its own record.
+                    // The shared text session is a build choice. Development hosts
+                    // and releases with signed updates keep the general readers.
                     text_root: _, uikit: _, quick: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,

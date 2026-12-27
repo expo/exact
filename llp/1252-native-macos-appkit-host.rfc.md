@@ -81,7 +81,8 @@ A release that uses the minimal session and shows one fixed label selects
 the same text root as the iPhone archive. Both hosts check the root and
 its populated plan tables before omitting the general scene readers. A
 development host or an app that accepts signed updates keeps those readers
-because a replacement plan can change the scene.
+because a replacement plan can change the scene. A Metal world supplies
+its own links even when the initial view is a single label.
 
 
 1. **Standalone `host/macos/` outside `apple/swift/`:**

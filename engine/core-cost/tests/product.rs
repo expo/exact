@@ -42,6 +42,8 @@ fn link_selected(
     mut selected: exact_macos::build::SelectedPlan,
     dir: &Path,
 ) -> (PathBuf, PathBuf) {
+    // The build scripts read the AppKit links for every product. The core-link
+    // fixtures and their seeds keep their checked-in runtime links.
     let links = selected.core_links(plan).unwrap();
     let flags = selected.archive_plan.product_rustflags();
     let name = match example {
