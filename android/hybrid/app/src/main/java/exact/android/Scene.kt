@@ -492,7 +492,7 @@ class SceneState : MotionOwner() {
         if (!whole && generation != previousGeneration) {
             for (node in nodes.values) node.inputToken = null
         }
-        if (ExactPredictiveBack.ENABLED && !whole) beforeRemovals?.invoke(removedIds)
+        if (!whole) beforeRemovals?.invoke(removedIds)
         if (SHARED_ELEMENTS && !whole) {
             shared.leave(this, removedIds)
             shared.leave(this, renewedIds)
