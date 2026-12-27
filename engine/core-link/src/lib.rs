@@ -248,31 +248,17 @@ fn prints_file_sizes(p: &Plan) -> bool {
 /// Whether the app writes a time in its own language or reads the tag that names its hours.
 fn uses_format_hours(p: &Plan) -> bool {
     use exact_plan::{Opcode, Stdlib};
-    let code = p.code_bytes();
-    let mut ops = exact_plan::bytecode::instructions(&code)
-        .flatten()
-        .peekable();
-    while let Some(op) = ops.next() {
-        let id = op.args[0] as usize;
-        let uses = match op.op {
-            Opcode::Call => {
-                let times = [Stdlib::FormatTime, Stdlib::FormatDay];
-                p.format.is_some() && times.iter().any(|f| *f as usize == id)
-            }
-            Opcode::LoadResource
-                if p.str(p.resources[id].source) == exact_origin_state::time::SOURCE =>
-            {
-                let tag = p.field_index(p.resources[id].ty, "formatLocale");
-                let field = ops.peek().filter(|next| next.op == Opcode::Field);
-                tag.is_some() && field.is_none_or(|next| Some(next.args[0] as usize) == tag)
-            }
-            _ => false,
-        };
-        if uses {
-            return true;
-        }
-    }
-    false
+    let writes_times = || {
+        exact_plan::bytecode::instructions(&p.code_bytes())
+            .flatten()
+            .any(|op| {
+                op.op == Opcode::Call
+                    && [Stdlib::FormatTime, Stdlib::FormatDay]
+                        .iter()
+                        .any(|f| *f as u64 == op.args[0])
+            })
+    };
+    exact_origin_state::time::reads_format_locale(p) || p.format.is_some() && writes_times()
 }
 
 // Keep the CSS parser in the generator. A replacement plan must match

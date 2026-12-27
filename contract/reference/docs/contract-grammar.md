@@ -557,7 +557,9 @@ plan; a host carries none.
   `en-GB` prints `26 Sep 2026` and `13:02`, `de-CH` `1'234.5`. An app that wants a
   region's formats ships that region's table, which may be `{}` (it reads the base).
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
-  `-u-hc-h12` or `-u-hc-h23`, which Apple's hosts tell when the person set one. The
+  `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS and Android the tag has it when the person's
+  setting differs from the hours of the locale: `en-US-u-hc-h23` on a phone in the
+  United States that is set to 24-hour time. Linux, Windows and the web leave it out. The
   viewer's region does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
