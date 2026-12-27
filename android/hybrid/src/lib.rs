@@ -174,7 +174,7 @@ pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
 pub const FLAG_SCROLL_DRAGS: u32 = exact_scene::flag::FIELDFOCUS;
 const _: () = assert!(FLAG_SCROLL_DRAGS == 1 << 12);
 
-/// On a scroller, it shows a row and hides the row's swipe actions. Only a field or a `label` sets
+/// On a scroller, it shows a row and hides the row's Delete. Only a field or a `label` sets
 /// this bit elsewhere.
 pub const FLAG_SWIPE_ROW: u32 = exact_scene::flag::FIELDMULTILINE;
 

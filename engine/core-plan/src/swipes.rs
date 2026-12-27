@@ -35,9 +35,15 @@ pub fn has_swipe(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(PropId::SwipeContent))
 }
 
-/// Whether a row has swipe actions.
-pub fn has_swipes(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|n| has_swipe(plan, &n))
+/// Whether `node` is the scroll that a `delete=` made. Its children are the content and then Delete.
+/// A scroll whose author wrote `swipeContent` can hold others.
+pub fn is_delete_row(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_prop(PropId::SwipeContent) && !b.written)
+}
+
+/// Whether a row has `delete=`.
+pub fn has_delete_rows(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| is_delete_row(plan, &n))
 }
 
 /// The place of the content among the children of a row's swipe, whose leading buttons come first.

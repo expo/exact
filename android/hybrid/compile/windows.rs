@@ -116,7 +116,7 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
-        let swipe_rows = exact_core_plan::swipes::has_swipes(plan);
+        let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));

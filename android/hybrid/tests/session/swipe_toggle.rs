@@ -249,12 +249,18 @@ fn a_row_without_toggle_asks_for_no_report() {
     assert!(!scroll.autofocus && !scroll.reports_scroll_x);
 }
 
-/// The canvas closes the open one of the marked rows, whether or not the app hears it.
+/// The canvas closes the open one of the marked rows, whether or not the app hears it. It takes the
+/// first child of a marked row for the content, which only the row of a `delete=` promises.
 #[test]
-fn each_swipe_and_no_other_scroller_is_marked_for_the_canvas() {
+fn each_delete_row_and_no_other_scroller_is_marked_for_the_canvas() {
     for list in [GROUPED, PLAIN, CARDS] {
         for toggle in [TOGGLE, ""] {
-            let strip = "scroll height=40 scroll-snap-type=\"x mandatory\" overflow-x=\"auto\" testId=\"strip\":\n        text \"Strip\"\n      text `log";
+            let strip = r#"scroll height=40 scroll-snap-type="x mandatory" overflow-x="auto":
+        text "Strip"
+      scroll height=40 swipeContent="own" swipeLeading="pin" scroll-snap-type="x mandatory" overflow-x="auto":
+        button "Pin" id="pin" press=remove("a") scroll-snap-align="start"
+        text "Own" id="own" width="100%" flex-shrink=0 scroll-snap-align="start"
+      text `log"#;
             let app = App::new(&app(list, toggle).replace("text `log", strip));
             let mut marked = Vec::new();
             for (&id, node) in &app.scene.nodes {

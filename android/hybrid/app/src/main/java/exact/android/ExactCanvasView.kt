@@ -389,6 +389,7 @@ class ExactCanvasView(
         if (flinging || wheeling) scene.interruptScroll(
             activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null,
         ) { stopScroll(it, held = true) }
+        if (SWIPE_ROWS) swipes?.rowsWritten()
         reports.queueWrites(renderRootOverride)
         if (reports.owesEnd) post { if (!isScrolling) reports.end() }
     }

@@ -618,17 +618,18 @@ final class CanvasHandoffTest {
         scrollFrame(false);
         said("a tap on the row's own content closes it", "press 50", "5:" + shut);
 
-        // The app or the finger can take the closing row over. The write and the glide each report the
-        // same rest, and core hears one change.
-        dragRow(20, left, right);
-        lift(20, right);
-        tap(200, 400);
-        var glide = canvas.frameForTest;
-        scrollFrame(true);
-        write(first, 4, 0);
-        canvas.frameForTest = glide;
-        scrollFrame(false);
-        said("a written offset ends the glide", "5:" + opened, "5:" + shut, "5:" + shut);
+        // The app or the finger can take the closing row over. An offset counts from the closed end.
+        for (int offset : new int[]{0, 24}) {
+            dragRow(20, left, right);
+            lift(20, right);
+            tap(200, 400);
+            scrollFrame(true);
+            write(first, 4, leftward ? -offset : offset);
+            int at = leftward ? 96 - offset : offset;
+            expect(first.getScrollX() == at, "the glide moved a written offset " + first.getScrollX());
+            said("a written offset ends the glide", "5:" + opened, "5:" + at + ".0/96.0");
+            first.setScrollX(closed);
+        }
         dragRow(20, left, right);
         lift(20, right);
         tap(200, 400);
@@ -647,6 +648,82 @@ final class CanvasHandoffTest {
         canvas.onSceneUpdated();
         scrollFrame(false);
         said("a row that is gone says nothing");
+    }
+
+    /** An open row also closes when what takes over is no touch on the canvas, or nothing may move. */
+    private void openRowClosesFromElsewhere() {
+        list.setFlags(FLAG_SCROLLS);
+        list.setChildren(new int[]{5, 6, 7, 8});
+        swipeRow(5, 0, false);
+        var second = swipeRow(6, 100, false);
+        for (int id : new int[]{7, 8}) {
+            var other = new SceneNode(id);
+            other.setParentId(3);
+            other.setKind(id == 7 ? KIND_FIELD : KIND_NATIVE_VIEW);
+            other.setY(id * 40);
+            other.setWidth(120);
+            other.setHeight(40);
+            scene.getNodes().put(id, other);
+        }
+        scene.getEditableIds().add(7);
+        scene.setTrackNativeViews(true);
+        String shut = "5:0.0/96.0";
+
+        openFirst();
+        var step = MotionEvent.obtain(1L, time, ACTION_SCROLL, 80, 120, 0);
+        step.sidewaysWheelForTest = 1;
+        expect(canvas.scrollByWheel$main(step, false) && second.getScrollX() > 0, "the wheel moves the second row");
+        scrollFrame(false);
+        said("a wheel on another row", shut);
+        canvas.stopScroll$main(true, false);
+        second.setScrollX(0);
+        said.clear();
+
+        openFirst();
+        expect(canvas.getAccessibilityNodeProvider().performAction(6, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null),
+                "the action moves the second row");
+        scrollFrame(false);
+        said("an accessibility action on another row", "6:96.0/96.0", shut);
+        second.setScrollX(0);
+
+        openFirst();
+        expect(TouchedField.takes(this), "the field takes its touch");
+        scrollFrame(false);
+        said("a touch on a field", shut);
+
+        openFirst();
+        var down = MotionEvent.obtain(1L, time, ACTION_DOWN, 30, 340, 0);
+        canvas.onTouchEvent(down);
+        scrollFrame(false);
+        said("a touch on a native view", shut);
+
+        openFirst();
+        android.animation.ValueAnimator.enabled = false;
+        tap(200, 400);
+        android.animation.ValueAnimator.enabled = true;
+        said("a tap with animations off", shut);
+    }
+
+    // A host without editors loads the class around this one.
+    private static final class TouchedField {
+        static boolean takes(CanvasHandoffTest test) {
+            var root = new FieldScrollLayout(test.context);
+            var host = new ExactFieldHost(test.context, "test", root, test.scene, test.canvas, () -> true, null,
+                    (i, r, g, v, s, done) -> {}, (i, r, g, v, s, done) -> {},
+                    (i, r, g, focus) -> Unit.INSTANCE, () -> false);
+            var edit = new GrowingEditText(test.context);
+            root.addView(edit);
+            edit.setPositionForTest(0, 280);
+            var field = host.new FieldBinding(7, edit, null);
+            host.bindings.put(7, field);
+            return field.acceptDown(MotionEvent.obtain(1L, test.time, ACTION_DOWN, 30, 15, 0));
+        }
+    }
+
+    private void openFirst() {
+        dragRow(20, 300, 204);
+        lift(20, 204);
+        said("the first row opens", "5:96.0/96.0");
     }
 
     private void write(SceneNode node, int axis, float offset) {
@@ -1598,6 +1675,7 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest(false).interruptedHorizontalSnap();
         new CanvasHandoffTest(false).rowSwipe();
         for (var leftward : List.of(false, true)) new CanvasHandoffTest(false).openRowCloses(leftward);
+        new CanvasHandoffTest(false).openRowClosesFromElsewhere();
         for (var wheel : List.of(false, true)) {
             new CanvasHandoffTest(false).writeDuringScroll(wheel);
             new CanvasHandoffTest(false).writeStopsItsOwnScroll(wheel);

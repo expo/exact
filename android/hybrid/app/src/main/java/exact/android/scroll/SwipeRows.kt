@@ -28,6 +28,12 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
         closeRows(except = node.id)
     }
 
+    /** An offset that the app writes takes the closing row over, and its report says where the row rests. */
+    fun rowsWritten() {
+        val row = closing ?: return
+        scene.interruptScroll(row.id, across = true, glide = false) { stop() }
+    }
+
     /** A press on a row's own action leaves the row to the app. */
     fun rowTap(pressed: Int) {
         val row = scene.nodes[pressed]?.let { scene.nodes[it.parentId] }?.takeIf { it.isSwipeRow }
@@ -56,7 +62,7 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
 
     private fun step(jump: Boolean) {
         val row = closing?.let { owner -> scene.nodes[owner.id]?.takeIf(owner::matches) } ?: return stop()
-        // The app or a new layout can move the row meanwhile. Its own place for the content counts then.
+        // A new layout can move the row meanwhile. Its own place for the content counts then.
         val glides = !jump && scroller.computeScrollOffset() && !scroller.isFinished && row.scrollX == at
         at = if (glides) scroller.currX / view.density else row.closedOffset()
         if (glides) view.postOnAnimation(this) else stop()
