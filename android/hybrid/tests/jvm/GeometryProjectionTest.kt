@@ -992,7 +992,7 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     val frame = occScene.nodes.getValue(2)
     frame.kind = KIND_FRAME
     var sizes = 0
-    fun project() = occScene.projectFrame(frame, 0, 300f, { null }) { w, h ->
+    fun project() = occScene.projectFrame(frame, 0, 300f, 1f, { null }) { w, h ->
         check(w == 100f && h == 100f)
         sizes++
     }

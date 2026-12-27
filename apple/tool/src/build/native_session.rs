@@ -63,6 +63,9 @@ pub struct Bindings {
     /// Pass these arguments to `swiftc`. They define what the declared presenters and the
     /// plan select in the SDK files, such as `FIELD_POLICY`.
     pub required_flags: Vec<String>,
+    /// Build your session archive with these `--cfg` names. They add the fields to its rows that
+    /// `required_flags` adds in C, and the two sizes have to be equal.
+    pub required_cfgs: Vec<&'static str>,
 }
 
 /// A capability of [Host]: whether the plan or another presenter needs it, whether the
@@ -144,6 +147,7 @@ impl Host {
         fold_env => "Use the host's fold environment.",
         clock => "Wake the view for session deadlines.",
         alerts => "Use native alerts.",
+        apple_backdrop => "Draw the `::backdrop` of a dialog that [alerts](Self::alerts) presents. The rows of your session archive hold it when you build the archive with [Bindings::required_cfgs].",
         gestures => "Compile GestureBridge.swift. Boxes without paint receive touches through [appearance](Self::appearance). Custom haptic resources require the product builder.",
         gesture_commits => "Deliver commits through the [gesture bridge](Self::gestures).",
     }
@@ -155,7 +159,8 @@ impl Host {
                 "accessibilityfocuschange requires the iOS product builder to link the observer and receiver",
             ));
         }
-        let own = Selected::default();
+        let mut own = Selected::default();
+        own.config.apple_backdrop = super::scene_headers::holds_backdrops(plan, false);
         let host = &self.hooks;
         let mut sources = Vec::new();
         let mut need = swift_link::select_opt_in_hosts(
@@ -209,7 +214,7 @@ impl Host {
         need.visual_effects = selection::visual_effects(plan);
         need.test_identifiers = selection::test_identifiers(plan);
         need.row_recycle = selection::reports(plan);
-        need.alerts = dialog_commands || selection::alerts(plan);
+        need.alerts = dialog_commands || selection::alerts(plan) || host.apple_backdrop;
         need.field_keys = selection::window_keys(plan);
         need.padded_fields = selection::field_insets(plan);
         need.spaced_fields = selection::spaced_field(plan);
@@ -293,6 +298,7 @@ impl Host {
             fold_env => "apple/fold/FoldHost.swift",
             clock => "apple/swift/Wake.swift with CLOCK",
             alerts => "apple/swift/Dialogs.swift with ALERTS",
+            apple_backdrop => "--cfg exact_apple_backdrop to the build of your session archive",
             gestures => "apple/swift/GestureBridge.swift",
             gesture_commits => "the commit dispatcher of the gesture bridge",
             layout_pan(need.layout_pan.is_some(), host.layout_pan.is_some()) => "apple/transform/LayoutPan.swift",
@@ -358,12 +364,18 @@ impl Host {
                     (hooks.captured_shown, "CAPTURED_SHOWN"),
                 ]))
                 .collect(),
+            required_cfgs: hooks
+                .apple_backdrop
+                .then_some("exact_apple_backdrop")
+                .into_iter()
+                .collect(),
             gesture_header: link_or(hooks.gestures, GESTURE_BRIDGE_C_HEADER, ""),
         };
         for (selected, flag) in [
             (hooks.images, SWIFT_IMAGES),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
+            (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
         ] {
             if selected {
                 bindings.required_flags.extend(strings(flag));
@@ -382,6 +394,7 @@ impl Host {
         files.swift(hooks.button, "swift/BoxlessControl");
         files.swift(hooks.scroll, "list-placement/ReadingPosition");
         files.swift(hooks.alerts, "swift/AlertUpdate");
+        files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {

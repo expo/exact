@@ -13,11 +13,12 @@ use exact_gpu_device::*;
 use exact_layout::{
     BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, Shaper,
 };
-use exact_painted::{Clip, Clipper, Drawing, Figure};
+use exact_painted::{Clip, Clipper, Drawing, Faded, Figure};
 use exact_scene::{
     Paint, Role, TextColour,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
 };
+use std::sync::Arc;
 
 pub(crate) fn boxed(paint: Paint) -> Drawing {
     Drawing {
@@ -35,6 +36,7 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         unread: None,
         clip: Clip::Unclipped,
         within: None,
+        faded: None,
     }
 }
 
@@ -408,7 +410,12 @@ fn page(items: Vec<Item>) -> Page {
     )
     .unwrap()
     .groups;
-    Page { items, groups }
+    let fades = vec![];
+    Page {
+        items,
+        groups,
+        fades,
+    }
 }
 
 /// `count` boxes 40 high, one below another, in a scroller 64 high.
@@ -800,4 +807,54 @@ fn a_full_atlas_grows_and_keeps_the_frame() {
         sides.push(host.renderer.atlas.side);
     }
     assert_eq!((sides[0], sides[11]), (1024, 4096));
+}
+
+/// A translucent node in the page's own group.
+fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
+    Some(Arc::new(Faded {
+        node,
+        opacity,
+        within: None,
+        around,
+    }))
+}
+
+/// The page of these drawings, and how many passes it takes.
+fn passes(drawings: &[Drawing]) -> (Page, usize) {
+    let (none, some) = (Pictures::default(), Vectors::default());
+    let page = lower(drawings, &[], &none, &some, Scheme::Light, 1.).unwrap();
+    let mut renderer = Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1);
+    renderer.show(&page).unwrap();
+    let size = Size {
+        width: 400,
+        height: 400,
+    };
+    let frame = renderer.draw(Handle::new(900, 1), size, [255; 3], |_| [0; 2]);
+    let passes = count(&frame, |command| {
+        matches!(command, Command::BeginRenderPass(_))
+    });
+    (page, passes)
+}
+
+#[test]
+fn translucent_boxes_share_a_sheet_where_none_covers_another() {
+    let at = |y: f32, faded| Drawing {
+        rectangle: (0., y, 90., 40.),
+        faded,
+        ..boxed(filled())
+    };
+    let half = |node| faded(node, 0.5, None);
+    assert_eq!(passes(&[at(0., None)]).1, 1);
+    // Side by side, then one over another, then one in another.
+    assert_eq!(passes(&[at(0., half(1)), at(40., half(2))]).1, 2);
+    assert_eq!(passes(&[at(0., half(1)), at(39., half(2))]).1, 3);
+    let (page, count) = passes(&[at(0., half(1)), at(9., faded(2, 0.2, half(1)))]);
+    assert_eq!(count, 3);
+    let fades = page.fades.iter();
+    let fades: Vec<_> = fades.map(|it| (it.items.clone(), it.opacity)).collect();
+    assert_eq!(fades, [(0..2, 128), (1..2, 51)]);
+    // One off the screen takes none, and what no one can see is not on the page.
+    assert_eq!(passes(&[at(0., None), at(500., half(1))]).1, 1);
+    let (page, count) = passes(&[at(0., None), at(9., faded(1, 0., None))]);
+    assert_eq!((page.items.len(), page.fades.len(), count), (1, 0, 1));
 }

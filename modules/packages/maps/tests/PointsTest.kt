@@ -117,19 +117,24 @@ fun main() {
     show(places)
     check(ids(source) == listOf("a", "b", "c")) { "the points did not return" }
 
-    // The colors, by the scheme of the device.
+    // The colors, by the scheme and the accent of the page.
     val (circle, count) = style.layers.toList()
     fun drawn() = circle.properties.getValue("circle-color").toString()
     fun ink() = count.properties.getValue("icon-image").toString()
     check(drawn() == color(android.R.color.system_primary_light)) { "the accent is ${drawn()}" }
     show(cafes(""","color":"light-dark(#a92d21, #ff9b9080)""""))
     check(drawn() == color(0xFFA92D21.toInt()) && "white" in ink()) { "the light color is ${drawn()} ${ink()}" }
-    context.callbacks.single().onConfigurationChanged(Configuration(32))
+    map.setColors(true, null)
     check(drawn() == color(0x80FF9B90.toInt()) && "black" in ink()) { "the dark color is ${drawn()} ${ink()}" }
+    map.setColors(false, null)
     Build.VERSION.SDK_INT = 29
     show(places)
     check(drawn() == color(0xFF6750A4.toInt())) { "the accent of an old device is ${drawn()}" }
     Build.VERSION.SDK_INT = 36
+    val shown = style.layers.toList()
+    map.setColors(false, 0xFF336699.toInt())
+    check(drawn() == color(0xFF336699.toInt()) && style.layers.toList() == shown) { "the accent of the page is ${drawn()}" }
+    map.setColors(false, null)
 
     // The library asks for the picture of a number.
     library.missing.single().onStyleImageMissing("exact-count-black-1.2k")
@@ -188,7 +193,7 @@ fun main() {
     show("$places,${points("bad")}")
     map.destroy()
     arrive()
-    check(quiet() && context.callbacks.isEmpty()) { "the map did something after its end" }
+    check(quiet()) { "the map did something after its end" }
     println("passed")
 }
 

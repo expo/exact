@@ -1358,3 +1358,62 @@ fn shared_component_body_slot_mounts_twice_in_renderer_and_is_refused() {
         unique_admit.refused
     );
 }
+
+#[test]
+#[ignore = "samples dialog pixels and taps beside the panel on an iPhone"]
+fn a_backdrop_follows_the_open_dialog() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "dialog-backdrop",
+        &root().join("apple/tool/tests/alerts/backdrop.contract"),
+    )?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut device = Simulator::named_for_automation(&format!("backdrop-{}", std::process::id()))?;
+    device.install(&product)?;
+    observer::observe(
+        &device.id,
+        tmp.path(),
+        &include_str!("alerts/Backdrop.swift").replace("BUNDLE_ID", &product.identifier),
+        "Backdrop",
+    )?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "checks the same dialog under an inert parent as a sheet and as a popover"]
+fn modal_popover() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let entry = root().join("apple/tool/tests/dialog_access/modal-popover.contract");
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "modal-popover",
+        &entry,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("modal-popover-{}", std::process::id()))?;
+    observer::install(&device.id, &product.bundle)?;
+    let witness = format!("panel-{}", std::process::id());
+    let test = include_str!("alerts/ModalPopover.swift")
+        .replace("BUNDLE_ID", &product.identifier)
+        .replace("WITNESS", &witness);
+    observer::observe(&device.id, out.path(), &test, "Test Case")?;
+    let path = device
+        .documents(&product)?
+        .join(format!("dialog-access-{witness}.json"));
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let events: Vec<Vec<String>> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let shown: Vec<_> = events.iter().filter(|event| event[0] == "show").collect();
+    assert_eq!(shown.len(), 2, "{events:?}");
+    for event in shown {
+        assert_eq!(event.as_slice(), ["show", "Review"]);
+    }
+    device.delete()
+}

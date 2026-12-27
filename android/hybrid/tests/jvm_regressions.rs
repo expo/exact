@@ -330,6 +330,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PixelGridTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/MediaEdgesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FrameFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/MovingPanelTest.java"));
     gestures.push(

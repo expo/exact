@@ -367,6 +367,8 @@ pub struct Session {
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
+    #[cfg(all(exact_native, exact_native_views))]
+    pub(crate) native_view_colours: native_views::Colours,
     #[cfg(all(exact_native, exact_geometry_observers))]
     sizes: sizes::Sizes,
     /// The last answer of `take_shown_surfaces`.
@@ -729,6 +731,8 @@ impl Session {
             live_native_views: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]
             live_native_view_flags: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_native_views))]
+            native_view_colours: BTreeMap::new(),
             #[cfg(all(exact_native, exact_geometry_observers))]
             sizes: Default::default(),
             #[cfg(all(exact_native, any(exact_android_surfaces, test)))]

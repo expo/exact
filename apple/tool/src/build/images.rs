@@ -170,10 +170,10 @@ pub(super) fn refresh_assets(
 const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
 
 /// The image consumer has the same C surface, selected by its generated host registry.
-pub(super) fn image_api(admission: bool) -> Result<(String, String)> {
-    image_api_from(SESSION_HEADER, admission)
+pub(super) fn image_api(admission: bool, modal_panels: bool) -> Result<(String, String)> {
+    image_api_from(SESSION_HEADER, admission, modal_panels)
 }
-fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
+fn image_api_from(source: &str, admission: bool, modal_panels: bool) -> Result<(String, String)> {
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
         include_str!("../../../src/revision.rs"),
@@ -213,6 +213,16 @@ fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>
             "image export {name} must have one declaration; restore Session.h");
+        if !modal_panels
+            && matches!(
+                name,
+                "exact_snapshot_set_modal_panel"
+                    | "exact_snapshot_modal_dialog"
+                    | "exact_snapshot_dialog_can_open"
+            )
+        {
+            continue;
+        }
         let image = name.replacen("exact_", "exact_images_", 1);
         let declaration = line.replace(name, &image);
         header += &if name.ends_with("_header") {
