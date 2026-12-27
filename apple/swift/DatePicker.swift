@@ -48,7 +48,8 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
     days.availableDateRange = range
     let components = value.calendar.dateComponents([.year, .month, .day], from: value.chosen)
     days.visibleDateComponents = components
-    let choice = UICalendarSelectionSingleDate(delegate: self)
+    let delegate = dateSuggestions(self, days, input.target.node, value)
+    let choice = UICalendarSelectionSingleDate(delegate: delegate ?? self)
     days.selectionBehavior = choice
     choice.selectedDate = value.valid ? components : nil
     let panel = UIViewController()
@@ -78,6 +79,7 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
 
   private func close() {
     let panel = popover
+    endDateSuggestions(self)
     popover = nil
     target = nil
     selection = nil
@@ -95,3 +97,8 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
     if let day, let text = value?.selectedDay(day) { deliver(input, text) }
   }
 }
+
+private func dateSuggestions<T>(
+  _: T, _: UICalendarView, _: UInt32, _: PickerValue
+) -> UICalendarSelectionSingleDateDelegate? { nil }
+private func endDateSuggestions<T>(_: T) {}

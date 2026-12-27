@@ -1411,12 +1411,18 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
 fn only_a_field_with_a_list_links_suggestions() {
     let fixture = include_str!("../../tests/navigation/search_title.contract");
     let dir = tempfile::tempdir().unwrap();
-    for enabled in [false, true] {
-        let source = if enabled {
-            fixture.to_owned()
-        } else {
-            fixture.replace(" list=\"cities\"", "")
-        };
+    let date = include_str!("../../tests/date_suggestions.contract");
+    for (source, fields, dates) in [
+        (fixture.to_owned(), true, false),
+        (fixture.replace(" list=\"cities\"", ""), false, false),
+        (date.to_owned(), false, true),
+        (
+            date.replace(r#" list="days" -exact-list-only=true"#, ""),
+            false,
+            false,
+        ),
+    ] {
+        let enabled = fields || dates;
         let app = contract::compile(&source).unwrap();
         crate::admit::admit_ios_plan(&app, dir.path(), false).unwrap();
         let session = crate::build::session_archive::SessionArchive::for_plan(&app, false, None);
@@ -1440,8 +1446,12 @@ fn only_a_field_with_a_list_links_suggestions() {
             args.iter().any(|a| a.contains("exact_suggestions")),
             enabled
         );
-        for file in ["Suggestions.swift", "FieldSuggestions.swift"] {
-            assert_eq!(sources.iter().any(|p| p.ends_with(file)), enabled);
+        for (file, linked) in [
+            ("Suggestions.swift", enabled),
+            ("FieldSuggestions.swift", fields),
+            ("DateSuggestions.swift", dates),
+        ] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), linked, "{file}");
         }
     }
 }

@@ -865,6 +865,7 @@ impl SourceMap {
         for (site, kind) in [
             (sites.slider_marks, SuggestionKind::Range),
             (sites.field_suggestions, SuggestionKind::Text),
+            (sites.date_suggestions, SuggestionKind::Date),
             (sites.picker_suggestions, SuggestionKind::Picker),
         ] {
             errors.extend(

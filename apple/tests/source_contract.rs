@@ -27,6 +27,7 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// distinct flags; its limit on `#if` directives counts `swift` alone.
 const OPTIONAL_HOSTS: &[&str] = &[
     "accessibility",
+    "calendar",
     "confirmation",
     "excerpt",
     "fold",

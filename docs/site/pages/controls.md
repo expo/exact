@@ -297,7 +297,24 @@ The options can come from state or a `resource` through a `for`. Give an `option
 
 On iOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and tap the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. The browser chooses how to show suggestions on the web.
 
-On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Only the web offers suggestions in these pickers. Hosts other than the web and iOS refuse `list` on a text field. Show a `button` for each suggestion below the field there.
+On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Hosts other than the web and iOS refuse `list` on a text or date field. Show a `button` for each suggestion below the field there.
+
+On iOS, `list` on a date input puts a dot under each suggested day. To let someone open only days with a reading session, add `-exact-list-only=true` to the date input.
+
+```contract
+component App:
+  state day = "2026-03-12"
+  state history: string[] = ["2026-03-08", "2026-03-12"]
+  view:
+    column:
+      input type="date" list="sessions" -exact-list-only=true bind=day aria-label="Reading history"
+      datalist id="sessions":
+        for d in history key=d:
+          option value=d
+      text `Reading on ${day}`
+```
+
+Each value is a local calendar day in `YYYY-MM-DD` form. Disabled options, invalid dates and days outside `min` and `max` get no dot. Updating `history` while the calendar is open keeps the visible month and selected day and sends no `input` or `change`. Omit `-exact-list-only` to allow any day in range. Only iOS supports this restriction.
 
 ## Edit a record field
 

@@ -1144,6 +1144,18 @@ impl Lowerer<'_> {
                         sites.slider_limits.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::ListOnly {
+                    if control != Some("date") || !siblings.iter().any(|a| a.name == "list") {
+                        return err(
+                            "lower-attr-tag",
+                            r#"Use `-exact-list-only` on an `input type="date"` with `list` naming a `datalist`."#,
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_only.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::NeutralValue {
                     if let Some(sites) = &mut self.sites {
                         sites.neutral_value.get_or_insert(a.span);

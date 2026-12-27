@@ -235,7 +235,11 @@ pub struct Sites {
     pub slider_marks: Option<Span>,
     /// First `list` on a text field.
     pub field_suggestions: Option<Span>,
-    /// First `list` on a date, time or colour picker.
+    /// First date picker with a list.
+    pub date_suggestions: Option<Span>,
+    /// First date picker that limits selection to listed days.
+    pub list_only: Option<Span>,
+    /// First `list` on a time, date and time or colour picker.
     pub picker_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,

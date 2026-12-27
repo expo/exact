@@ -268,6 +268,8 @@ fn empty_day_is_unselected_until_chosen() {
             ])
             .arg(apple.join("scene/PickerValue.swift"))
             .arg(apple.join("scene/PickedFiles.swift"))
+            .arg(apple.join("scene/Suggestions.swift"))
+            .arg(apple.join("calendar/DateSuggestions.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
             .arg(&time_path)
             .arg(&file_path)
@@ -340,6 +342,17 @@ fn a_color_well_previews_while_open_and_saves_once() {
         include_str!("color_well.contract"),
         "testColor",
         include_str!("ColorWell.swift"),
+    );
+}
+
+#[test]
+#[ignore = "taps the marked days of a release app on an iOS Simulator"]
+fn date_picker_limits_selection_to_enabled_options() {
+    tap_release_app(
+        "history-picker",
+        include_str!("date_suggestions.contract"),
+        "testHistory",
+        include_str!("DateSuggestionsTest.swift"),
     );
 }
 

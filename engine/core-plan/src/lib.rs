@@ -575,16 +575,23 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
+/// Whether a date picker limits selection to the listed days.
+pub fn list_only(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ListOnly)
+}
+
 /// The control that presents a datalist.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionKind {
     Range,
     Text,
+    Date,
     Picker,
 }
 
 pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
     use crate::vocab::PropId;
+    use exact_core::layout_seam::LayoutKind;
     plan.nodes.iter().any(|n| {
         if !n
             .bindings
@@ -593,14 +600,16 @@ pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
         {
             return false;
         }
-        let presenter = if range_input(plan, &n) {
-            SuggestionKind::Range
-        } else if n.node_type == exact_schema::NodeType::Control as u8
-            || literal_text(plan, &n, PropId::Type).is_some_and(|v| v.eq_ignore_ascii_case("color"))
-        {
-            SuggestionKind::Picker
-        } else {
-            SuggestionKind::Text
+        let presenter = match sites::form_control(plan, &n) {
+            Some(LayoutKind::Range) => SuggestionKind::Range,
+            Some(LayoutKind::Date) => SuggestionKind::Date,
+            _ if n.node_type == exact_schema::NodeType::Control as u8
+                || literal_text(plan, &n, PropId::Type)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("color")) =>
+            {
+                SuggestionKind::Picker
+            }
+            _ => SuggestionKind::Text,
         };
         presenter == kind
     })

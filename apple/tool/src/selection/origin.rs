@@ -45,10 +45,7 @@ impl OriginArchive {
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(opened.plan()),
             system_spacing: exact_core_plan::needs_system_spacing(opened.plan()),
             slider_limits: exact_core_plan::slider_limits(opened.plan()),
-            suggestions: exact_core_plan::suggests(
-                opened.plan(),
-                exact_core_plan::SuggestionKind::Text,
-            ),
+            suggestions: super::suggestions(opened.plan()),
             text_language: exact_core_plan::text_language(opened.plan()),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
             geometry: exact_apple_stamp::classify::unlinked_geometry(opened.plan()).is_some(),
