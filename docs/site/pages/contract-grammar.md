@@ -1883,9 +1883,9 @@ On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by 
 
 On macOS, put `dropAccept="files"` and a `drop` action on a view to receive regular files from Finder. Use [a list of extensions and MIME types](interactions.md#drag-and-drop) to restrict the selection. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
 
-During a drag, macOS checks up to 200 items for folders and file types. An unknown type can show a preview. On release, every file must match before any copy starts. Neither leaving the target nor dropping a file of the wrong type sends `error`.
+During a drag, macOS checks up to 200 items for folders and file types. An unknown type can show a preview. On release, every file must match before any copy starts. A file that is gone by then fails the copy, unless its name already shows a wrong type. Neither leaving the target nor dropping a file of the wrong type sends `error`.
 
-A folder, symbolic link or unreadable file prevents the entire import. If copying fails, the target’s `error` action receives `"copy-failed"` once. The preview ends with `dragleave`, and `drop` never runs. Removing or replacing the row during the copy discards the result.
+A folder, symbolic link or unreadable file prevents the entire import. If copying fails, the preview ends with `dragleave`. Then the target’s `error` action receives `"copy-failed"` once, and `drop` never runs. Removing or replacing the row during the copy discards the result.
 
 ### Clipboard
 

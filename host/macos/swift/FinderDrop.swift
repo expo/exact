@@ -1,6 +1,13 @@
 import AppKit
 import UniformTypeIdentifiers
 
+/// Finder can name a file by reference, without its name. The conversion to `URL` finds the path.
+/// If the file is gone, the result is no file URL.
+private func finderFile(_ link: NSURL) -> URL? {
+  guard link.isFileURL, ["", "localhost"].contains(link.host ?? "") else { return nil }
+  return link as URL
+}
+
 private struct FinderFilter {
   let types: [String]
 
@@ -19,7 +26,9 @@ private struct FinderFilter {
     else { return nil }
   }
 
+  /// On release, a file that is gone passes unless its name shows a wrong type. Its copy then fails.
   func accepts(_ url: URL, hovering: Bool) -> Bool {
+    guard url.isFileURL else { return true }
     let name = url.lastPathComponent.lowercased()
     var needsType = false
     for token in types {
@@ -33,7 +42,8 @@ private struct FinderFilter {
     guard needsType else { return false }
     var type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
     if type == nil && !hovering {
-      type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType
+      guard let values = try? url.resourceValues(forKeys: [.contentTypeKey]) else { return true }
+      type = values.contentType?.preferredMIMEType
     }
     guard let mime = type?.lowercased() else { return hovering }
     return types.contains { token in
@@ -82,11 +92,13 @@ final class MacFileDrops {
       var urls: [URL]?
       if board.availableType(from: [.fileURL]) != nil, let items = board.pasteboardItems {
         let known = items.prefix(200).compactMap {
-          $0.string(forType: .fileURL).flatMap(URL.init(string:))
+          $0.string(forType: .fileURL).flatMap(NSURL.init(string:)).flatMap(finderFile)
         }
-        if !known.contains(where: {
-          (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        }) {
+        if known.count == min(items.count, 200),
+          !known.contains(where: {
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+          })
+        {
           urls = known
         }
       }
@@ -137,7 +149,7 @@ final class MacFileDrops {
     let destination = {
       [weak host, weak view, weak window] (recheckHit: Bool) -> (SessionView, Snapshot, DropPath)?
       in
-      guard let host, !host.retired, let view, let window, !item.ended,
+      guard let host, !host.retired, let view, let window,
         flushAppScrollReports(host, beforeDrop: true),
         host.activePointerRoot(in: window) === view,
         let scene = host.snapshot, scene.header.session == header.session,
@@ -159,14 +171,13 @@ final class MacFileDrops {
     }
     let board = sender.draggingPasteboard
     guard
-      let urls = board.readObjects(
-        forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+      let urls =
+        (board.readObjects(
+          forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL])?
+        .compactMap(finderFile),
       !urls.isEmpty, urls.count == board.pasteboardItems?.count,
-      urls.allSatisfy({
-        $0.isFileURL && ["", "localhost"].contains($0.host ?? "")
-          && filter.accepts($0, hovering: false)
-      }),
-      sender.draggingSourceOperationMask.contains(.copy), destination(true) != nil
+      urls.allSatisfy({ filter.accepts($0, hovering: false) }),
+      sender.draggingSourceOperationMask.contains(.copy), !item.ended, destination(true) != nil
     else {
       exit(sender)
       return false
@@ -178,13 +189,16 @@ final class MacFileDrops {
     sequence = nil
     Task { [imports = host.importedFiles] in
       let files = try? await imports.copy(urls)
-      guard let (host, scene, path) = destination(false) else {
-        if let files { imports.discard(files) }
+      guard let files else {
         item.end()?.finish()
+        // The app can remove the target when it hears the leave.
+        if let (host, scene, _) = destination(false) {
+          _ = host.postLocalDrag(id, .fileerror, "", scene)
+        }
         return
       }
-      guard let files else {
-        _ = host.postLocalDrag(id, .fileerror, "", scene)
+      guard !item.ended, let (host, scene, path) = destination(false) else {
+        imports.discard(files)
         item.end()?.finish()
         return
       }

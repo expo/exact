@@ -318,7 +318,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
             let chrome = kind == E::Activate
-                // A native tab opens the menu and takes the drop of the button that it covers.
+                // A native tab opens the menu of the button that it covers. It takes its drop and
+                // hears that the dropped files could not be copied.
                 || matches!(
                     kind,
                     E::Contextmenu
@@ -326,6 +327,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         | E::LocalOver
                         | E::LocalDrop
                         | E::LocalDropPreviewed
+                        | E::FileError
                 )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;

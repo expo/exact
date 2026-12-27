@@ -195,10 +195,10 @@ try MainActor.assumeIsolated {
   precondition(!accepts(true) && host.events.last == .localleave)
   drag.draggingSourceOperationMask = .copy
 
-  @MainActor func waitFor(_ done: () -> Bool) {
+  @MainActor func waitFor(line: Int = #line, _ done: () -> Bool) {
     let deadline = Date(timeIntervalSinceNow: 5)
     while !done() {
-      precondition(Date() < deadline, "Timed out waiting for file delivery")
+      precondition(Date() < deadline, "Timed out at line \(line): \(host.events)")
       RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
     }
   }
@@ -224,11 +224,11 @@ try MainActor.assumeIsolated {
   }
 
   release(many + [a, folder])
-  waitFor { host.events.last == .localleave }
+  waitFor { host.events.last == .fileerror }
   host.events.removeAll()
   release([a, denied])
-  waitFor { host.events.last == .localleave }
-  precondition(host.events == [.localenter, .localover, .fileerror, .localleave])
+  waitFor { host.events.count == 4 }
+  precondition(host.events == [.localenter, .localover, .localleave, .fileerror])
   let partial = try selections()
   precondition(partial.isEmpty && !host.events.contains(.localdroppreviewed))
 
@@ -256,6 +256,51 @@ try MainActor.assumeIsolated {
   precondition(accepts() && !accepts(true), "Every type must match before copying")
   let empty = try selections()
   precondition(empty.isEmpty && host.events.filter { $0 == .fileerror }.count == 1)
+
+  // Finder can name a file by reference. That URL has neither a name nor an extension.
+  // Swift would turn the result of a direct call back into a path.
+  func reference(_ url: URL) -> String {
+    let made = (url as NSURL).perform(#selector(NSURL.fileReferenceURL))!
+    let link = made.takeUnretainedValue() as! NSURL
+    precondition(link.isFileReferenceURL() && !link.absoluteString!.contains(url.lastPathComponent))
+    return link.absoluteString!
+  }
+  for types in [".csv", "text/csv,.csv"] {
+    filter(types)
+    for wrong in [[book], [csv, book], [folder]] {
+      let heard = host.events
+      drag.offer(strings: wrong.map(reference))
+      precondition(!accepts() && !accepts(true) && host.events == heard, "Took \(wrong)")
+    }
+    drag.offer(strings: [reference(csv)])
+    precondition(accepts() && accepts(true), "\(types) refused a file reference")
+    host.draggingEnded(drag)
+    let named = try drops().map(contents)
+    precondition(named == ["ROWS.CSV"] && host.values.last!.contains("\0ROWS.CSV\0text/csv\0"))
+    host.events.removeAll()
+  }
+  filter("x-exact/file")
+  for strings in [[reference(folder)], [reference(csv), nil], [nil]] {
+    drag.offer(strings: strings)
+    precondition(!accepts() && !accepts(true) && host.events.isEmpty)
+  }
+
+  // A file that is gone has no type to refuse. Its copy fails.
+  filter("text/csv")
+  let gone = folder.appendingPathComponent("gone")
+  try Data("gone".utf8).write(to: gone)
+  let goneReference = reference(gone)
+  try manager.removeItem(at: gone)
+  for string in [gone.absoluteString, goneReference] {
+    host.events.removeAll()
+    drag.offer(strings: [string])
+    precondition(accepts() && accepts(true), "A missing file was refused without an error")
+    host.draggingEnded(drag)
+    waitFor { host.events.count == 4 }
+    precondition(host.events == [.localenter, .localover, .localleave, .fileerror])
+  }
+  host.events.removeAll()
+
   release([csv])
   let first = try drops().map(contents)
   precondition(first == ["ROWS.CSV"])
@@ -267,8 +312,8 @@ try MainActor.assumeIsolated {
   // A drop that the session refuses leaves no file behind.
   host.refusesDrops = true
   release([a])
-  waitFor { host.events.last == .localleave && host.registered.count == 2 }
-  waitFor { (try? selections())?.count == 2 }
+  waitFor { host.events.last == .localleave && host.registered.count == 4 }
+  waitFor { (try? selections())?.count == 4 }
   host.refusesDrops = false
 
   // A newer drag ends the preview of a drop that is still copying. The older
@@ -329,7 +374,7 @@ try MainActor.assumeIsolated {
   waitFor { copyStarted.wait(timeout: .now()) == .success }
   host.snapshot!.target!.generation += 1
   copyMayEnd.signal()
-  waitFor { (try? selections())?.count == 4 }
+  waitFor { (try? selections())?.count == 6 }
   precondition(host.events.filter { $0 == .localdroppreviewed }.count == 1)
   clip.removeFromSuperview()
   host.addSubview(box)
@@ -358,7 +403,7 @@ try MainActor.assumeIsolated {
   release([large])
   host.views[7] = nil
   box.removeFromSuperview()
-  waitFor { host.events.last == .localleave && (try? selections())?.count == 4 }
+  waitFor { host.events.last == .localleave && (try? selections())?.count == 6 }
   precondition(host.events.filter { $0 == .localdroppreviewed }.count == 1)
   // Files are removed off the main thread, and a quit waits for them.
   host.addSubview(box)
@@ -378,7 +423,7 @@ try MainActor.assumeIsolated {
 
   let removed = removals.load()
   atexit_b {
-    precondition(removals.load() == removed + 6)
+    precondition(removals.load() == removed + 8)
     precondition((try? manager.contentsOfDirectory(atPath: picked.path)) == [])
     try? manager.removeItem(at: folder)
   }

@@ -52,10 +52,11 @@ component App:
             }),
         };
         let t = "x-exact/landmark";
-        assert!(h
-            .engine
-            .admit_shown_input(post(t, "9", "stale", generation + 1), true)
-            .is_err());
+        assert!(
+            h.engine
+                .admit_shown_input(post(t, "9", "stale", generation + 1), true)
+                .is_err()
+        );
         for (kind, x, data) in [
             ("x-exact/place", "9", "wrong"),
             (t, "NaN", "bad"),
@@ -252,4 +253,62 @@ component App:
             expected
         );
     }
+}
+
+/// The native bar covers the button of a tab, which still hears that its files failed to copy.
+#[cfg(all(exact_native, exact_mac_file_drops))]
+#[test]
+fn a_tab_under_the_native_bar_hears_a_failed_copy() {
+    let plan = contract::compile(
+        r#"routes nav:
+  tab library "/"
+  tab review "/review"
+component App:
+  state log = "start"
+  action pick(name: string):
+    nav = select(nav, name)
+  action receive(e: DragEvent):
+    log = "drop"
+  action failed(reason: string):
+    log = reason
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text log testId="log"
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-selected=(nav.tab == "library") press=pick("library") dropAccept="text/csv,.csv" drop=receive error=failed testId="library":
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-selected=(nav.tab == "review") press=pick("review"):
+          image "symbol:star"
+          text "Review"
+"#,
+    )
+    .unwrap();
+    let mut h = Host::new(&plan);
+    h.apply(&Op::Open("/"));
+    h.apply(&Op::Present);
+    let tab = h.node("library");
+    assert!(h.scene.inert(tab), "the bar covers its button");
+    let revision = h.scene.header.revision;
+    let generation = h.scene.item(tab).unwrap().node.generation;
+    let event = Event::Shown {
+        revision,
+        generation,
+        input: Box::new(Event::Native {
+            target: exact_scene::Target::new(revision, tab, generation),
+            kind: exact_scene::NativeEvent::FileError,
+            request: 0,
+            value: String::new(),
+        }),
+    };
+    let event = h.engine.admit_shown_input(event, true).unwrap();
+    assert_eq!(h.engine.post(event), Verdict::Queued);
+    h.engine.run();
+    h.apply(&Op::Present);
+    let log = h.node("log");
+    assert_eq!(
+        h.scene.row::<exact_scene::Text>(log).unwrap().1,
+        "copy-failed"
+    );
 }
