@@ -22,6 +22,7 @@ fn panes_bar_and_margins_follow_the_fold() -> Result<()> {
     let source = source.replace("BUNDLE_ID", &product.identifier);
     let log = observer::observe(&phone.udid, &out, &source, "DUO")?;
     for name in [
+        "testShortcuts",
         "testPanes",
         "testLooks",
         "testStripOverPlayer",

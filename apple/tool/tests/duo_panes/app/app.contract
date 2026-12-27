@@ -55,7 +55,10 @@ component App:
               button "Strip" press=show("strip")
               button "Margins" press=show("margins")
               button "Glass" press=see
+              button "Keys" press=show("keys")
             Facts()
+          if screen == "keys":
+            Grades()
           if screen == "panes":
             column align-items="center" gap=2:
               row gap=8:
@@ -119,6 +122,21 @@ component App:
               view role="img" aria-label="Plain start" height=20 width=300 flex-shrink=0 background-color="-exact-fill"
               view role="img" aria-label="Plain end" height=20 width=600 flex-shrink=0 background-color="-exact-fill"
 
+component Grades:
+  state grades = 0
+  state checks = 0
+  action grade:
+    grades = grades + 1
+  action confirm:
+    checks = checks + 1
+  view:
+    column hatch="arranged-panes" flex=1 min-height=0:
+      scroll flex=1 min-height=0 min-width=0:
+        text `Grades ${grades}`
+        button `Checks ${checks}` aria-keyshortcuts="Mod+J GamepadB" press=confirm
+      scroll flex=1 min-height=0 min-width=0:
+        button "Grade" aria-keyshortcuts="Mod+G GamepadA" press=grade
+
 component Player:
   state plays = 0
   action play:
@@ -131,10 +149,14 @@ component Facts:
   state facts = ""
   action ask:
     uikit-facts.ask(target="facts")
+  action pad:
+    uikit-facts.pad(target="facts")
   action told(next: string):
     facts = next
   view:
     column align-items="center":
       uikit-facts id="facts" told=told width=1 height=1
-      button "Ask" press=ask
+      row gap=8:
+        button "Ask" press=ask
+        button "Pad" press=pad
       text `UIKit ${facts}` font-size=7 height=30

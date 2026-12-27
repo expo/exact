@@ -162,6 +162,32 @@ final class Fold: XCTestCase {
     XCTAssertGreaterThan(stacked, 1)
   }
 
+  @MainActor func testShortcuts() {
+    app.launch()
+    app.buttons["Keys"].tap()
+    var grades = 0
+    var checks = 0
+    for (name, angle) in [("open", 180.0), ("closed", 0.0), ("reopened", 180.0)] {
+      pose(name, angle: angle, .landscapeLeft)
+      let visible = angle != 0
+      XCTAssertEqual(panes().map { $0.frame != nil }, [true, visible], name)
+      XCTAssertEqual(app.buttons["Grade"].exists, visible, name)
+      // The primary hears the next shortcut even when the secondary is hidden.
+      func check(_ input: String) {
+        checks += 1
+        if visible { grades += 1 }
+        XCTAssertTrue(app.buttons["Checks \(checks)"].waitForExistence(timeout: 5))
+        let count = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Grades '"))
+        XCTAssertEqual(count.firstMatch.label, "Grades \(grades)", "\(name) \(input)")
+      }
+      app.typeKey("g", modifierFlags: .command)
+      app.typeKey("j", modifierFlags: .command)
+      check("Mod+G")
+      app.buttons["Pad"].tap()
+      check("GamepadA")
+    }
+  }
+
   @MainActor func testStrip() {
     app.launch()
     app.buttons["Strip"].tap()

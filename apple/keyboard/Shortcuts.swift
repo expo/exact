@@ -48,6 +48,8 @@ private struct Shortcut {
   }
 }
 
+private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
+
 @MainActor private var usesShortcutMenu: Bool {
   if #available(iOS 26, *) { return UIDevice.current.userInterfaceIdiom == .pad }
   return false
@@ -144,9 +146,14 @@ extension ScreenController {
   }
 
   fileprivate func inShortcutPresentation(_ scene: Snapshot, _ id: UInt32) -> Bool {
+    let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
+    if let host = soleSession, let covered = coveredArrangementRoots(host), !covered.isEmpty,
+      path.contains(where: covered.contains)
+    {
+      return false
+    }
     #if ALERTS
       if let dialogs = soleSession?.dialogues {
-        let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
         return dialogs.hearsShortcuts(path.first { dialogs.row($0) != nil })
       }
     #endif
