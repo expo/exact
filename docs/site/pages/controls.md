@@ -250,7 +250,7 @@ For text that has line breaks of its own, use a `textarea`.
 
 Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
 
-To edit a number, bind a text input with `inputmode="decimal"` to a state initialized with a number literal or declared as `number`.
+To edit a number, bind a text input with `inputmode="decimal"` to a state initialized with a number literal or declared as `number`. You can also bind a numeric record field such as `bind=settings.speed`.
 
 ```contract
 component App:
@@ -259,7 +259,11 @@ component App:
     input bind=speed inputmode="decimal" aria-label="Playback speed"
 ```
 
-The field keeps `1,` as typed while `speed` holds `1`. Both `1,25` and `1.25` set it to `1.25`. An empty or invalid draft leaves the last number in place. On blur or submit the field shows that number without grouping, with a comma for French and a point for English. As with `formatNumber`, `{}` in `strings/fr.json` is enough to supply French formats. For your own `blur` or `submit` action, use an explicit `value` and `input` handler.
+The field keeps `1,` as typed while `speed` holds `1`. Empty or invalid text leaves the last valid number in place. Each field keeps its own draft. If another field or an action changes the number, the new value appears immediately.
+
+The field accepts the selected locale’s digits and decimal separator, ASCII digits, a comma and a point. It reads no grouping marks. For example, `1,250` means `1.25`, and `1,234,5` is invalid. An exponent works as in `parseNumber`, so `1e2` means `100`.
+
+Blur or submit displays the number without grouping or trailing fractional zeros, with a comma for French and a point for English. As with `formatNumber`, `{}` in `strings/fr.json` supplies French formats. For your own `blur` or `submit` action, use an explicit `value` and `input` handler. Inside a `for` loop use those attributes with a separate string draft per row.
 
 ### Read an amount of money
 

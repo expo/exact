@@ -439,3 +439,212 @@ fn decimal_binding_keeps_the_draft_until_commit() {
         check(&session, committed, 2.5);
     }
 }
+
+#[test]
+fn decimal_edits_round_trip() {
+    use exact_core::scene_delta::StringProperty;
+    use exact_plan::EventKind;
+    let plan = compiled(
+        &[
+            ("ar-EG", "{}"),
+            ("fa", "{}"),
+            ("ccp", "{}"),
+            ("fr", "{}"),
+            ("en", "{}"),
+        ],
+        r#"component App:
+  state speed = -1.5
+  view:
+    input type="text" bind=speed inputmode="decimal" aria-label="Speed" testId="speed"
+"#,
+    );
+    for (tag, native, shown) in [
+        ("ccp", "𑄸.𑄻", "2.5"),
+        ("ar-EG", "٢٫٥", "2٫5"),
+        ("fa", "۲٫۵", "2٫5"),
+        ("fr", "2,5", "2,5"),
+        ("en", "2.5", "2.5"),
+    ] {
+        let mut s = open(&plan, 1, tag, tag);
+        present(&mut s);
+        let field = s.target("speed").unwrap();
+        for (draft, value) in [
+            (native, 2.5),
+            ("1,234,5", 2.5),
+            ("1,250", 1.25),
+            ("1e2", 100.),
+            ("3.5", 3.5),
+            (shown, 2.5),
+        ] {
+            s.dispatch(field, EventKind::Input, Some(Value::str(draft)))
+                .unwrap();
+            assert_eq!(
+                s.slot_by_name("speed"),
+                Some(&Value::Number(value)),
+                "{tag} {draft}"
+            );
+            s.dispatch(field, EventKind::Blur, None).unwrap();
+            if let Some(revision) = s.take_revision() {
+                s.acknowledge(revision.epoch).unwrap();
+            }
+            if value == 2.5 {
+                assert_eq!(
+                    s.reader()
+                        .get(field)
+                        .unwrap()
+                        .properties
+                        .string(StringProperty::Value)
+                        .unwrap(),
+                    shown,
+                    "{tag}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn decimal_drafts_follow_other_writers() {
+    use exact_core::scene_delta::StringProperty;
+    use exact_plan::EventKind;
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"component App:
+  state speed: number = 1 + 0.25
+  action reset:
+    speed = 1
+  view:
+    column:
+      input bind=speed inputmode="decimal" aria-label="First" testId="first"
+      input bind=speed inputmode="decimal" aria-label="Second" testId="second"
+"#,
+    );
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    let first = s.target("first").unwrap();
+    let second = s.target("second").unwrap();
+    let check = |s: &Session, a: &str, b: &str| {
+        for (field, text) in [(first, a), (second, b)] {
+            assert_eq!(
+                s.reader()
+                    .get(field)
+                    .unwrap()
+                    .properties
+                    .string(StringProperty::Value)
+                    .unwrap(),
+                text
+            );
+        }
+    };
+    for (field, draft, a, b) in [
+        (first, "1,250", "1,250", "1.25"),
+        (second, "", "1,250", ""),
+        (second, "2,50", "2.5", "2,50"),
+    ] {
+        s.dispatch(field, EventKind::Input, Some(Value::str(draft)))
+            .unwrap();
+        present(&mut s);
+        check(&s, a, b);
+    }
+    s.action(ActionsId(0), &[]).unwrap();
+    present(&mut s);
+    check(&s, "1", "1");
+}
+
+#[test]
+fn decimal_binding_selection() {
+    let source = r#"component App:
+  state speed = -1.5
+  action finish
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed" type="text"
+"#;
+    for event in ["blur", "submit"] {
+        let err = contract::compile(&source.replace("type=", &format!("{event}=finish type=")))
+            .unwrap_err();
+        assert!(
+            err.message.contains(&format!("Remove `{event}`")),
+            "{err:?}"
+        );
+    }
+    let unsupported = contract::compile(&source.replace(r#""text""#, r#""number""#)).unwrap_err();
+    assert!(
+        unsupported.message.contains("does not support"),
+        "{unsupported:?}"
+    );
+    contract::compile(&source.replace("decimal", "DeCiMaL")).unwrap();
+}
+
+#[test]
+fn decimal_loop_needs_row_drafts() {
+    let err = contract::compile(
+        r#"component App:
+  state speed = 1
+  state items = [1, 2]
+  view:
+    column:
+      for item, i in items key=i:
+        input bind=speed inputmode="decimal" aria-label="Speed"
+"#,
+    )
+    .unwrap_err();
+    assert!(err.message.contains("draft"), "{err:?}");
+}
+
+#[test]
+fn decimal_record_field() {
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"type Settings = { speed: number, title: string }
+component App:
+  state settings = Settings(speed=1, title="Keep")
+  derive speed = settings.speed
+  derive title = settings.title
+  action rename:
+    settings = settings with { title: "New" }
+  view:
+    input bind=settings.speed inputmode="decimal" aria-label="Speed" testId="speed"
+"#,
+    );
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    s.dispatch(
+        s.target("speed").unwrap(),
+        exact_plan::EventKind::Input,
+        Some(Value::str("2,5")),
+    )
+    .unwrap();
+    assert_eq!(s.derive(DerivesId(0)), Some(&Value::Number(2.5)));
+    assert_eq!(s.derive(DerivesId(1)), Some(&Value::str("Keep")));
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(s.derive(DerivesId(1)), Some(&Value::str("New")));
+    let reader = s.reader();
+    let row = reader.get(s.target("speed").unwrap()).unwrap();
+    assert_eq!(
+        row.properties
+            .string(exact_core::scene_delta::StringProperty::Value)
+            .unwrap(),
+        "2,5"
+    );
+}
+
+#[test]
+fn decimal_keyboard_keeps_string_binding() {
+    use exact_plan::EventKind;
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"component App:
+  state draft = ""
+  action finish
+  view:
+    input bind=draft inputmode="decimal" blur=finish aria-label="Speed" testId="speed"
+"#,
+    );
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    let field = s.target("speed").unwrap();
+    s.dispatch(field, EventKind::Input, Some(Value::str("2,50")))
+        .unwrap();
+    s.dispatch(field, EventKind::Blur, None).unwrap();
+    assert_eq!(s.slot_by_name("draft"), Some(&Value::str("2,50")));
+}

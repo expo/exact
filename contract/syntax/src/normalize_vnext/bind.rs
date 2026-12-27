@@ -34,12 +34,19 @@ fn action_params(c: &Component) -> ActionParams {
 }
 
 /// Lower a binding in the component that owns the state, before expansion (LLP 1259.003).
-pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result<(), SyntaxError> {
+pub(super) fn desugar_binds(
+    c: &mut Component,
+    pairs: &ComponentPairs,
+    shapes: &[crate::ast::ShapeDecl],
+) -> Result<(), SyntaxError> {
     let mut bindings = Bindings {
         pairs,
+        shapes,
+        repeated: false,
+        decimal_setters: BTreeMap::new(),
         dialogs: BTreeMap::new(),
         generated: Vec::new(),
-        choices: Vec::new(),
+        generated_states: Vec::new(),
         actions: action_params(c),
         persist: c.persist.iter().map(|p| p.name.as_str()).collect(),
         states: c
@@ -52,9 +59,20 @@ pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result
     };
     bindings.nodes(&mut c.view)?;
     c.actions.extend(bindings.setters.into_values());
-    if !bindings.dialogs.is_empty() {
+    let mut writes = bindings.dialogs;
+    for (slot, mut setter) in bindings.decimal_setters {
+        let span = setter.span;
+        writes.insert(slot.clone(), setter.name.clone());
+        setter.body.push(Stmt::Assign {
+            target: slot,
+            expr: Expr::Ident(Expr::BIND_PARAM.into(), span),
+            span,
+        });
+        bindings.generated.push(setter);
+    }
+    if !writes.is_empty() {
         for action in &mut c.actions {
-            bind_writes(&mut action.body, &bindings.dialogs);
+            bind_writes(&mut action.body, &writes);
         }
     }
     c.actions.extend(bindings.generated);
@@ -66,16 +84,19 @@ pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result
             body: vec![],
             span,
         }));
-    c.states.extend(bindings.choices);
+    c.states.extend(bindings.generated_states);
     Ok(())
 }
 
 struct Bindings<'a> {
     pairs: &'a ComponentPairs,
+    shapes: &'a [crate::ast::ShapeDecl],
+    repeated: bool,
+    decimal_setters: BTreeMap<String, crate::Action>,
     dialogs: BTreeMap<String, String>,
     generated: Vec<crate::Action>,
-    /// A state for each dialog whose buttons give its close action a value.
-    choices: Vec<crate::Binding>,
+    /// Dialog choices and decimal drafts.
+    generated_states: Vec<crate::Binding>,
     actions: ActionParams,
     persist: Vec<&'a str>,
     states: BTreeMap<&'a str, &'a Expr>,
@@ -83,13 +104,13 @@ struct Bindings<'a> {
     list_press: Option<crate::Span>,
 }
 
-// A write evaluates its argument once. The generated setter compares it with the
-// opening item. The close action clears the slot itself, without another close command.
-fn bind_writes(body: &mut [Stmt], dialogs: &BTreeMap<String, String>) {
+// A setter evaluates the new value once and compares it with the old one.
+// Generated setters and dialog close actions write the slot directly.
+fn bind_writes(body: &mut [Stmt], writes: &BTreeMap<String, String>) {
     for stmt in body {
         match stmt {
             Stmt::Assign { target, expr, span } => {
-                if let Some(name) = dialogs.get(target) {
+                if let Some(name) = writes.get(target) {
                     *stmt = Stmt::Command {
                         name: name.clone(),
                         args: vec![expr.clone()],
@@ -100,20 +121,38 @@ fn bind_writes(body: &mut [Stmt], dialogs: &BTreeMap<String, String>) {
             Stmt::If {
                 then, otherwise, ..
             } => {
-                bind_writes(then, dialogs);
-                bind_writes(otherwise, dialogs);
+                bind_writes(then, writes);
+                bind_writes(otherwise, writes);
             }
             Stmt::Match { some, none, .. } => {
-                bind_writes(&mut some.1, dialogs);
-                bind_writes(none, dialogs);
+                bind_writes(&mut some.1, writes);
+                bind_writes(none, writes);
             }
             Stmt::MatchArms { arms, .. } => {
                 for arm in arms {
-                    bind_writes(&mut arm.body, dialogs);
+                    bind_writes(&mut arm.body, writes);
                 }
             }
             _ => {}
         }
+    }
+}
+
+fn target_parts(value: &Expr) -> (&Expr, Option<&String>) {
+    match value {
+        Expr::Member(base, field, _) => (base.as_ref(), Some(field)),
+        value => (value, None),
+    }
+}
+
+fn updated_value(base: &Expr, field: Option<&String>, value: Expr, span: crate::Span) -> Expr {
+    match field {
+        None => value,
+        Some(name) => Expr::RecordUpdate {
+            base: Box::new(base.clone()),
+            fields: vec![Expr::NamedArg(name.clone(), Box::new(value), span)],
+            span,
+        },
     }
 }
 
@@ -339,7 +378,7 @@ impl Bindings<'_> {
             let given = std::mem::replace(&mut value.value, Expr::None(value.span));
             value.value = Expr::Call(choose.clone(), vec![given], value.span);
         }
-        self.choices.push(crate::Binding {
+        self.generated_states.push(crate::Binding {
             name: state.clone(),
             expr: Expr::Typed(Box::new(Expr::None(first)), ty, first),
             span: first,
@@ -347,27 +386,57 @@ impl Bindings<'_> {
         Ok(Some(state))
     }
 
-    fn decimal_target(&self, attrs: &[Attr], pos: usize) -> bool {
-        let Expr::Ident(slot, _) = &attrs[pos].value else {
-            return false;
-        };
-        let numeric = match self.states.get(slot.as_str()) {
-            Some(Expr::Typed(_, TypeExpr::Named(name, _), _)) => name == "number",
-            Some(Expr::Unary(crate::UnOp::Neg, value, _)) => matches!(**value, Expr::Number(..)),
-            Some(Expr::Number(..)) => true,
-            _ => false,
-        };
-        numeric
-            && attrs.iter().any(|a| {
-                a.name == "inputmode" && matches!(&a.value, Expr::Str(s, _) if s == "decimal")
+    fn decimal_target(&self, tag: &str, attrs: &[Attr], pos: usize) -> Option<String> {
+        if tag != "input"
+            || !attrs.iter().any(|a| {
+                a.name == "inputmode"
+                    && matches!(&a.value, Expr::Str(s, _) if s.eq_ignore_ascii_case("decimal"))
             })
-            && attrs
-                .iter()
-                .filter(|a| a.name == "type")
-                .all(|a| matches!(&a.value, Expr::Str(s, _) if s.eq_ignore_ascii_case("text")))
+            || attrs.iter().any(|a| {
+                a.name == "type"
+                    && !matches!(&a.value, Expr::Str(s, _) if s.eq_ignore_ascii_case("text"))
+            })
+        {
+            return None;
+        }
+        let (base, field) = target_parts(&attrs[pos].value);
+        let Expr::Ident(slot, _) = base else {
+            return None;
+        };
+        let state = *self.states.get(slot.as_str())?;
+        if let Some(field) = field {
+            let record = match state {
+                Expr::Typed(_, TypeExpr::Named(name, _), _) | Expr::Call(name, ..) => name,
+                _ => return None,
+            };
+            let shape = self.shapes.iter().find(|s| s.name == *record)?;
+            let member = shape.fields.iter().find(|f| f.name == *field)?;
+            return matches!(&member.ty, TypeExpr::Named(n, _) if n == "number")
+                .then(|| record.clone());
+        }
+        match state {
+            Expr::Typed(_, TypeExpr::Named(name, _), _) if name == "number" => Some(name.clone()),
+            Expr::Unary(crate::UnOp::Neg, value, _) if matches!(**value, Expr::Number(..)) => {
+                Some("number".into())
+            }
+            Expr::Number(..) => Some("number".into()),
+            _ => None,
+        }
     }
 
-    fn decimal(&mut self, attrs: &mut Vec<Attr>, pos: usize) -> Result<(), SyntaxError> {
+    fn decimal(
+        &mut self,
+        attrs: &mut Vec<Attr>,
+        pos: usize,
+        state_type: String,
+    ) -> Result<(), SyntaxError> {
+        if self.repeated {
+            return Err(bind_error(
+                attrs[pos].span,
+                "Inside a `for` loop, keep a separate string draft for each row and use \
+                 `value` and `input` instead of decimal `bind`.",
+            ));
+        }
         if let Some(attr) = attrs
             .iter()
             .find(|a| matches!(a.name.as_str(), "blur" | "submit"))
@@ -376,10 +445,11 @@ impl Bindings<'_> {
         }
         let bind = &mut attrs[pos];
         let span = bind.span;
-        let Expr::Ident(slot, _) = &bind.value else {
+        let (base, field) = target_parts(&bind.value);
+        let Expr::Ident(slot, _) = base else {
             unreachable!()
         };
-        let draft = format!("@__decimal_{}", self.choices.len());
+        let draft = format!("@__decimal_{}", self.generated_states.len());
         let edit = format!("{draft}@edit");
         let commit = format!("{draft}@commit");
         let ident = |name: &str| Expr::Ident(name.into(), span);
@@ -391,7 +461,7 @@ impl Bindings<'_> {
             span,
         };
         let ty = TypeExpr::Named("string".into(), span);
-        self.choices.push(crate::Binding {
+        self.generated_states.push(crate::Binding {
             name: draft.clone(),
             expr: Expr::Typed(
                 Box::new(Expr::None(span)),
@@ -401,7 +471,73 @@ impl Bindings<'_> {
             span,
         });
         let input = ident(Expr::BIND_PARAM);
-        let normalized = call("replaceAll", vec![input.clone(), string(","), string(".")]);
+        // Compare the bound member before replacing a record. A write to a sibling
+        // must leave the draft alone. The editing field saves its new draft last.
+        let setter = self
+            .decimal_setters
+            .entry(slot.clone())
+            .or_insert_with(|| crate::Action {
+                name: format!("@__decimal_set_{slot}"),
+                params: vec![crate::Param {
+                    name: Expr::BIND_PARAM.into(),
+                    ty: Some(TypeExpr::Named(state_type, span)),
+                    span,
+                }],
+                requires: vec![],
+                body: vec![],
+                span,
+            });
+        let next = match field {
+            Some(key) => Expr::Member(Box::new(input.clone()), key.clone(), span),
+            None => input.clone(),
+        };
+        setter.body.push(Stmt::If {
+            cond: Expr::Binary(
+                crate::BinOp::Ne,
+                Box::new(bind.value.clone()),
+                Box::new(next),
+                span,
+            ),
+            then: vec![store(Expr::None(span))],
+            otherwise: vec![],
+            span,
+        });
+        let update = updated_value(base, field, ident("@number"), span);
+
+        // Removing whole formatted digits also works for surrogate pairs.
+        let format = |n, d| {
+            call(
+                "formatNumber",
+                vec![
+                    Expr::Number(n, span),
+                    string("decimal"),
+                    Expr::Number(d, span),
+                ],
+            )
+        };
+        let replace = |value, from, to| call("replaceAll", vec![value, from, to]);
+        let point = replace(format(1.1, 1.), format(1., 0.), string(""));
+        let choose = |a, b, yes, no| {
+            Expr::Ternary(
+                Box::new(Expr::Binary(
+                    crate::BinOp::Eq,
+                    Box::new(a),
+                    Box::new(b),
+                    span,
+                )),
+                Box::new(yes),
+                Box::new(no),
+                span,
+            )
+        };
+        let point = choose(point.clone(), string(""), string("."), point);
+        let mut digits = input.clone();
+        for digit in 0..10 {
+            digits = replace(digits, format(digit as f64, 0.), string(&digit.to_string()));
+        }
+        let ascii = choose(format(0., 0.), string("0"), input.clone(), digits);
+        let localized = replace(ascii, point.clone(), string("."));
+        let normalized = replace(localized, string(","), string("."));
         self.generated.push(crate::Action {
             name: edit.clone(),
             params: vec![crate::Param {
@@ -411,20 +547,20 @@ impl Bindings<'_> {
             }],
             requires: vec![],
             body: vec![
-                store(Expr::Some(Box::new(input), span)),
                 Stmt::Match {
                     subject: call("parseNumber", vec![normalized]),
                     some: (
                         "@number".into(),
-                        vec![Stmt::Assign {
-                            target: slot.clone(),
-                            expr: ident("@number"),
+                        vec![Stmt::Command {
+                            name: setter.name.clone(),
+                            args: vec![update],
                             span,
                         }],
                     ),
                     none: vec![],
                     span,
                 },
+                store(Expr::Some(Box::new(input), span)),
             ],
             span,
         });
@@ -436,20 +572,6 @@ impl Bindings<'_> {
             span,
         });
 
-        // Take just the separator from the selected locale. Formatting the value
-        // itself would round it and could introduce grouping into editable text.
-        let sample = call(
-            "formatNumber",
-            vec![
-                Expr::Number(1.5, span),
-                string("decimal"),
-                Expr::Number(1., span),
-            ],
-        );
-        let point = call(
-            "slice",
-            vec![sample, Expr::Number(1., span), Expr::Number(2., span)],
-        );
         let text = call("toString", vec![bind.value.clone()]);
         bind.name = "value".into();
         bind.value = Expr::Match {
@@ -480,10 +602,7 @@ impl Bindings<'_> {
     ) -> Result<(), SyntaxError> {
         let bind = &mut attrs[pos];
         let span = bind.span;
-        let (base, field) = match &bind.value {
-            Expr::Member(base, field, _) => (base.as_ref(), Some(field)),
-            value => (value, None),
-        };
+        let (base, field) = target_parts(&bind.value);
         let invalid = || {
             bind_error(
                 span,
@@ -513,14 +632,7 @@ impl Bindings<'_> {
                     "v"
                 };
                 let value = Expr::Ident(param.into(), span);
-                let expr = match field {
-                    None => value,
-                    Some(name) => Expr::RecordUpdate {
-                        base: Box::new(base.clone()),
-                        fields: vec![Expr::NamedArg(name.clone(), Box::new(value), span)],
-                        span,
-                    },
-                };
+                let expr = updated_value(base, field, value, span);
                 let name = match ty {
                     None => format!("@__bind_{path}_string"),
                     Some(TypeExpr::Named(n, _))
@@ -641,8 +753,8 @@ impl Bindings<'_> {
                             self.dialog(attrs, pos, children)?;
                         } else if tag == "list" {
                             self.list_row(&attrs[pos], children)?;
-                        } else if tag == "input" && self.decimal_target(attrs, pos) {
-                            self.decimal(attrs, pos)?;
+                        } else if let Some(ty) = self.decimal_target(tag, attrs, pos) {
+                            self.decimal(attrs, pos, ty)?;
                         } else {
                             let (prop, event, ty) = control_pair(tag, attrs, span)?;
                             let ty = ty.map(|ty| TypeExpr::Named(ty.into(), span));
@@ -692,7 +804,9 @@ impl Bindings<'_> {
                 Node::Each {
                     var, index, body, ..
                 } => {
+                    let outer = std::mem::replace(&mut self.repeated, true);
                     self.scoped(std::iter::once(&*var).chain(index.iter()), body)?;
+                    self.repeated = outer;
                 }
                 Node::Let { name, body, .. } => self.scoped([&*name], body)?,
                 Node::WithStyle { body, .. } | Node::Section { body, .. } => self.nodes(body)?,
