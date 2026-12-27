@@ -345,7 +345,7 @@ export const sections: NavSection[] = [
         route: 'accessibility',
         path: '/docs/learn/accessibility',
         source: 'site/pages/accessibility.md',
-        description: 'Name controls, group rows, announce results and adapt to a reader who uses VoiceOver, TalkBack or Orca.',
+        description: 'Name controls, observe VoiceOver focus within a group on iOS and announce results to a screen reader.',
       },
       {
         route: 'iosHaptics',

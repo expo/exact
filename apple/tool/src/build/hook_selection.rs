@@ -130,6 +130,8 @@ impl SwiftHooks {
         sources.push(root().join("apple/accessibility/Accessibility.swift"));
         let default_focus = reloadable || exact_core_plan::default_focus(plan);
         sources.swift(default_focus, "accessibility/DefaultFocus");
+        let focus = reloadable || selection::accessibility_focus(plan);
+        sources.swift(focus, "accessibility/AccessFocus");
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
             sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
@@ -232,6 +234,7 @@ impl SwiftHooks {
                 | "editor-hints"
                 | "disclosure-access"
                 | "input-labels"
+                | "access-focus"
                 | "activation-point"
         );
         self.notes_acceptance = development && app == "notes" && !is_resident;

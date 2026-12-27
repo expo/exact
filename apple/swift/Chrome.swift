@@ -414,6 +414,15 @@ private func publishesLayout(_: some UIView) -> Bool { false }
   host.barHidden(entries.last, depth: entries.count)
 }
 
+/// UIKit presents a bar button in its own view. Match it by the center of its accessibility frame.
+@MainActor func barNode(_ host: SessionView, _ element: Any?) -> UInt32? {
+  guard #available(iOS 17, *), let window = host.window, let element = element as? NSObject
+  else { return nil }
+  let frame = window.convert(element.accessibilityFrame, from: window.screen.coordinateSpace)
+  let middle = CGPoint(x: frame.midX, y: frame.midY)
+  return host.projectedBarItems.first { $0.value.frame(in: window)?.contains(middle) == true }?.key
+}
+
 extension SessionView {
   func chrome(_ id: UInt32) -> ExactSceneChrome? { snapshot?.row(id, .chrome) }
   private func chromeItemRoute(_ id: UInt32) -> UInt32? {

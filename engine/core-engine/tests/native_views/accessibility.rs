@@ -169,6 +169,78 @@ fn a_stepper_moves_by_whole_steps_and_stops_at_the_last() {
     assert_eq!(scene.row::<Text>(ids[1]).unwrap().1, "15 30 ");
 }
 
+#[cfg(exact_access_focus)]
+#[test]
+fn a_group_hears_when_voiceover_comes_and_goes() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/access-focus.contract"
+    ))
+    .unwrap();
+    let names = ["previous", "next", "page", "article", "note", "log"];
+    let (mut engine, mut scene, ids) = mount(plan, &names);
+    let node = |scene: &Snapshot, name: &str| {
+        let at = names.iter().position(|n| *n == name).unwrap();
+        scene.item(ids[at]).map(|item| item.node)
+    };
+    let previous = node(&scene, "previous").unwrap();
+    let visit = |target, value: &str| Event::Native {
+        target,
+        kind: NativeEvent::AccessibilityFocus,
+        request: 0,
+        value: value.into(),
+    };
+    let mut heard = String::new();
+    for (place, change) in [
+        ("previous", "reader+ bar+ "),
+        ("next", ""),
+        ("page", ""),
+        ("article", "bar- "),
+        ("next", "bar+ "),
+        ("note", "bar- reader- "),
+        ("previous", "reader+ bar+ "),
+        // VoiceOver stopped.
+        ("", "bar- reader- "),
+    ] {
+        let on = node(&scene, if place.is_empty() { "log" } else { place }).unwrap();
+        let revision = scene.header.revision;
+        let target = Target::new(revision, on.node, on.generation);
+        let event = visit(target, if place.is_empty() { "none" } else { "" });
+        assert_eq!(engine.post(event), Verdict::Queued);
+        engine.run();
+        apply_next(&mut engine, &mut scene);
+        if change.is_empty() {
+            assert_eq!(scene.header.revision, revision);
+        }
+        heard.push_str(change);
+        assert_eq!(
+            scene.row::<exact_scene::Text>(ids[5]).unwrap().1,
+            heard,
+            "{place}"
+        );
+    }
+    // A listener that left the page hears nothing more, and the one around it still does.
+    let target = Target::new(scene.header.revision, previous.node, previous.generation);
+    assert_eq!(engine.post(visit(target, "")), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    assert_eq!(
+        engine.post(Event::Press {
+            node: previous.node
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    assert!(node(&scene, "previous").is_none());
+    let note = node(&scene, "note").unwrap();
+    let target = Target::new(scene.header.revision, note.node, note.generation);
+    assert_eq!(engine.post(visit(target, "")), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    heard.push_str("reader+ bar+ reader- ");
+    assert_eq!(scene.row::<exact_scene::Text>(ids[5]).unwrap().1, heard);
+}
+
 /// A host has no native control to read the number of a spinbutton that the app draws.
 #[test]
 fn an_own_spinbutton_speaks_its_text_or_its_number() {
