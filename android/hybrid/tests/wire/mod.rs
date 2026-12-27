@@ -64,6 +64,8 @@ pub struct Node {
     pub hit_slop: Option<[f32; 4]>,
     /// Whether a long press runs an action, and the menu it opens or zero.
     pub context: Option<(bool, u32)>,
+    /// Whether the pointer's moves are heard too, on a box that hears its presses.
+    pub pointer: Option<bool>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
     /// The position, the totals and the indexes in an app's own list, tree or grid, whether
@@ -103,6 +105,7 @@ pub struct Node {
     pub label: String,
     pub test_id: String,
     pub image_url: String,
+    pub object_fit: u8,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
     /// Whether a time has a date, its bounds and its step.
@@ -267,7 +270,10 @@ pub fn local_call(
     let activation = r.u64();
     assert_eq!(r.string(), package);
     assert_eq!(r.string(), operation);
-    assert_eq!(exact_plan::Value::from_bytes(&bytes[r.at..]).unwrap(), args);
+    // A script's call can have arrays before its value, here none.
+    let sent = &bytes[r.at..];
+    let sent = sent.strip_prefix(&[0xfe, 0, 0, 0, 0]).unwrap_or(sent);
+    assert_eq!(exact_plan::Value::from_bytes(sent).unwrap(), args);
     (ticket, activation)
 }
 
@@ -404,7 +410,8 @@ impl Mirror {
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
                 node.opacity = Some(r.f32());
-                r.take(1 + 2);
+                node.object_fit = r.u8();
+                r.take(2);
                 node.max_lines = if node.text_flags & 0xc0 == 0x80 {
                     r.u32()
                 } else {
@@ -483,6 +490,11 @@ impl Mirror {
                     let context = (has_hints & 1 != 0, r.u32());
                     has_hints = r.u8();
                     context
+                });
+                node.pointer = (has_hints & 0xfe == 0x2a).then(|| {
+                    let moves = has_hints & 1 != 0;
+                    has_hints = r.u8();
+                    moves
                 });
                 let named = has_hints & 0xf0 == 0x30;
                 node.press_control = if named { r.u32() } else { 0 };

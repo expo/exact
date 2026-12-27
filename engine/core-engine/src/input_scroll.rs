@@ -363,6 +363,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             || moves().is_some_and(|s| s.horizontal_scroll())
     }
 
+    /// Whether `node` is the scroll that shows a row and hides its Delete.
+    pub fn hides_delete(&self, node: u32) -> bool {
+        let site = |(session, id): (&Session<DATA, SELECT>, SlotId)| session.node_site(id);
+        let site = self.mounted_node(node).and_then(site);
+        site.is_some_and(|site| {
+            exact_core_plan::swipes::is_delete_row(&self.plan, &self.plan.node(site))
+        })
+    }
+
     /// The action that hears a row's swipe actions open and close.
     fn swipe_toggle(session: &Session<DATA, SELECT>, id: SlotId) -> Option<exact_plan::ActionsId> {
         let kind = exact_plan::EventKind::Toggle;

@@ -250,6 +250,7 @@ open class ExactActivity : PictureActivity() {
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
+                if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
                 themeState.bootSession(h, bootPalette)
                 val initialWorld = worldHost.latestRecord()
                 if (initialWorld != null) {
@@ -953,6 +954,7 @@ open class ExactActivity : PictureActivity() {
 
     private fun resizeSession(h: Long) {
         val z = sized
+        if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
         val bottom = Native.resizeWindow(
             h, z.width, z.height, z.font, z.top, z.right, z.bottom, z.left, z.keyboard, nowMs(),
         )
@@ -1312,14 +1314,8 @@ open class ExactActivity : PictureActivity() {
         return if (withheld) DrainOutcome.WITHHELD else DrainOutcome.IDLE
     }
 
-    private fun syncSceneImages() {
-        val density = resources.displayMetrics.density
-        val lastWindow = windowInsets.current
-        val vpW = if (lastWindow.width > 0f) lastWindow.width else resources.displayMetrics.widthPixels / density
-        val vpH = if (lastWindow.height > 0f) lastWindow.height else resources.displayMetrics.heightPixels / density
-        val openCheck: (Int) -> Boolean = if (::dialogHost.isInitialized) dialogHost::isDialogOpen else { _ -> false }
-        syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
-    }
+    private fun syncSceneImages() =
+        syncSceneImages(images, windowInsets.current, if (::dialogHost.isInitialized) dialogHost else null)
 
     private fun dispatchHttp(r: DecodedHttpRequest) {
         val scheduleOnOwner: (() -> Unit) -> Unit = { task ->

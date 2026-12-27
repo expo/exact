@@ -51,6 +51,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
+    println!("cargo:rustc-check-cfg=cfg(exact_video_poster)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_part)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
@@ -65,6 +66,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_key_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_swipes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
@@ -96,6 +98,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
+    println!("cargo:rustc-check-cfg=cfg(exact_pointer_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
@@ -164,6 +167,9 @@ fn main() {
     let dynamic_canvas = general && enabled("ANDROID_CANVAS");
     if dynamic_canvas {
         println!("cargo:rustc-cfg=exact_canvas_pans");
+    }
+    if dynamic_canvas && enabled("NATIVE") {
+        println!("cargo:rustc-cfg=exact_pointer_events");
     }
     if dynamic_canvas && enabled("CANVAS_IMAGES") && enabled("NATIVE") {
         println!("cargo:rustc-cfg=exact_android_image_events");

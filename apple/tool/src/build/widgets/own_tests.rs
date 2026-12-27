@@ -87,6 +87,11 @@ fn a_bundle_that_cannot_be_built_is_refused_with_its_edit() {
             "Rename one",
         ),
         (with("widgets"), &[swift], "Move the widgets into"),
+        (
+            with("live_activities"),
+            &[swift],
+            "Move the live_activities into",
+        ),
         (with("controls"), &[swift], "Move the controls into"),
         (
             json!({"host": {"ios": {"widgetBundle": "ios/Widgets"}}, "controls": []}),

@@ -13,6 +13,8 @@ import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
 import exact.modules.exact_notifications.PushService
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ExecutionException
 import java.util.zip.ZipFile
 import kotlin.coroutines.*
 
@@ -59,10 +61,30 @@ fun main() {
     }
     FirebaseMessaging.current = "second"
     check(open.subscribe().getOrThrow().third == "second") { "a replaced token was not read" }
+    FirebaseMessaging.deletionFailure = IOException("TIMEOUT")
+    val failed = open.call("unsubscribePush").exceptionOrNull() as? ExactCallFailure
+    check(failed?.code == "Unavailable" && failed.reason == "Firebase refused the call with TIMEOUT. Try again later")
+    check(FirebaseMessaging.current == "second" && "TIMEOUT" in Log.warnings.single())
+    FirebaseMessaging.deletionFailure = null
     open.call("unsubscribePush").getOrThrow()
     check(FirebaseMessaging.current == null)
-    check(open.subscribe().isFailure) { "a phone without a token was reported as subscribed" }
-    check(Log.warnings == listOf<String?>("SERVICE_NOT_AVAILABLE")) { "the log has no reason" }
+    // Firebase wraps its errors. The last one has no message.
+    val installation = "dGhpcyBpcyBub3Q"
+    val token = "$installation:" + "APA91b-_".repeat(18)
+    for ((error, reason) in listOf(
+        IOException(ExecutionException(IOException("SERVICE_NOT_AVAILABLE"))) to "Firebase refused the call with SERVICE_NOT_AVAILABLE. Try again later",
+        IOException("FIS_AUTH_ERROR for $token key=short-secret") to "Firebase refused the call with FIS_AUTH_ERROR. Check google-services.json and its API key",
+        IOException("The project is off") to "Firebase refused the call. Check the exception type in the ExactPush log",
+        Exception() to "Firebase refused the call. Check the exception type in the ExactPush log",
+    )) {
+        FirebaseMessaging.refusal = error
+        Log.warnings.clear()
+        val failure = open.subscribe().exceptionOrNull() as? ExactCallFailure
+        check(failure?.code == "Unavailable" && failure.reason == reason) { "$error gives $failure" }
+        val line = Log.warnings.single()
+        check(reason.substringBefore(".") in line && error.javaClass.simpleName in line) { "missing cause in $line" }
+        check(installation !in line && "APA91b" !in line && "short-secret" !in line) { "the log has $line" }
+    }
     FirebaseMessaging.current = "third"
 
     val allowed = Watch(true)

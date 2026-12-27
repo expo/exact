@@ -132,7 +132,7 @@ Lists whose tabs can disappear or become disabled also keep one Tab stop. When y
 
 Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. An explicit `focus(id)` in the action that removes or disables the tab takes precedence.
 
-Exact also gives a `role="toolbar"` and a `role="grid"` [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids-on-the-web), and moves the focus when the focused control is removed or disabled. A `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
+Exact also gives a `role="toolbar"` and a `role="grid"` [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids), and moves the focus when the focused control is removed or disabled. A `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
 
 To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. Exact still moves the focus when the focused button is removed or disabled.
 
@@ -159,6 +159,8 @@ Set `"web_mounted_references": true` in the manifest if an invoker, ARIA referen
 Name the dialog so a screen reader announces its purpose when it opens. For a visible heading, give the heading `id="dialog-title"` and the dialog `aria-labelledby="dialog-title"`. Otherwise set `aria-label` on the dialog. The browser also accepts `title` as a fallback name. Both `aria-label` and `title` can read state.
 
 Bind `close=dismissed` on the `dialog` to handle Escape, light dismissal with `closedby="any"`, and a native `command="close"` button. To keep the modal open, bind `cancel` and call `preventDefault()` in that action. After a successful save, call `close("dialog-id")` from the mutation’s completion action. If two dialogs share a selection slot, clear it in the close handler only when it still identifies that dialog.
+
+In a dialog with `bind`, a `button` with a `value` and `command="close"` gives that value to the close action. See [Confirm before removing a row](../docs/site/pages/interactions.md#confirm-before-removing-a-row).
 
 ## Ask before leaving a page
 

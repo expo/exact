@@ -7,6 +7,8 @@ mod audio_host;
 mod bound_shapes;
 #[path = "jvm/host_classes.rs"]
 mod host_classes;
+#[path = "jvm/plain_video.rs"]
+mod plain_video;
 #[path = "jvm/provider.rs"]
 mod provider;
 #[path = "jvm/tools.rs"]
@@ -219,6 +221,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ContextPressTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/PointerInputTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -298,6 +301,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollClipTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollZoomTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/CanvasDragTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PressFeedbackTest.java"));
@@ -305,6 +309,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PhotoTimingTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/HoverLookTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/WindowBarsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/DisplayCornerTest.java"));
+    gestures
+        .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/CornerNative.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -325,8 +332,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     ])
     .unwrap();
     run_checked(
+        // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
         jdk.command("java")
-            .arg("-cp")
+            .args(["-Xint", "-cp"])
             .arg(&gesture_run_cp)
             .arg("exact.android.GestureHandoffTest"),
         "java GestureHandoffTest",
@@ -640,7 +648,9 @@ object PlainStubParityTest {
         "ChildOrderStubKt.class",
         "CompositionStubKt.class",
         "ContextPressStubKt.class",
+        "DialPaintsStubKt.class",
         "DisclosureStubKt.class",
+        "DisplayCornerStubKt.class",
         "ElementActionsStubKt.class",
         "EventStreamsStubKt.class",
         "ExactControlsStubKt.class",
@@ -664,6 +674,7 @@ object PlainStubParityTest {
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
+        "PointerInputStubKt.class",
         "PressDetailStubKt.class",
         "PressFeedbackStubKt.class",
         "ProgressStubKt.class",
@@ -674,6 +685,7 @@ object PlainStubParityTest {
         "ScrollDragsStubKt.class",
         "ScrollSnapStubKt.class",
         "ScrollZoomStubKt.class",
+        "SwipeRowsStubKt.class",
         "SelectMenuStubKt.class",
         "SettingsStubKt.class",
         "ShapedSelectionStubKt.class",
@@ -686,6 +698,7 @@ object PlainStubParityTest {
         "SpinbuttonStubKt.class",
         "StatusBarStubKt.class",
         "TextDecorationStubKt.class",
+        "TextGroupsStubKt.class",
         "TextLanguageStubKt.class",
         "TextSelectionStubKt.class",
         "TimePickerStubKt.class",
@@ -743,14 +756,18 @@ object PlainStubParityTest {
                 "pressToggle",
                 "trackToggle",
                 "SliderStubKt",
+                "TextGroupsStubKt",
                 "TextSelectionStubKt",
                 "ShapedSelectionStubKt",
                 "ContextPressStubKt",
+                "PointerInputStubKt",
                 "startActionMode",
                 "setOnKeyListener",
                 "setSystemGestureExclusionRects",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
+                "CornerNative",
+                "getRoundedCorner",
                 "BorderPatternStubKt",
                 "BoxShadowStubKt",
                 "ImageBlurStubKt",
@@ -766,6 +783,7 @@ object PlainStubParityTest {
                 "KeyframesStubKt",
                 "HoverLookStubKt",
                 "ScrollDragsStubKt",
+                "SwipeRowsStubKt",
                 "SnapChangesStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
@@ -786,6 +804,7 @@ object PlainStubParityTest {
                 // Only a class reference has the name's length before it.
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",
@@ -1070,55 +1089,7 @@ object PlainStubParityTest {
             .arg(&stub_video_classes),
         "kotlinc plain-video stub variant + VideoCanvasTest",
     );
-    assert!(!stub_video_classes
-        .join("exact/android/images/AppImages.class")
-        .exists());
-    fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/TimePickerStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/PlayerReportsStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/MediaSeekStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/MotionTransactionStubKt.class"))
-        .unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/VideoAlphaStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/VideoPictureStubKt.class")).unwrap();
-    let plain_video = run_checked(
-        jdk.command("javap")
-            .args(["-p", "-c"])
-            .arg(stub_video_classes.join("exact/android/ExactVideoHost.class")),
-        "javap ExactVideoHost",
-    );
-    assert!(!plain_video.contains("VideoAlphaStubKt."));
-    assert!(!plain_video.contains("VideoPictureStubKt."));
-    fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/LayoutPanStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/PullRefreshStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/ScrollZoomStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/ExactGradientsStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/AtomsStubKt.class")).unwrap();
-    fs::remove_file(stub_video_classes.join("exact/android/FieldDecorationsStubKt.class")).unwrap();
-    let stub_video_facade =
-        stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
-    if stub_video_facade.exists() {
-        fs::remove_file(&stub_video_facade).unwrap();
-    }
-    for facade in ["GrowingFieldStubKt", "VerticalInputStubKt"] {
-        let path = stub_video_classes.join(format!("exact/android/{facade}.class"));
-        if path.exists() {
-            fs::remove_file(&path).unwrap();
-        }
-    }
+    plain_video::check(&jdk, &stub_video_classes);
     let playback_cp =
         std::env::join_paths([&gesture_classes, &stub_video_classes, &android_jar, &stdlib])
             .unwrap();

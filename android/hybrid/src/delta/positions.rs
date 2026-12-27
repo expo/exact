@@ -124,6 +124,10 @@ impl Session {
         {
             wire_flags |= crate::FLAG_SCROLL_DRAGS;
         }
+        #[cfg(all(exact_native, any(exact_swipe_rows, not(target_os = "android"))))]
+        if n.kind == Kind::Scroll as u32 && self.engine.hides_delete(id) {
+            wire_flags |= crate::FLAG_SWIPE_ROW;
+        }
         #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
         if let Some((refresh, _)) = self.snapshot.row::<exact_scene::Refresh>(id) {
             // Bit 0 is `refreshing` and bit 1 a handler.
@@ -145,6 +149,14 @@ impl Session {
                 .is_some_and(|(text, _)| text.selectable != 0)
         {
             wire_flags |= crate::FLAG_SELECTABLE;
+        }
+        #[cfg(all(exact_native, any(exact_android_groups, not(target_os = "android"))))]
+        if let Some((boundary, _)) = self.snapshot.row::<exact_scene::TextSelection>(id) {
+            wire_flags |= if boundary.enabled != 0 {
+                crate::FLAG_SELECTABLE
+            } else {
+                crate::FLAG_SELECTION_EXCLUDED
+            };
         }
         let wire_kind = if n.kind == Kind::Video as u32 {
             super::KIND_VIDEO
