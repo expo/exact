@@ -185,7 +185,7 @@ pub use sites::{
     needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
     own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
     range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles, snap_changes,
-    vertical_input, BindingKey, Site,
+    unkept_date_step, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -993,7 +993,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(uikit && key == "handlers.event.selectionchange"))
+                .or_else(|| metadata(uikit && matches!(key, "handlers.event.selectionchange" | "handlers.event.accessibilityfocuschange")))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
@@ -1009,7 +1009,7 @@ impl Links {
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
-                .or_else(|| metadata(apple && VIDEO_PICTURE
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
@@ -1027,7 +1027,7 @@ impl Links {
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.motion" => support::MOTION_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion.then" => support::MOTION_RESULTS,
-                    "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
+                    "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,

@@ -425,7 +425,7 @@ pub(crate) fn sections(
     class: ClassRows<'_>,
     declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Vec<Node>, LowerError> {
-    children
+    let mut sections = children
         .iter()
         .enumerate()
         .map(|(i, child)| {
@@ -436,7 +436,12 @@ pub(crate) fn sections(
                 section(list, node, first, class, declaration_arms)
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    // The other hosts have no readable width.
+    if list.look.readable && class.cx.and_then(|cx| cx.shortcut_platform) == Some("ios") {
+        inset::widen(&mut sections);
+    }
+    Ok(sections)
 }
 
 /// `node` with `f` applied to each element it is or holds through `if`,
@@ -1369,7 +1374,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
         parts
     } else {
         let align = written.into_iter().rfind(|a| a.name == "align-items");
-        value::boxed(
+        let mut parts = value::boxed(
             children,
             parts,
             &counts,
@@ -1378,7 +1383,9 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             lines,
             title_grow(),
             span,
-        )
+        );
+        value::label(&mut parts, class, span);
+        parts
     };
     let Node::Element {
         tag,

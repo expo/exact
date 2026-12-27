@@ -246,6 +246,44 @@ fn seeded_source_selects_link_flags_independently() {
 }
 
 #[test]
+fn a_status_bar_style_and_a_shadow_select_the_parts_that_build_sh_selects() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let script = include_str!("../../../../../hybrid/build.sh");
+    let status = r#" status-bar-style="light-content""#;
+    let shadow = r##" box-shadow="0 2px 4px #000000""##;
+    for (styles, bar, shade) in [
+        (String::new(), false, false),
+        (status.into(), true, false),
+        (shadow.into(), false, true),
+        (format!("{status}{shadow}"), true, true),
+    ] {
+        let body = format!("column{styles}:\n      text \"Hello\"");
+        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        for (selected, variable, feature, folder, name) in [
+            (bar, "has_status_bar", "status-bar", "window", "StatusBar"),
+            (shade, "has_shadows", "box-shadows", "paint", "BoxShadow"),
+        ] {
+            for line in [
+                format!("\"${variable}:{feature}\""),
+                format!("{name}Stub.kt) [ \"${variable}\" = 0 ] || f=\"$host_dir/{folder}/{name}.kt\" ;;"),
+            ] {
+                assert!(script.contains(&line), "build.sh lacks {line}");
+            }
+            let linked = features.cargo_features().any(|f| f == feature);
+            assert_eq!(linked, selected, "{feature}: {body}");
+            for (file, chosen) in [
+                (root.join(folder).join(format!("{name}.kt")), selected),
+                (root.join(format!("{name}Stub.kt")), !selected),
+            ] {
+                assert_eq!(sources.contains(&file), chosen, "{file:?}: {body}");
+            }
+        }
+    }
+}
+
+#[test]
 fn decorations_select_the_encoder_and_drawing_paint_together() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

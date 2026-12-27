@@ -321,6 +321,7 @@ pub(super) struct SwiftHooks {
     pub icon_items: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub access_focus: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
@@ -339,6 +340,7 @@ pub(super) struct SwiftHooks {
     pub atom_press_checks: bool,
     pub run_checks: bool,
     pub fit_checks: bool,
+    pub leaving_checks: bool,
     pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
@@ -606,6 +608,7 @@ impl SwiftHooks {
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
             fit_checks, "fitting", "FitChecks";
+            leaving_checks, "leaving", "LeavingChecks";
             language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";

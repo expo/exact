@@ -113,7 +113,7 @@ pub(crate) fn check_scene_wire(
     if shapes != has("EXACT_BOUND_SHAPES") || shapes != dex.contains("exact.android.BoundShapes") {
         return Err("Android plan, library and DEX disagree on bound SVG shapes. Rebuild the host for this plan.".into());
     }
-    let dashes = exact_vector::has_live_dashes(plan);
+    let dashes = exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Android);
     if dashes != has("EXACT_BOUND_DASHES") || dashes != dex.contains("exact.android.BoundDashes") {
         return Err("Android plan, library and DEX disagree on bound SVG dashes. Rebuild the host for this plan.".into());
     }

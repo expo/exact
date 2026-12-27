@@ -9,6 +9,7 @@ internal const val FLAG_REFRESH = 0
 typealias PullRefreshHost = SelectHost
 internal fun SceneState.canPull(node: SceneNode) = false
 
+internal fun SceneState.pullTarget(hit: CanvasHitResult, dx: Float, dy: Float): SceneNode? = null
 internal fun SceneState.beginPull(
     hit: CanvasHitResult?, lock: ExactCanvasView.ScrollAxisLock, dx: Float, dy: Float, fingers: Int,
 ) = lock

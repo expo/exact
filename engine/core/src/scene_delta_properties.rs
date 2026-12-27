@@ -985,6 +985,16 @@ impl Turn<'_> {
         }
     }
 
+    /// Whether this turn removes a mounted element with this ID.
+    pub fn unmounts(&self, id: &str) -> bool {
+        let reader = &self.session.scene.reader;
+        self.session.scratch.writes.iter().any(|write| {
+            matches!(write, crate::journal::Write::Remove(slot) if reader
+                .get(*slot)
+                .is_some_and(|n| n.properties.string_eq(StringProperty::Id, id)))
+        })
+    }
+
     /// Resolve the first matching ID in document order before checking its role.
     pub fn has_dialog_target(
         &self,

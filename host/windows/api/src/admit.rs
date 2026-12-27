@@ -517,11 +517,20 @@ impl Report<'_> {
         kind == NodeType::Text && around.any(|n| n == NodeType::Text as u8)
     }
 
-    /// Whether a key can come to an element: it, or one inside it, can have the focus.
+    /// Text admits key handlers on its own press action or href binding.
+    /// The value of a bound href may change at runtime.
     fn hears_keys(&self, kind: NodeType, node: &NodesRow) -> bool {
         match kind {
-            // A `press` or an `href` gives these no focus, as it does a `button` and a `link`.
-            NodeType::Text | NodeType::Image | NodeType::Svg | NodeType::WebView => false,
+            NodeType::Text => {
+                node.handlers
+                    .iter()
+                    .any(|h| self.plan.handler(h).event == EventKind::Press)
+                    || node
+                        .bindings
+                        .iter()
+                        .any(|b| self.plan.binding(b).is_prop(PropId::Href))
+            }
+            NodeType::Image | NodeType::Svg | NodeType::WebView => false,
             NodeType::Control => literal(self.plan, node, PropId::Type) != Some("progress"),
             _ => true,
         }
@@ -588,12 +597,6 @@ impl Report<'_> {
         }
         if hears(&[EventKind::Key]) && !self.hears_keys(kind, node) {
             self.refuse(UNFOCUSED.into(), Some(site));
-        }
-        let mut bindings = node.bindings.iter().map(|id| self.plan.binding(id));
-        let acts = hears(&[EventKind::Hover, EventKind::Press])
-            || bindings.any(|b| b.is_prop(PropId::Href));
-        if acts && self.run(kind, node) {
-            self.refuse(RUN.into(), Some(site));
         }
         // A tooltip of the system shows text alone.
         if !self.tips.is_empty() && !matches!(kind, NodeType::View | NodeType::Text) {
@@ -864,9 +867,6 @@ const FIELD_POINTER: &str =
 const RUN_POINTER: &str =
     "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
 
-const RUN: &str =
-    "Windows does not send `hover` or `press` from a `text` inside another `text`, and opens no link there. For `hover`, put the handler on the outer `text`. For the other two, put a `button` or a `link` beside the `text` in a `row`.";
-
 const PLACE: &str =
     "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
 
@@ -934,6 +934,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
+                } else if handler.event == EventKind::Accessibilityfocuschange {
+                    "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
                 } else if handler.event == EventKind::Scrollsnapchange {
                     "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
                 } else {
