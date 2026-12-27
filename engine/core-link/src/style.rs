@@ -15,6 +15,7 @@ use exact_core_plan::{
 use exact_kernel_style::style::{calc, cells, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
+use std::borrow::Cow;
 
 #[path = "box_values.rs"]
 mod box_values;
@@ -1302,8 +1303,8 @@ use lengths::{open_results, Source};
 #[derive(Default)]
 pub(super) struct OpenLengths<'a> {
     pub fixed: Vec<(Value, Declaration)>,
-    pub terms: Vec<(&'a str, &'a str, math::Source)>,
-    pub unread: Vec<(&'a str, Missing<'a>)>,
+    pub terms: Vec<(String, String, math::Source)>,
+    pub unread: Vec<(Cow<'a, str>, Missing<'a>)>,
 }
 
 pub(super) enum Missing<'a> {
@@ -1331,8 +1332,56 @@ pub(super) fn open_lengths<'a>(
         return out;
     }
     let live = super::style_operand(id).is_some_and(|p| p.accepts_math_input());
-    let font = id == StyleId::FontSize;
-    for (source, kept) in open_results(plan, binding.expr, index, id) {
+    let whole = |text: &str| {
+        let value = Value::str(text);
+        let decl = parse(plan, binding, &value).filter(lowers)?;
+        matches!(decl, Declaration::Set(_)).then_some((value, decl))
+    };
+    let term = |prefix: &str, suffix: &str| {
+        let tree = if id == StyleId::FontSize {
+            calc::font_size_template(prefix, suffix)
+        } else {
+            math::link_segments();
+            calc::box_template(prefix, suffix)
+        };
+        let term = math::Source::Template(tree.filter(|_| live)?);
+        term.lower(&mut Vec::new())?;
+        Some((prefix.into(), suffix.into(), term))
+    };
+    let sources = open_results(plan, binding.expr, index, id, |texts, kept| {
+        let mut missed = false;
+        let mut function = None;
+        for (head, tail) in texts {
+            let sample = match tail {
+                Some(tail) => format!("{head}1{tail}"),
+                None => head.clone(),
+            };
+            if !needs_link(plan, binding, &Value::str(&sample)) {
+                continue;
+            }
+            if let Some(tail) = tail {
+                // A live number can bring the sign that stands before it.
+                let signed = || term(head.strip_suffix('-')?, tail);
+                if let Some(term) = term(head, tail).or_else(signed) {
+                    out.terms.push(term);
+                    continue;
+                }
+            } else if let Some(pair) = whole(head) {
+                out.fixed.push(pair);
+                continue;
+            }
+            missed = true;
+            if names_function(&sample) {
+                function = Some(head);
+            }
+        }
+        if let Some(head) = function.filter(|_| !kept) {
+            out.unread
+                .push((Cow::Owned(head.clone()), Missing::Invalid));
+        }
+        !missed || function.is_some()
+    });
+    for (source, kept) in sources {
         let (text, suffix) = match source {
             Source::Literal(id) => {
                 let text = plan.str(id);
@@ -1340,10 +1389,8 @@ pub(super) fn open_lengths<'a>(
                 if !needs_link(plan, binding, &value) {
                     continue;
                 }
-                if let Some(decl @ Declaration::Set(_)) =
-                    parse(plan, binding, &value).filter(lowers)
-                {
-                    out.fixed.push((value, decl));
+                if let Some(pair) = whole(text) {
+                    out.fixed.push(pair);
                     continue;
                 }
                 if !names_function(text) && in_column(plan, binding, &value, Column::Web).is_none()
@@ -1354,20 +1401,9 @@ pub(super) fn open_lengths<'a>(
             }
             Source::Template(head, tail) => {
                 let (prefix, suffix) = (plan.str(head), plan.str(tail));
-                if live {
-                    let tree = if font {
-                        calc::font_size_template(prefix, suffix)
-                    } else {
-                        math::link_segments();
-                        calc::box_template(prefix, suffix)
-                    };
-                    if let Some(term) = tree
-                        .map(math::Source::Template)
-                        .filter(|s| s.lower(&mut Vec::new()).is_some())
-                    {
-                        out.terms.push((prefix, suffix, term));
-                        continue;
-                    }
+                if let Some(term) = term(prefix, suffix) {
+                    out.terms.push(term);
+                    continue;
                 }
                 (prefix, Missing::Template(suffix))
             }
@@ -1390,7 +1426,7 @@ pub(super) fn open_lengths<'a>(
             _ => continue,
         };
         if !kept {
-            out.unread.push((text, suffix));
+            out.unread.push((Cow::Borrowed(text), suffix));
         }
     }
     out

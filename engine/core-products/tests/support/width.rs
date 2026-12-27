@@ -85,6 +85,7 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
             }
             drain_scene(engine, scene);
             press(engine, "save");
+            press(engine, "join");
             drain_scene(engine, scene);
         }
         advance(&mut dynamic, &mut scenes[0], step);
@@ -118,6 +119,12 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
             ("child", [238., 225.]),
             ("filtered", [158., 145.]),
             ("received", [158., 145.]),
+            ("inner", [176., 136.]),
+            ("unit", [13., 28.]),
+            ("arm", [32., 141.6875]),
+            ("function", [2., 32.]),
+            ("late", [10., 141.796875]),
+            ("joined", [158., 145.]),
             ("indefinite", [40., 40.]),
             ("title", [40., 40.]),
             ("bound", [158., 145.]),
