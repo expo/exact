@@ -1055,18 +1055,20 @@ fn image_attributes(
     out
 }
 
-/// Record up to 2 visible literal `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+/// Record up to 2 visible `fetchpriority="high"` raster image URLs for `<link rel="preload">`.
+/// A `fixed` one is literal: a build cannot know an address that state or an answer gives.
 pub(crate) fn record_hero_preload(
     plan: &Plan,
     site: usize,
     tag: &str,
     node: &exact_core_engine::SsrNode<'_>,
+    fixed: bool,
     preloads: &mut Vec<String>,
 ) {
     if tag != "img"
         || preloads.len() >= 2
         || node.props.str(PropId::Fetchpriority) != Some("high")
-        || literal(plan, site, PropId::ImageSource).is_none()
+        || fixed && literal(plan, site, PropId::ImageSource).is_none()
     {
         return;
     }

@@ -96,7 +96,7 @@ fn the_document_is_the_published_page_with_the_settled_markup_and_its_answers() 
             .1
             .as_ref()
             .unwrap();
-        assert!(shell.parts[3].ends_with(scripts));
+        assert!(shell.parts[4].ends_with(scripts));
         let headers: BTreeMap<_, _> = page.headers().collect();
         assert_eq!(headers["Cache-Control"], "no-store");
     }

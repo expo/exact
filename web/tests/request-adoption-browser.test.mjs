@@ -50,8 +50,8 @@ afterAll(() => {
   if (work) rmSync(work, {recursive: true, force: true});
 });
 
-async function visit(check, {session = 'component', page: document = 'answered', seed = same, address = '/products/7'} = {}) {
-  const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext();
+async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, address = '/products/7'} = {}) {
+  const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext({javaScriptEnabled: scripts});
   [kind, served, edit, asked, name] = [session, document, seed, [], 'Lamp 7'];
   try {
     const page = await context.newPage(), errors = [];
@@ -129,6 +129,12 @@ test('a page starts with the window, the clock, kept state and a timer of its re
   for (const [id, text] of [['name', 'Lamp 7'], ['price', '40 USD'], ['offer', 'offer USD'], ['ticks', 'ticking']]) await reads(id, text);
   assert.deepEqual(asked.toSorted(), ['/api/stock/1280', '/api/stock/USD', '/api/stock/large', '/api/stock/rest', '/api/stock/wide'], 'the browser asks for the units that it stored');
 }, {session: 'platform'}), 30000);
+
+for (const scripts of [false, true]) test('only the images that the page shows are preloaded, with scripts: ' + scripts, () => visit(async page => {
+  const links = page.locator('head link[rel="preload"][as="image"]');
+  assert.deepEqual(await links.evaluateAll(all => all.map(link => new URL(link.href).pathname)), ['/sale.png', '/photo-40.png']);
+  assert.deepEqual(asked.toSorted(), ['/photo-40.png', '/sale.png']);
+}, {session: 'hero', scripts}), 30000);
 
 const stored = page => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
 test('the next visit starts with an answer that the document gave', () => visit(async (page, reads) => {

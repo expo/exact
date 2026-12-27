@@ -123,6 +123,18 @@ fn kept() -> String {
     replace(FIXTURE, &[(item, &format!("{item} keep"))])
 }
 
+/// The answer chooses one image and gives the address of another.
+fn hero() -> String {
+    let images = r#"        if item.price > 0:
+          image "https://shop.example/sale.png" alt="Sale" fetchpriority="high"
+        else:
+          image "https://shop.example/draft.png" alt="Draft" fetchpriority="high"
+        image `https://shop.example/photo-${item.price}.png` alt="Photo" fetchpriority="high"
+        SaveButton()
+"#;
+    replace(FIXTURE, &[("        SaveButton()\n", images)])
+}
+
 /// Enough view on the other route for a page to load that view by itself.
 fn split() -> String {
     let rows: String = (0..90)
@@ -247,6 +259,7 @@ fn publish_request_adoption() {
         ("split", split()),
         ("told", told()),
         ("kept", kept()),
+        ("hero", hero()),
         (
             "platform",
             include_str!("request-adoption/platform.contract").to_owned(),

@@ -27,8 +27,9 @@ pub(super) struct Recipe {
 
 /// The published page of one route around the parts that a request replaces.
 pub(super) struct Shell {
-    /// Up to the title, up to the metadata, up to the markup, and from the first script after it.
-    pub parts: [String; 4],
+    /// Up to the title, up to the images to preload, up to the metadata, up to the markup, and
+    /// from the first script after it.
+    pub parts: [String; 5],
     classes: Vec<crate::css_sheet::Class>,
     pattern: bool,
     guarded: bool,
@@ -82,12 +83,14 @@ impl Recipe {
         view: &DevStyleSnapshot,
         documents: &[(String, String)],
         shell: &Shell,
+        answered: bool,
     ) -> Result<Page, String> {
         let source = Plan::with_facts(view.plan(), (self.facts)());
         let mut census = (self.census)();
         census.mode_css.clone_from(&self.mode_css);
         census.pattern_cover = shell.pattern;
         census.markup_only = true;
+        census.answered = answered;
         census.css_sheet = crate::css_sheet::Sheet::of(&shell.classes);
         let page = projection::project_plan(
             Plan::for_projection(&source, view.plan()),
@@ -142,18 +145,21 @@ impl Shell {
             guarded,
         };
         let view = plan.boot(url).map_err(|d| d.message)?;
-        let page = recipe.page(&view, shared.routes, &shell)?;
+        let page = recipe.page(&view, shared.routes, &shell, false)?;
         let (head, rest) = head
             .split_once(crate::head::METADATA_END)
             .ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
         let head = head.strip_suffix(&tags).ok_or_else(whole)?;
+        let preloads = crate::output::image_preloads(&page);
+        let (head, sheets) = head.split_once(&preloads).ok_or_else(whole)?;
         if page.html != body[start..end] || recipe.title(&page) != title {
             return Err("A request cannot render the published view of this page".into());
         }
         shell.parts = [
             format!("{before}<title>"),
             format!("</title>{head}"),
+            sheets.to_owned(),
             format!("{rest}</head><body{}", &body[..start]),
             body[end..].to_owned(),
         ];
@@ -169,13 +175,15 @@ impl Shell {
         answers: Answers,
     ) -> Result<Answer, Answer> {
         let page = recipe
-            .page(settled, documents, self)
+            .page(settled, documents, self, true)
             .map_err(Answer::refused)?;
-        let [title, metadata, markup, scripts] = &self.parts;
+        let [title, images, metadata, markup, scripts] = &self.parts;
         let hides = self.guarded.then(|| hides_elsewhere(requested));
-        let html: [&str; 9] = [
+        let html: [&str; 11] = [
             title,
             &recipe.title(&page),
+            images,
+            &crate::output::image_preloads(&page),
             metadata,
             &crate::head::tags(&page.head),
             hides.as_deref().unwrap_or_default(),

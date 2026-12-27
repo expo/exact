@@ -322,6 +322,7 @@ impl Server {
         source.facts.route_options = self.options.clone();
         let mut census = Census::default();
         census.native = true;
+        census.answered = true;
         census.edit_scheme = self.scheme;
         census.control_paint.clone_from(&self.control_paint);
         census.mode_css.clone_from(&self.mode_css);
