@@ -1250,8 +1250,21 @@ Declare types above `module:` and members below it. Write each member on
 one line. Only a list of arguments in parentheses can continue on the lines
 below.
 
+Name a fixed set of choices with an `enum` beside the types, and use the name
+in arguments, results and records:
+
+```text
+enum Mode = "read-only" | "write"
+
+module:
+  async open(path: string, mode: Mode) -> Mode
+```
+
+The compiler refuses a call or a `match` that names another choice. An app
+imports the name with the operation, as in `use open, Mode from "local/meter"`.
+
 A declaration describes all the members the provider must implement.
-Keep helper functions private. Import a shared record with
+Keep helper functions private. Import a shared record or enum with
 `use Reading from "local/meter"` in another declaration. Both packages
 must be listed. An import used only for its type brings in no provider.
 
@@ -2048,8 +2061,9 @@ directory first. On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no enums. Only Linux and
-Windows take lists and optional values as arguments.
+`type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
+`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux and Windows take lists
+and optional values as arguments.
 
 On iOS, macOS and Android, `bytes` can also be an argument, a result, or part
 of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust
