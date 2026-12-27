@@ -85,7 +85,8 @@ internal class Zoom(val generation: Int) {
             fitted(child.width, child.height) / fitted(width, height) else null
         val dx = offsetX + portW / 2f - x.start - width * scale / 2f
         val dy = offsetY + portH / 2f - y.start - height * scale / 2f
-        return ZoomPoint(dx * (ratio ?: (child.width / width)), dy * (ratio ?: (child.height / height)))
+        val change = minOf(scale, most) / scale
+        return ZoomPoint(dx * change * (ratio ?: (child.width / width)), dy * change * (ratio ?: (child.height / height)))
     }
 
     /** How much larger the pictures inside are decoded, until the zoom is back at 1. */
@@ -147,6 +148,7 @@ open class ScrollZoomHost : PullRefreshHost() {
     }
 }
 
+internal fun SceneNode.rememberZoomOffset() { zoom?.remember(this) }
 internal fun SceneNode.forgetZoom() {
     zoom = null
 }
@@ -462,7 +464,6 @@ internal fun SceneState.zoomByAction(canvas: ExactCanvasView, node: SceneNode, a
 /** Moves a zoomed scroller on both axes. [restPan] ends the movement. */
 private fun ExactCanvasView.panTo(node: SceneNode, x: Float, y: Float) {
     val report = node.moveScroll(x.coerceIn(0f, node.maxScrollX), y.coerceIn(0f, node.maxScrollY))
-    node.zoom?.remember(node)
     scrolledLocally(node)
     if (report) {
         reports.moved(node)

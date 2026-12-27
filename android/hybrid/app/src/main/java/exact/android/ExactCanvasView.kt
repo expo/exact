@@ -275,6 +275,7 @@ class ExactCanvasView(
     }
 
     internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
+        if (SCROLL_ZOOM) node.rememberZoomOffset()
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         if (ripple.targetId != 0) ripple.cancel()
         if (syncOverlays) onLocalScroll()

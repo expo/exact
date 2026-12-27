@@ -67,6 +67,7 @@ async function open(name, run, reduced = false) {
   try {
     await page.evaluate(() => {
       const box = id => document.querySelector(`[data-testid=${id}]`);
+      window.settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       const at = (id, x, y) => {
         const port = box(id).getBoundingClientRect();
         return { clientX: port.left + x, clientY: port.top + y, bubbles: true, cancelable: true };
@@ -245,7 +246,7 @@ test('the centre of a contained photo follows a turn in either direction', () =>
     const box = document.querySelector('[data-testid=box]');
     box.style.width = width + 'px';
     box.style.height = height + 'px';
-    return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.frame('box')))));
+    return window.settle().then(() => window.frame('box'));
   }, [width, height]);
   await until(() => page.evaluate(() => document.querySelector('[data-testid=photo]').naturalWidth > 0), 'photo dimensions');
   await doubleTap(page, 120, 90);
@@ -257,3 +258,38 @@ test('the centre of a contained photo follows a turn in either direction', () =>
   near(back.left, -120);
   near(back.top, -90);
 }, true));
+
+for (const kind of ['svg', 'fractional', 'zero height']) {
+  test(`a pan survives resizing the child (${kind})`, () => open('live', async page => {
+    await page.evaluate(kind => {
+      const box = document.querySelector('[data-testid=box]');
+      const child = kind === 'svg' ? document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+        : document.createElement('div');
+      child.style.cssText = 'display:block;width:100%;height:100%';
+      if (kind === 'fractional') {
+        box.style.width = '300.4px';
+        child.style.width = '300.6px';
+      }
+      box.replaceChildren(child);
+      return window.settle();
+    }, kind);
+    await doubleTap(page, 150, 100);
+    const result = await page.evaluate(async kind => {
+      const box = document.querySelector('[data-testid=box]'), child = box.firstElementChild;
+      box.scrollTo(90, 60);
+      await window.settle();
+      if (kind === 'zero height') {
+        child.style.height = '0px';
+        await window.settle();
+        child.style.height = '100%';
+      }
+      child.style.width = '100%';
+      box.style.width = '200px';
+      box.style.height = '300px';
+      await window.settle();
+      return window.frame('box');
+    }, kind);
+    near(result.left, -60);
+    near(result.top, -90);
+  }, true));
+}

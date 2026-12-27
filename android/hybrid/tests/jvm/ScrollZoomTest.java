@@ -343,6 +343,34 @@ final class ScrollZoomTest {
             check(pictureFor(test.scene, test.photo, 400, 600, (w, h) -> null) == null,
                     "the replacement never shows the previous photo");
         }
+        var wheel = new ScrollZoomTest(600);
+        wheel.pinch(200, 300, 2);
+        wheel.lift();
+        var step = MotionEvent.obtain(1, wheel.now, ACTION_SCROLL, 100, 300, 0);
+        step.wheelForTest = -60;
+        check(wheel.canvas.scrollByWheel$main(step, false), "wheel pans the zoomed photo");
+        wheel.shows("after the wheel", 2, 200, 360);
+        wheel.resize(600, 400);
+        wheel.shows("turn after the wheel", 2, 300, 240);
+
+        var reader = new ScrollZoomTest(600);
+        reader.pinch(200, 300, 2);
+        reader.lift();
+        check(reader.canvas.getAccessibilityNodeProvider().performAction(2,
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null), "reader scrolls forward");
+        reader.shows("after the reader scrolls", 2, 200, 600);
+        reader.resize(600, 400);
+        reader.shows("turn after the reader scrolls", 2, 300, 400);
+
+        var limited = new ScrollZoomTest(600);
+        limited.pinch(160, 300, 4);
+        limited.lift();
+        limited.shows("before the limit", 4, 480, 900);
+        size(limited.photo, 800, 600);
+        limited.port.setContentWidth(800);
+        limited.most(2);
+        limited.shows("the child doubles as the zoom halves", 2, 480, 300);
+
         var content = new ScrollZoomTest(600);
         content.tap(100, 300);
         content.tap(100, 300);

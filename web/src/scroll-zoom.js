@@ -56,7 +56,7 @@ function fitted(child,size){
 function draw(box,state,z=state.z){
   z=inside(z,most(box));
   const m=measure(box,state);
-  if(!m.port[0]||!m.size[0])return null;
+  if(!m.port[0]||!m.port[1]||!m.size[0]||!m.size[1])return null;
   const to=place(m,z,state.rtl),moved=to.map((value,i)=>value-m.start[i]);
   const still=z===1&&moved.every(value=>Math.abs(value)<.5);
   const old=state.layout;
@@ -111,8 +111,9 @@ function listen(box,state,signal){
   const active={passive:false,signal};
   box.addEventListener('scroll',()=>{
     const m=state.layout;
-    if(state.z>1&&m&&box.clientWidth===m.port[0]&&box.clientHeight===m.port[1]&&
-      state.child.offsetWidth===Math.round(m.size[0])&&state.child.offsetHeight===Math.round(m.size[1]))remember(box,state);
+    if(state.z<=1||!m)return;
+    const {port,size}=measure(box,state);
+    if([0,1].every(i=>port[i]===m.port[i]&&Math.abs(size[i]-m.size[i])<=1))remember(box,state);
   },{signal});
   const spot=e=>{
     const outer=box.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;
