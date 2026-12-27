@@ -11,6 +11,7 @@ path = "../src/images.rs"
 default = []
 native_headers = []
 [dependencies]
+exact-sort = { path = "../../kernel/sort" }
 exact-schema = { path = "../../kernel/schema" }
 serde = { version = "1", features = ["derive"] }
 [build-dependencies]

@@ -836,6 +836,7 @@ component App:
 - A computed number rounds up to a whole millisecond. It must be finite and at most 4,294,967,295. `every` also needs at least 1, and `after` runs a number below 1 as 1. Any other number refuses the action that starts the timer, and undoes its writes.
 - `change(act)` calls the action when the component appears and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
 - `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. So far only macOS runs `wait=update`, and `exact check` refuses the other three on every host. To act on the next frame, use `every(frame, …)` with a `when` that the action ends. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
+- In a visible window, `every(frame, step)` follows the display's refresh rate on the web, on Android and in iOS and macOS apps without collections. On a 120 Hz display, `step` can run 120 times a second. On Linux, on Windows and in iOS and macOS apps with collections, the timer aims for 60 times a second. For motion at a constant speed, use `performanceNow()` in `step` to calculate the position from elapsed time.
 
 ### Sequences and tools
 
@@ -1352,7 +1353,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple`: web |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | All five, Windows |
-| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered under a text field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. Linux marks a slider |
+| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. Linux marks a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
@@ -1364,7 +1365,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. `poster` on the web and Android. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, Android, and in a `video` on macOS. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android refuses `currentTime` and takes `fastSeek`. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
-| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Linux and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Android and Windows refuse `surfaces`, and Windows refuses `canvas`. |
+| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows refuses `surfaces` and `canvas`. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL, on iOS with `sandbox=""` only. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
@@ -1616,9 +1617,9 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | State | Hosts |
 | --- | --- |
 | `:hover` | Web, Android, Linux. Android and Linux draw every row but `box-shadow` and `outline`. iOS and macOS accept the block and show the resting style. |
-| `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
-| `:active` | Web, iOS, macOS, Android. iOS, macOS and Android take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Linux and Windows refuse the block. |
-| `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:active` also iOS and Android, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Linux and Windows refuse the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
+| `:focus-visible` | Web, Linux. Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
+| `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
+| `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:disabled`, `:checked` | All five |
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
@@ -1784,7 +1785,7 @@ On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 
-Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` with `tabindex` and `keydown`, and does not send `keyup`. Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard). On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
+Android sends them only from a focused text field, `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard). On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
 
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
 
@@ -1794,7 +1795,7 @@ Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` 
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
 | `pointercancel` | Any element | | `PointerEvent` | Web. Android and Windows: as `pointerdown`. Linux: on an `input` with `type="range"` |
-| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. Windows refuses it on text inside other text. |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five, Windows. Only the web, iOS and macOS accept the record. Elsewhere, take just the boolean. Windows sends `hover` on text inside other text. Linux accepts the handler there but never calls it. On Android, only a module's view can send the event. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS and Android need a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. macOS accepts it and does not send it. |
@@ -1876,12 +1877,12 @@ A folder, a symbolic link or an unreadable file prevents the entire drop. While 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `copy` | A text field, or an element that takes the focus (`tabindex`) | | `ClipboardEvent` | Web |
-| `cut` | The focused element | | `ClipboardEvent` | None yet |
+| `cut` | An element that takes the focus (`tabindex`) | | `ClipboardEvent` | Web |
 | `paste` | A `textarea` or text `input`. On the web also an element that takes the focus (`tabindex`). | | `ClipboardEvent` | Web, iOS, macOS. On the web, an action that reads `files` needs [a module that picks files](../../@main/web/DATA.md). |
 
 `paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. A picture arrives as `image.png`, but on iOS it keeps its format, such as `image.jpeg`, and its name if it has one. On iOS and macOS each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A local module needs `fs.read app:/tmp` to read it. The session or the system removes these copies, so move the ones the app keeps. An iOS or macOS app with an `origin` collection cannot use `paste`. On the web each entry is the `path` that the app’s `pickFiles` returns. To keep pasted text out of the field on the web, call `preventDefault()` in the action. A `password`, `search` or `multiple` input refuses `paste`, and so does the text field of an alert on iOS.
 
-On the web, an element with `tabindex`, such as a `role="grid"` or a `canvas`, gets `copy` and `paste` while it or an element inside it has the focus. The nearest element with the handler gets the event. A field inside keeps its own copy and paste, except that a read-only field passes both on. While any text is selected, on the page, inside the element or in a field, the browser copies that text and no `copy` action runs. Firefox does not tell a page what is selected in an `email` or `number` field, so there a `copy` action on such a field always runs. To copy what the app chose when nothing is selected, call `preventDefault()` and [`copyText`](#text-and-the-clipboard) in the `copy` action:
+On the web, an element with `tabindex`, such as a `role="grid"` or a `canvas`, gets `copy`, `cut` and `paste` while it or an element inside it has the focus. The nearest element with the handler gets the event. A field inside keeps its own copy, cut and paste, except that a read-only field passes them on. While any text is selected, on the page, inside the element or in a field, the browser handles that text and no `copy` or `cut` action runs. Firefox does not tell a page what is selected in an `email` or `number` field, so there a `copy` action on such a field always runs. To copy what the app chose when nothing is selected, call `preventDefault()` and [`copyText`](#text-and-the-clipboard) in the `copy` action. A `cut` action does the same and then removes what it copied:
 
 ```contract
 component Sheet:
@@ -1889,10 +1890,13 @@ component Sheet:
   action copied(e: ClipboardEvent):
     preventDefault()
     copyText(cell)
+  action removed(e: ClipboardEvent):
+    copied(e)
+    cell = ""
   action pasted(e: ClipboardEvent):
     cell = e.text
   view:
-    column role="grid" tabindex=0 aria-label="Budget" copy=copied paste=pasted:
+    column role="grid" tabindex=0 aria-label="Budget" copy=copied cut=removed paste=pasted:
       text cell
 ```
 
@@ -1908,7 +1912,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |
-| `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS |
+| `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS, the web. The web takes only `swipeTrailing`. |
 | `cancel` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | | All five, Windows. Only iOS sends it. |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
@@ -1919,7 +1923,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux on a [file `input`](#records-and-lists). |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux on a [file `input`](#records-and-lists). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, standalone iOS, Android. Standalone macOS on a `video`. |
@@ -1934,19 +1938,19 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS and Linux raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
+| `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android and Linux raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
 | `navigate` | `iframe` | | `FrameNavigation` | Android. Windows with a web page. iOS and macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows with a web page |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
-| `capture` | `iframe` | | `FrameCapture` | None yet |
+| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
 
-An HTML document in a `data:` URL loads nothing from the web on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
+An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
 
-To show a whole message in a page that scrolls, let the frame take the height of its document. The scripts of the message stay off.
+To show a whole message in a scrolling page, let the frame take the height of its document. This Android example keeps the message's scripts off.
 
 ```contract
 component App
@@ -1954,11 +1958,13 @@ component App
   view
     scroll height="100%"
       text "From: someone"
-      iframe src=message sandbox="" title="Message" width="100%" frame-sizing="content-height" max-height=600
+      iframe src=message sandbox="" aria-label="Message" width="100%" frame-sizing="content-height" max-height=600
       text "Reply"
 ```
 
-`frame-sizing="content-height"` works on Android, and on the web with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes). On Android the document needs no permission, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document has loaded. It then follows the document when its width or its content changes. Leave `height` unset. With `max-height`, a longer document scrolls inside the frame. Heights in the document that depend on the window, such as `100vh`, count as zero. On macOS, Windows and Linux, omit `frame-sizing`: a document of the app sets the height of an `iframe` that has no `height`.
+On Android, `frame-sizing="content-height"` needs no permission from the document, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document loads. It then follows changes to the document's width and content. Leave `height` unset. With `max-height`, a longer document scrolls inside the frame. Heights in the document that depend on the window, such as `100vh`, count as zero.
+
+In a standalone iOS app and on macOS, Windows and Linux, omit both `frame-sizing` and `height`. The frame takes the height of the app's document. On the web, use `frame-sizing="content-height"` with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes).
 
 On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 
@@ -2089,6 +2095,55 @@ component App
 ```
 
 Give the frame a `height`. The document scrolls to each match and stays there when the person closes the bar. On macOS the bar is in the frame, and on iOS it is at the keyboard. On macOS, with the focus in the document, <kbd>⌘F</kbd> opens the bar again, and <kbd>⌘G</kbd> and <kbd>⇧⌘G</kbd> go to the next and the previous match. If a command of the app has one of these keys, it runs instead. Another document closes the bar.
+
+#### Save a picture of a canvas
+
+On Android, `captureScreenshot` saves the elements inside a `canvas` as a PNG in the app's own files. The `capture` event says when the file is there.
+
+```contract
+component App
+  state strokes = 0
+  state picture = ""
+  state problem = ""
+  action sign
+    let next = strokes + 1
+    strokes = next
+    captureScreenshot("ink", `app:/tmp/picture-${next}.png`)
+  action saved(e: FrameCapture)
+    picture = e.error == "" ? e.path : ""
+    problem = e.message
+  view
+    column
+      canvas id="ink" capture=saved width=200 height=100
+        svg viewBox="0 0 200 100" width=200 height=100
+          path d="M10 30 L190 30" stroke=(strokes > 0 ? "#ff0000" : "none") stroke-width=4 fill="none"
+          path d="M10 70 L190 70" stroke=(strokes > 1 ? "#0000ff" : "none") stroke-width=4 fill="none"
+      button "Sign and save" press=sign
+      if picture != ""
+        image picture alt="The signature" width=200 height=100
+      text problem
+```
+
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check android` checks literal paths, including calls with a clip. Android checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
+
+- The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
+- On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.
+- Where nothing is drawn, the PNG is transparent. The canvas’s own `background-color`, border and `opacity` affect only its appearance on the page. Put a `view` with a colour inside the canvas to have a background.
+- An `image` that is still loading is not in the picture. Wait for its `load` event.
+- `clip=DOMRect(x=0, y=0, width=50, height=50)` saves a part of the canvas, in the units of its `width` and `height`.
+- Two commands in one action save two files, and their events run in the same order. `e.path` says which file an event is about.
+
+When there is no file, `e.error` is one of these and `e.message` gives the reason:
+
+| `e.error` | Reason |
+| --- | --- |
+| `NotAllowedError` | No grant covers the path, or it does not name a file the app can write. |
+| `InvalidStateError` | The canvas has no size. |
+| `IndexSizeError` | The `clip` is not inside the canvas. |
+| `NotSupportedError` | The canvas has a `surface`, or holds a text field, a video, an `iframe`, a native view or a native control. |
+| `UnknownError` | Android could not draw or write the picture. |
+
+Android draws no `surface` that the app declares in `surfaces`, so `exact check android` refuses `captureScreenshot` for a canvas with `surface`. When the app computes the `id`, the command answers `NotSupportedError` and leaves an earlier file as it is. The web saves a canvas with [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) in the app's own browser module. iOS, macOS, Linux and Windows refuse the command.
 
 #### Open a document where the person left it
 
@@ -2285,15 +2340,15 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` action it writes to the event, which also works over plain HTTP. | All five, Windows |
+| `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows |
 | `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS |
 
 ### Events in progress
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy` and `paste`. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown`, `keyup` and `keycapture`. Android on `keydown` and `keycapture`. Linux on `keydown`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut` and `paste`. |
+| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS and Android on `keydown`, `keyup` and `keycapture`. Linux on `keydown`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
 
 ### Scrolling
 
@@ -2368,7 +2423,8 @@ and returns immediately.
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows moves only an `iframe` whose `src` is a web page. | Android, Windows |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
-| `captureScreenshot(id, path[, clip=])`, `openDevTools(id)` | Saves a picture of an `iframe`, or opens its inspector. | None yet |
+| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, for a `canvas` |
+| `openDevTools(id)` | Opens the inspector of an `iframe`. | None yet |
 
 ### Media and MIDI
 

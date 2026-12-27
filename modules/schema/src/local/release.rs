@@ -413,6 +413,9 @@ fn selected_release(
         if target == Target::Linux {
             linux_access(&unit.schema)?;
         }
+        if target == Target::Android {
+            records_location(&app, &unit.schema)?;
+        }
         if matches!(target, Target::Linux | Target::Windows) {
             for grant in grants {
                 approved_capability(&manifest, id, grant)?;

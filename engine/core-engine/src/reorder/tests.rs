@@ -443,8 +443,14 @@ fn a_grid_publishes_its_tiles_and_checks_the_drop_against_them() {
     let mut inputs = host();
     inputs.column = exact_core_plan::StyleColumn::Web;
     let plan = alloc::rc::Rc::new(contract::compile(source).expect("compile"));
+    let engine = CoreEngine::new(&plan, 1, inputs);
+    if cfg!(exact_host_appkit) {
+        let error = engine.err().expect("AppKit refuses tile reordering");
+        assert!(error.contains("list.section-reorder"), "{error}");
+        return;
+    }
     let mut host = crate::failure_tests::Host {
-        engine: CoreEngine::new(&plan, 1, inputs).unwrap(),
+        engine: engine.unwrap(),
         scene: Default::default(),
         last: None,
     };

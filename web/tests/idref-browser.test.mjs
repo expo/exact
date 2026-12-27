@@ -1119,7 +1119,7 @@ component App:
   }
 }, 60000);
 
-test('a link without a colour is readable in both schemes, whatever the accent', async () => {
+test('a link without a colour and the default accent are readable in both schemes', async () => {
   const link = (id, style = '') => `link href="https://example.org" testId="${id}"${style}:\n          text "Link"`;
   const source = `component App:
   view:
@@ -1135,9 +1135,8 @@ test('a link without a colour is readable in both schemes, whatever the accent',
   for (const mode of modes) {
     for (const [scheme, pair] of [['light','rgb(11, 102, 214)'],['dark','rgb(104, 165, 254)']]) {
       await open(accepted(await publish(mode, source, scheme)));
-      // A link drawn in `AccentColor` would show it. Chrome gives that colour the element's accent from version 159.
-      expect(await colour('accent')).not.toBe(pair);
-      for (const id of ['plain','inside','own']) expect(await colour(id), `${mode} ${scheme} ${id}`).toBe(pair);
+      // Chrome gives the keyword `AccentColor` the element's accent from version 159.
+      for (const id of ['plain','inside','own','accent']) expect(await colour(id), `${mode} ${scheme} ${id}`).toBe(pair);
       await evaluate(`document.documentElement.style.setProperty('--exact-accent', '#010203'); true`);
       expect(await colour('plain')).toBe('rgb(1, 2, 3)');
       await evaluate(`document.documentElement.style.setProperty('--exact-linktext', '#040506'); true`);

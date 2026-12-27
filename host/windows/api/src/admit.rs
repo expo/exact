@@ -9,8 +9,8 @@ use exact_core_plan::{
 };
 use exact_kernel_style::{style::theme::typeface, StyleValue};
 use exact_plan::{
-    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FetchesRow,
-    NodesId, NodesRow, Plan, StackMemberKind, Value,
+    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FamiliesId,
+    FetchesRow, NodesId, NodesRow, Plan, StackMemberKind, Value,
 };
 use exact_schema::{NodeType, PositionArea, PropId, StyleId};
 use sha2::{Digest, Sha256};
@@ -449,6 +449,7 @@ const STANDARD: &[&str] = &[
     "key targets",
     "focus targets",
     "event streams",
+    "packed fonts",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -766,7 +767,7 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if matches!(prop, PropId::WritingSuggestions | PropId::TextAxis) => {
+                        None if matches!(prop, PropId::WritingSuggestions | PropId::KeyboardAccessory | PropId::TextAxis) => {
                             exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
@@ -852,13 +853,15 @@ fn css(style: StyleId) -> String {
 /// plan (LLP 1019 D1). One read through a derive is still the text that was written.
 fn draws_family(plan: &Plan, value: &Value) -> bool {
     use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
-    // The plan starts with one stack for each generic family. The painter draws every other
-    // stack in the system font.
+    // The plan starts with one stack for each generic family. The painter draws a longer list
+    // in the system font, unless the app packs a font.
     let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
+    let packed = |id: FamiliesId| plan.familie(id).faces.len != 0;
     let drawn = |id: usize| {
         let stack = plan.stacks.get(id);
         let first = stack.and_then(|stack| stack.members.iter().next());
-        id < 8 || first.is_some_and(|id| system(plan.stack_member(id).kind))
+        let first = first.map(|id| plan.stack_member(id));
+        id < 8 || first.is_some_and(|m| system(m.kind) || m.family.is_some_and(packed))
     };
     if let Value::Number(n) = value {
         return drawn(*n as usize);
@@ -884,7 +887,7 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
 }
 
 const FONT: &str =
-    "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
+    "Windows draws the families that the app declares with `font`, and the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with a declared family, `system-ui` or `sans-serif`.";
 
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
@@ -1221,7 +1224,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let art = plan.nodes.iter().any(drawn);
     let saved = plan.root_settings_required();
     let controls = report.controls;
-    let page = !plan.fetches.is_empty() || fields || art || controls || frames;
+    // The plain program has no reader for font files.
+    let fonts = !plan.faces.is_empty();
+    let page = !plan.fetches.is_empty() || fields || art || controls || frames || fonts;
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());

@@ -177,7 +177,7 @@ function accountFence(error=''){
     const failure=cancelled?['login-changed','login changed','']:null;
     m.value=accountUnsent[/*instances{*/m.base??/*}else{*//*}instances*/i];/*handlers{*/
     if(m.completed)m.completed=[];/*}else{*//*}handlers*/
-    Object.assign(m,{failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
+    Object.assign(m,{pending:false,failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
   });
 }
 // A fence holds even when its turn cannot commit: the state is fenced without a view, every

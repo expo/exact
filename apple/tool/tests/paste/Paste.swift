@@ -104,12 +104,12 @@ import XCTest
       paste(field, board.string ?? "", files: 1)
       XCTAssertEqual(text("\(name)State"), "", "A file changed the field")
 
-      board.setItems([
-        ["public.utf8-plain-text": "plain", "public.html": Data("<b>plain</b>".utf8)]
-      ])
-      paste(field, "plain", files: 0)
-      wait("the text of \(name)") { text("\(name)State") == "plain" }
-      XCTAssertEqual(text("html"), "<b>plain</b>")
+      let link = #"<a href="https://example.org/tea">お茶</a>"#
+      let page = Data([0xff, 0xfe]) + link.data(using: .utf16LittleEndian)!
+      board.setItems([["public.utf8-plain-text": "お茶", "public.html": page]])
+      paste(field, "お茶", files: 0)
+      wait("the text of \(name)") { text("\(name)State") == "お茶" }
+      XCTAssertEqual(text("html"), link)
 
       // A spreadsheet adds a picture of the cells it copied.
       board.setItems([

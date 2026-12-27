@@ -661,10 +661,6 @@ impl Modules {
             .collect()
     }
 
-    pub(crate) fn waits(&self, extension: &str) -> bool {
-        WAITS.contains(&extension) && waits(&self.loaders, extension)
-    }
-
     pub(crate) fn uses_module_request(&self, plan: &Plan, name: &str) -> bool {
         self.ops.get(name).is_some_and(|&i| {
             let row = &plan.modules[i];

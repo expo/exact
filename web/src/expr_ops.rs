@@ -763,7 +763,7 @@ pub(super) fn lower_ops(
                 Opcode::Field => {
                     let record = pop(&mut stack)?;
                     if record.failure && id == 1 && !crate::resource::sources::has_messages(plan) {
-                        return Err("resource failure message is host-specific".into());
+                        return Err("the page has no message for this failure".into());
                     }
                     let printed = record.project(plan, id);
                     let project = record.value.is_some() || scope.credential_alternatives.is_some();

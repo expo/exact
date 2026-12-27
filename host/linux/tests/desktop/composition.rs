@@ -345,6 +345,62 @@ fn mounted_field(c: &Control, tx: mpsc::Sender<Action>) -> (Native, Widget) {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_textarea_padding_moves_the_text_without_an_edit() {
+    let plan = contract::compile(
+        r#"component Note:
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    column:
+      button "Change" press=toggle testId="change"
+      textarea value="North pier" aria-label="Body" height=100
+        padding-top=(wide ? 12 : 0) padding-right=(wide ? 24 : 0)
+        padding-bottom=(wide ? 8 : 0) padding-left=(wide ? 30 : 0)
+        border-left-style="solid" border-left-width=(wide ? 6 : 0)
+"#,
+    )
+    .unwrap();
+    let host: Host = Host::boot(plan, "/", (), (), (300, 260)).unwrap();
+    let button = target(&host, "change");
+    let frames = replies(
+        host,
+        [Action::Presented(1), Action::Press(button), Action::End],
+    );
+    let field = |i: usize| frames[i].controls.iter().find(|c| c.multiline).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (mut native, editor) = mounted_field(field(0), tx);
+    let view = editor.downcast::<gtk4::TextView>().unwrap();
+    let buffer = view.buffer();
+    let text = || buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+    buffer.begin_user_action();
+    buffer.insert(&mut buffer.end_iter(), "s");
+    buffer.end_user_action();
+    assert!(rx.try_iter().any(|a| matches!(a, Action::Edit(..))));
+    buffer.select_range(&buffer.iter_at_offset(2), &buffer.iter_at_offset(6));
+    let margins = || {
+        [
+            view.top_margin(),
+            view.right_margin(),
+            view.bottom_margin(),
+            view.left_margin(),
+        ]
+    };
+    assert_eq!(margins(), [6, 8, 0, 8]);
+    native.apply(field(1), 0, &mut Default::default());
+    assert_eq!(margins(), [12, 24, 8, 36]);
+    native.apply(field(0), 0, &mut Default::default());
+    assert_eq!(margins(), [6, 8, 0, 8]);
+    let (a, b) = buffer.selection_bounds().unwrap();
+    assert_eq!((a.offset(), b.offset()), (2, 6));
+    assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+    assert_eq!(text(), "North piers");
+    buffer.undo();
+    assert_eq!(text(), "North pier");
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_field_font_size_changes_without_an_edit() {
     let mut frames = replies(note(), [Action::End]);
     for multiline in [false, true] {
@@ -758,7 +814,7 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
     let window = Window::builder().child(&native.widget).build();
     window.present();
     view.grab_focus();
-    let hint = || {
+    let inked = || {
         wait_for_editor_frame(&window);
         let (w, h) = (view.width(), view.height());
         let frame = gtk4::Snapshot::new();
@@ -769,17 +825,26 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
             .unwrap()
             .draw(&Context::new(&image).unwrap());
         let mut ink = [false; 2];
+        let (mut min, mut max) = ([i32::MAX; 2], [i32::MIN; 2]);
         image
             .with_data(|pixels| {
-                for pixel in pixels.chunks_exact(4) {
+                for (i, pixel) in pixels.chunks_exact(4).enumerate() {
                     let [_, r, g, b] = u32::from_ne_bytes(pixel.try_into().unwrap()).to_be_bytes();
-                    ink[0] |= r > 165 && g < 100 && b < 100;
-                    ink[1] |= g > 165 && r < 100 && b < 100;
+                    let red = r > 165 && g < 100 && b < 100;
+                    let green = g > 165 && r < 100 && b < 100;
+                    ink[0] |= red;
+                    ink[1] |= green;
+                    if red || green {
+                        let at = [i as i32 % w, i as i32 / w];
+                        min = std::array::from_fn(|k| min[k].min(at[k]));
+                        max = std::array::from_fn(|k| max[k].max(at[k]));
+                    }
                 }
             })
             .unwrap();
-        ink
+        (ink, min, max)
     };
+    let hint = || inked().0;
     let accessible =
         || gtk4::test_accessible_has_property(&view, gtk4::AccessibleProperty::Placeholder);
     assert_eq!(
@@ -811,10 +876,39 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
     assert!(!view.is_editable());
     assert_eq!(hint(), [false, true], "the same hint follows the palette");
     c.meta.preferences.as_mut().unwrap().read_only = false;
-    c.meta.placeholder = Some("Another line\n".repeat(40));
+    c.meta.placeholder = Some("n ".repeat(400));
     native.apply(c, 0, &mut Default::default());
-    assert_eq!(hint(), [false, true]);
+    let (ink, start, end) = inked();
+    assert_eq!(ink, [false, true]);
     assert_eq!(extent(), empty);
+    let (w, h) = (view.width(), view.height());
+    assert!(
+        end[0] >= w - 24 && end[1] >= h - 30,
+        "the hint fills {end:?}"
+    );
+    // The right and the bottom inset change alone: each has to repaint the hint.
+    for [top, right, bottom, left] in [[6, 24, 0, 8], [6, 24, 30, 8], [12, 24, 30, 36]] {
+        c.inner = Some(Box::new(crate::desktop::worker::Inner {
+            clip: None,
+            text: [top, right, bottom, left].map(|v| v as f32),
+        }));
+        native.apply(c, 0, &mut Default::default());
+        let (ink, min, max) = inked();
+        assert_eq!(ink, [false, true]);
+        // The default margins are 8 on the left and 6 above.
+        assert_eq!(
+            min,
+            [start[0] + left - 8, start[1] + top - 6],
+            "the hint starts at the insets"
+        );
+        assert!(
+            max[0] < w - right && max[1] < h - bottom,
+            "the hint ends at {max:?}"
+        );
+    }
+    c.inner = None;
+    native.apply(c, 0, &mut Default::default());
+    assert_eq!(inked(), ([false, true], start, end));
     assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
     buffer.begin_user_action();
     buffer.insert_at_cursor("draft");

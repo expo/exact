@@ -163,6 +163,9 @@ pub(in super::super) fn form_control_row(
             };
             range_position(value, min, max, authored_state);
             let flags = 1 << 2;
+            #[cfg(any(not(exact_core_product), exact_slider_thumbless))]
+            let flags = flags
+                | (u32::from(properties.flag(PropId::SliderThumbless as u16) == Some(true)) << 3);
             #[cfg(any(not(exact_core_product), exact_slider_neutral))]
             let flags = flags | neutral_flags(properties, min, max);
             Some(FormControl::new(

@@ -397,10 +397,9 @@ The feed uses unseeded list resources with an empty placeholder, scalar
 record fields and constant string arguments. A press can pass scalar arguments
 to an action that assigns a value or refreshes a resource. You can match
 `failure(feed)` inside a keyed loop or put the loop inside a match arm.
-Show the failure's `code` and the list's `length`. The feed has no mutation,
-`pages` or event stream, so the build refuses the failure's `message`. See
-[when a page can show the message](../docs/site/pages/contract.md#limit-how-long-a-request-may-take).
-The build also refuses a whole list interpolated as text.
+Show the failure's `code` or `message` and the list's `length`. A page that
+shows a `message` takes the larger transactional runtime. The build refuses a
+whole list interpolated as text.
 The build omits unused state, actions and sources.
 
 The page keeps at most the last 64 entries of each diagnostic list.
@@ -1192,8 +1191,11 @@ page with a single palette. An authored subtree scheme takes precedence.
 Fixed and empty shadows leave the page's scheme alone. A color with a side for
 each scheme does the same as a paired shadow: `light-dark()`, an Exact color
 role such as `-exact-background`, or an `-exact-platform-color()` with a paired
-fallback. The accent, a link's color and CSS system colors such as `Canvas`
-follow the page's scheme but do not enable it.
+fallback. CSS system colors such as `Canvas`, `-exact-link`, `-exact-symbol` and
+a `backgroundMaterial` such as `glass` enable it on a page of its own that has
+no fixed color. The color of a link that sets none does not enable it.
+A `--fragment` build with a fixed `userInterfaceStyle` also sets its default
+text color, which could otherwise come from a page of the other scheme.
 An `--embed` build with a fixed `userInterfaceStyle` keeps that scheme and its
 text color inside any page. Give its root a background. Without the setting, it
 takes the scheme of the page around it.
