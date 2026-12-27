@@ -16,6 +16,9 @@ component App:
   state lock = "landscape"
   state other = "none"
   state shown = true
+  state wide = false
+  action widen:
+    wide = true
   action enter:
     requestFullscreen()
   action leave:
@@ -46,7 +49,8 @@ component App:
       button "detail" press=open("/detail")
       button "sheet" press=open("/sheet")
       button "back" press=close
-      main position="relative" height=300:
+      button "widen" press=widen
+      main position="relative" height=300 width=(wide ? 800 : 400):
         outlet
 component Home:
   inject:
@@ -76,9 +80,12 @@ component Missing:
 let work, browser, site = 0;
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'orientation-lock-'));
-  mkdirSync(join(work, 'app'));
-  writeFileSync(join(work, 'app/app.contract'), source);
-  writeFileSync(join(work, 'app/app.json'), '{"app":{"name":"Turn","id":"org.example.turn"}}');
+  const split = source.replace('home "/" Home\n  detail', 'home "/" split Home width=280 minWidth=600:\n    detail');
+  for (const [name, contract] of [['app', source], ['split', split]]) {
+    mkdirSync(join(work, name));
+    writeFileSync(join(work, name, 'app.contract'), contract);
+    writeFileSync(join(work, name, 'app.json'), '{"app":{"name":"Turn","id":"org.example.turn"}}');
+  }
   browser = await suiteBrowser(engine);
 }, 120000);
 afterAll(async () => {
@@ -100,20 +107,25 @@ function phone() {
   Object.defineProperty(Screen.prototype, 'orientation', { configurable: true, get: () => screenOrientation });
 }
 
-async function open(run, init = phone) {
-  const page = await publishedPage(join(work, 'app'), join(work, `site${site++}`), browser, { init });
+async function open(run, init = phone, app = 'app') {
+  const page = await publishedPage(join(work, app), join(work, `site${site++}`), browser, { init });
   const errors = [], warnings = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => message.text().startsWith('orientationlock') && warnings.push(message.text()));
   const press = name => page.getByRole('button', { name, exact: true }).click();
-  const full = on => page.waitForFunction(on => !!document.fullscreenElement === on, on);
-  // Each change settles in a task of its own.
-  const log = () => page.evaluate(() => new Promise(done => setTimeout(() => done(window.log.splice(0)), 100)));
+  const full = async name => {
+    await page.evaluate(() => {
+      window.changed = new Promise(done => document.addEventListener('fullscreenchange', () => done(), { once: true }));
+    });
+    await press(name);
+    await page.evaluate(() => window.changed);
+  };
+  const log = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => done(window.log.splice(0)))));
   try {
     await run({
       page, press, log, warnings,
-      enter: async () => { await press('enter'); await full(true); },
-      leave: async () => { await press('leave'); await full(false); },
+      enter: () => full('enter'),
+      leave: () => full('leave'),
     });
     expect(errors).toEqual([]);
   } finally {
@@ -152,7 +164,7 @@ test.serial('a lock begins with full screen, follows the page and ends with full
   expect(warnings).toEqual([]);
 }), 60000);
 
-test.serial('a covered page lets go, a sheet and the page under it both count, and a conflict asks for nothing', () => open(async ({ press, log, warnings, enter }) => {
+test.serial('a covered page lets go, a sheet and the page under it both count, and a conflict asks for nothing', () => open(async ({ press, log, warnings, enter, leave }) => {
   await press('portrait');
   await enter();
   expect(await log()).toEqual(['portrait']);
@@ -166,10 +178,27 @@ test.serial('a covered page lets go, a sheet and the page under it both count, a
   expect(await log()).toEqual(['portrait']);
   await press('also landscape-secondary');
   expect(await log()).toEqual(['unlock']);
-  expect(warnings).toEqual(['orientationlock: no orientation satisfies every request on this page, so none applies.']);
+  const conflict = 'orientationlock: no orientation satisfies every request on this page, so none applies.';
+  expect(warnings).toEqual([conflict]);
+  await leave();
+  await enter();
+  expect(await log()).toEqual([]);
+  expect(warnings).toEqual([conflict, conflict]);
   await press('also any');
   expect(await log()).toEqual(['portrait']);
 }), 60000);
+
+test.serial('a split list asks only while visible beside the detail', () => open(async ({ page, press, log, enter }) => {
+  await enter();
+  expect(await log()).toEqual(['landscape']);
+  await press('detail');
+  await page.getByText('Detail page').waitFor();
+  await page.getByText('Clip').waitFor({ state: 'hidden' });
+  expect(await log()).toEqual(['unlock']);
+  await press('widen');
+  await page.getByText('Clip').waitFor();
+  expect(await log()).toEqual(['landscape']);
+}, phone, 'split'), 60000);
 
 test.serial('a refused or missing lock says so once, and a replaced one says nothing', async () => {
   await open(async ({ page, press, log, warnings, enter }) => {
@@ -187,6 +216,9 @@ test.serial('a refused or missing lock says so once, and a replaced one says not
     await press('natural');
     expect(await log()).toEqual(['portrait-primary']);
     expect(warnings).toHaveLength(1);
+    await page.evaluate(() => { held.lock = () => Promise.reject(); });
+    await press('portrait');
+    await until(() => warnings.length === 2, 'warning for a rejection without a reason');
   });
   await open(async ({ page, warnings, enter, leave }) => {
     await enter();

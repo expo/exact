@@ -15,7 +15,7 @@ function allowed(){
   for(const node of root.querySelectorAll('[data-exact-orientationlock]')){
     let word=node.dataset.exactOrientationlock;
     // A sheet of a route is a page, also when a `dialog` draws it.
-    const shown=node.checkVisibility()&&!node.closest('dialog:not([data-route-modal]),[popover],/*covered*/');
+    const shown=node.checkVisibility({visibilityProperty:true})&&!node.closest('dialog:not([data-route-modal]),[popover],/*covered*/');
     if(word!=='current'||!shown)began.delete(node);
     if(word==='none'||!shown)continue;
     if(word==='current'&&!began.has(node))began.set(node,screen.orientation?.type);
@@ -33,7 +33,7 @@ function ask(word){
   else if(!orientation?.lock)console.warn('orientationlock: this browser cannot turn the screen. Lay the page out for both orientations.');
   else orientation.lock(word).catch(error=>{
     // A later request or the end of full screen took the place of this one.
-    if(error.name!=='AbortError')console.warn(`orientationlock: the browser did not turn the screen to ${word}.`,error);
+    if(error?.name!=='AbortError')console.warn(`orientationlock: the browser did not turn the screen to ${word}.`,error);
   });
 }
 function settle(){
@@ -48,9 +48,10 @@ function turn(){
   removeEventListener('resize',settle);
   if(!document.fullscreenElement){
     began.clear();
+    conflict=false;
     return ask('');
   }
-  changes.observe(root,{subtree:true,childList:true,attributeFilter:['data-exact-orientationlock','class','style','hidden','inert','open','data-route-pane']});
+  changes.observe(root,{subtree:true,childList:true,attributeFilter:['data-exact-orientationlock','class','style','hidden','inert','open','data-route-pane','data-route-top']});
   addEventListener('resize',settle);
   settle();
 }
