@@ -40,9 +40,8 @@ fn hit_inputs() -> Result<Vec<String>> {
         let path = root().join(&name);
         let presenter = match folder {
             "accessibility" => file.starts_with("Navigation"),
-            "scroll" | "controls" | "gradient" | "hover" | "selection" | "transform" | "glass" => {
-                true
-            }
+            "scroll" => file.starts_with("Chain"),
+            "controls" | "gradient" | "hover" | "selection" | "transform" | "glass" => true,
             "swift" => {
                 matches!(file, "App" | "NoTestIdentifiers")
                     || [
