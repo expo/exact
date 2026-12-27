@@ -152,7 +152,9 @@ fn bindings(
             ));
             let named = |ty: &TypeRef| matches!(ty, TypeRef::Named { name } if *name == e.name);
             let mut fields = schema.operations.iter().flat_map(|op| &op.args);
-            if fields.any(|f| named(&f.ty) || matches!(&f.ty, TypeRef::Option { inner } if named(inner))) {
+            if fields
+                .any(|f| named(&f.ty) || matches!(&f.ty, TypeRef::Option { inner } if named(inner)))
+            {
                 src.push_str(&format!(
                     "private fun get_{name}(args: Arguments) = args.text().let {{ text -> {name}.values().first {{ it.wire == text }} }}\n"
                 ));
@@ -317,11 +319,7 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 
 /// The schema of a standard provider and the permissions that the linked calls ask for. The app
 /// must grant its capabilities and explain the requests.
-fn granted(
-    plan: &exact_plan::Plan,
-    id: &str,
-    root: &Path,
-) -> Result<(ModuleSchema, Vec<String>)> {
+fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, Vec<String>)> {
     let mut schema = match local::provider_interface(id) {
         clipboard::PACKAGE_ID => {
             local::clipboard_provider(plan, id, clipboard::schema(), Target::Android)
@@ -784,7 +782,10 @@ pub fn stage_hybrid(
     }
     if camera {
         // The permission alone would make the camera a condition for the installation.
-        for name in ["android.hardware.camera", "android.hardware.camera.autofocus"] {
+        for name in [
+            "android.hardware.camera",
+            "android.hardware.camera.autofocus",
+        ] {
             let feature = BundleContribution::AndroidFeature {
                 name: name.into(),
                 required: false,

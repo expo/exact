@@ -1459,11 +1459,31 @@ for the way the app was turned at the start.
 After `maxDuration` the recording ends, and `stopVideoRecording()` returns the
 finished file. The same holds when the app leaves the screen, a call takes
 the microphone or another app takes the camera. What was recorded until then
-is kept. If there was no picture yet, `stopVideoRecording()` reports `NotRecording`.
-A refused permission reports `PermissionDenied`.
+is kept.
+
+A refused permission fails the start with `PermissionDenied`. The start has no
+result to read, so a page learns of it at the end: if nothing was recorded,
+`stopVideoRecording()` fails with `NotRecording`, which `failure(clip)?.code`
+reads.
 
 `exact check ios` refuses these options, and `exact check android` refuses
-`setVideoRecordingMuted`.
+`setVideoRecordingMuted`. In an app for both, choose the call by platform:
+
+```contract
+use startVideoRecording from "@exact/media"
+
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  action begin:
+    if page.platform == "android":
+      startVideoRecording(facingMode="environment", frameRate=60)
+    else:
+      startVideoRecording()
+  view:
+    button "Record" press=begin
+```
 
 #### Offer a recording control on iOS
 
