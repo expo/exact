@@ -384,6 +384,7 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        hooks.layout_sources(hooks.field, files);
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(
             hooks.button && exact_core_plan::shrinking_titles(plan),

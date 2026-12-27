@@ -668,7 +668,7 @@ pub fn schema() -> ModuleSchema {
                         name: "tapUrl".into(),
                         ty: TypeRef::String { max_bytes: Some(2048) },
                         optional: true,
-                        doc: "Local application path that a tap opens on Android and Linux.".into(),
+                        doc: "Local application path that a tap opens on iOS, Android and Linux.".into(),
                     },
                     FieldDecl {
                         name: "channelId".into(),
