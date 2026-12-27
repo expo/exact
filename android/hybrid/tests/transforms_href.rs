@@ -177,6 +177,86 @@ component Login
         assert_eq!(closed.upserts, [shifted(0.)]);
     }
 
+    #[cfg(exact_android_canvas)]
+    #[test]
+    fn a_box_with_a_gesture_rests_and_returns_at_its_percentage() {
+        use exact_android::gestures::HybridGestureSession;
+
+        let app = |place: &str| {
+            format!(
+                "component App:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column:\n      button press=toggle:\n        text \"Turn\"\n      view width=200 height=80 gesture=\"pan\" translate=(on ? \"{place}\" : \"0px 3px\")\n"
+            )
+        };
+        for place in ["50% 3px", "100px 3px"] {
+            let plan = contract::compile(&app(place)).unwrap();
+            let percent = place.contains('%');
+            assert_eq!(
+                exact_core_link::plan_uses_android_transforms(&plan),
+                percent
+            );
+            let mut session = Session::boot(
+                &plan.encode(),
+                1,
+                viewport(),
+                SafeAreaInsets::default(),
+                FixedMeasure,
+            )
+            .unwrap();
+            let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            let snapshot = session.snapshot();
+            let row = snapshot
+                .all_reading_order()
+                .into_iter()
+                .find_map(|id| snapshot.row::<exact_scene::Gesture>(id))
+                .unwrap()
+                .0;
+            let share = extract_extf(&delta).map_or([0.; 2], |tail| {
+                let [(node, [0., 0., x, y, 0., 0.])] = tail.upserts[..] else {
+                    panic!("{:?}", tail.upserts)
+                };
+                assert_eq!(node, row.node);
+                [x, y]
+            });
+            assert_eq!(share, if percent { [50., 0.] } else { [0.; 2] });
+
+            let node = u64::from(row.node);
+            let mut motion = HybridGestureSession::new(8.);
+            assert_ne!(motion.register_dsl(node, "pan"), 0);
+            assert!(motion.set_clocks(node, None, 0.));
+            let pose = [row.tx, row.ty, share[0], share[1]].map(f64::from);
+            assert!(motion.observe_box_style(node, 0, pose, (200., 80.), 0.));
+            let mut drawn = |motion: &mut HybridGestureSession, now| {
+                let [x, y, .., x_share, y_share, _] = motion.sample_transform(node, now).0;
+                [x + 2. * x_share, y + 0.8 * y_share]
+            };
+            assert_eq!(drawn(&mut motion, 0.), [100., 3.], "{place}");
+            for (phase, x, now) in [(0, 20., 0.1), (1, 40., 0.12), (1, 70., 0.14)] {
+                motion.step_pointer(7, phase, x, 40., now, 100., 100., &[node]);
+            }
+            let [held, _] = drawn(&mut motion, 0.14);
+            assert!(held > 120., "{place} is held at {held}");
+            motion.step_pointer(7, 2, 70., 40., 0.16, 100., 100., &[node]);
+            assert_eq!(drawn(&mut motion, 5.), [100., 3.], "{place}");
+
+            // Another place sends the pose again, also when only the percentage differs.
+            let (button, generation) = find_button(&session, "Turn");
+            let revision = session.snapshot().header.revision;
+            assert!(session.press(revision, button, generation, 16));
+            let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            let resent = [
+                &row.node.to_le_bytes()[..],
+                &[row.style_mask as u8],
+                &0f32.to_le_bytes(),
+                &3f32.to_le_bytes(),
+            ];
+            let resent = resent.concat();
+            assert!(
+                delta.windows(resent.len()).any(|bytes| bytes == resent),
+                "{place}"
+            );
+        }
+    }
+
     #[test]
     fn translate_emits_extf_and_external_href_resolves_live_owner_state_without_exhr_mirror() {
         let plan = contract::compile(TRANSFORM_HREF_APP).expect("compile transform/href contract");

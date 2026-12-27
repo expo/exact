@@ -927,8 +927,11 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
 }
 
 /// Select the Android transform table when a painted node reads a translation or planar angle.
+/// A box with a gesture needs it only for the percentages of its translation.
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
+    let mut bindings = plan.bindings.iter().enumerate();
     plan_uses_standalone_translate(plan)
+        || bindings.any(|(i, b)| crate::style::moves_by_percent(plan, i, &b))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
 }
 

@@ -3,6 +3,12 @@ use Property::{Opacity, Rotate, Scale, Translate};
 
 const BOX: (f64, f64) = (220., 96.);
 
+impl HybridGestureSession {
+    fn observe_style(&mut self, node: u64, prop: u32, x: f64, y: f64, now: f64) -> bool {
+        self.observe_box_style(node, prop, [x, y, 0., 0.], BOX, now)
+    }
+}
+
 #[test]
 fn seeded_double_tap_reads_the_handling_nodes_last_lift() {
     let mut s = HybridGestureSession::new(8.);

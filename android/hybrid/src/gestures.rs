@@ -462,10 +462,18 @@ impl HybridGestureSession {
     }
 
     /// Feeds an authored style update into `Engine` for `prop_code` (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`).
+    /// `z` and `w` are the percentages of a translation, and `size` is the box they refer to.
     /// Returns `true` when a spring to the new target should wake. A held property keeps its presentation and
     /// goes to the new target when the gesture lets go.
-    pub fn observe_style(&mut self, node: u64, prop_code: u32, x: f64, y: f64, now_s: f64) -> bool {
-        if !x.is_finite() || !y.is_finite() {
+    pub fn observe_box_style(
+        &mut self,
+        node: u64,
+        prop_code: u32,
+        [x, y, z, w]: [f64; 4],
+        size: (f64, f64),
+        now_s: f64,
+    ) -> bool {
+        if [x, y, z, w].iter().any(|n| !n.is_finite()) {
             return false;
         }
         let Some(&prop) = STYLE_PROPERTIES.get(prop_code as usize) else {
@@ -474,9 +482,12 @@ impl HybridGestureSession {
         if prop == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
             return false;
         }
-        let value = Value::new(x, y);
+        let value = Value::four(x, y, z, w);
         if self.engine.target(node, prop) == Some(value) {
             return false;
+        }
+        if [z, w] != [0.; 2] {
+            self.engine.set_translate_box(node, Some(size));
         }
         (now_s <= self.engine.now() || self.engine.advance(now_s).is_ok())
             && self.observe_value(node, prop, value)
@@ -739,7 +750,7 @@ pub(crate) fn encode_gesture_tail(
     gesture_updates: &[(u32, String)],
     removed_gestures: &[u32],
     gesture_nodes: &mut std::collections::BTreeSet<u32>,
-    prev_gesture_styles: &mut std::collections::HashMap<u32, (u8, [u32; 6])>,
+    prev_gesture_styles: &mut std::collections::HashMap<u32, (u8, [u32; 6], [u32; 2])>,
     snapshot: &crate::Snapshot,
 ) {
     let push_u32 = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
@@ -789,7 +800,12 @@ pub(crate) fn encode_gesture_tail(
             continue;
         }
         let vals = [g.tx, g.ty, g.scale, g.rotate, g.opacity, g.height];
-        let key = (smask, vals.map(f32::to_bits));
+        // The transform section carries the percentages. The host reads them with this row, so a
+        // new percentage sends the row again.
+        let percent = snapshot
+            .row::<exact_scene::Transform>(gid)
+            .map_or([0.; 2], |(t, _)| [t.tx_pct, t.ty_pct]);
+        let key = (smask, vals.map(f32::to_bits), percent.map(f32::to_bits));
         if whole || prev_gesture_styles.get(&gid) != Some(&key) {
             prev_gesture_styles.insert(gid, key);
             style_updates.push((gid, smask, vals));

@@ -272,7 +272,7 @@ pub struct Session {
     ))]
     pub(crate) dynamic_colours: dynamic_colours::DynamicColourState,
     pub(crate) gesture_nodes: BTreeSet<u32>,
-    pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
+    pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6], [u32; 2])>,
     dynamic_test_ids: bool,
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
