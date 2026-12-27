@@ -271,6 +271,8 @@ pub(super) fn project<const MOTION: bool>(
         let mut port = None;
         let mut ancestor = scene.parent(node);
         let root = companion.menu_root(node);
+        // The window lifts an open dialog out of the boxes around it.
+        let card = top.filter(|_| in_dialog);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
             meta.motion.take()
         } else {
@@ -280,7 +282,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut in_port = false;
         let mut top = item.node.y;
         let mut sticky = None;
-        while let Some(id) = ancestor {
+        while let Some(id) = ancestor.filter(|&id| Some(id) != card) {
             if companion.menu_root(id) {
                 moving = true;
                 break;
@@ -592,12 +594,16 @@ pub(super) fn project<const MOTION: bool>(
             hidden |= name.is_empty();
         }
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
+        let mut lifted = false;
         while let Some(id) = ancestor {
+            lifted |= Some(id) == card;
             if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
                 hidden |= concealed;
-                in_button = within;
-                parent = Some(owner);
-                offset = Some(origin);
+                if !lifted {
+                    in_button = within;
+                    parent = Some(owner);
+                    offset = Some(origin);
+                }
                 break;
             }
             hidden |= scene
