@@ -556,6 +556,10 @@ impl<'a> Pass<'a> {
         if row.owner.is_none() {
             placeholder.value = Value {
                 size: placeholder.value.size,
+                form: match evaluation.value.form {
+                    Form::Unknown => Form::Typed(row.ty),
+                    form => form,
+                },
                 ..evaluation.value
             };
         }

@@ -650,11 +650,13 @@ type Row = {
 component Picker:
   state rows: Row[] = []
   state second = false
-  derive chosen = second ? rows.at(1) : rows.at(0)
+  state saved: Row? = none
+  derive chosen = second ? saved : rows.at(0)
+  derive either = match (second ? rows.at(1) : rows.at(0)) { case some(row) => row.name.includes("b"), case none => false }
   derive named = match chosen { case some(row) => row.name.includes("a"), case none => false }
   derive tagged = match chosen { case some(row) => row.tags.includes("a"), case none => false }
   view:
-    text (named && tagged ? "Both" : "Other")
+    text ((named || either) && tagged ? "Both" : "Other")
 "#,
     );
     let bounds = termination_bounds(&plan);
@@ -663,5 +665,5 @@ component Picker:
         .filter(|site| !site.holds_for_all_admitted_values())
         .map(|site| site.site)
         .collect();
-    assert_eq!(unsafe_sites, [Site::Derive(DerivesId(2))]);
+    assert_eq!(unsafe_sites, [Site::Derive(DerivesId(3))]);
 }
