@@ -319,6 +319,7 @@ fn run_once(request: &Request) -> Outcome {
             Ok(choice) => choice,
             Err(err) => return Outcome::refused(vec![refused(err, Some("--sim <udid|name>"))]),
         };
+        eprintln!("exact dev (iOS): building for {}...", simulator_label(&sim));
         return stamp_ios_once(request, &sim, remember, |out| {
             if matches!(host, InteractiveHost::Resident) {
                 return Resident::launch_live(DEV_SESSION, out, app).map(|_| None);
@@ -409,6 +410,9 @@ fn resolve_simulator(
         let query = sim_arg.or_else(|| env.as_deref().filter(|s| !s.trim().is_empty()));
         match interactive::select_simulator(&candidates, query, &installed, remembered) {
             Selection::Chosen { device, .. } => {
+                if let (None, Some(note)) = (query, also_booted(&device, &candidates)) {
+                    eprintln!("{note}");
+                }
                 return Ok(Some((device, query.is_some())));
             }
             Selection::Ambiguous(list) if term.is_some() => list,
@@ -1001,6 +1005,19 @@ fn pick_simulator_interactive(
 
 fn simulator_label(sim: &HumanSimulator) -> String {
     format!("{} ({}, {})", sim.name, sim.os_label(), sim.udid)
+}
+
+/// Names the other running Simulators, when `exact dev` chose one of them by itself.
+fn also_booted(chosen: &HumanSimulator, all: &[HumanSimulator]) -> Option<String> {
+    let mut others = all.to_vec();
+    others.retain(|sim| sim.is_booted() && sim.udid != chosen.udid);
+    (!others.is_empty()).then(|| {
+        format!(
+            "exact dev (iOS): chose {}. To use another booted Simulator, pass `--sim <udid|name>`.{}",
+            simulator_label(chosen),
+            simulator_list(&others)
+        )
+    })
 }
 
 fn format_ambiguous(list: &[HumanSimulator]) -> String {

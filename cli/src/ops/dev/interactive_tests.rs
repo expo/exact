@@ -661,3 +661,23 @@ fn a_mac_app_keeps_running_until_an_edit_changes_it() {
     runner.reload(&mut inputs).unwrap();
     assert_ne!(pid(&runner), first);
 }
+
+#[test]
+fn ios_names_the_other_booted_simulators() {
+    let sim = |name: &str, state: &str| HumanSimulator {
+        udid: format!("{name}-id"),
+        name: name.into(),
+        runtime: "SimRuntime.iOS-18-0".into(),
+        state: state.into(),
+        device_type: "iPhone".into(),
+    };
+    let all = [sim("A", "Booted"), sim("B", "Booted"), sim("C", "Shutdown")];
+    assert_eq!(
+        also_booted(&all[0], &all).unwrap(),
+        "exact dev (iOS): chose A (iOS 18.0, A-id). To use another booted Simulator, pass `--sim <udid|name>`.\n  - B (iOS 18.0, B-id)"
+    );
+    assert_eq!(
+        also_booted(&all[0], &[sim("A", "Booted"), sim("C", "Shutdown")]),
+        None
+    );
+}
