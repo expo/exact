@@ -88,8 +88,8 @@ pub fn compile_applier_probe(
         ),
         (
             "skip_height_change",
-            "old?.width != n.width || old?.height",
-            "old?.width != n.width || false && old?.height",
+            "|| old?.height != n.height",
+            "|| false && old?.height != n.height",
             "a scroll to the top was undone at 600.0 + 0.0",
         ),
         (
