@@ -86,13 +86,19 @@ fn edit_widget_has_the_declared_parameter() -> Result<()> {
 type Entry = { date: number, props: Props }
 type Options = { categories: string, country: string?, city: string? }
 type Row = { id: string, title: string, within: string }
+type Placement = { family: string, categories: string, country: string?, city: string? }
+type Placed = { readAt: number?, placements: Placement[] }
 component App:
+  resource placed = placedWidgets(kind="plan-card") as shape Placed
   state title = "Plan"
   derive countries = [Row(id="no", title="Norway", within="")]
   derive cities = [Row(id="oslo", title="Oslo", within="no")]
   derive card = [Entry(date=0, props=Props(title=title))]
   view:
-    text title
+    column:
+      text (placed.readAt == none ? "Waiting" : "Read")
+      text placed.placements.map(p => p.family + " " + p.categories).join(", ")
+      text placed.placements.map(p => p.city ?? "No city").join(", ")
 component Card:
   inject:
     snapshot_configuration: Options
@@ -117,6 +123,12 @@ component Card:
         "intents": rows["intents"], "widgets": [widget]});
     fs::write(app.path().join("app.json"), manifest.to_string())?;
     let product = build_path(Options::development(true), "daily-plan", &source, true)?;
+    let data = fs::read(
+        product
+            .bundle
+            .join("Metadata.appintents/extract.actionsdata"),
+    )?;
+    let app_intents: Value = serde_json::from_slice(&data)?;
     let extension = product.bundle.join(EXTENSION);
     let data = fs::read(extension.join("Metadata.appintents/extract.actionsdata"))?;
     let intents: Value = serde_json::from_slice(&data)?;
@@ -161,6 +173,10 @@ component Card:
         "{city}"
     );
     let row = &parameters[0];
+    assert_eq!(
+        parameters,
+        &app_intents["actions"]["Choices_plan_2dcard"]["parameters"]
+    );
     assert_eq!(row["name"], "choice_categories", "{intents}");
     assert_eq!(row["title"]["key"], "Categories");
     let cases = intents["enums"][0]["cases"].as_array().unwrap();

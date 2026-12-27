@@ -10970,6 +10970,17 @@ component App:
 This plan is for another platform. Rebuild it for ….
 ```
 
+### `placed-widgets`
+
+```text
+write `placedWidgets(kind="…")` with the `kind` of an entry of `widgets` in app.json
+`placedWidgets` is unavailable on …. Remove the resource or build for iOS.
+`placedWidgets` needs a standalone iOS app without a collection or canvas drawers. Remove the resource from this build.
+resource `…`: rename the widget parameter `family` to leave room for the widget size
+resource `…`: no entry of `widgets` in app.json has the kind `…` and a `configuration`
+resource `…`: `placedWidgets(kind="…")` answers `{ readAt: number?, placements: { … }[] }`
+```
+
 ### `screenshot-target`
 
 ```text

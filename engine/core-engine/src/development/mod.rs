@@ -512,6 +512,18 @@ impl CoreEngine {
                 return self.update_host_facts(|facts| facts.window_page = Some(page));
             }
             ("exactActivities", json) => return self.set_activities(false, Some(json)),
+            (exact_plan::PLACED_WIDGETS, json) => {
+                use exact_core_plan::host_facts::{literal_target, placed_widgets};
+                let plan = self.plan();
+                let rows = plan.resources.iter();
+                let rows = rows.filter(|row| plan.str(row.source) == name);
+                let kinds = rows.filter_map(|row| literal_target(plan, row).map(placed_widgets));
+                let kinds: Vec<_> = kinds.collect();
+                return self.update_host_facts(|facts| {
+                    let answers = kinds.into_iter().map(|kind| (kind, json.to_owned()));
+                    facts.surfaces.extend(answers);
+                });
+            }
             _ => return Verdict::AppRefused,
         }
         // The sample also carries pane flags outside the media bit field.
