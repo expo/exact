@@ -2,6 +2,64 @@
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
 
+/// A wheel has one column of single-line choices and stays on screen.
+pub(crate) fn wheel(
+    tag: &str,
+    attrs: &[Attr],
+    children: &[Node],
+) -> Result<Option<(Vec<Attr>, Span)>, LowerError> {
+    let Some(a) = attrs.iter().rev().find(|a| a.name == "appearance") else {
+        return Ok(None);
+    };
+    match &a.value {
+        Expr::Str(word, _) if word == "-exact-wheel" => {}
+        Expr::Str(word, _) if tag == "select" && word == "wheel" => {
+            return err(
+                "lower-appearance",
+                r#"Write `appearance="-exact-wheel"` for an iOS wheel or omit `appearance` for the menu"#,
+                a.span,
+            );
+        }
+        _ => return Ok(None),
+    }
+    let refuse = |why: &str| {
+        err(
+            "lower-appearance",
+            format!("{why}. Remove `appearance=\"-exact-wheel\"` to keep the usual control"),
+            a.span,
+        )
+    };
+    if tag != "select" || contract_syntax::select_multiple(tag, attrs) {
+        return refuse("A wheel needs a single-choice `select`");
+    }
+    if let Some(other) = attrs.iter().find(|a| {
+        matches!(
+            a.name.as_str(),
+            "navigationPresentation" | "toolbarPlacement"
+        )
+    }) {
+        return refuse(&format!("An inline wheel cannot use `{}`", other.name));
+    }
+    for node in Node::walk(children) {
+        if let Node::Element { tag, children, .. } = node {
+            if tag == "optgroup" {
+                return refuse("A wheel has no headings for `optgroup`");
+            }
+            if tag == "option" && children.len() > 1 {
+                return refuse("Each option on a wheel has one line");
+            }
+        }
+    }
+    Ok(Some((
+        attrs
+            .iter()
+            .filter(|a| a.name != "appearance")
+            .cloned()
+            .collect(),
+        a.span,
+    )))
+}
+
 /// HTML's content model for a menu, which every host reads: a `select` holds `option`s and
 /// `optgroup`s, and an `optgroup` holds `option`s. Each holds them directly, or through `for`,
 /// `if` and `match`, which are not elements.

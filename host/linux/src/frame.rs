@@ -8,6 +8,7 @@ mod drawn;
 #[cfg(feature = "drawn-tiles")]
 pub use drawn::Drawn;
 #[cfg(feature = "frames")]
+mod layer;
 mod rim;
 
 /// A rectangle of whole pixels. An empty one has no width or no height.
@@ -90,17 +91,26 @@ impl Rect {
 pub struct Grid {
     layout: (u32, u32),
     pixels: (u32, u32),
+    #[cfg(feature = "frames")]
+    origin: (i32, i32),
 }
 
 impl Grid {
     pub const ONE: Self = Self {
         layout: (1, 1),
         pixels: (1, 1),
+        #[cfg(feature = "frames")]
+        origin: (0, 0),
     };
 
     pub fn new(layout: (u32, u32), pixels: (u32, u32)) -> Self {
         assert!(layout.0 != 0 && layout.1 != 0 && pixels.0 != 0 && pixels.1 != 0);
-        Self { layout, pixels }
+        Self {
+            layout,
+            pixels,
+            #[cfg(feature = "frames")]
+            origin: (0, 0),
+        }
     }
 
     pub fn scale(self) -> (f32, f32) {
@@ -132,12 +142,17 @@ impl Grid {
     }
 
     pub fn rect(self, r: Rect) -> Rect {
-        if self.layout == self.pixels {
-            return r;
+        let mut rect = r;
+        if self.layout != self.pixels {
+            let (x, y) = (self.x(r.x), self.y(r.y));
+            rect = Rect::new(x, y, self.x(r.x + r.w) - x, self.y(r.y + r.h) - y);
         }
-        let x = self.x(r.x);
-        let y = self.y(r.y);
-        Rect::new(x, y, self.x(r.x + r.w) - x, self.y(r.y + r.h) - y)
+        #[cfg(feature = "frames")]
+        {
+            rect.x -= self.origin.0;
+            rect.y -= self.origin.1;
+        }
+        rect
     }
 
     pub fn radii(self, radii: Radii) -> Radii {
@@ -173,7 +188,9 @@ impl Grid {
 
 fn edge(n: i32, logical: u32, pixels: u32) -> i32 {
     let logical = i64::from(logical);
-    (i64::from(n) * i64::from(pixels) + logical / 2).div_euclid(logical) as i32
+    let edge = (i64::from(n) * i64::from(pixels) + logical / 2).div_euclid(logical);
+    // Leave room for the width of a rectangle.
+    edge.clamp(-(1 << 29), 1 << 29) as i32
 }
 
 /// Blend a scene colour over a premultiplied frame pixel.

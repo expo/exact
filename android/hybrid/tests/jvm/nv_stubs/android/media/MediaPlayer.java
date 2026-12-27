@@ -11,11 +11,13 @@ import java.util.List;
 
 /** Records the calls that change playback. A test decides what {@link #isPlaying} answers. */
 public class MediaPlayer {
+    public static final int SEEK_PREVIOUS_SYNC = 0;
     public static final int SEEK_CLOSEST = 3;
 
     public interface OnPreparedListener { void onPrepared(MediaPlayer mp); }
     public interface OnCompletionListener { void onCompletion(MediaPlayer mp); }
     public interface OnSeekCompleteListener { void onSeekComplete(MediaPlayer mp); }
+    public interface OnMediaTimeDiscontinuityListener { void onMediaTimeDiscontinuity(MediaPlayer mp, MediaTimestamp at); }
     public interface OnErrorListener { boolean onError(MediaPlayer mp, int what, int extra); }
     public interface OnVideoSizeChangedListener { void onVideoSizeChanged(MediaPlayer mp, int width, int height); }
 
@@ -33,6 +35,10 @@ public class MediaPlayer {
     private OnCompletionListener completion;
     private OnErrorListener error;
     private OnSeekCompleteListener seek;
+    private OnMediaTimeDiscontinuityListener clock;
+    public void setOnMediaTimeDiscontinuityListener(OnMediaTimeDiscontinuityListener l) { clock = l; }
+    /** The playhead starts to run, or stops with a rate of 0. */
+    public void runs(float rate) { clock.onMediaTimeDiscontinuity(this, new MediaTimestamp(rate)); }
     public void setOnSeekCompleteListener(OnSeekCompleteListener l) { seek = l; }
     public void finishSeek(int landed) {
         position = landed;
@@ -85,13 +91,9 @@ public class MediaPlayer {
     public boolean isLooping() { return looping; }
     public void setLooping(boolean value) { looping = value; }
     public void setVolume(float left, float right) { calls.add("volume " + left + "," + right); }
-    public void seekTo(int ms) {
-        position = ms;
-        calls.add("seek " + ms);
-    }
     public void seekTo(long ms, int mode) {
         position = (int) ms;
-        calls.add("seek " + ms + (mode == SEEK_CLOSEST ? " closest" : " mode " + mode));
+        calls.add("seek " + ms + (mode == SEEK_CLOSEST ? " closest" : ""));
     }
     public void start() { calls.add("start"); }
     public void pause() { calls.add("pause"); }

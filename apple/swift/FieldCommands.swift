@@ -6,6 +6,7 @@ extension SessionView {
   @inline(__always) private func applyWindowScheme<T>(_ argument: T) {}
   @inline(__always) private func replaceTextCommand<T>(_ batch: T) -> Bool { false }
   @inline(__always) private func openURLCommand<T>(_ batch: T) {}
+  @inline(__always) private func showPicker<T>(_: T) {}
   @inline(__always) private func selectRange<T>(_: T) {}
   @inline(__always) private func commitRange<T>(_: T) {}
   @inline(__always) private func revealElement<T>(_ batch: T) {}
@@ -62,6 +63,7 @@ extension SessionView {
       case 73: selectRange(batch)
       case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81, 90...97, 100, 102: continue
       case 59: openURLCommand(batch)
+      case 104: showPicker(argument)
       case 98: commitRange(batch)
       case 84, 85: floatVideo(kind == 84 ? argument : nil)
       case 89, 103: documentCommand(kind, argument)

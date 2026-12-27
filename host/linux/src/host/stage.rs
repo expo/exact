@@ -844,7 +844,7 @@ impl<
             #[cfg(feature = "artwork")]
             artwork: self.artwork.as_deref(),
             #[cfg(feature = "dialogs")]
-            actions: self.dialogs.actions,
+            actions: self.dialogs.as_ref().and_then(|d| d.actions),
             plan: self.engine.plan(),
             #[cfg(feature = "places")]
             places: self.places,

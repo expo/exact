@@ -82,6 +82,19 @@ fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
+        if let Some((manifest, _)) = map
+            .admitted_manifest()
+            .filter(|(m, _)| exact_apple_tool::build::queries::package(root, m).is_some())
+        {
+            if host == "ios" && !source_ios {
+                return Err(exact_apple_tool::build::queries::IOS_STANDALONE.into());
+            }
+            if host == "macos" && !standalone && manifest.json["host"]["macos"]["store"] != true {
+                return Err(exact_apple_tool::build::queries::MAC_STANDALONE.into());
+            }
+        }
+    }
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);
@@ -1161,7 +1174,8 @@ fn check_report(
         if matches!(host, "linux" | "windows") {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
-                let hint = format!("Remove `{name}` or use a video on the web, iOS or macOS.");
+                let hint =
+                    format!("Remove `{name}` or use a video on the web, iOS, macOS or Android.");
                 refuse(
                     format!("The `{host}` host cannot play part of a video. {hint}"),
                     Some(key.into()),

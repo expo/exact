@@ -78,6 +78,8 @@ fn run_on_sim(sim: &SimulatorLease, bin: &Path, case: Option<&str>) -> std::proc
 
 const FOLD_HOST_HARNESS: &str = include_str!("navigation/FoldHostProbe.swift");
 
+#[path = "navigation/applier_helpers.rs"]
+mod applier_helpers;
 #[path = "navigation/fold_seeds.rs"]
 mod fold_seeds;
 #[path = "support/own_simulator.rs"]

@@ -317,12 +317,20 @@ fn a_selection_action_selects_no_other_menu() {
         ("selection only", true, false),
         ("app", false, true),
     ] {
-        let plan = contract::compile(&format!(
+        let source = format!(
             "component App\n  state n = 0\n  action act\n    n = 1\n  view\n    column\n      input id=\"word\" aria-label=\"Word\"\n      button \"Act\" aria-controls=\"word\" -exact-menu=\"{menu}\" press=act\n"
-        ))
-        .unwrap();
+        );
+        let plan = contract::compile(&source).unwrap();
         assert_eq!(crate::selection::selection_actions(&plan), action, "{menu}");
         assert_eq!(crate::selection::menu_commands(&plan), command, "{menu}");
+        if menu == "selection only" {
+            // A condition computes the placement, and links nothing more.
+            let condition = "display=(n == 0 ? \"flex\" : \"none\") press=";
+            let computed = contract::compile(&source.replace("press=", condition)).unwrap();
+            assert!(crate::selection::selection_actions(&computed));
+            assert!(!crate::selection::menu_commands(&computed));
+            assert!(!crate::selection::icon_rows(&computed));
+        }
     }
 }
 
