@@ -930,6 +930,10 @@ internal class PredictiveBackController : RouteZoom() {
         }
     }
 
+    /** Whether one of the pages that slide has got a view of its own, which would stay in place. */
+    private fun cannotSlide(scene: SceneState, pages: IntArray) =
+        sliding && pages.any { scene.nodes[it]?.let(scene::isDrawn) != true }
+
     fun onSceneUpdated(
         scene: SceneState,
         hasOpenDialog: Boolean,
@@ -968,7 +972,8 @@ internal class PredictiveBackController : RouteZoom() {
             val liveIncoming = filterLiveUncoveredIncoming(scene, cur.incomingNodeIds)
             if (liveIncoming.isEmpty() ||
                 ExactPredictiveBack.anyHasEditableDescendant(scene, liveIncoming) ||
-                anyHasVideoDescendant(scene, liveIncoming, videoAncestorCheck)
+                anyHasVideoDescendant(scene, liveIncoming, videoAncestorCheck) ||
+                cannotSlide(scene, liveIncoming)
             ) {
                 resetPreviewOnly()
                 return true
@@ -1048,11 +1053,11 @@ internal class PredictiveBackController : RouteZoom() {
             resetPreviewOnly()
             return true
         }
-        if (sliding && scene.nodes[next.outgoingNodeId]?.let(scene::isDrawn) != true) {
+        val shown = if (zooming || sliding) next.over(cur.incomingNodeIds) else next
+        if (cannotSlide(scene, shown.incomingNodeIds + shown.outgoingNodeId)) {
             resetPreviewOnly()
             return true
         }
-        val shown = if (zooming || sliding) next.over(cur.incomingNodeIds) else next
         target = shown
         bypassCacheIds = ExactPredictiveBack.collectPreviewBypassIds(
             scene,

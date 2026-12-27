@@ -9,6 +9,7 @@ import android.os.SystemClock;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import kotlin.Unit;
@@ -20,13 +21,24 @@ import static exact.android.SceneMetadataKt.ENTRIES_TAIL_MAGIC;
 final class SlidingPagesTest {
     private static final int RED = 0xffff0000;
     private static final int GREEN = 0xff00ff00;
+    private static final int BLUE = 0xff0000ff;
     private final SceneState scene = new SceneState();
     private final ExactCanvasView canvas;
     private int now = 1000;
 
-    /** A red page (2). A green one (3) opens over it. */
+    private final int width;
+    private final int direction;
+
     private SlidingPagesTest() {
+        this(0, 400, 0);
+    }
+
+    /** A red page (2). A green one (3) opens over it. */
+    private SlidingPagesTest(int left, int width, int direction) {
+        this.width = width;
+        this.direction = direction;
         node(1, 0).setChildren(new int[]{2});
+        scene.getNodes().get(1).setX(left);
         page(2, RED);
         scene.setRoots(new int[]{1});
         var context = new Context();
@@ -36,10 +48,6 @@ final class SlidingPagesTest {
                 (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
                 (revision, id, generation, kind, value) -> Unit.INSTANCE, () -> Unit.INSTANCE);
         canvas.setSizeForTest(400, 700);
-        scene.setBeforeRemovals$main(removed -> {
-            keepLeavingPage(canvas, removed);
-            return Unit.INSTANCE;
-        });
         SystemClock.setUptimeMillisForTest(now);
         change(new int[0], 2);
     }
@@ -48,7 +56,7 @@ final class SlidingPagesTest {
         var node = new SceneNode(id);
         node.setParentId(parent);
         node.setKind(KIND_BOX);
-        node.setWidth(400);
+        node.setWidth(width);
         node.setHeight(700);
         scene.getNodes().put(id, node);
         return node;
@@ -61,9 +69,23 @@ final class SlidingPagesTest {
         card.setBgColor(color);
     }
 
+    /** The name that a shared element has. Another element with the same name flies out of it. */
+    private void name(int id, String name) {
+        var buf = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        if (name == null) buf.put((byte) 0);
+        else buf.put((byte) 0x26).putInt(name.length()).put(name.getBytes());
+        buf.flip();
+        scene.getShared$main().read(scene, scene.getNodes().get(id), buf);
+    }
+
     /** Show the last of these pages over the others. */
     private void change(int[] removed, int... pages) {
-        for (int id : pages) scene.getNodes().get(id).setFlags(id == pages[pages.length - 1] ? 0 : FLAG_COVERED);
+        change(false, removed, pages);
+    }
+
+    /** `still` is what `motion(transition="none")` adds. */
+    private void change(boolean still, int[] removed, int... pages) {
+        for (int id : pages) scene.getNodes().get(id).setFlags(direction | (id == pages[pages.length - 1] ? 0 : FLAG_COVERED));
         var buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
         buf.putLong(now).putInt(0).put((byte) 0).putInt(1).putInt(1).putInt(removed.length);
         for (int id : removed) buf.putInt(id);
@@ -76,6 +98,7 @@ final class SlidingPagesTest {
             int back = pages.length == 1 ? 0 : i == pages.length - 1 ? 8 : i == pages.length - 2 ? 16 : 0;
             buf.put((byte) 0).put((byte) 0).put((byte) (1 | back)).put((byte) 0);
         }
+        if (still) buf.putInt(0x45584D54);
         scene.applyDelta(Arrays.copyOf(buf.array(), buf.position()));
         canvas.onSceneUpdated();
         onPredictiveBackSceneUpdated(canvas, false);
@@ -84,6 +107,23 @@ final class SlidingPagesTest {
     private void open() {
         page(3, GREEN);
         change(new int[0], 2, 3);
+    }
+
+    /** Move a name to a new element further down the page. */
+    private void card(int page, String name) {
+        name(page * 10, null);
+        node(page * 10 + 1, page).setY(300);
+        scene.getNodes().get(page * 10 + 1).setBgColor(GREEN);
+        scene.getNodes().get(page).setChildren(new int[]{page * 10, page * 10 + 1});
+        name(page * 10 + 1, name);
+    }
+
+    private boolean flies() {
+        return scene.getShared$main().getFlying();
+    }
+
+    private boolean slides() {
+        return canvas.getPredictiveBack$main().getSliding();
     }
 
     private void close() {
@@ -116,6 +156,25 @@ final class SlidingPagesTest {
         return canvas.ops.stream().filter(op -> op.op.equals("saveLayerAlpha")).mapToInt(op -> op.alpha).findFirst().orElse(255);
     }
 
+    /** From where to where a picture shows across the window. */
+    private static List<Float> across(Canvas canvas, RenderNode picture) {
+        var saved = new ArrayList<float[]>();
+        float[] now = {0, 0, 400};
+        for (var op : canvas.ops.subList(0, canvas.drawn.get(picture))) {
+            if (op.op.startsWith("save")) saved.add(now.clone());
+            else if (op.op.equals("restore")) {
+                now = saved.get(op.alpha - 1);
+                saved.subList(op.alpha - 1, saved.size()).clear();
+            } else if (op.op.equals("translate")) now[0] += op.l;
+            else if (op.op.equals("clipRect")) {
+                now[1] = Math.max(now[1], now[0] + op.l);
+                now[2] = Math.min(now[2], now[0] + op.r);
+            }
+        }
+        float left = now[0] + picture.x;
+        return List.of(Math.max(now[1], left), Math.min(now[2], left + picture.getWidth()));
+    }
+
     private static void same(Object expected, Object actual, String why) {
         if (!expected.equals(actual)) throw new AssertionError(why + ": expected " + expected + ", got " + actual);
     }
@@ -132,7 +191,7 @@ final class SlidingPagesTest {
         trial.open();
         var draw = trial.after(0);
         same(true, shows(draw, RED), "the old page shows first");
-        same(0f, pictures(draw, "pb-exit").get(0).alpha, "the new page does not");
+        same(false, shows(draw, GREEN), "the new page does not");
         draw = trial.after(60);
         same(true, shows(draw, RED) && layer(draw) > 0 && layer(draw) < 255, "the old page fades out");
         draw = trial.after(140);
@@ -168,9 +227,8 @@ final class SlidingPagesTest {
         same(1, pictures(trial.after(0), "page-leaving").size(), "a page that closes while it opens");
         trial.after(100);
         trial.open();
-        var draw = trial.after(0);
-        same(0, pictures(draw, "page-leaving").size(), "a page that opens while one closes");
-        same(1, pictures(draw, "pb-exit").size(), "and slides in");
+        same(0, pictures(trial.after(0), "page-leaving").size(), "a page that opens while one closes");
+        same(1, pictures(trial.after(120), "pb-exit").size(), "and slides in");
         trial.rests(GREEN, "after both");
     }
 
@@ -215,12 +273,95 @@ final class SlidingPagesTest {
         trial.rests(GREEN, "interrupted");
     }
 
+    /** `motion(transition="none")` cuts, and holds only for its own change. */
+    private static void goesAtOnceWhenAsked() {
+        var trial = new SlidingPagesTest();
+        trial.page(3, GREEN);
+        trial.change(true, new int[0], 2, 3);
+        same(false, trial.slides(), "opens without a transition");
+        trial.change(true, new int[]{3, 30}, 2);
+        same(false, trial.slides(), "closes without a transition");
+        trial.open();
+        same(true, trial.slides(), "the next page slides");
+    }
+
+    /** A page beside a rail does not cover it on its way. */
+    private static void staysInItsOutlet() {
+        for (int direction : new int[]{0, FLAG_LAYOUT_RTL}) {
+            var trial = new SlidingPagesTest(80, 240, direction);
+            trial.open();
+            trial.keepsWithin(trial.after(120), "pb-exit", "opens");
+            trial.rests(GREEN, "open beside a rail");
+            trial.close();
+            trial.keepsWithin(trial.after(60), "page-leaving", "closes");
+        }
+    }
+
+    private void keepsWithin(Canvas canvas, String label, String why) {
+        var seen = across(canvas, pictures(canvas, label).get(0));
+        boolean moves = seen.get(1) - seen.get(0) < 240;
+        same(List.of(true, true, true), List.of(moves, seen.get(0) >= 80, seen.get(1) <= 320), why + " from and to " + seen);
+    }
+
+    /** A page may have no background. What shows through it is not the page that comes. */
+    private static void keepsItsBackground() {
+        var trial = new SlidingPagesTest();
+        trial.scene.getNodes().get(1).setBgColor(BLUE);
+        trial.scene.getNodes().get(2).setBgColor(RED);
+        trial.open();
+        trial.rests(GREEN, "open without a background");
+        trial.close();
+        var picture = pictures(trial.after(0), "page-leaving").get(0);
+        var first = picture.recorded.ops.stream().filter(op -> op.op.equals("drawRect")).findFirst().orElseThrow();
+        same(List.of(BLUE, 400f, 700f), List.of(first.color, first.r, first.b), "what the page stood on");
+    }
+
+    /** Nothing draws while it cannot be seen. */
+    private static void drawsOnePageAtATime() {
+        var trial = new SlidingPagesTest();
+        trial.open();
+        same(0, pictures(trial.after(0), "pb-exit").size(), "the new page waits");
+        same(255, layer(trial.after(140)), "no layer for the old page");
+        trial.rests(GREEN, "open");
+        trial.close();
+        same(255, layer(trial.after(0)), "no layer for the page beneath");
+    }
+
+    /** A shared element flies between the pages, so they stay where they are. */
+    private static void leavesTheWayToASharedElement() {
+        var trial = new SlidingPagesTest();
+        trial.scene.getShared$main().setView(trial.canvas);
+        trial.name(20, "card");
+        trial.change(new int[0], 2);
+        trial.page(3, GREEN);
+        trial.card(3, "card");
+        trial.change(new int[0], 2, 3);
+        same(List.of(true, false), List.of(trial.flies(), trial.slides()), "opens with a shared element");
+
+        // The element flies also when it changes while the page is on its way.
+        trial = new SlidingPagesTest();
+        trial.scene.getShared$main().setView(trial.canvas);
+        trial.page(3, GREEN);
+        trial.name(30, "card");
+        trial.change(new int[0], 2, 3);
+        trial.after(120);
+        same(List.of(false, true), List.of(trial.flies(), trial.slides()), "slides");
+        trial.card(3, "card");
+        trial.change(new int[0], 2, 3);
+        same(List.of(true, false), List.of(trial.flies(), trial.slides()), "flies on the way");
+    }
+
     static void run() {
         opens();
         closes();
         turnsRoundOnTheWay();
         waitsForTheChange();
         goesAtOnce();
+        goesAtOnceWhenAsked();
+        staysInItsOutlet();
+        keepsItsBackground();
+        drawsOnePageAtATime();
+        leavesTheWayToASharedElement();
         SystemClock.setUptimeMillisForTest(1000);
     }
 }

@@ -2,17 +2,19 @@
 use super::zoom::{play, write};
 
 /// Two tabs. An item opens over the first one, and a second item, a page with a field or a page with
-/// a Back button of its own over that.
+/// a Back button of its own over that. The button of the last page refuses.
 const TABS: &str = r##"
 routes nav:
   tab inbox "/":
     item "/item/:id"
     note "/note"
     own "/own"
+    guarded "/guarded"
   tab settings "/settings":
     sub "/settings/sub"
 
 component App:
+  state refused = 0
   action item(id: number):
     nav = push(nav, path("item", `${id}`))
   action swap:
@@ -21,6 +23,10 @@ component App:
     nav = push(nav, "/note")
   action own:
     nav = push(nav, "/own")
+  action guard:
+    nav = push(nav, "/guarded")
+  action refuse:
+    refused = refused + 1
   action sub:
     nav = push(nav, "/settings/sub")
   action home:
@@ -51,6 +57,8 @@ component App:
                     text "Write"
                   button press=own testId="own":
                     text "Own"
+                  button press=guard testId="guard":
+                    text "Guard"
                   button press=home testId="home":
                     text "Home"
                 elif e.name == "note":
@@ -58,6 +66,11 @@ component App:
                 elif e.name == "own":
                   button id="back" press=close:
                     text "Back"
+                elif e.name == "guarded":
+                  button id="back" press=refuse:
+                    text `Refused ${refused}`
+                  button press=close testId="leave":
+                    text "Leave"
                 elif e.name == "settings":
                   button press=sub testId="sub":
                     text "Sub"
@@ -82,6 +95,10 @@ pub(super) fn fixture() -> Vec<u8> {
         ("back", "cut"),
         ("own", "open"),
         ("back", "close"),
+        ("guard", "open"),
+        ("back", "refused"),
+        ("back", "refused"),
+        ("leave", "close"),
         ("next", "open"),
         ("home", "cut"),
         ("settings", "cut"),

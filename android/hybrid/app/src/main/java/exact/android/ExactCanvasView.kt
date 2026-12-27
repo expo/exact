@@ -778,7 +778,8 @@ class ExactCanvasView(
             if (scene.backdrops.recording) return
             ensurePbRender().drawOutgoingPreview(
                 canvas, scene, node, isDarkMode, xPx, yPx, wPx, hPx,
-                colClipWPx, height.toFloat(), pbFrame, hasVideoDescendant,
+                // A page that slides in must not cover what is beside its outlet.
+                if (pb?.sliding == true) wPx else colClipWPx, height.toFloat(), pbFrame, hasVideoDescendant,
             ) { targetCanvas ->
                 drawNodeBody(
                     targetCanvas, node, wPx, hPx,

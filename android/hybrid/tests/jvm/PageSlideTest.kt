@@ -15,7 +15,8 @@ object PageSlideTest {
         if (expected != actual) throw AssertionError("$label: expected <$expected>, got <$actual>")
     }
 
-    private class Host {
+    /** `alter` makes each scene differ from what the engine sent. */
+    private class Host(val alter: (SceneState) -> Unit = {}) {
         val scene = SceneState()
         val back = PredictiveBackController()
         var left: SceneNode? = null
@@ -27,6 +28,7 @@ object PageSlideTest {
         fun change(delta: ByteArray, now: Long, still: Boolean = false): Boolean {
             left = null
             scene.applyDelta(delta)
+            alter(scene)
             back.onSceneUpdated(scene, false, now)
             return back.onPagesChanged(scene, still, DENSITY, WIDTH, HEIGHT, now)
         }
@@ -47,8 +49,11 @@ object PageSlideTest {
         val quick = Host()
         val calm = Host()
         for ((i, step) in steps.withIndex()) {
-            val (name, moves, delta) = step
+            val (name, sent, delta) = step
             val now = 1000L + i * 50
+            // The page is in place when it refuses Back.
+            if (sent == "refused") quick.back.stepAnimation(now + PAGE_SLIDE_MS)
+            val moves = if (sent == "refused") "cut" else sent
             // An earlier tap on Back has no swipe behind it, and its change arrives before it settles.
             if (name == "back" && i % 2 == 1) quick.back.onInvoked()
             same(moves != "cut", quick.change(delta, now), "$i $name moves")
@@ -79,12 +84,61 @@ object PageSlideTest {
             same(!swiped, held.left != null, "the picture after a key")
         }
 
-        // A field that appears in a page is a view of its own, so the page stops.
-        val typing = Host()
-        steps.take(2).forEach { typing.change(it.third, 1000L) }
-        typing.scene.nodes[typing.scene.nodes[typing.top()]!!.children.first()]!!.kind = KIND_FIELD
-        typing.back.onSceneUpdated(typing.scene, false, 1010L)
-        same(false, typing.back.isActive, "a page with a field moves")
+        // In a page that reads from right to left everything goes the other way.
+        val leftward = Host { scene -> scene.nodes.values.forEach { it.flags = it.flags or FLAG_LAYOUT_RTL } }
+        for ((i, way) in listOf(0f, -WAY, -WAY, WAY).withIndex()) {
+            leftward.change(steps[i].third, 1000L * i)
+            if (i == 0) continue
+            val frame = leftward.frame()
+            same(way, if (i == 3) frame.incomingTxPx else frame.outgoingTxPx, "${steps[i].first} from right to left")
+        }
+
+        /** The page on top, or the one beneath it. */
+        fun page(scene: SceneState, upper: Boolean) =
+            scene.entries.filter { it.selected }.sortedByDescending { it.order }.getOrNull(if (upper) 0 else 1)
+
+        // Neither a sheet, a modal or a column nor the page beneath one slides.
+        val presented = listOf<(SceneEntry) -> SceneEntry>(
+            { it.copy(presentation = 1) }, { it.copy(modalGroup = 1) }, { it.copy(colW = 200f) },
+        )
+        for ((i, present) in presented.withIndex()) for (upper in listOf(true, false)) {
+            val host = Host { scene ->
+                page(scene, upper)?.let { page ->
+                    scene.entries[scene.entries.indexOf(page)] = present(page)
+                    scene.entryByNode[page.nodeId] = present(page)
+                }
+            }
+            for ((name, _, delta) in steps.take(4)) {
+                host.change(delta, 1000L)
+                same("cut", host.moves, "$name with presentation $i on the ${if (upper) "upper" else "lower"} page")
+            }
+        }
+
+        // A view of its own would stay in place, on either page, at the start and on the way.
+        for (kind in listOf(KIND_FIELD, KIND_VIDEO, KIND_FRAME, KIND_NATIVE_VIEW)) for (upper in listOf(true, false)) {
+            val put = { scene: SceneState ->
+                // The page is alone at the start.
+                if (page(scene, upper = false) != null) scene.nodes[scene.nodes[page(scene, upper)!!.nodeId]!!.children.first()]!!.kind = kind
+            }
+            val where = "kind $kind on the ${if (upper) "upper" else "lower"} page"
+            val first = Host(put)
+            steps.take(2).forEach { first.change(it.third, 1000L) }
+            same("cut", first.moves, where)
+
+            val late = Host()
+            steps.take(2).forEach { late.change(it.third, 1000L) }
+            same("open", late.moves, "before $where")
+            put(late.scene)
+            late.back.onSceneUpdated(late.scene, false, 1010L)
+            same(false, late.back.isActive, "opens on after $where")
+            if (!upper) continue
+            val closing = Host()
+            steps.take(4).forEach { closing.change(it.third, 1000L) }
+            same("close", closing.moves, "before $where")
+            put(closing.scene)
+            closing.back.onSceneUpdated(closing.scene, false, 1010L)
+            same(false, closing.back.isActive, "closes on after $where")
+        }
         println("PageSlideTest passed")
     }
 

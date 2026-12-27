@@ -193,7 +193,9 @@ internal class ExactPredictiveBackRenderer(
 
     fun discardExitSnapshot() {}
 
-    fun recordLeaving(widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit) {}
+    fun recordLeaving(
+        scene: SceneState, page: SceneNode, isDarkMode: Boolean, widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit,
+    ) {}
     fun settleLeaving(shows: Boolean) {}
 }
 

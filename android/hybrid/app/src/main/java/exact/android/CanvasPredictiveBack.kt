@@ -6,7 +6,10 @@ import android.view.View
 // The canvas view's part of a predictive back gesture. Its state stays in the view.
 
 private fun ExactCanvasView.ensurePredictiveBack(): PredictiveBackController =
-    predictiveBack ?: PredictiveBackController().also { predictiveBack = it }
+    predictiveBack ?: PredictiveBackController().also {
+        predictiveBack = it
+        scene.beforeRemovals = ::keepLeavingPage
+    }
 
 internal fun ExactCanvasView.ensurePbRender(): ExactPredictiveBackRenderer =
     pbRender ?: ExactPredictiveBackRenderer(density) {
@@ -173,9 +176,9 @@ private fun ExactCanvasView.movesPages() =
 internal fun ExactCanvasView.keepLeavingPage(removed: IntArray) {
     if (!ExactPredictiveBack.ENABLED || removed.isEmpty() || !movesPages()) return
     val page = predictiveBack?.leavingPage(scene, removed, density) ?: return
-    val width = page.width * density
-    val height = page.height * density
-    ensurePbRender().recordLeaving(width, height) {
+    val width = page.shownWidth * density
+    val height = page.shownHeight * density
+    ensurePbRender().recordLeaving(scene, page, isDarkMode, width, height) {
         drawNodeBody(it, page, width, height, childrenCanCache = true, suppressVideoPunch = true)
     }
 }
