@@ -4,24 +4,25 @@ class KeyEvent
 
 class MotionEvent
 
-class SurfaceView {
-    var z = 0f
-    var x = 0f
-    var y = 0f
-    var layoutParams = android.widget.FrameLayout.LayoutParams(-1, -1)
-
-    fun requestApplyInsets() {}
+open class View(val context: android.content.Context) {
+    open fun draw(canvas: android.graphics.Canvas) {}
+    var invalidations = 0
+    fun invalidate() { invalidations++ }
 }
 
-class ViewTreeObserver {
-    fun interface OnPreDrawListener {
-        fun onPreDraw(): Boolean
+class TextureView(activity: android.app.Activity) {
+    var surfaceTextureListener: Any? = null
+    var frames = 0
+    var width = 0
+    var height = 0
+
+    fun layout(l: Int, t: Int, r: Int, b: Int) {
+        width = r - l
+        height = b - t
     }
 
-    var listener: OnPreDrawListener? = null
-    fun addOnPreDrawListener(value: OnPreDrawListener) { listener = value }
-    fun removeOnPreDrawListener(value: OnPreDrawListener) {
-        check(listener === value)
-        listener = null
+    fun draw(canvas: android.graphics.Canvas) {
+        frames++
+        if (!canvas.empty) canvas.pixels = listOf(width, height)
     }
 }

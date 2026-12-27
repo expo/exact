@@ -1,11 +1,12 @@
 package exact.android
 
 import android.app.Activity
+import android.graphics.Canvas
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.SurfaceView
-import android.view.ViewTreeObserver
+import android.view.TextureView
+import android.view.View
 import android.widget.FrameLayout
 import kotlin.math.roundToInt
 import dev.exact.shell.ExactAppSurface
@@ -30,14 +31,89 @@ internal class ShownSurface(val node: Int, val generation: Int, val name: String
     }
 }
 
+abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(context) {
+    internal var surface: CanvasSurface? = null
+        set(value) {
+            field?.dirty()
+            field = value
+            value?.dirty()
+            invalidate()
+        }
+
+    override fun draw(canvas: Canvas) {
+        surface?.painted = false
+        super.draw(canvas)
+        val current = surface ?: return
+        // A culled node still owns its swapchain. Consume pending buffers so Vulkan can present again.
+        if (!current.painted && current.texture.width > 0 && canvas.isHardwareAccelerated) {
+            val save = canvas.save()
+            canvas.clipRect(0f, 0f, 0f, 0f)
+            current.texture.draw(canvas)
+            canvas.restoreToCount(save)
+        }
+    }
+
+    internal fun hasSurface(node: SceneNode) = surface?.matches(node) == true
+
+    internal fun drawSurface(canvas: Canvas, width: Float, height: Float) {
+        surface?.draw(canvas, width, height)
+    }
+}
+
+/** Keep the producer attached even while its node is outside the page. */
+internal class CanvasSurface(
+    private val row: ShownSurface,
+    texture: TextureView,
+    private val page: ExactCanvasView,
+    private val listener: ExactWorldSurface.Listener,
+) : TextureHolder(texture, page) {
+    var painted = false
+    var ready = false
+        set(value) {
+            field = value
+            dirty()
+            page.invalidate()
+        }
+
+    // A cached row would otherwise replay the previous frame without updating the texture.
+    fun dirty() = page.scene.markEnclosingRowDirty(row.node)
+
+    override fun onDescendantInvalidated(child: View, target: View) {
+        dirty()
+        super.onDescendantInvalidated(child, target)
+    }
+
+    fun matches(node: SceneNode) = node.id == row.node && node.generation == row.generation
+
+    // The page supplies the animated size when it paints this node.
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {}
+
+    fun draw(canvas: Canvas, width: Float, height: Float) {
+        if (!canvas.isHardwareAccelerated || width <= 0f || height <= 0f) return
+        val w = width.roundToInt().coerceAtLeast(1)
+        val h = height.roundToInt().coerceAtLeast(1)
+        val limit = minOf(8192, canvas.maximumBitmapWidth, canvas.maximumBitmapHeight)
+        if (w > limit || h > limit) {
+            listener.onFailure("Surface is ${w}x$h pixels. Reduce each canvas dimension to $limit pixels or less.")
+            return
+        }
+        if (texture.width != w || texture.height != h) texture.layout(0, 0, w, h)
+        // The first draw creates the SurfaceTexture. Hide it until Vulkan presents.
+        if (!ready) canvas.clipRect(0f, 0f, 0f, 0f)
+        canvas.scale(width / w, height / h)
+        painted = true
+        texture.draw(canvas)
+    }
+}
+
 /**
  * The host of an app whose own Rust types draw its canvases (LLP 1009), in place of the one that
- * holds a game. It shows one surface at a time, behind its canvas.
+ * holds a game. It shows one surface at a time, in its canvas.
  */
 internal class ExactWorldHost {
     private class Mounted(val row: ShownSurface) {
         lateinit var surface: ExactAppSurface
-        lateinit var view: SurfaceView
+        lateinit var view: CanvasSurface
 
         /** Read and written on the owner thread. */
         val report = SurfaceReport(row)
@@ -54,8 +130,6 @@ internal class ExactWorldHost {
     private var resumed = false
     private var focused = false
     private var destroyed = false
-    private val placement = FieldPlacement()
-    private val beforeDraw = ViewTreeObserver.OnPreDrawListener { mounted?.let(::place) ?: true }
     private val refuse = Runnable { refuseOthers() }
 
     /** The canvases that another surface keeps out. Read and written on the owner thread. */
@@ -134,12 +208,12 @@ internal class ExactWorldHost {
         val listener = object : ExactWorldSurface.Listener {
             // The surface has shown its first picture.
             override fun onReady() {
-                if (mounted === next) page.isOverSurface = true
+                if (mounted === next) next.view.ready = true
             }
 
             override fun onFailure(message: String) {
                 if (mounted !== next) return
-                page.isOverSurface = false
+                page.surface = null
                 activity.owner.execute {
                     next.report.failure = message
                     hear(next.report)
@@ -153,59 +227,22 @@ internal class ExactWorldHost {
         next.report.take = { next.surface.takeMessage() }
         next.surface = ExactAppSurface(activity, row.name, listener, hear)
         next.surface.setArgs(row.args)
-        next.view = next.surface.attachTo(root)
-        next.view.layoutParams = FrameLayout.LayoutParams(0, 0)
+        val texture = TextureView(activity)
+        texture.surfaceTextureListener = next.surface
+        next.view = CanvasSurface(row, texture, page, listener)
         mounted = next
-        root.viewTreeObserver.addOnPreDrawListener(beforeDraw)
+        root.addView(next.view, 0, FrameLayout.LayoutParams(0, 0))
+        page.surface = next.view
         hear.run()
-        if (EXACT_NATIVE_VIEWS_ENABLED) next.view.z = BELOW_NATIVE_VIEWS
-        next.view.requestApplyInsets()
         if (started) next.surface.onStart()
         if (resumed) next.surface.onResume()
         next.surface.onWindowFocusChanged(focused)
     }
 
-    /** A local scroll can move the canvas without a turn on the owner thread. Keep the
-     * buffer at the full size of the canvas, even when a scroll port hides part of it. */
-    private fun place(current: Mounted): Boolean {
-        val node = page.scene.nodes[current.row.node]
-        val density = page.density
-        val box = placement
-        if (node == null || node.generation != current.row.generation ||
-            !box.resolve(page.scene, node, page.renderRootOverride, density, page::gestureTransform) ||
-            box.alpha <= 0f || box.right <= box.left || box.bottom <= box.top ||
-            box.scale <= 0f || box.scaleY <= 0f
-        ) {
-            page.surfaceWindow(0, 0, 0, 0)
-            return true
-        }
-        fun x(at: Float) = ((box.x + at * box.scale) * density).roundToInt()
-        fun y(at: Float) = ((box.y + at * box.scaleY) * density).roundToInt()
-        val left = x(0f)
-        val top = y(0f)
-        val width = x(node.shownWidth) - left
-        val height = y(node.shownHeight) - top
-        val view = current.view
-        val params = view.layoutParams
-        if (params.width != width || params.height != height) {
-            params.width = width
-            params.height = height
-            view.layoutParams = params
-            // Wait for the holder to take the new size before exposing its pixels.
-            return false
-        }
-        view.x = page.x + left
-        view.y = page.y + top
-        page.surfaceWindow(x(box.left), y(box.top), x(box.right), y(box.bottom))
-        return true
-    }
-
     private fun unmount() {
         val last = mounted ?: return
-        root.viewTreeObserver.removeOnPreDrawListener(beforeDraw)
-        page.surfaceWindow(0, 0, 0, 0)
         mounted = null
-        page.isOverSurface = false
+        page.surface = null
         last.surface.onDestroy()
         root.removeView(last.view)
     }
@@ -287,7 +324,6 @@ internal class ExactWorldHost {
     fun dispatchGenericMotionEvent(@Suppress("UNUSED_PARAMETER") event: MotionEvent): Boolean = false
 
     companion object {
-        private const val BELOW_NATIVE_VIEWS = -1_000_000f
         private const val REFUSE_AFTER_MS = 1_000L
     }
 }

@@ -4,47 +4,18 @@ import android.app.Activity
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-const val EXACT_NATIVE_VIEWS_ENABLED = false
+abstract class KeyCanvas(context: android.content.Context) : android.view.View(context)
 
-class ExactCanvasView {
-    var isOverSurface = false
+class ExactCanvasView : SurfaceCanvas(android.content.Context()) {
     val scene = Scene()
-    val density = 2f
-    val renderRootOverride = 0
-    val x = 6f
-    val y = 8f
-    var window = emptyList<Int>()
-    fun gestureTransform(id: Int) = null
-    fun surfaceWindow(left: Int, top: Int, right: Int, bottom: Int) {
-        window = listOf(left, top, right, bottom)
-    }
 }
 
 class Scene {
-    val nodes = mutableMapOf<Int, Node>()
+    var dirty = 0
+    fun markEnclosingRowDirty(id: Int) { dirty = id }
 }
 
-class Node(val generation: Int, var shownWidth: Float, val shownHeight: Float, var offset: Float)
-
-class FieldPlacement {
-    var x = 0f
-    var y = 0f
-    val left = 0f
-    val top = 3f
-    var right = 0f
-    var bottom = 0f
-    val scale = 1f
-    val scaleY = 1f
-    val alpha = 1f
-
-    fun resolve(scene: Scene, node: Node, root: Int, density: Float, transform: (Int) -> Any?): Boolean {
-        x = 12f
-        y = node.offset
-        right = node.shownWidth
-        bottom = node.shownHeight
-        return true
-    }
-}
+class SceneNode(val id: Int, val generation: Int)
 
 /** Both threads of the host are lists that the test empties. */
 class ExactActivity : Activity() {

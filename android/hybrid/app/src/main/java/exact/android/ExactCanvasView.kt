@@ -688,7 +688,7 @@ class ExactCanvasView(
 
     private fun drawPage(canvas: Canvas) {
         // A blur's recording starts from the ground.
-        val ground = if (isGround && !scene.backdrops.recording && !isOverSurface) themeState.surfaceArgb(isDarkMode) else 0
+        val ground = if (isGround && !scene.backdrops.recording) themeState.surfaceArgb(isDarkMode) else 0
         if (drawPbFrame != null) {
             primitives.drawGround(canvas, 0, width, height, ground)
         } else {
@@ -753,7 +753,7 @@ class ExactCanvasView(
         // A mounted overlay needs its hole even during a fade-in delay.
         if (opacity <= 0f && (node.opacity <= 0f || !nodeHasRenderOverlay(node.id)) || gt != null && gt.collapsed) return
         if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) ||
-            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || (!holdsExit && primitives.isInvisibleLeaf(node, scene)) ||
+            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || (!holdsExit && primitives.isInvisibleLeaf(node, scene) && !hasSurface(node)) ||
             (SHARED_ELEMENTS && scene.shared.hides(node))) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
@@ -794,7 +794,7 @@ class ExactCanvasView(
         }
         if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
-        if (!(NATIVE_CONTROLS && node.isPressable) && !holdsExit &&
+        if (!(NATIVE_CONTROLS && node.isPressable) && !holdsExit && !hasSurface(node) &&
             tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
         if (nativeViewsEnabled && gt != null && gt.opacity <= 0f && (isOverlayLeaf || hasNativeViewDescendant)) return
 
@@ -964,16 +964,15 @@ class ExactCanvasView(
         // An overlay hides an inset shadow, as it hides the background.
         if (BOX_SHADOWS && !isOverlayLeaf) scene.drawShadow(canvas, primitives, node, wPx, hPx, null, inset = true)
 
-        if (stacked && !recordsPage) {
-            val save = canvas.save()
-            // The view takes its next frame only when it is drawn, also while the poster hides it.
-            if (poster != null) {
-                canvas.clipRect(0f, 0f, 0f, 0f)
-            } else if (hasRadius) {
-                canvas.clipPath(primitives.roundPath(node, wPx, hPx))
+        val surface = hasSurface(node)
+        if ((stacked || surface) && !recordsPage) {
+            val corners = if (hasRadius) primitives.roundPath(node, wPx, hPx) else null
+            canvas.drawPageTexture(corners) {
+                // A hidden video still needs a draw to take its next frame.
+                if (poster != null) canvas.clipRect(0f, 0f, 0f, 0f)
+                if (surface) drawSurface(canvas, wPx, hPx)
+                else videoPaint?.stacked?.invoke(node, canvas, wPx, hPx)
             }
-            videoPaint?.stacked?.invoke(node, canvas, wPx, hPx)
-            canvas.restoreToCount(save)
         } else if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
             val spin = !node.isAxValued && android.animation.ValueAnimator.areAnimatorsEnabled()
             canvas.drawProgress(node, wPx, hPx, density, primitives.fillPaint, if (spin) SystemClock.uptimeMillis() else 0L)

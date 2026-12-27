@@ -47,32 +47,43 @@ class SurfaceHostTest {
 
     fun theSurfaceTracksTheCanvasAndItsClip() {
         shows(row(4, "meter", ""))
-        val view = root.children.single()
-        fun draw() = root.viewTreeObserver.listener?.onPreDraw()
-        fun size() = view.layoutParams.run { listOf(width, height) }
-        expect(listOf(0, 0), size())
-        page.scene.nodes[4] = Node(2, 60f, 40f, 23f)
-        draw()
-        expect(listOf(0, 0), size())
-        val canvas = Node(1, 60f, 40f, 23f)
-        page.scene.nodes[4] = canvas
-        expect(false, draw())
-        expect(true, draw())
-        expect(listOf(120, 80), size())
-        expect(listOf(30f, 54f), listOf(view.x, view.y))
-        expect(listOf(24, 52, 144, 126), page.window)
-        canvas.offset = -3f
-        expect(true, draw())
-        expect(2f, view.y)
-        expect(listOf(24, 0, 144, 74), page.window)
-        canvas.shownWidth = 40f
-        expect(false, draw())
-        expect(listOf(80, 80), size())
-        page.scene.nodes.clear()
-        draw()
-        expect(listOf(0, 0, 0, 0), page.window)
+        check(page.invalidations > 0)
+        page.scene.dirty = 0
+        val child = android.view.View(page.context)
+        page.surface!!.onDescendantInvalidated(child, child)
+        expect(4, page.scene.dirty)
+        check(page.hasSurface(SceneNode(4, 1)))
+        check(!page.hasSurface(SceneNode(4, 2)))
+        fun draw(width: Float, outside: Boolean = false, corner: Boolean = false): List<Int> {
+            val canvas = android.graphics.Canvas()
+            canvas.empty = outside
+            canvas.drawPageTexture(if (corner) android.graphics.Path() else null) {
+                page.drawSurface(canvas, width, 80f)
+            }
+            expect(outside, canvas.empty)
+            return canvas.pixels
+        }
+        expect(emptyList<Int>(), draw(120f))
+        mounted().listener.onReady()
+        expect(listOf(120, 80), draw(120f))
+        expect(emptyList<Int>(), draw(120f, corner = true))
+        expect(emptyList<Int>(), draw(0f))
+        val texture = page.surface!!.texture
+        val before = texture.frames
+        val hidden = android.graphics.Canvas()
+        page.draw(hidden)
+        expect(before + 1, texture.frames)
+        expect(emptyList<Int>(), hidden.pixels)
+        check(!hidden.empty)
+        expect(emptyList<Int>(), draw(120f, outside = true))
+        expect(listOf(1, 80), draw(0.1f))
+        expect(listOf(90, 80), draw(90f))
+        expect(1, ExactAppSurface.opened.size)
+        expect(emptyList<Int>(), draw(4097f))
+        activity.settle()
+        check(heard().single().startsWith("4 error Surface is 4097x80"))
+        expect(null, page.surface)
         shows()
-        expect(null, root.viewTreeObserver.listener)
     }
 
     fun aSurfaceGetsItsArgumentsBeforeWhatThePageSends() {
@@ -122,6 +133,7 @@ class SurfaceHostTest {
         shows()
         expect("destroy", mounted().calls.last())
         expect(0, root.children.size)
+        expect(null, page.surface)
     }
 
     fun aSecondSurfaceFailsWhileTheFirstStays() {
@@ -209,21 +221,21 @@ class SurfaceHostTest {
         expect(1, ExactAppSurface.opened.size)
     }
 
-    fun thePagePaintsItsGroundUnlessAPictureIsBehindIt() {
+    fun onlyTheCurrentPictureCanBecomeReady() {
         shows(row(4, "meter", ""))
         val first = mounted()
-        expect(false, page.isOverSurface)
+        expect(false, page.surface?.ready == true)
         first.listener.onReady()
-        expect(true, page.isOverSurface)
+        expect(true, page.surface?.ready == true)
         shows(row(4, "meter", "", generation = 2))
-        expect(false, page.isOverSurface)
+        expect(false, page.surface?.ready == true)
         first.listener.onReady()
-        expect(false, page.isOverSurface)
+        expect(false, page.surface?.ready == true)
         mounted().listener.onReady()
         first.listener.onFailure("late")
-        expect(true, page.isOverSurface)
+        expect(true, page.surface?.ready == true)
         mounted().listener.onFailure("lost")
-        expect(false, page.isOverSurface)
+        expect(false, page.surface?.ready == true)
     }
 
     fun aPageThatStartsBeforeTheViewsShowsItsSurface() {
@@ -250,7 +262,7 @@ fun main() {
     SurfaceHostTest().aRefusalOfACanvasThatIsGoneEnds()
     SurfaceHostTest().aMessageThatNoSurfaceTakesIsLogged()
     SurfaceHostTest().theSurfaceFollowsTheActivity()
-    SurfaceHostTest().thePagePaintsItsGroundUnlessAPictureIsBehindIt()
+    SurfaceHostTest().onlyTheCurrentPictureCanBecomeReady()
     SurfaceHostTest().aPageThatStartsBeforeTheViewsShowsItsSurface()
     println("SurfaceHostTest passed")
 }
