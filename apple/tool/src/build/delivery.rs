@@ -1,4 +1,5 @@
 use super::*;
+use exact_apple_stamp::drag_files::needs_drag_reads;
 use sha2::{Digest, Sha256};
 
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
@@ -317,9 +318,17 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const DRAG_READS: &str = "file:ExactDragReads.json#";
+
+fn drag_table(bundle: &Path) -> Result<String> {
+    let table = fs::read(bundle.join("ExactDragReads.json"))?;
+    Ok(format!("{DRAG_READS}{:x}", Sha256::digest(table)))
+}
+
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
 pub(super) fn record_ios_needs(
+    bundle: &Path,
     bootstrap: Option<Vec<u8>>,
     plan: &exact_plan::Plan,
     app_dir: &Path,
@@ -328,6 +337,10 @@ pub(super) fn record_ios_needs(
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
+    if needs_drag_reads(plan) {
+        cfg.linked_capabilities
+            .insert(format!("host.ios.v1.{}", drag_table(bundle)?));
+    }
     let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
     cfg.linked_capabilities.extend(widgets);
     let bytes = serde_json::to_vec(&cfg)?;
@@ -349,6 +362,14 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if needs_drag_reads(plan)
+        && !listed.iter().any(|name| {
+            name.strip_prefix("host.ios.v1.")
+                .is_some_and(|file| file.starts_with(DRAG_READS))
+        })
+    {
+        return Err(format!("The update needs the installed app’s readable folders for file drags but lists no digest for ExactDragReads.json. {COPY}"));
+    }
     let vectors = needs
         .contains(IOS_VECTORS)
         .then(|| bake(plan))
@@ -386,7 +407,8 @@ pub fn check_ios_update(
 pub fn record_mac_host<'a>(
     bootstrap: &[u8],
     linked: impl IntoIterator<Item = &'a str>,
-    plan: &[u8],
+    bundle: &Path,
+    (source, plan): (&exact_plan::Plan, &[u8]),
     vectors: &[u8],
 ) -> Result<Vec<u8>> {
     use exact_delivery::{DeliveryBootstrap, FEATURE_HOSTS, MAC_HOST, VECTORS};
@@ -396,6 +418,9 @@ pub fn record_mac_host<'a>(
         return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
     }
     caps.insert(MAC_HOST.into());
+    if needs_drag_reads(source) {
+        caps.insert(format!("{MAC_HOST}.{}", drag_table(bundle)?));
+    }
     caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
     let [host, _] = &FEATURE_HOSTS;
     let files = [(host.asset, plan), (VECTORS, vectors)];

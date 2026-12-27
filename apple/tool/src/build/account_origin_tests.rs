@@ -860,6 +860,7 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
             scopes: vec!["openid".into()],
             callback: "com.exact.notebook:/oauth".into(),
             secret: "auth.access_token".into(),
+            token_request: None,
         };
         assert!(
             record(&direct, &[]).is_err(),

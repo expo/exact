@@ -493,6 +493,7 @@ impl PresentedApp {
         manifest.omit_assets(app, "macos", &dir, &self.plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
+        exact_apple_tool::build::stage_drag_reads(&dir, &self.plan, &self.map)?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;
@@ -1010,6 +1011,7 @@ fn build_compiled(
     let delivery_json = crate::links::updates::record_host(
         delivery_json,
         &selected,
+        &resources_dir,
         (plan, &compiled.plan_bytes),
         &vectors,
     )?;
@@ -1115,6 +1117,8 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
     for source in [
         "swift/Clock.c",
         "swift/FittingWidth.swift",
+        "swift/LinkOffer.swift",
+        "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
         "scene/Suggestions.swift",
         "include/Clock.h",
