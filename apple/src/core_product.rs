@@ -394,12 +394,38 @@ pub(super) fn engine<M: Measurer>(
 
 pub const ROUTES_LINKED: bool = exact_core_engine::routes(&LINKS);
 
-/// A fixed product preloads through the same table reader it uses to open the session.
-pub const LAUNCH_TABLES: u128 = if LINKS.product.is_some() {
-    LINKS.admitted_tables_mask()
-} else {
-    exact_plan::table_id::ALL_MASK
-};
+/// Fixed products share the session's plan validator with preload.
+pub const LAUNCH_TABLES: u128 = launch_tables(&LINKS);
+
+const fn launch_tables(links: &exact_core_plan::Links) -> u128 {
+    if links.product.is_some() {
+        links.admitted_tables_mask()
+    } else {
+        exact_plan::table_id::ALL_MASK
+    }
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn launch_tables_follow_the_product() {
+    use exact_core_plan::{Decoder, Links, Product, TEXT_ROOT};
+    use exact_plan::table_id::ALL_MASK;
+
+    let fixed = Links {
+        product: Some(&Product {
+            flex: false,
+            grid: false,
+            buttons: false,
+            bound_edges: &[],
+        }),
+        property_mask: TEXT_ROOT,
+        decoder: Decoder::new(TEXT_ROOT, false),
+        ..LINKS
+    };
+    assert_ne!(fixed.admitted_tables_mask(), ALL_MASK);
+    assert_eq!(launch_tables(&fixed), fixed.admitted_tables_mask());
+    assert_eq!(LAUNCH_TABLES, ALL_MASK);
+}
 
 #[cfg(exact_host_appkit)]
 pub const PAGE_LINKED: bool = match LINKS.data {

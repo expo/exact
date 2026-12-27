@@ -33,7 +33,7 @@ pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<(R
     requests_for_product::<ROUTED, { exact_plan::table_id::ALL_MASK }>(plan_bytes, url)
 }
 
-/// Resolve only plans the product can decode, sharing its table reader and validator.
+/// Use the product's table mask so preload and open share a plan validator.
 #[inline]
 pub fn requests_for_product<const ROUTED: bool, const TABLES: u128>(
     plan_bytes: &[u8],

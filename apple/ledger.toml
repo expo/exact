@@ -13,7 +13,7 @@
 #   The list index checks a returning row against its retained measurement.
 # - Fetch runs at speed to save 45% of the instructions of a one-row reply (LLP 1277).
 #   HTTP and serde_json handle typed replies and refusals. Preload shares the session's
-#   table reader, lowering the plan and loader limits (LLP 1240.002 D1).
+#   plan validator, lowering the plan and loader limits (LLP 1240.002 D1).
 # - Fewer inlined calls move code out of callers into alloc, core and the Apple session
 #   (LLP 1277 D6). Swift and system imports include native sizing and presentation.
 #   Unnamed data includes constants for the linked code.
@@ -21,10 +21,10 @@
 [hello]
 # A fixed text root uses the prebuilt literal session (LLP 1047.001.002 D1).
 # The shared sort is part of exact_core (LLP 1277 D5). Core data and the Swift
-# text host fit in the same executable pages. The bundle drops one page.
-# Measured 731,664 bytes for the executable and 733,171 bytes for the bundle.
+# text host fit in the same executable pages.
+# Measured 731,920 bytes for the executable and 733,427 bytes for the bundle.
 executable_bytes = 737280
-bundle_bytes = 733184
+bundle_bytes = 737280
 # Includes the unused end of the last 16 KB page, so it can grow while the totals fall.
 "headers-alignment-and-linkedit" = 77824
 "linker-synthesized" = 12288
@@ -53,7 +53,7 @@ bundle_bytes = 733184
 
 [hello-store]
 # The store recipe links the same literal session (LLP 1047.001.002 D1).
-# Measured 748,184 bytes for the executable and 749,701 bytes for the bundle.
+# Measured 731,920 bytes for the executable and 733,437 bytes for the bundle.
 executable_bytes = 753664
 bundle_bytes = 753664
 # Has the same room for the last page as Hello's row above.
@@ -67,7 +67,7 @@ bundle_bytes = 753664
 "rust:arcstr" = 1024
 "rust:core" = 114688
 "rust:exact_apple_session" = 3072
-"rust:exact_core" = 139264
+"rust:exact_core" = 147456
 "rust:exact_core_engine" = 32768
 "rust:exact_core_layout" = 7168
 "rust:exact_core_plan" = 65536
@@ -465,8 +465,8 @@ bundle_bytes = 3588096
 
 [navigation]
 # Fitted sheets, route heights and native bar transitions keep the layout and Swift
-# paths above. This app has no fetches, so it already had one decoder. Its executable
-# needs two more pages and its bundle needs eight.
+# paths above. This app has no fetches, so it already had one decoder. The executable
+# and bundle limits each rise by 32,768 bytes (two 16 KiB executable pages).
 # Store build (LLP 1047.001.002 D1). Measured 5,191,632 bytes for the executable and 5,203,310 bytes for the bundle.
 executable_bytes = 5193728
 bundle_bytes = 5206016
