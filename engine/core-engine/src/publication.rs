@@ -689,7 +689,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             && row.layout.is_some_and(|l| {
                 // `with style` gives a button a direction that does not count as written.
                 (kind == Kind::Button || l.text.directed())
-                    && l.direction == exact_core_plan::Direction::Rtl
+                    && l.direction() == exact_core_plan::Direction::Rtl
             });
         #[cfg(all(exact_native, exact_list_selection))]
         let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
@@ -706,7 +706,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             || (leading_edge
                 && row
                     .layout
-                    .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
+                    .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl));
         // A scroller whose content continues to the left starts at its right end.
         let rtl = rtl
             || kind == Kind::Scroll

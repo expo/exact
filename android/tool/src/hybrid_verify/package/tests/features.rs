@@ -1189,3 +1189,20 @@ fn only_an_animation_on_a_drag_links_the_code_that_follows_one() {
         assert_eq!(has, flags, "{animation} on {timeline}");
     }
 }
+
+#[test]
+fn only_a_run_time_dial_limits_the_paints_kept_for_its_colours() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for runtime in ["", " runtime"] {
+        let design = format!("forma tints\n\ndials\n  hue: number = 295  in 0..360  step=1{runtime}\n\ntheme\n  ink = oklch(0.6 0.1 hue)\n");
+        std::fs::write(dir.path().join("app.forma"), design).unwrap();
+        let plan = hello_plan(dir.path(), r#"text "Title" color="ink""#);
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("DialPaintsStub.kt"), runtime.is_empty());
+        assert_eq!(has("text/DialPaints.kt"), !runtime.is_empty());
+    }
+}

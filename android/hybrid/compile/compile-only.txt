@@ -15,6 +15,8 @@ ChildOrderStubKt.class
 CompositionStubKt.class
 ContextPressStubKt.class
 DeliveryStubKt.class
+DialPaintsKt.class
+DialPaintsStubKt.class
 DisclosureStubKt.class
 ElementActionsStubKt.class
 EventStreamsStubKt.class
