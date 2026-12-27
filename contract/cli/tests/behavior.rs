@@ -544,7 +544,17 @@ fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
     let path = std::path::Path::new("app.contract");
     let refused = |color: &str, host: &str| {
         let source = format!("theme:\n  veil=\"light-dark(#00000066, #00000099)\"\n  vivid=\"oklch(0.7 0.2 30)\"\ncomponent App:\n  view:\n    dialog aria-label=\"Editor\":\n      ::backdrop:\n        background-color=\"{color}\"\n      text \"Draft\"\n");
-        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let (mut plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        // Forma reserves CSS names. A loaded plan can still give a token one.
+        if color == "vivid" {
+            let name = plan.strings.iter().position(|s| s == "vivid").unwrap();
+            plan.strings.set(name, "red");
+            assert_eq!(
+                exact_core_plan::backdrops::backdrop_color(&plan, "red"),
+                None
+            );
+            plan.strings.set(name, "vivid");
+        }
         contract::check_plan_target(&plan, host, Some(&map), path).err()
     };
     for host in ["android", "linux"] {
@@ -575,7 +585,7 @@ fn each_backdrop_block_has_at_most_one_note() {
         ("", both.as_str(), "linux", 6, "does not blur"),
         ("role=\"alertdialog\"", both, "android", 5, "own dimming"),
         ("popover=\"auto\"", both, "android", 5, "popover"),
-        ("popover=\"auto\"", both, "linux", 5, "popover"),
+        ("popover=\"auto\"", both, "linux", 5, "does not blur"),
     ] {
         let found = notes(attrs, rows, host);
         assert_eq!(found.len(), 1, "{host} {attrs}: {found:?}");

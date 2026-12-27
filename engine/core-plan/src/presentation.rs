@@ -1009,6 +1009,10 @@ pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     })
 }
 
+pub(crate) fn has_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> bool {
+    dataset_key::<true>(plan, node, key, None) == Some(DatasetKey::Present)
+}
+
 fn dataset_key<const PRESENCE: bool>(
     plan: &Plan,
     node: &NodesRow,
