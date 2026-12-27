@@ -1894,7 +1894,8 @@ component App:
 
 The module needs no `android/` provider, and the Android build has none of its
 libraries, permissions or manifest entries. `exact module inspect android`
-lists what the build selects. A use that Android can reach still needs the
+lists the packages that the APK records: your modules, and the standard packages
+whose libraries the build links. A use that Android can reach still needs the
 provider, and `exact check android` refuses the app without it.
 
 To put a module in the binary before the app uses it, so that a later update
@@ -2310,7 +2311,16 @@ An exported service, receiver, activity alias or enabled provider needs an
 explicit permission. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
-one element that holds every part.
+one element that holds every part. Your copy of a service can also add
+attributes that its library leaves out, such as `android:foregroundServiceType`,
+and the `<property>` of a [`specialUse` service](#run-an-android-service-from-a-module).
+The app gets them too. A value that a library sets has to match, so you cannot
+add a second type to its `android:foregroundServiceType`. The app gets metadata
+and intent filters only if a library declares them.
+
+A library can write `tools:node="merge"`, which is the default, and
+`tools:ignore` and `tools:targetApi`, which only lint reads. The build refuses
+any other `tools:` attribute of a library and names its element.
 
 AndroidX declares a permission under `${applicationId}` with the protection
 level `signature`. Only your app can hold it. Copy the `<permission>` element.
@@ -2492,7 +2502,8 @@ for Android alone can leave out both requirements.
 
 A service of the type `specialUse` states its use in a
 [`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
-Write it in the module’s element and in the app’s copy, with the same text:
+Write it in the app’s copy. If the module’s element has it too, the texts have
+to match:
 
 ```xml
 <service android:name="exact.local.recorder.RecorderService"
@@ -4952,12 +4963,46 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. `exact check` refuses a module that requires it on other hosts.
+new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
+`exact check` refuses a module that requires the grant on other hosts.
 
 The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
 `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`
 without a host pack, which links a standalone app. [Sign a device
 build](#sign-externally) separately.
+
+### Run a module at launch on Android
+
+A crash reporter has to start before a page can fail. Declare
+`requires app.launch` in `module.contract`, approve `app.launch` in the app's
+`grants` and add a `launch` function to the module's Kotlin package:
+
+```kotlin
+package exact.local.reporter
+
+import android.app.Application
+import android.content.Context
+
+fun launch(app: Application) {
+    val next = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
+        val saved = app.getSharedPreferences("reporter", Context.MODE_PRIVATE)
+        saved.edit().putString("last", failure.toString()).commit()
+        next?.uncaughtException(thread, failure)
+    }
+}
+```
+
+The app calls it once for each process, on the main thread, from
+[`Application.onCreate`](https://developer.android.com/reference/android/app/Application#onCreate())
+and before any activity. An activity that Android creates again does not call
+it again. Android also starts the process for a service or a push message, where
+no page may follow. If several modules require the grant, each one starts.
+
+Return quickly, because the first page waits. Write the module in Kotlin, and
+use one of its operations, streams or views in the app, because an unused module
+is not linked. Without the grant, `exact check android` refuses the app. A
+module that requires it and has no `launch(app)` does not compile.
 
 ### Read new health samples while the app is closed
 

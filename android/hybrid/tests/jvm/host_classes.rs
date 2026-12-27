@@ -94,6 +94,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "CaptureActivity.class",
             "CanvasCaptures.class",
             "PictureInsets.class",
+            "LaunchingApplication.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
@@ -238,5 +239,18 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             let present = app.windows(name.len()).any(|part| part == name.as_bytes());
             assert_eq!(present, selected, "{name} in {classes:?}");
         }
+        let app = run_checked(
+            jdk.command("javap")
+                .args(["-p", "-c"])
+                .arg(host.join("ExactApplication.class")),
+            "javap ExactApplication",
+        );
+        let base = if selected {
+            "exact.android.LaunchingApplication"
+        } else {
+            "android.app.Application"
+        };
+        assert!(app.contains(&format!(" extends {base} ")), "{app}");
+        assert_eq!(app.contains("LaunchingApplication"), selected, "{app}");
     }
 }

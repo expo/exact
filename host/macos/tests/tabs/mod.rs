@@ -56,6 +56,7 @@ fn a_sidebar_tab_opens_its_menu_and_takes_a_drop() {
         &workspace_root().join("target/macos-sidebar-targets"),
         "Targets",
         concat!(
+            include_str!("../FileDrag.swift"),
             include_str!("SidebarChecks.swift"),
             include_str!("SidebarTargets.swift")
         ),
