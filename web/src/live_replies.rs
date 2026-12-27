@@ -443,6 +443,13 @@ pub(crate) fn current(plan: &Plan) -> String {
     select_template(&source, "stream", reads_current(plan))
 }
 
+/// Whether a face can have a colour for each scheme. No style holds it, so the text of the plan tells.
+pub(crate) fn pairs_face_colors(plan: &Plan) -> bool {
+    let replies = &plan.facts.replies;
+    (replies.atoms || !replies.atom_texts.is_empty())
+        && plan.strings.iter().any(|text| text.contains("light-dark("))
+}
+
 /// The entries of an object from the name of each theme colour to its CSS. A face that arrives in
 /// the page names a colour as one in the source does.
 fn theme_colors(plan: &Plan) -> String {
