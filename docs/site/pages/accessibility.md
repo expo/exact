@@ -316,6 +316,39 @@ component App:
 - A mark on a container suggests its first item. With several marked elements, the first visible one is used.
 - The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
 
+### Know when VoiceOver is in a group
+
+On iOS, use `accessibilityfocuschange` to keep a row of page controls visible while VoiceOver is on one of its buttons. The event covers controls in the page. In a rasterized list, focus on an item reports its row. Put the listener on the row. Buttons in the system navigation bar and toolbar are outside its scope.
+
+```contract
+component App:
+  state page = 1
+  state reading = false
+  state held = false
+  action hold(within: bool):
+    held = within
+  action turn(by: number):
+    page = page + by
+    reading = true
+  action show:
+    reading = false
+  view:
+    main:
+      if held || !reading:
+        row role="group" aria-label="Pages" accessibilityfocuschange=hold:
+          button "Previous" press=turn(-1)
+          button "Next" press=turn(1)
+      else:
+        button "Show controls" press=show
+      text `Page ${page}`
+```
+
+- The action gets `true` when the accessibility cursor enters the element or one of its descendants. It gets `false` when the cursor leaves the group or both VoiceOver and Switch Control are off. Moving from Previous to Next sends nothing.
+- A single button can listen too. When groups nest, each gets a call only when the cursor crosses its boundary.
+- Keyboard focus and text selection stay where they are. To follow keyboard focus, use `focusin` and `focusout`.
+- A listener that leaves the page hears nothing more. If you remove it while VoiceOver may be in it, set your own state back in that action.
+- The web, macOS, Android, Linux and Windows refuse the event. Keep the controls on screen there.
+
 ## Actions beyond a press
 
 - **Reorder.** A row that can be dragged by a handle also gets "Move up" and "Move down" on iOS, macOS and Android. iOS and Android add "Move to" for each other list that takes the row. The host announces the move.

@@ -635,6 +635,9 @@ test "$kotlin_stdlib" = "$pinned/lib/kotlin-stdlib.jar"
 KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
 select_kotlin
 test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
+KOTLIN_STDLIB="$root/absent.jar"
+refused select_kotlin "KOTLIN_STDLIB names no file: $root/absent.jar"
+KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
 
 cache="$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin"
 compiler=kotlin-compiler-embeddable

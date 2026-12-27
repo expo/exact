@@ -2,7 +2,7 @@ use crate::*;
 
 pub const PACKAGE_ID: &str = "@exact/maps";
 
-/// How much of the map an app links. Each level includes the ones before it.
+/// How much of the map an app links. Points and positions each extend Layers independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Camera,
@@ -10,6 +10,8 @@ pub enum Level {
     Layers,
     /// The points of a file.
     Points,
+    User,
+    PointsAndUser,
 }
 
 impl Level {
@@ -19,14 +21,34 @@ impl Level {
             Self::Camera => CAMERA,
             Self::Layers => OVERLAYS,
             Self::Points => POINTS,
+            Self::User => "local/@exact/maps:user:",
+            Self::PointsAndUser => "local/@exact/maps:points-user:",
         }
+    }
+
+    pub fn has_points(self) -> bool {
+        matches!(self, Self::Points | Self::PointsAndUser)
+    }
+
+    pub fn has_user(self) -> bool {
+        matches!(self, Self::User | Self::PointsAndUser)
+    }
+
+    /// The position layer is a web module. Only the Android provider has a native points file.
+    pub fn native_source_count(self, target: Target) -> usize {
+        let points = target == Target::Android && self.has_points();
+        1 + usize::from(self != Self::Camera) + usize::from(points)
     }
 
     pub fn of(plan: &exact_plan::Plan) -> Self {
         let mut maps = plan.views.iter();
         let map = maps.find(|v| plan.str(v.package) == super::MAPS_PROVIDER);
         let extension = map.map_or("", |v| plan.str(v.extension));
-        [Self::Points, Self::Layers]
+        Self::from_extension(extension)
+    }
+
+    pub fn from_extension(extension: &str) -> Self {
+        [Self::PointsAndUser, Self::User, Self::Points, Self::Layers]
             .into_iter()
             .find(|level| extension.starts_with(level.prefix()))
             .unwrap_or(Self::Camera)
@@ -39,8 +61,11 @@ pub fn web(level: Level) -> String {
         .split("/*layers*/")
         .step_by(if level >= Level::Layers { 1 } else { 2 })
         .collect();
-    if level == Level::Points {
+    if level.has_points() {
         source.push_str(include_str!("../web/points.mjs"));
+    }
+    if level.has_user() {
+        source.push_str(include_str!("../web/user.mjs"));
     }
     source
 }
@@ -137,7 +162,7 @@ fn maplibre(target: Target) -> TargetSupport {
 }
 
 pub fn schema() -> ModuleSchema {
-    projected(Level::Points)
+    projected(Level::PointsAndUser)
 }
 
 pub fn projected(level: Level) -> ModuleSchema {
@@ -149,13 +174,7 @@ pub fn projected(level: Level) -> ModuleSchema {
     let zoom = field("zoom", number(0., 22.));
     let sources = |target, folder: &str, extension: &str| {
         let files = ["MapProvider", "MapLayers", "MapPoints"];
-        // MapKit draws no points yet.
-        let level = if extension == "kt" {
-            level
-        } else {
-            level.min(Level::Layers)
-        };
-        let linked = files.into_iter().take(level as usize + 1);
+        let linked = files.into_iter().take(level.native_source_count(target));
         BundleContribution::AdapterSources {
             target,
             paths: linked
@@ -317,8 +336,40 @@ pub fn projected(level: Level) -> ModuleSchema {
         &["center", "bottom"],
         "A point of a marker image.",
     ));
-    if level == Level::Points {
+    if level.has_points() {
         points(&mut schema);
+    }
+    if level.has_user() {
+        schema.shapes.push(ShapeDecl {
+            name: "MapUser".into(),
+            fields: vec![
+                field("center", named("MapCenter")),
+                optional(
+                    "accuracy",
+                    TypeRef::Float {
+                        min: Some(0.),
+                        max: None,
+                    },
+                    "The radius of the circle in meters.",
+                ),
+                optional(
+                    "heading",
+                    number(0., 360.),
+                    "Degrees clockwise from true north.",
+                ),
+            ],
+            doc: "A position supplied by the app.".into(),
+        });
+        schema.views[0].props.push(optional(
+            "users",
+            TypeRef::Option {
+                inner: Box::new(TypeRef::List {
+                    item: Box::new(named("MapUser")),
+                    max_len: None,
+                }),
+            },
+            "Positions to draw on the web.",
+        ));
     }
     schema
 }

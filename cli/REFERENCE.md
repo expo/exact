@@ -3459,6 +3459,13 @@ Its result, when it passes:
         "accessibility_size": {
           "type": "boolean"
         },
+        "disclosure": {
+          "enum": [
+            "automatic",
+            "authored",
+            "none"
+          ]
+        },
         "incompatible": {
           "additionalProperties": false,
           "properties": {

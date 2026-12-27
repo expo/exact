@@ -1369,7 +1369,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
         parts
     } else {
         let align = written.into_iter().rfind(|a| a.name == "align-items");
-        value::boxed(
+        let mut parts = value::boxed(
             children,
             parts,
             &counts,
@@ -1378,7 +1378,9 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             lines,
             title_grow(),
             span,
-        )
+        );
+        value::label(&mut parts, class, span);
+        parts
     };
     let Node::Element {
         tag,
