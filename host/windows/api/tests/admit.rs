@@ -700,24 +700,18 @@ fn changing_options_name_the_select_once_and_offer_fixed_options() {
 }
 
 #[test]
-fn a_heading_and_a_second_line_in_a_select_are_refused_by_name() {
-    for (option, key) in [
-        (
-            "optgroup label=\"Paid\":\n          option \"Team\"",
-            "select.optgroup",
-        ),
-        (
-            "option value=\"team\":\n          text \"Team\"\n          text \"Ten people\"",
-            "select.option.subtitle",
-        ),
-    ] {
-        let select = format!("select aria-label=\"Plan\":\n        {option}");
-        let refusals = admit(&view(&select), &App::default()).unwrap_err();
-        assert!(
-            refusals.iter().any(|r| r.message.contains(key)),
-            "{refusals:?}"
-        );
-    }
+fn a_select_takes_headings_and_second_lines() {
+    let select = "select aria-label=\"Plan\":
+        optgroup label=\"Paid\":
+          option value=\"team\":
+            text \"Team\"
+            text \"Ten people\"";
+    let mut plan = view(select);
+    assert_eq!(refused(&plan), "");
+    // Any other text with rows is no plan of the compiler's.
+    let tag = plan.strings.iter().position(|s| s == "option").unwrap();
+    plan.strings.set(tag, "p");
+    assert!(refused(&plan).contains("Rows"), "{}", refused(&plan));
 }
 
 #[test]

@@ -146,6 +146,8 @@ pub struct ClassifyRequest<'a> {
     pub host_env: HostEnvironment,
     /// A release links its own host and has no development template.
     pub development_host: Option<DevelopmentHost<'a>>,
+    /// The app keeps secrets, so its link signs the app's private Keychain group.
+    pub keeps_secrets: bool,
 }
 
 pub(crate) struct ClassifiedCompiled {
@@ -355,7 +357,7 @@ pub(crate) fn classify_and_compile(
         req.sdk,
         development,
         local || exact_core_link::plan_uses_native_views(&plan),
-        account,
+        account || req.keeps_secrets,
     );
     let signs = |grant: &str| grant == APPLE_SIGN_IN || local::signs_entitlements(grant);
     if local && strings(&manifest.json["grants"]).any(signs) {

@@ -1270,6 +1270,8 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
+#[cfg(all(feature = "ibex-carrier", exact_app_secrets))]
+mod kept_secrets;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]
