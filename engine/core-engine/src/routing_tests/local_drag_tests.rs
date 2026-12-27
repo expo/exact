@@ -52,11 +52,10 @@ component App:
             }),
         };
         let t = "x-exact/landmark";
-        assert!(
-            h.engine
-                .admit_shown_input(post(t, "9", "stale", generation + 1), true)
-                .is_err()
-        );
+        assert!(h
+            .engine
+            .admit_shown_input(post(t, "9", "stale", generation + 1), true)
+            .is_err());
         for (kind, x, data) in [
             ("x-exact/place", "9", "wrong"),
             (t, "NaN", "bad"),
