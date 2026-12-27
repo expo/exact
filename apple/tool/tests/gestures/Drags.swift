@@ -468,6 +468,7 @@ final class Observe: XCTestCase {
     rests("after a page before it")
     // A small change can round to the old offset. The next one must still follow the page.
     app.buttons["Grow"].tap()
+    XCTAssertTrue(app.staticTexts["gap 0.5"].waitForExistence(timeout: 5))
     app.buttons["Grow"].tap()
     rests("after the gap grows")
     XCTAssertEqual(numbers(app.staticTexts["at"].label), [3 * page + 40])
