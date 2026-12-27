@@ -309,7 +309,9 @@ impl PackageRequirements {
 
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
-        || group == "views" && local::standard_view(package).is_some_and(|v| v.name == name)
+        || group == "views"
+            && (package == local::MAPS
+                || local::standard_view(package).is_some_and(|v| v.name == name))
         || (package, group, name) == (local::shader::PACKAGE_ID, "views", local::shader::SURFACE)
         || group == "streams"
             && matches!(
@@ -779,11 +781,20 @@ impl ModuleRequirements {
                         name,
                         package.operations.keys().copied(),
                     );
-                    format!("Remove {usage} for `{target}` or choose a supported target. {reason}")
+                    let reason = reason.trim_end_matches('.');
+                    format!("Remove {usage} for `{target}` or choose a supported target. {reason}.")
                 };
                 let refused = |target: &str| self.target_refusals.contains_key(target);
                 remedy += &Self::on_other_platforms(manifest, refused);
-                issues.named("contract-module-target-unsupported", pointer, name, remedy);
+                let call = package.operations.values().find_map(|call| *call);
+                issues.diagnostics.push(PreflightDiagnostic {
+                    code: "contract-module-target-unsupported".into(),
+                    file: issues.path.into(),
+                    pointer: pointer.into(),
+                    remedy,
+                    name: Some(name.into()),
+                    call: call.map(|(file, span)| Box::new((file.into(), span))),
+                });
             }
             for (operation, call) in &package.operations {
                 let refusal = crate::module_targets::clipboard_refusal(name, operation, target);

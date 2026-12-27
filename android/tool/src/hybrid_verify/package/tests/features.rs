@@ -811,13 +811,31 @@ fn only_a_select_ships_its_menu() {
     let root = crate::workspace().unwrap().join(android::KOTLIN);
     let select = r#"select aria-label="Size":
       option "Small" value="s""#;
-    for (body, opens) in [(r#"text "Hello""#, false), (select, true)] {
+    let group = r#"select aria-label="Size":
+      optgroup label="Common":
+        option "Small" value="s""#;
+    let lines = r#"select aria-label="Size":
+      option value="s":
+        text "Small"
+        text "Fits a pocket""#;
+    let hello = r#"text "Hello""#;
+    let bodies = [
+        (hello, [false; 3]),
+        (select, [true, false, false]),
+        (group, [true, true, false]),
+        (lines, [true, false, true]),
+    ];
+    for (body, [opens, grouped, lined]) in bodies {
         let sources = Features::for_plan(&hello_plan(dir.path(), body))
             .kotlin_sources(&root, dir.path())
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("SelectMenuStub.kt"), !opens);
         assert_eq!(has("pickers/SelectMenu.kt"), opens);
+        for (name, linked) in [("OptionGroups", grouped), ("OptionLines", lined)] {
+            assert_eq!(has(&format!("pickers/{name}.kt")), linked, "{body}");
+            assert_eq!(has(&format!("pickers/{name}Stub.kt")), opens && !linked);
+        }
     }
 }
 

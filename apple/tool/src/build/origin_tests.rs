@@ -523,7 +523,7 @@ fn the_compiler_refuses_a_second_collection_before_apple_selection() {
 }
 
 #[test]
-fn an_ios_build_refuses_the_reached_package_at_its_manifest_entry() {
+fn an_ios_build_refuses_the_reached_package_where_it_is_used() {
     let app = App::new(
         "module-target",
         include_str!(
@@ -582,8 +582,8 @@ fn an_ios_build_refuses_the_reached_package_at_its_manifest_entry() {
         .unwrap_err()
         .to_string();
         assert!(
-            error.contains("app.json:0:0")
-                && error.contains("/packages/0")
+            error.contains("app.contract:")
+                && !error.contains("app.contract:0")
                 && error.contains("contract-module-target-unsupported")
                 && error.contains("/desktop-shell`"),
             "{error}"
