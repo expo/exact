@@ -466,6 +466,63 @@ Finish reading before `consume` returns or hold a `KeptWindowFrame` until
 the GPU or encoder finishes, even across a resize or stop. Each session
 can keep two frames. Releasing a kept frame frees its slot.
 
+### Encode the window on macOS
+
+Rename `macos/Encoder.swift.in` to `macos/Encoder.swift` in the installed
+module. Leaving the file as installed keeps the encoder out of the app.
+The encoder expects Rec. 709 pixels. In `macos/Provider.swift`, set
+`options.colorSpaceName = CGColorSpace.itur_709` in `WindowSize.configuration`
+so ScreenCaptureKit converts the display colors even on a Display P3 screen.
+
+Supply two functions for the recording. `receive(_ sample: WindowEncoder.Sample)`
+runs off the main actor. `finish(_ error: Error?)` closes the segment after
+the last sample or handles a failure. In `windowCapture`, replace the lines
+from `let frames =` up to, but excluding, `capture.choose()` with this code.
+
+```swift
+let encoder: WindowEncoder
+do {
+  encoder = try WindowEncoder(output: receive)
+} catch {
+  reader.yield(.init(state: "ended", reason: "failed", skipped: 0))
+  reader.finish()
+  return
+}
+let frames = WindowFrames(device: device, consumer: encoder, reader: reader)
+let capture = WindowSession(picker: picker, frames: frames)
+session = capture
+reader.onTermination = { [weak capture, weak frames, worker = frames.output] _ in
+  frames?.end("stopped")
+  Task { @MainActor in capture?.stop() }
+  Task {
+    do {
+      try await encoder.stop(after: worker)
+      finish(nil)
+    } catch {
+      finish(error)
+    }
+  }
+}
+```
+
+`WindowEncoder` throws at startup if hardware HEVC is unavailable.
+It fits each frame's `validRect` into 1920 × 1080
+with black bars and converts to NV12 before `consume` returns, leaving
+both `keep()` slots available to the app.
+
+Each sample carries the compressed `buffer`, capture `time` and codec
+configuration in `format`. To start a segment, call
+`encoder.requestKeyFrame()` and wait for a sample marked `isKeyFrame`.
+The encoder calls `receive` on a serial queue. A frame stays in flight
+until `receive` returns. With eight in flight, the encoder drops the next
+frame. A sample's `dropped` counts all encoder drops when VideoToolbox
+emits that sample. This can include a later frame. Capture reports
+`skipped` separately.
+
+`stop(after:)` runs behind the capture worker's last submission. It waits
+for pending samples to reach `receive` and releases the encoder's buffers.
+Let `receive` return before waiting for `finish`.
+
 ### Move the window and hold its shape
 
 A video app docks its window in a corner, expands it to read a page and
