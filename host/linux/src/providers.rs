@@ -87,7 +87,7 @@ pub trait Service: Send {
 
 pub struct Package {
     pub(crate) schema: ModuleSchema,
-    open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
+    pub(crate) open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
 }
 
 impl Package {

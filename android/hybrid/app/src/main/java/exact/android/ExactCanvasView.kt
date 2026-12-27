@@ -28,7 +28,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     internal val onLocalScroll: () -> Unit,
-) : SurfaceCanvas(context) {
+) : InterestCanvas(context) {
     internal val density = resources.displayMetrics.density
     @JvmField internal val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int): (() -> Unit)? {
@@ -277,6 +277,7 @@ class ExactCanvasView(
         if (!ExactPredictiveBack.ENABLED || !ripple.released) ripple.dropDeadTarget(scene, renderRootOverride)
         if (PRESS_FEEDBACK) press?.sceneUpdated()
         if (HOVER_LOOK) hover?.sceneUpdated()
+        if (INTEREST) followHint()
         if (SNAP_CHANGES) snaps?.noteStarts()
         if (PULL_REFRESH) scene.showRefreshing()
         if (KEY_SURFACES) syncKeys()
@@ -289,6 +290,7 @@ class ExactCanvasView(
         if (SCROLL_ZOOM) node.rememberZoomOffset()
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         if (ripple.targetId != 0) ripple.cancel()
+        if (INTEREST) followHint()
         if (syncOverlays) onLocalScroll()
         // Also a move along the axis that `scroll` does not report.
         if (SNAP_CHANGES) snaps?.moved(node)
@@ -310,6 +312,7 @@ class ExactCanvasView(
     }
 
     internal fun cancelActivePress() {
+        if (INTEREST) endHint()
         downTargetId = 0
         downTargetGen = 0
         if (ripple.targetId != 0) ripple.cancel()
@@ -1141,7 +1144,8 @@ class ExactCanvasView(
         }
         if (ax.dispatchHoverEvent(event)) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.lastHoverWasNativePassthrough) return false
-        if (super.dispatchHoverEvent(event)) return true
+        if (INTEREST) hoverHint(event)
+        if (super.dispatchHoverEvent(event) || INTEREST && hintAnchor != null) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.isTouchExplorationActive() && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false
         return EXACT_NATIVE_VIEWS_ENABLED && isPointOverContractOverlay(event)
     }
@@ -1162,6 +1166,7 @@ class ExactCanvasView(
             if (LAYOUT_PANS) gestures.cancelLayoutPan()
             gestures.rememberTouchOrigin(event)
             gestures.pressWaits = false
+            if (INTEREST) endHint()
         }
         if (ExactPredictiveBack.ENABLED && predictiveBackTakes(event)) return true
         if (SWIPE_ROWS && action == MotionEvent.ACTION_UP && !dragging) swipes?.rowLift(event.x - downX, event.y - downY)
@@ -1206,6 +1211,7 @@ class ExactCanvasView(
             if (LAYOUT_PANS) downHit?.discardPans()
             if (draggingScroll) cancelScroll()
             dragging = false
+            if (INTEREST) endHint()
             if (!gestures.pressWaits) cancelActivePress()
             else if (action == MotionEvent.ACTION_UP) {
                 // The place of the moved control decides instead of the slop.
@@ -1274,6 +1280,7 @@ class ExactCanvasView(
                 if (SLIDERS) scene.holdSlider(this, hits, event)
                 if (SCROLL_ZOOM) scene.holdZoom(this, hits, event)
                 if (TEXT_SELECTION) scene.holdText(this, hits, event)
+                if (INTEREST) holdHint(hits, event)
                 val pressed = scene.nodes[downTargetId]
                 if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f &&
                     (!EXACT_VIDEO_CONTROLS_ENABLED || hits.videoTap == null) &&
@@ -1292,11 +1299,14 @@ class ExactCanvasView(
                 if (POINTER_EVENTS && handoffHit == null) pointers.began(hits.pointerId, event)
                 return true
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> return true
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                if (INTEREST) endHint()
+                return true
+            }
             MotionEvent.ACTION_MOVE -> {
                 // The finger can leave the tap radius and return within one batch.
                 for (i in 0 until event.historySize) {
-                    if (downTargetId == 0 && !(CONTEXT_MENUS && downHit?.contextId != 0)) break
+                    if (downTargetId == 0 && !(CONTEXT_MENUS && downHit?.contextId != 0) && !INTEREST) break
                     val dx = event.getHistoricalX(i) - event.x + x - downX
                     val dy = event.getHistoricalY(i) - event.y + y - downY
                     if (exceededTouchSlop(dx, dy, touchSlop.toFloat())) cancelActivePress()
@@ -1372,6 +1382,7 @@ class ExactCanvasView(
                 if (KEY_SURFACES && !dragging &&
                     !exceededTouchSlop(abs(x - downX), abs(y - downY), touchSlop.toFloat())
                 ) downHit?.let { focusKeys(it.keysId) }
+                if (INTEREST) liftHint(event)
                 if (draggingScroll) releaseScroll(owner, index) else releasePress(event, index, x, y, touchSlop.toFloat())
                 finishTouch()
                 return true
@@ -1496,6 +1507,7 @@ class ExactCanvasView(
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
         if (POINTER_EVENTS && !active) pointers.takeAway()
+        if (INTEREST && !active) endHint()
         ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
 
@@ -1505,6 +1517,7 @@ class ExactCanvasView(
         if (KEYFRAMES && visibility == VISIBLE) gestures.syncFromScene()
         if (LAYOUT_PANS && visibility != VISIBLE) gestures.cancelLayoutPan(downHit, drain = true)
         if (POINTER_EVENTS && visibility != VISIBLE) pointers.takeAway()
+        if (INTEREST && visibility != VISIBLE) endHint()
         ax.onSurfaceVisibilityChanged(visibility == VISIBLE)
     }
 
@@ -1531,6 +1544,7 @@ class ExactCanvasView(
     }
 
     override fun onDetachedFromWindow() {
+        if (INTEREST) endHint()
         touchOwner = -1
         if (TEXT_SELECTION) scene.endSelection(this)
         if (SWIPE_ROWS) swipes?.finishRows()

@@ -1,10 +1,7 @@
 //! Account packages bind one application, login configuration and origin (LLP 1231.000 D24).
 use super::*;
-use exact_auth_oauth::{
-    parse_endpoint, AuthError, HttpsTokenTransport, LoopbackHttpTransport, TokenResponse,
-    TokenTransport,
-};
-pub use exact_auth_oauth::{AuthConfig, Grant};
+use exact_auth_oauth::{parse_endpoint, AuthError};
+pub use exact_auth_oauth::{AuthConfig, Grant, TokenRequest};
 use exact_plan::collection::{Admission, CollectionPlan, ORIGIN};
 use url::Url;
 
@@ -33,15 +30,6 @@ impl Transport {
             "Set auth.issuer to a canonical HTTPS origin or http://127.0.0.1 with a fixed port."
                 .into(),
         )
-    }
-}
-
-impl TokenTransport for Transport {
-    fn exchange(&self, endpoint: &Url, form: &str) -> Result<TokenResponse, AuthError> {
-        match self {
-            Self::Loopback => LoopbackHttpTransport.exchange(endpoint, form),
-            Self::Https => HttpsTokenTransport.exchange(endpoint, form),
-        }
     }
 }
 
@@ -100,7 +88,12 @@ impl Account {
     /// portable and installed records disjoint even when the app IDs match.
     pub fn namespace(&self, id: &str, installed: bool, path: &Path) -> Result<String, String> {
         let mut scope = Sha256::new();
-        scope.update(serde_json::to_vec(&self.auth).map_err(|e| e.to_string())?);
+        // A changed request format, such as a new public key, keeps the account.
+        let login = AuthConfig {
+            token_request: None,
+            ..self.auth.clone()
+        };
+        scope.update(serde_json::to_vec(&login).map_err(|e| e.to_string())?);
         let role = if installed {
             "installed"
         } else if let Some(project) = &self.project {
@@ -132,8 +125,10 @@ impl Account {
         }
         origin::presentation(&envelope)?;
         let auth = &self.auth;
-        auth.validate()
-            .map_err(|_| "Invalid sign-in configuration")?;
+        auth.validate().map_err(|error| match error {
+            AuthError::InvalidConfig(help) => help,
+            _ => "Invalid sign-in configuration",
+        })?;
         let code = auth.grant == Grant::Code;
         if code && auth.callback_uri != format!("{}:/oauth", plan.app_id) {
             return Err("Set auth.callback to the app ID followed by :/oauth".into());

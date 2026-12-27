@@ -185,6 +185,30 @@ fn only_a_listening_scroller_that_snaps_selects_the_snap_changes() {
 }
 
 #[test]
+fn only_an_app_that_hears_a_pinch_selects_its_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attrs, selected) in [
+        (r#"gesture="pinch(min-delta=0.05)""#, false),
+        (r#"gesture="tap(taps=2)""#, false),
+        (r#"gesture="pinch" pinch=heard"#, true),
+        (r#"gesture="pinch" pinchrelease=heard"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state scale = 1\n  action heard(by: number, x: number, y: number):\n    scale = by\n  view:\n    column height=80 {attrs}:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("gestures/Pinches.kt"), selected, "{attrs}");
+        assert_eq!(has("PinchesStub.kt"), !selected, "{attrs}");
+        let flag = "--cfg=exact_pinch";
+        assert_eq!(features.link_flags.contains(&flag), selected, "{attrs}");
+    }
+}
+
+#[test]
 fn a_markdown_text_selects_its_runs_and_faces_select_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -1025,6 +1049,44 @@ fn only_an_own_spinbutton_ships_its_steps() {
             let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
             assert_eq!(verdict.is_ok(), right, "{role}, {class}: {verdict:?}");
         }
+    }
+}
+
+#[test]
+fn interestfor_selects_the_android_hint_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for attr in ["", "aria-describedby=\"tip\"", "interestfor=\"tip\""] {
+        write_contract(
+            app,
+            &format!(
+                r#"component App:
+  view:
+    column:
+      button "Save" {attr}
+      text "Save this draft" id="tip" role="tooltip" popover="hint"
+"#
+            ),
+        );
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let ships = attr.starts_with("interestfor");
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("controls/Interest.kt")),
+            ships
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("InterestStub.kt")),
+            !ships
+        );
+        let dex = ["exact.android.InterestKt".to_owned()].into();
+        assert_eq!(
+            crate::hybrid_verify::jni::verify(&plan, false, &dex, "").is_ok(),
+            ships
+        );
     }
 }
 

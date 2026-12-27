@@ -188,6 +188,8 @@ pub trait Resolved {
 pub trait Carries: Engine {
     /// Change one host fact for an authored test.
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict;
+    /// Read `persist` state from `store` at the first open, as a relaunched app does.
+    fn keep_settings(&mut self, _store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {}
     /// Drain the calls released since the last drain.
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>>;
     /// Dispatch a development carrier's typing and report the accepting field's policy.
@@ -327,6 +329,10 @@ impl Carries for CoreEngine {
 
     fn restore_scene_generation(&mut self, generation: u32) {
         CoreEngine::restore_scene_generation(self, generation)
+    }
+
+    fn keep_settings(&mut self, store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {
+        self.set_root_settings(store)
     }
 
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
