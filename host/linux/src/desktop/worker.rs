@@ -504,6 +504,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if MOTION && receipt.deliveries != host.deliveries() {
                 changed = true;
                 hold = None;
+                receipt.hold = None;
             }
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {

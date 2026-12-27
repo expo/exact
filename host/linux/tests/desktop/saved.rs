@@ -176,15 +176,22 @@ fn seeded_only_an_app_with_a_module_names_its_own_file() {
     );
 }
 
-/// The address can come from a server. Without a module of its own the app shows no file for it.
+/// The address can come from a server. Without a module of its own the app shows no file for it,
+/// also when it calls one of Exact's.
 #[test]
 fn seeded_only_an_app_with_a_module_opens_its_folder() {
     let folder = tempfile::tempdir().unwrap();
     let text = "component App:\n  view:\n    text \"No module\"\n";
-    for (page, opens) in [(PAGE, true), (text, false)] {
-        let root = tempfile::tempdir().unwrap();
+    let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
+    let copies = contract::compile_path(&packages.join("clipboard/tests/copy/app.contract"));
+    let own = |page| compile(tempfile::tempdir().unwrap().path(), page);
+    for (plan, opens) in [
+        (own(PAGE), true),
+        (own(text), false),
+        (copies.unwrap(), false),
+    ] {
         let mut images = api::Images::default();
-        images.open_saved(&compile(root.path(), page), Some(folder.path().into()));
+        images.open_saved(&plan, Some(folder.path().into()));
         let cache = Cache::new(images, mpsc::channel().0);
         assert_eq!(cache.permits("app:/data/red.png"), opens);
     }
