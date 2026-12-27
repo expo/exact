@@ -59,6 +59,9 @@ class GestureController(
         var pending = true
         var active = false
 
+        /** Whether a fade or keyframes can still show the box while its own opacity is zero. */
+        var shows = false
+
         /** The box's keyframes follow a drag. They move with it and ask for no frame of their own. */
         var follows = false
 
@@ -203,9 +206,10 @@ class GestureController(
     /** Whether a transition or keyframes draw a box of zero opacity, or start to with this revision. */
     internal fun showsClear(node: SceneNode): Boolean {
         if (node.motion?.fades != true) return false
-        val slot = styles[node.id]?.takeIf { it.generation == node.generation } ?: return node.hasKeyframes
-        return slot.style != node.motion || slot.opacity != node.opacity || slot.pending || slot.active ||
-            slot.follows || slot.sample.opacityOr(node.opacity) > 0f
+        // A gesture writes the opacity of its own box or photo, which then has no slot.
+        val slot = styles[node.id]?.takeIf { it.generation == node.generation }
+            ?: return node.hasKeyframes || node.id in registrations || node.id in photos
+        return slot.shows || slot.style.keyframes != node.motion?.keyframes
     }
 
     fun isReorderAutoScrolling(): Boolean = autoScrollListId != 0
@@ -419,7 +423,9 @@ class GestureController(
             if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
                 setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
             }
-            styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState())
+            styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState()).apply {
+                shows = old?.shows == true || node.hasKeyframes
+            }
         }
         syncReorderToNative(h)
         if (sampleVisuals(now)) ensureAnimating()
@@ -511,6 +517,7 @@ class GestureController(
         }
         if (styles.isEmpty()) return active
         val animate = !reducedMotion()
+        var changed = false
         for ((id, slot) in styles) {
             if (!slot.pending && !slot.active && !(KEYFRAMES && slot.follows)) continue
             val node = scene.nodes[id] ?: continue
@@ -546,9 +553,18 @@ class GestureController(
             if (m.observesRotate) sample.rotateDeg = (sample.rotateDeg - scene.transforms.angle(id)) % 360f
             sample.opacityOverride = if (m.fades && sample.opacity != node.opacity) sample.opacity else Float.NaN
             sample.opacity = 1f
+            // Other motion of a box that rests at zero cannot show it.
+            val shows = (slot.shows || slot.opacity > 0f || node.hasKeyframes) &&
+                (slot.pending || slot.active || slot.follows || sample.opacityOr(node.opacity) > 0f)
+            if (shows != slot.shows && node.opacity <= 0f) changed = true
+            slot.shows = shows
             if (node.hasKeyframes && seen != sample.opacityOr(node.opacity) > 0f) {
                 (hostView as? ExactCanvasView)?.onKeyframesShown()
             }
+        }
+        // A fade can end long before the next revision asks for images.
+        if (changed && scene.imageNodesByUrl.isNotEmpty()) hostView.post {
+            if (styles.isNotEmpty()) (hostView as? ExactCanvasView)?.onFadeEnded()
         }
         return active
     }

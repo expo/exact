@@ -1385,6 +1385,9 @@ class ExactCanvasView(
 
     internal fun onKeyframesShown() = ax.onKeyframesShown()
 
+    /** Images under a box that a fade no longer shows need no load. */
+    internal fun onFadeEnded() = onLocalScroll()
+
     fun enableImmediateLiveAnnouncements() = ax.enableImmediateLiveAnnouncements()
 
     fun syncAccessibilityTrackingBeforeDelta() = ax.syncTrackingBeforeDelta()

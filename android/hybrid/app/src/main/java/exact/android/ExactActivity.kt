@@ -1356,7 +1356,11 @@ open class ExactActivity : PlaybackLevelActivity() {
         val vpW = if (lastWindow.width > 0f) lastWindow.width else resources.displayMetrics.widthPixels / density
         val vpH = if (lastWindow.height > 0f) lastWindow.height else resources.displayMetrics.heightPixels / density
         val openCheck: (Int) -> Boolean = if (::dialogHost.isInitialized) dialogHost::isDialogOpen else { _ -> false }
-        syncSceneImageDemands(scene, images, density, vpW, vpH, canvasView.gestures::showsClear, openCheck)
+        val showsClear: (SceneNode) -> Boolean = {
+            val sheet = if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(it) else null
+            (sheet ?: canvasView).gestures.showsClear(it)
+        }
+        syncSceneImageDemands(scene, images, density, vpW, vpH, showsClear, openCheck)
     }
 
     private fun dispatchHttp(r: DecodedHttpRequest) {
