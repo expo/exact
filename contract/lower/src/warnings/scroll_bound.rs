@@ -36,7 +36,7 @@
 
 use super::width::{last, rows};
 use super::BOXES;
-use crate::scroll_bounds::limits_height;
+use crate::scroll_bounds::{has_height_limit, is_keyword};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use exact_kernel_style::style::IntrinsicSize;
@@ -288,10 +288,6 @@ fn definite(
 ) -> bool {
     let position = word(rows, "position");
     let positioned = matches!(position, Some(Some("absolute" | "fixed")));
-    let in_flow = matches!(
-        position,
-        Some(None | Some("static" | "relative" | "sticky"))
-    );
     // An absolutely positioned box's containing block: a route's is its
     // host's; another's is its parent when the parent says it is one.
     let block = route.unwrap_or(parent.positioned && parent.definite);
@@ -306,7 +302,7 @@ fn definite(
         || (route.is_none()
             && parent.column
             && parent.bounded
-            && in_flow
+            && in_flow(rows)
             && zero_min
             && flex.shrink.is_some_and(|s| s > 0.0))
 }
@@ -382,18 +378,27 @@ fn flex_column(tag: &str, rows: &[&Attr]) -> bool {
 }
 
 /// Whether a wrapper's content height is certainly its own min-content
-/// height: a box in flow that writes nothing that bounds it.
+/// height: a box in flow whose last rows leave nothing that bounds it.
 fn passes_content(rows: &[&Attr]) -> bool {
-    let bounds = rows.iter().any(|a| match a.name.as_str() {
-        "height" | "max-height" => limits_height(&a.value),
-        "aspect-ratio" | "navigationKey" | "popover" | "overflow" | "overflow-x"
-        | "overflow-y" => true,
-        "position" => {
-            !matches!(&a.value, Expr::Str(v, _) if matches!(v.trim(), "static" | "relative" | "sticky"))
-        }
-        _ => false,
-    });
-    !bounds
+    let sets = |name: &str, initial: &str| {
+        last(rows, name).is_some_and(|a| !is_keyword(&a.value, initial))
+    };
+    let overflows = ["overflow", "overflow-x", "overflow-y"];
+    in_flow(rows)
+        && !has_height_limit(rows.iter().copied())
+        && !sets("aspect-ratio", "auto")
+        && !overflows.iter().any(|name| sets(name, "visible"))
+        && !["navigationKey", "popover"]
+            .iter()
+            .any(|name| last(rows, name).is_some())
+}
+
+/// Whether the last `position` certainly keeps the element in flow.
+fn in_flow(rows: &[&Attr]) -> bool {
+    matches!(
+        word(rows, "position"),
+        Some(None | Some("static" | "relative" | "sticky"))
+    )
 }
 
 /// Automatic and intrinsic minima follow the wrapper's content.
@@ -418,14 +423,10 @@ fn min_height(rows: &[&Attr]) -> Option<bool> {
 /// does not have), shrinks from it (a scroller that cannot is content-tall
 /// whatever its wrapper's minimum), and has nothing else bounding its height.
 fn grows_unbounded(rows: &[&Attr]) -> bool {
-    let bounded = rows.iter().any(|a| match a.name.as_str() {
-        "min-height" => matches!(&a.value, Expr::Str(v, _) if IntrinsicSize::parse(v).is_some()),
-        "height" | "max-height" => limits_height(&a.value),
-        "position" => {
-            !matches!(&a.value, Expr::Str(v, _) if matches!(v.trim(), "static" | "relative" | "sticky"))
-        }
-        _ => false,
-    });
+    let least = last(rows, "min-height").map(|a| &a.value);
+    let bounded = !in_flow(rows)
+        || has_height_limit(rows.iter().copied())
+        || matches!(least, Some(Expr::Str(v, _)) if IntrinsicSize::parse(v).is_some());
     let flex = flex_of(rows);
     !bounded
         && flex.grow.is_some_and(|g| g > 0.0)
