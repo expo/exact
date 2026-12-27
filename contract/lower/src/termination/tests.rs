@@ -602,6 +602,8 @@ fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
     count = rows.slice(offset, other + 50).length
   action conditional:
     count = rows.slice(offset, (count > 0 ? other : offset) + 50).length
+  action started:
+    count = rows.slice(count > 0 ? other : offset, offset + 50).length
   action dynamic:
     count = rows.slice(offset, offset + other).length
   action tail:
@@ -624,10 +626,10 @@ fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
             .clone()
     };
     assert_eq!(
-        [steps(0), steps(5), steps(6)],
+        [steps(0), steps(6), steps(7)],
         [Bound::AtMost(51), Bound::AtMost(3), Bound::AtMost(51)]
     );
-    for i in 1..5 {
+    for i in 1..6 {
         assert!(
             matches!(steps(i), Bound::FromInput(_)),
             "{i}: {:?}",
