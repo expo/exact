@@ -521,6 +521,10 @@ fn build_admitted(request: &Request) -> Outcome {
         return usage(reason);
     }
     let host_str = request.host.unwrap_or("web");
+    let out = request.string("out").unwrap_or_default();
+    if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
+        return usage(format!("--out names a folder. Write `--out {dir}`."));
+    }
     if request.flag("link-resources")
         && (host_str != "android" || request.string("host-pack").is_none())
     {
