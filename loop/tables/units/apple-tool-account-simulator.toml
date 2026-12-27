@@ -30,6 +30,7 @@ paths = [
   "kernel/tables/schema.json",
   "loader/tests/refused_history.rs",
   "modules/apple-runtime/ExactAppModules.swift",
+  "modules/packages/background/tests/Follow.swift",
   "modules/packages/barcode-scanner/tests/ticket/Observe.swift",
   "modules/packages/clipboard/tests/article",
   "modules/packages/clipboard/tests/paste",
