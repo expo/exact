@@ -207,6 +207,10 @@ On iOS, `visibilityState` is `"hidden"` while the window's
 is in the background: the person went to the Home Screen or another app, or
 locked the screen. `hasFocus` is `true` while the scene is active. A call or
 Control Center over the app makes it `false` and leaves the page `"visible"`.
+To hide private content in the app switcher, cover it while `hasFocus` is
+`false`. iOS sends that change before the app enters the background, and [takes
+the switcher's picture](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)
+after it.
 An app with an account collection reads the scene state each time it mounts
 a view and follows that scene while the view is open.
 
