@@ -79,6 +79,7 @@ fn main() {
         ("route", "fixtures", "route-product"),
         ("extreme-math", "fixtures", "extreme-math"),
         ("theme-or-live", "fixtures", "theme-or-live"),
+        ("live-lengths", "fixtures", "live-lengths"),
         ("compact-top", "fixtures", "compact-top"),
     ];
     let fixtures = sources.into_iter().map(|(name, dir, stem)| {

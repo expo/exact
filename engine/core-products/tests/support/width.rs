@@ -359,3 +359,28 @@ fn a_choice_between_a_theme_length_and_a_live_one_follows_state() {
         );
     }
 }
+
+/// One sum can hold two live numbers in one unit.
+#[test]
+fn a_sum_of_two_live_numbers_follows_both() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/live-lengths.links.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/live-lengths.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let presses = ["first", "second", "both"];
+    let ids = ["sum", "rest", "scaled", "single"];
+    let width = |scene: &Snapshot, node| scene.item(node).unwrap().node.width;
+    let expected = [[10., 4.], [30., 4.], [30., -6.], [12., 8.]].map(|[n, m]| {
+        let rem = 17.;
+        [n + m, 390. - n - m, 2. * (n - m) * rem, n]
+    });
+    let full = CoreEngine::new(&plan, 7, measured()).unwrap();
+    assert_eq!(trace(full, &presses, &ids, width), expected);
+    let product = CoreEngine::<
+        { L.data.is_some() },
+        { edits(&L) },
+        { routes(&L) },
+        { L.selection() },
+    >::product(&plan, 7, measured(), L.in_column(StyleColumn::Web))
+    .unwrap();
+    assert_eq!(trace(product, &presses, &ids, width), expected);
+}

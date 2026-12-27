@@ -16,8 +16,8 @@ mod text;
 mod wire;
 
 pub(crate) use owner::substitutes;
-pub use parse::{box_template, font_size_template, math_function, nonnegative_row};
 pub(crate) use parse::{font_length, grid, is_env, names_math, refusal, signed};
+pub use parse::{length_template, math_function, nonnegative_row};
 #[doc(hidden)]
 pub use parse::{parse, Refused};
 
@@ -845,6 +845,9 @@ mod tests {
 
     #[test]
     fn a_font_template_marks_only_the_complete_interpolated_token() {
+        let font_size_template = |prefix: &str, suffix: &str| {
+            parse::length_template(StyleId::FontSize, &[prefix, suffix]).map(|(tree, _)| tree)
+        };
         assert_eq!(
             font_size_template("max(0px, ", "px)"),
             Some(Node::Max(vec![
@@ -875,6 +878,49 @@ mod tests {
             ("max(env(safe-area-inset-top), ", "px)"),
         ] {
             assert_eq!(font_size_template(prefix, suffix), None);
+        }
+    }
+
+    #[test]
+    fn a_template_of_two_numbers_joins_the_terms_of_one_sum() {
+        let input = |unit| Node::Env(EnvTerm::Input(unit));
+        let read = |pieces: &[&str]| length_template(StyleId::Width, pieces);
+        assert_eq!(
+            read(&["calc(", "px - ", "px)"]),
+            Some((input(Unit::Px), true))
+        );
+        // The first number carries the sign of both.
+        assert_eq!(
+            read(&["calc(100% - ", "px - ", "px)"]),
+            Some((
+                Node::Sum(vec![
+                    Node::Value(100., Unit::Percent),
+                    Node::Negate(Box::new(input(Unit::Px)))
+                ]),
+                false
+            ))
+        );
+        assert_eq!(
+            read(&["max(4px, (8px - ", "px) + ", "px)"]),
+            Some((
+                Node::Max(vec![
+                    Node::Value(4., Unit::Px),
+                    Node::Sum(vec![
+                        Node::Value(8., Unit::Px),
+                        Node::Negate(Box::new(input(Unit::Px)))
+                    ])
+                ]),
+                true
+            ))
+        );
+        for pieces in [
+            ["calc(", "px * 2 + ", "px)"],
+            ["calc(", "px + ", "rem)"],
+            ["max(", "px, ", "px)"],
+            ["calc(", "", "px)"],
+            ["calc(", "px + 1", "px)"],
+        ] {
+            assert_eq!(read(&pieces), None, "{pieces:?}");
         }
     }
 

@@ -8,8 +8,17 @@ use std::borrow::Cow;
 #[derive(Default)]
 pub(crate) struct OpenLengths<'a> {
     pub fixed: Vec<(Value, Declaration)>,
-    pub terms: Vec<(String, String, math::Source)>,
+    pub terms: Vec<Term>,
     pub unread: Vec<(Cow<'a, str>, Missing<'a>)>,
+}
+
+/// A calculation around one or two live numbers.
+pub(crate) struct Term {
+    /// The text before, between and after the numbers.
+    pub pieces: Vec<String>,
+    /// Whether the calculation takes the difference of two numbers rather than their sum.
+    pub subtracts: bool,
+    pub source: math::Source,
 }
 
 pub(crate) enum Missing<'a> {
@@ -71,36 +80,39 @@ pub(crate) fn open_lengths<'a>(
         let decl = parse(plan, binding, &value).filter(lowers)?;
         matches!(decl, Declaration::Set(_)).then_some((value, decl))
     };
-    let term = |prefix: &str, suffix: &str| {
-        let tree = if id == StyleId::FontSize {
-            calc::font_size_template(prefix, suffix)
-        } else {
+    let term = |pieces: &[&str]| {
+        if id != StyleId::FontSize {
             math::link_segments();
-            calc::box_template(prefix, suffix)
-        };
-        let term = math::Source::Template(tree.filter(|_| live)?);
-        term.lower(&mut Vec::new())?;
-        Some((prefix.into(), suffix.into(), term))
+        }
+        let (tree, subtracts) = calc::length_template(id, pieces).filter(|_| live)?;
+        let source = math::Source::Template(tree);
+        source.lower(&mut Vec::new())?;
+        Some(Term {
+            pieces: pieces.iter().map(|piece| piece.to_string()).collect(),
+            subtracts,
+            source,
+        })
     };
     let sources = open_results(plan, binding.expr, index, id, |texts, kept| {
         let found = (out.fixed.len(), out.terms.len());
         let mut read = std::collections::BTreeSet::new();
         let mut missed = Vec::new();
         let mut function = false;
-        for Text { head, tail, form } in texts {
-            let sample = match tail {
-                Some(tail) => format!("{head}1{tail}"),
-                None => head.clone(),
+        for Text { head, tails, form } in texts {
+            let pieces = |head| -> Vec<&str> {
+                std::iter::once(head)
+                    .chain(tails.iter().map(String::as_str))
+                    .collect()
             };
+            let sample = pieces(head).join("1");
             let before = (out.fixed.len(), out.terms.len());
             let needed = needs_link(plan, binding, &Value::str(&sample));
-            match tail {
-                _ if !needed => {}
+            if needed && tails.is_empty() {
+                out.fixed.extend(whole(head));
+            } else if needed {
                 // A live number can bring the sign that stands before it.
-                Some(tail) => out
-                    .terms
-                    .extend(term(head, tail).or_else(|| term(head.strip_suffix('-')?, tail))),
-                None => out.fixed.extend(whole(head)),
+                let signed = || term(&pieces(head.strip_suffix('-')?));
+                out.terms.extend(term(&pieces(head)).or_else(signed));
             }
             if !needed || before != (out.fixed.len(), out.terms.len()) {
                 read.insert(form);
@@ -144,7 +156,7 @@ pub(crate) fn open_lengths<'a>(
             }
             Source::Template(head, tail) => {
                 let (prefix, suffix) = (plan.str(head), plan.str(tail));
-                if let Some(term) = term(prefix, suffix) {
+                if let Some(term) = term(&[prefix, suffix]) {
                     out.terms.push(term);
                     continue;
                 }

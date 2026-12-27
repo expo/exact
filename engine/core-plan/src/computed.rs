@@ -576,6 +576,28 @@ pub fn math_px(value: &Value, prefix: &str, suffix: &str) -> Option<[u8; 8]> {
     Some((px + 0.).to_le_bytes())
 }
 
+/// Read two terms of one sum as one amount, or their difference if the calculation subtracts one.
+pub fn math_px_sum(
+    value: &Value,
+    prefix: &str,
+    between: &str,
+    suffix: &str,
+    subtracts: bool,
+) -> Option<[u8; 8]> {
+    let words = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    let (first, second) = words.split_once(between)?;
+    let (first, second) = (
+        parse_css_number_open(first)?,
+        parse_css_number_open(second)?,
+    );
+    let px = if subtracts {
+        first - second
+    } else {
+        first + second
+    };
+    Some((px + 0.).to_le_bytes())
+}
+
 // Keep the kernel and the wide-colour machinery out of generated products.
 #[path = "../../../color/src/legacy.rs"]
 mod legacy;

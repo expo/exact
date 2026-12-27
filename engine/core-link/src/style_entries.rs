@@ -615,16 +615,35 @@ pub(super) fn style_entries<const EMIT: bool>(
                         }
                         arm(&v, d)?;
                     }
-                    for (prefix, suffix, source) in lengths.terms {
+                    for style::Term {
+                        pieces,
+                        subtracts,
+                        source,
+                    } in lengths.terms
+                    {
                         table_choices.insert(binding);
                         record(
                             index,
-                            &format!("input {prefix:?} {suffix:?}"),
+                            &format!(
+                                "input {}",
+                                pieces
+                                    .iter()
+                                    .map(|p| format!("{p:?}"))
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            ),
                             Some(&source),
                         )?;
                         let root = u16::try_from(link_math(source, &mut insets)?).ok()?;
+                        let read = match &pieces[..] {
+                            [prefix, between, suffix] => format!(
+                                "math_px_sum(v, {prefix:?}, {between:?}, {suffix:?}, {subtracts})"
+                            ),
+                            [prefix, suffix] => format!("math_px(v, {prefix:?}, {suffix:?})"),
+                            _ => return None,
+                        };
                         open_values.insert(format!(
-                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::math_px(v, {prefix:?}, {suffix:?}) {{ return Some(Set(MathPx({root}, px))); }} }}",
+                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::{read} {{ return Some(Set(MathPx({root}, px))); }} }}",
                             b.id, b.written
                         ));
                     }

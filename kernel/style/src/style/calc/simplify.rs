@@ -210,6 +210,59 @@ fn settle(children: &mut Vec<Node>) {
     children.insert(first, node);
 }
 
+/// The live terms that a sum adds, in order: their units, and whether each is subtracted.
+fn live_terms(node: &Node, terms: &mut Vec<(Unit, bool)>) {
+    let input = |n: &Node| match n {
+        Node::Env(EnvTerm::Input(unit)) => Some(*unit),
+        _ => None,
+    };
+    match node {
+        Node::Sum(c) => c.iter().for_each(|c| live_terms(c, terms)),
+        Node::Negate(c) => terms.extend(input(c).map(|unit| (unit, true))),
+        n => terms.extend(input(n).map(|unit| (unit, false))),
+    }
+}
+
+/// Let the first of two live terms of one sum stand for both. Returns whether it is their
+/// difference, or `None` if no sum adds the two in one unit.
+pub(super) fn join_inputs(node: &mut Node) -> Option<bool> {
+    let mut terms = Vec::new();
+    live_terms(node, &mut terms);
+    if let [(first, a), (second, b)] = terms[..] {
+        if first != second {
+            return None;
+        }
+        drop_last_input(node);
+        return Some(a != b);
+    }
+    match node {
+        Node::Value(..) | Node::Env(..) => None,
+        Node::Sum(c) | Node::Product(c) | Node::Min(c) | Node::Max(c) => {
+            c.iter_mut().find_map(join_inputs)
+        }
+        Node::Negate(c) | Node::Invert(c) => join_inputs(c),
+        Node::Clamp(c) => c.iter_mut().flatten().find_map(join_inputs),
+    }
+}
+
+fn drop_last_input(node: &mut Node) {
+    let Node::Sum(children) = node else { return };
+    let mut terms = Vec::new();
+    let last = children.iter().rposition(|c| {
+        live_terms(c, &mut terms);
+        !terms.is_empty()
+    });
+    let Some(last) = last else { return };
+    if matches!(children[last], Node::Sum(_)) {
+        drop_last_input(&mut children[last]);
+    } else {
+        children.remove(last);
+    }
+    if children.len() == 1 {
+        *node = children.pop().expect("one child");
+    }
+}
+
 /// A Sum node: its sums' children taken in, its values of one unit added
 /// into one (a zero kept: it is never simply removed), one child left the
 /// child.

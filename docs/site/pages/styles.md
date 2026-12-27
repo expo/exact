@@ -878,7 +878,9 @@ The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${ga
 
 To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
 
-**Limits.** A calculation holds one changing number. If two pixel values change, combine them inside one slot, as in `` width=`calc(50% - ${gap + inset}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+Two changing numbers in one unit can be added or subtracted, as in `` width=`calc(50% - ${gap}px - ${inset}px)` ``.
+
+**Limits.** A calculation holds one changing number, or two that one sum adds in the same unit. Combine others inside one slot, as in `` width=`calc(50% - ${gap + inset + edge}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
 
 ## SwiftUI's spacing
 
