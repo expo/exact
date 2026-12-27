@@ -141,7 +141,6 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             val gXOff = FloatArray(count)
             val gYOff = FloatArray(count)
             val totalAdvance = shaped.advance
-            var pen = 0f
             var lastWeight = NO_OVERRIDE
             var lastItalic = NO_OVERRIDE
             for (i in 0 until count) {
@@ -158,25 +157,20 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
                     lastItalic = ital
                 }
                 gIds[i] = shaped.getGlyphId(i)
-                val gx = shaped.getGlyphX(i)
-                val gy = shaped.getGlyphY(i)
-                // For combining marks / diacritics (e.g. Arabic harakat, Devanagari matras,
-                // Thai tone marks), TextRunShaper can report gx[i+1] < gx[i] or equal gx.
-                // Advance monotonically along the high-water pen so every glyph's visual x
-                // (`pen + xOffset`) reproduces `gx` exactly instead of drifting backward.
-                val nextX = if (i + 1 < count) shaped.getGlyphX(i + 1) else totalAdvance
-                val adv = if (i + 1 == count) {
-                    (totalAdvance - pen).coerceAtLeast(0f)
-                } else {
-                    (nextX - pen).coerceAtLeast(0f)
-                }
-                gAdv[i] = adv
-                gXOff[i] = gx - pen
-                gYOff[i] = -gy
-                pen += adv
+                gXOff[i] = shaped.getGlyphX(i)
+                gYOff[i] = -shaped.getGlyphY(i)
             }
-            val gUtf16 = glyphUnits(safeStart, FloatArray(count) { shaped.getGlyphX(it) }, safeLen, faces.size, isRtl) {
+            val gUtf16 = glyphUnits(context, safeStart, safeLen, gXOff, faces.size, isRtl) {
                 FloatArray(safeLen).also(::measure)
+            }
+            var pen = 0f
+            for (i in 0 until count) {
+                // Convert positions to offsets in place. A mark can precede its base
+                // and sit to its right, so the pen must never follow it backwards.
+                val nextX = if (i + 1 < count) gXOff[i + 1] else totalAdvance
+                gAdv[i] = (nextX - pen).coerceAtLeast(0f)
+                gXOff[i] -= pen
+                pen += gAdv[i]
             }
             return packRun(totalAdvance, faces, gIds, gFaces, gAdv, gXOff, gYOff, gUtf16)
         }
@@ -198,32 +192,51 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         return packRun(total, faces, gIds, gFaces, advances, gXOff, gYOff, gUtf16)
     }
 
-    // PositionedGlyphs has no source indices. One font with a glyph for each UTF-16 unit
-    // needs no widths. Otherwise a ligature, a mark or a surrogate pair shifts the glyphs
-    // behind it. Paint assigns the cluster's width to its first unit, so the sums of those
-    // widths, from the left, are where the clusters begin.
-    // A glyph belongs to the cluster that begins nearest to it. Do not go by advances:
-    // a mark can come before its letter and to its right, as in pointed Hebrew, and
-    // the glyph before the mark then seems to reach into that letter.
+    // PositionedGlyphs has no source indices. Paint puts each cluster's advance on
+    // its first UTF-16 unit. Walk those spans from the left in either direction.
     internal fun glyphUnits(
-        start: Int, x: FloatArray, length: Int, fonts: Int, rtl: Boolean, widths: () -> FloatArray,
+        context: String, start: Int, length: Int, x: FloatArray, fonts: Int, rtl: Boolean, widths: () -> FloatArray,
     ): IntArray {
-        fun source(unit: Int) = start + if (rtl) length - 1 - unit else unit
-        if (fonts == 1 && x.size == length) return IntArray(length, ::source)
-        val units = widths().also { if (rtl) it.reverse() }
-        val edges = FloatArray(units.size)
-        for (i in 1..units.lastIndex) edges[i] = edges[i - 1] + units[i - 1]
-        var unit = 0
-        return IntArray(x.size) { i ->
-            while (unit > 0 && x[i] - edges[unit - 1] < edges[unit] - x[i]) unit--
-            // Units without a width share an edge with the next cluster. Take the last.
-            while (unit < edges.lastIndex &&
-                (edges[unit + 1] == edges[unit] || edges[unit + 1] - x[i] <= x[i] - edges[unit])
-            ) {
-                unit++
-            }
-            source(unit)
+        if (x.isEmpty()) return IntArray(0)
+        fun unit(i: Int) = if (rtl) length - 1 - i else i
+        // Outside ASCII a ligature and a decomposed letter can cancel in the count.
+        fun asciiLetter(i: Int) = context[i] in 'A'..'Z' || context[i] in 'a'..'z'
+        if (fonts == 1 && x.size == length && (start until start + length).all(::asciiLetter)) {
+            return IntArray(length) { start + unit(it) }
         }
+
+        val advances = widths()
+        val offsets = IntArray(x.size)
+        var glyph = 0
+        var source = start
+        var edge = 0f
+        var previousWidth = 0f
+        for (i in advances.indices) {
+            val index = unit(i)
+            val width = advances[index]
+            if (width <= 0f) continue
+            if (previousWidth > 0f) {
+                // Allow half a pixel of rounding and a small left overhang on a leading mark.
+                val tolerance = maxOf(0.5f, minOf(previousWidth, width) / 8)
+                while (glyph < x.size && x[glyph] < edge - tolerance) offsets[glyph++] = source
+
+                // A trailing mark can sit on or past the next edge. In है दी the
+                // vowel and the space start there. Keep the last glyph for the space.
+                var mark = start + index - 1
+                while (!rtl && mark > source && glyph + 1 < x.size &&
+                    x[glyph + 1] <= maxOf(edge + 0.5f, x[glyph]) &&
+                    Character.getType(context[mark]) == Character.NON_SPACING_MARK.toInt()
+                ) {
+                    offsets[glyph++] = source
+                    mark--
+                }
+            }
+            source = start + index
+            edge += width
+            previousWidth = width
+        }
+        offsets.fill(source, glyph)
+        return offsets
     }
 
     private fun packRun(
