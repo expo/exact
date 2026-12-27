@@ -8,6 +8,7 @@ import {cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writ
 import {join, resolve} from 'node:path';
 import {checkAppHead, checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, withPublicationHost,
   withStaticHandler} from './publication-host.mjs';
+import {staticPublication} from '../../serve/static-publication.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {literalSource} from './admission-fixtures.mjs';
 import {countDoors, pressModule, publicationCLI, seedPress} from './literal-browser.mjs';
@@ -299,6 +300,27 @@ test('the host refuses a recorded continuation the press loader does not open', 
     for (const [path, html] of saved) writeFileSync(path, html);
     writeFileSync(record, original);
   }
+}, 60000);
+
+test('a page whose only script is an external head script needs its recorded policy', async () => {
+  const src = 'https://stats.example/s.js';
+  const {out} = publishSite('linked-head', 'component App\n  view\n    text "Home"\n', true, false, null,
+    {host: {web: {head: [{script: {src, async: true}}]}}});
+  const record = out + '.json', original = readFileSync(record, 'utf8'), document = join(out, 'index.html');
+  const html = readFileSync(document, 'utf8'), scripts = html.match(/<script\b[^>]*>[^]*?<\/script>/g);
+  assert.deepEqual(scripts.map(script => script.includes(src)), [true], 'the page has one script, in a file');
+  await withPublicationHost(out, origin =>
+    checkResponsePolicy(origin, JSON.parse(original).result.head_policies['index.html']));
+  const envelope = JSON.parse(original);
+  delete envelope.result.head_policies['index.html'];
+  writeFileSync(record, JSON.stringify(envelope));
+  await refusesToListen(out, /Missing recorded policy for index\.html/);
+  // Without its script the page has nothing for a policy to name.
+  const plain = html.replace(scripts[0], '');
+  envelope.artifacts.find(({path}) => path.endsWith('/index.html')).revision = createHash('sha256').update(plain).digest('hex');
+  writeFileSync(document, plain);
+  writeFileSync(record, JSON.stringify(envelope));
+  assert.equal((await staticPublication(out)('/')).status, 200);
 }, 60000);
 
 test('relative envelope paths resolve from another working directory', async () => {
