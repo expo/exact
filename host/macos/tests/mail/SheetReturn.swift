@@ -59,6 +59,7 @@ extension ExactMacAppDelegate {
     editor.string = "test"
     check(sheet.makeFirstResponder(editor))
     editor.selectAll(nil)
+    NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: sheet)
     let paste = key(sheet, "V", 9, [.command, .shift])
     check(sheet.performKeyEquivalent(with: paste))
     func count() -> String? { find("commands").flatMap { host.snapshot?.text($0) } }
@@ -81,12 +82,16 @@ extension ExactMacAppDelegate {
         "after return \(draft.string), opener \(window.firstResponder === opener)")
     }
     if !expectsWorker {
-      open()
-      press("finish")
-      check(host.routeSheets.transitioning)
-      check(window.makeFirstResponder(view("remove")))
-      closed()
-      check(window.firstResponder === view("remove"), "overrode a later focus change")
+      for target in [view("remove"), nil, host, opener] {
+        open()
+        if target === opener { check(window.makeFirstResponder(view("remove"))) }
+        press("finish")
+        check(host.routeSheets.transitioning)
+        check(window.makeFirstResponder(target))
+        let chosen = window.firstResponder
+        closed()
+        check(window.firstResponder === chosen, "overrode a later focus change")
+      }
       open()
       press("finish")
       check(host.routeSheets.transitioning)

@@ -172,8 +172,9 @@ final class AppRouteSheets {
     let presenter = sheet.presenter
     let current = presenter?.firstResponder
     let moved =
-      current !== sheet.responder && current !== sheet.previous && current !== presenter
-      && current !== host
+      sheet.request != nil
+      ? current !== sheet.responder
+      : current !== sheet.previous && current !== presenter && current !== host
     settle(host)
     guard !transitioning, let presenter, macInputWindow(host) === presenter, !moved else { return }
     if let request = sheet.request,
