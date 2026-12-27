@@ -438,12 +438,14 @@ internal fun testNowrapInk() {
     check(!cuts()) { "a box fitted to its line" }
     line("four")
     label.layoutSample = doubleArrayOf(0.0, 0.0, 15.0, 10.0)
-    check(cuts()) { "a box that animates cuts its text" }
+    check(cuts()) { "a box that changes size cuts its text" }
+    label.layoutSample = doubleArrayOf(9.0, 0.0, 20.0, 10.0)
+    check(!cuts()) { "a box that only moves" }
     label.layoutSample = null
 
     // The runs of a paragraph are laid out on a device only.
     label.children = intArrayOf(2)
-    label.cachedLayout = StaticLayout.Builder.obtain("", 0, 0, TextPaint(), 1).build()
+    label.cachedLayout = StaticLayout.Builder.obtain("", 0, 0, TextPaint().apply { color = -1 }, 1).build()
     label.cachedLayoutWidthPx = 40
     label.singleLineWidthPx = 41f
     check(cuts()) { "a paragraph wider than its box" }

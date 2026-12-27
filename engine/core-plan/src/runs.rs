@@ -114,11 +114,12 @@ pub fn inline_pills(p: &Plan) -> bool {
     })
 }
 
-/// The text view must own a single paragraph and be the one drawing its lines.
+/// The text view must own a single paragraph and be the one drawing its lines. Android's canvas
+/// selects in the lines of either renderer.
 pub(super) fn native_paragraph<const SELECT: u32>(
     mounts: &crate::Mounts<'_, SELECT>,
     id: NodesId,
-    uikit: bool,
+    host: crate::AdmissionHost,
     glyph_sites: &mut Option<alloc::collections::BTreeSet<u32>>,
 ) -> bool {
     use NodeType::{Control, Pressable, Text, TextInput};
@@ -131,13 +132,14 @@ pub(super) fn native_paragraph<const SELECT: u32>(
             .map(|(i, _)| i as u32)
             .collect()
     });
+    let canvas = host == crate::AdmissionHost::AndroidCanvas;
     for at in mounts.ancestors_until(Some(id), None, None, |_, _, _| false) {
         let node = p.node(at);
         // UIKit can wrap a long token in the frame the inline solver measured.
-        let native_wrap = uikit
+        let native_wrap = host == crate::AdmissionHost::UIKit
             && at == id
             && crate::tier2::promotions(p, &node).all(|(style, _)| style == StyleId::OverflowWrap);
-        if (promoted.contains(&at.0) && !native_wrap)
+        if (!canvas && promoted.contains(&at.0) && !native_wrap)
             || (at != id
                 && matches!(
                     NodeType::from_wire(node.node_type),
@@ -146,7 +148,8 @@ pub(super) fn native_paragraph<const SELECT: u32>(
         {
             return false;
         }
-        if !promoted.is_empty()
+        if !canvas
+            && !promoted.is_empty()
             && styles(p, &node).any(|(id, b)| {
                 matches!(id, StyleId::OverflowWrap | StyleId::TextAlign)
                     && b.direct_text(p).is_none()
@@ -184,14 +187,15 @@ pub(super) fn split_paragraphs<const SELECT: u32>(
     split
 }
 
-/// AppKit's reader knows the text, speech, font, colour, press, hover and horizontal padding of a
+/// AppKit's reader knows the text, language, speech, font, colour, press, hover and horizontal padding of a
 /// run, and shows the run's background and border behind its text. It cannot hide a run.
 fn reader_run(p: &Plan, n: &NodesRow) -> bool {
     if n.node_type == NodeType::Image as u8 {
         return run_symbol(p, n);
     }
     use PropId::{
-        AccessibilityRole, AccessibilitySpeakAs, FontShorthand, Href, SemanticTag, TestId, Text,
+        AccessibilityRole, AccessibilitySpeakAs, FontShorthand, Href, Lang, SemanticTag, TestId,
+        Text,
     };
     use StyleId::*;
     let mut events = n.handlers.iter().map(|h| p.handler(h).event);
@@ -208,6 +212,7 @@ fn reader_run(p: &Plan, n: &NodesRow) -> bool {
                     || b.is_prop(Href)
                     || b.is_prop(TestId)
                     || b.is_prop(FontShorthand)
+                    || b.is_prop(Lang)
                     || b.is_prop(AccessibilitySpeakAs)
                     || b.is_prop(AccessibilityRole)
                         && (!b.written

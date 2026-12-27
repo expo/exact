@@ -565,6 +565,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
   view:
     column:
       button "Resize" press=resize testId="resize"
+      view testId="drawer" width=120 height=(wide ? 80 : 40) scale=1.5 transform-origin="left top" transition="height 200ms linear"
       view testId="panel" width=(wide ? 240 : 180) height=100 scale=0.5 transform-origin="left center" transition="scale 200ms ease-in"
       view testId="badge" width=120 height=80 scale=1.25 transform-origin="75% 10px"
       view testId="default" width=120 height=80 scale=1.25
@@ -593,6 +594,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
         _ => panic!("missing {name}"),
     };
     let resize = find("resize");
+    let drawer = find("drawer");
     let panel = find("panel");
     let badge = find("badge");
     let centered = find("default");
@@ -603,7 +605,11 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!(initial.transitions, 1 | 32);
     assert_eq!(initial.scale_timing.duration, 0.2);
     assert_eq!(initial.scale_timing.curve, 2);
+    // A height on the way moves the pivot of a scale that stays.
+    let still = row(&snapshot, drawer);
+    assert_eq!((still.tx, still.ty, still.transitions), (30., 10., 8 | 32));
     let corner = row(&snapshot, badge);
+    assert_eq!(corner.transitions, 0);
     assert_eq!((corner.tx, corner.ty), (-7.5, 7.5));
     let middle = row(&snapshot, centered);
     assert_eq!((middle.tx, middle.ty), (0., 0.));
@@ -615,6 +621,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut snapshot);
     assert_eq!(row(&snapshot, panel).tx, -60.);
+    assert_eq!(row(&snapshot, drawer).ty, 20.);
 }
 
 include!("native_views/accessibility.rs");
@@ -1421,11 +1428,12 @@ fn markdown_return_mode_tracks_the_live_editor() {
       textarea bind=body testId="body" aria-label="Body" markup=(step == 2 ? "none" : "markdown") data-markdown-paragraphs=(step == 0 ? none : some(step == 3 ? "false" : "true"))
       textarea bind=body testId="blocks" aria-label="Blocks" markup="markdown" -exact-block-handles=true data-markdown-paragraphs=(step == 1 ? some("true") : none)
       textarea bind=body testId="smart" aria-label="Smart" markup="markdown" -exact-smart-dashes=true
+      textarea bind=body testId="own" aria-label="Own words" writingsuggestions=(step == 1)
       button "Next" testId="next" press=advance
 "#;
-    let names = ["body", "blocks", "smart", "next"];
+    let names = ["body", "blocks", "smart", "own", "next"];
     let (mut engine, mut snapshot, nodes) = mount(compile_app(manifest, source).unwrap(), &names);
-    let [body, blocks, smart, next] = nodes[..] else {
+    let [body, blocks, smart, own, next] = nodes[..] else {
         unreachable!()
     };
     for (step, expected) in [1, 2, 0, 1, 2].into_iter().enumerate() {
@@ -1439,6 +1447,12 @@ fn markdown_return_mode_tracks_the_live_editor() {
         // The system replaces neither quotes nor dashes in Markdown source.
         let off = if expected == 0 { 0 } else { 3 };
         assert_eq!(row.substitutions_off, off, "step {step}");
+        let (row, _) = snapshot.row::<exact_scene::FieldHints>(own).unwrap();
+        assert_eq!(
+            row.substitutions_off,
+            if step == 1 { 0 } else { 8 },
+            "step {step}"
+        );
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(blocks).unwrap();
         assert_eq!(row.markdown, if step == 1 { 6 } else { 5 }, "step {step}");
     }

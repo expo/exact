@@ -76,6 +76,10 @@ impl Select {
             let row = object.downcast_ref::<ListItem>().unwrap();
             let label = Label::builder().xalign(0.).build();
             label.connect_map(|label| {
+                // GTK makes a row when it shows it.
+                if let Some(menu) = label.ancestor(DropDown::static_type()) {
+                    label.set_direction(menu.direction());
+                }
                 if let Some(item) = label
                     .parent()
                     .filter(|w| w.accessible_role() == gtk4::AccessibleRole::ListItem)
@@ -251,6 +255,18 @@ enum Holder {
     Touch(gdk::EventSequence),
 }
 
+/// The least distance between two marks of a slider, and how much shorter than the slider the
+/// line of its marks is, in pixels.
+const MARK_GAP: f64 = 8.;
+const MARK_INSET: f64 = 30.;
+
+/// What a checkbox, a switch or a slider shows.
+pub(super) struct Form {
+    pub state: FormState,
+    /// The suggestions of a slider that it can hold.
+    pub marks: Vec<f64>,
+}
+
 struct Drag {
     holder: Holder,
     from: f64,
@@ -265,6 +281,8 @@ struct Drag {
 pub(super) struct Slide {
     pub widget: gtk4::Scale,
     shown: Cell<Option<FormState>>,
+    marks: RefCell<Vec<f64>>,
+    padding: RefCell<native::Background>,
     drag: RefCell<Option<Drag>>,
     target: Target,
     tx: Sender<Action>,
@@ -287,6 +305,8 @@ impl Slide {
         let slide = Rc::new(Self {
             widget,
             shown: Cell::new(None),
+            marks: RefCell::default(),
+            padding: RefCell::default(),
             drag: RefCell::new(None),
             target,
             tx,
@@ -342,6 +362,29 @@ impl Slide {
         });
         slide.widget.add_controller(events);
         slide
+    }
+
+    /// Mark the suggestions while each has room beside the next one.
+    fn mark(&self, marks: &[f64], [min, max]: [f64; 2], width: f64) {
+        let gap = MARK_GAP * (max - min) / (width - MARK_INSET).max(1.);
+        let crowded = marks.windows(2).any(|pair| pair[1] - pair[0] < gap);
+        let marks = if crowded { &[] } else { marks };
+        if *self.marks.borrow() != marks {
+            self.widget.clear_marks();
+            for &at in marks {
+                self.widget.add_mark(at, gtk4::PositionType::Bottom, None);
+            }
+            // Marks make the slider taller, and layout gives it the height of a plain one.
+            let padding = if marks.is_empty() {
+                ""
+            } else {
+                "padding-top: 2px; padding-bottom: 2px;"
+            };
+            self.padding
+                .borrow_mut()
+                .apply(&self.widget, padding.into());
+            self.marks.replace(marks.to_vec());
+        }
     }
 
     fn send(&self, edit: ControlEdit) {
@@ -456,8 +499,8 @@ fn contact(slider: &Widget, event: &gdk::Event) -> Option<Contact> {
     })
 }
 
-pub(super) fn apply(w: &Widget, form: &FormState, kept: Option<&Kept>) {
-    match *form {
+pub(super) fn apply(w: &Widget, form: &Form, width: i32, kept: Option<&Kept>) {
+    match form.state {
         FormState::Toggle { checked, mixed } => {
             if let Some(check) = w.downcast_ref::<gtk4::CheckButton>() {
                 check.set_inconsistent(mixed);
@@ -476,12 +519,13 @@ pub(super) fn apply(w: &Widget, form: &FormState, kept: Option<&Kept>) {
             let Some(Kept::Range(slide)) = kept else {
                 unreachable!("a range keeps its slider")
             };
-            slide.shown.set(Some(*form));
+            slide.shown.set(Some(form.state));
             let step = step.unwrap_or_else(|| ((max - min) / 100.).max(f64::EPSILON));
             slide
                 .widget
                 .adjustment()
                 .configure(value, min, max, step, step * 10., 0.);
+            slide.mark(&form.marks, [min, max], width.into());
         }
     }
 }

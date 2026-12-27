@@ -6,14 +6,16 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-/// Builds and runs the app in an empty folder with the bridge in it. The host library is a stub,
-/// because the sheet uses none of its answers.
+/// Builds and runs the app in an empty folder with the bridge in it. The host library is a stub that
+/// counts its calls, because the sheet uses none of its answers.
 const IOS: &str = r#"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 target=arm64-apple-ios16.0-simulator
 swift() { xcrun swiftc -sdk "$sdk" -target $target -parse-as-library -swift-version 5 "$@"; }
-sed -n 's/.*\(exact_sdui_[a-z0-9_]*\)(.*/long \1(void) { return 1; }/p' \
-  "$root/sdui/include/exact_sdui.h" > stubs.c
+header=$root/sdui/include/exact_sdui.h
+sed -n 's/.*\(exact_sdui_[a-z0-9_]*\)(.*/long \1_calls; long \1(void) { return ++\1_calls; }/p' \
+  "$header" > stubs.c
+printf '#include "%s"\nextern long exact_sdui_dismiss_artifact_sheet_calls;\n' "$header" > stubs.h
 xcrun clang -isysroot "$sdk" -target $target -c stubs.c
 swift -module-name ExactVectors -emit-library -static -emit-module \
   "$root/apple/vectors/swift/VectorRecord.swift" "$root/apple/vectors/swift/VectorView.swift"
@@ -29,7 +31,7 @@ cat > Sheet.app/Info.plist <<'PLIST'
   <key>UILaunchScreen</key><dict/>
 </dict></plist>
 PLIST
-swift -import-objc-header "$root/sdui/include/exact_sdui.h" -I . stubs.o libExactVectors.a \
+swift -import-objc-header stubs.h -I . stubs.o libExactVectors.a \
   bridge.swift "$root/sdui/apple/ArtifactSheetTests.swift" \
   "$root/host/macos/tests/NetworkRoads.swift" -o Sheet.app/Sheet
 cp demo.html Sheet.app
@@ -207,6 +209,26 @@ fn seeded_a_document_in_the_ios_sheet_reaches_no_network() {
                 "forName: \"other\",",
                 "a closed sheet still speaks",
             ),
+            (
+                "if closingSheet == nil { show() }",
+                "if true { show() }",
+                "a sheet over another closes",
+            ),
+            (
+                "self.activeSheet === sheet",
+                "true",
+                "a sheet over another closes",
+            ),
+            (
+                "if isBeingDismissed { onClosed?() }",
+                "",
+                "the host library keeps the sheet",
+            ),
+            (
+                "presenter.dismiss(animated: true) {",
+                "sheet.dismiss(animated: true) {",
+                "an alert keeps the sheet open",
+            ),
         ],
     );
 }
@@ -232,6 +254,11 @@ fn seeded_a_document_in_the_android_sheet_reaches_no_network() {
             (trusted, "", "a call inside a child"),
             ("isMainFrame && ", "", "heard by the app"),
             ("if (count <= 64)", "", "heard 202 texts"),
+            (
+                "if (activeSheet !== sheet) return",
+                "",
+                "a closed sheet still speaks",
+            ),
             // Without the default policy, `innerHTML` throws.
             (
                 "createPolicy(\"default\"",

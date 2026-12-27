@@ -39,7 +39,7 @@ pub fn button_fits(style: &BoxStyle, parent: Option<Display>) -> bool {
     matches!(
         style.display,
         Display::Block | Display::Flex | Display::Grid
-    ) && style.size[0] == LengthValue::Auto
+    ) && style.size[0].is_auto()
         && style.float == FloatSide::None
         && !crate::positioned(style)
         && matches!(parent, Some(Display::Block | Display::InlineBlock))

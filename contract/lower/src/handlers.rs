@@ -76,6 +76,13 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        if event == "scrollsnapchange" && !matches!(tag, "scroll" | "list") {
+            return err(
+                "lower-attr-tag",
+                format!("`scrollsnapchange` fires at the scroller that snaps, and this is a `{tag}`. Put it on the `scroll` or `list` with `scroll-snap-type`"),
+                a.span,
+            );
+        }
         let (action, _) = contract_syntax::switched_handler(event, &a.value);
         let (name, args, ai, action_param_tys) = self.action_target(action, a.span)?;
         // The view is inlined, so a handler behind a child's `action`

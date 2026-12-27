@@ -39,12 +39,18 @@
   }
 
   // `play` tells a change of state from an image that loads or a window that changes size. `again`
-  // starts the running motions anew over a layout that can have changed.
-  function check(play, again = play) {
+  // starts the running motions anew over a layout that can have changed. `land` puts each box that
+  // moved at its place, and the others move on.
+  function check(play, again = play/*still{*/, land/*}else{*//*}still*/) {
     const size = innerWidth + ' ' + innerHeight, next = new Map(), starts = [];
-    if (size !== view || still.matches || document.hidden) {
+    /*ends{*/const changed = play, landed = new Map();
+    /*}else{*//*}ends*/if (size !== view || still.matches || document.hidden) {
       play = false;
-      for (const node of moving.keys()) stop(node);
+      for (const node of moving.keys()) /*ends{*/{
+        landed.set(node, moving.get(node).end);
+        moving.get(node).end = null;
+        /*}else{*//*}ends*/stop(node);/*ends{*/
+      }/*}else{*//*}ends*/
     }
     view = size;
     stamp = performance.now();
@@ -56,7 +62,7 @@
       const same = before?.owner === now.owner, change = same ? before.place.map((v, i) => v - now.place[i]) : [0, 0, 0, 0];
       const moved = change.some(v => v);
       again ||= moved;
-      if (!same || !timing) stop(node);
+      if (!same || !timing/*still{*/ || land && moved/*}else{*//*}still*/) stop(node);
       // A moving box keeps its motion toward a place that shifts for another reason.
       else if (moved && play || moving.has(node)) starts.push([node, moved && play && change, timing]);
     }
@@ -64,7 +70,9 @@
       sizes.unobserve(node);
       stop(node);
     }
-    boxes = next;
+    /*ends{*/// A box that lands where it was going has ended its motion, unless this change moved it.
+    for (const [node, end] of landed) end?.(!changed || next.get(node)?.place.every((v, i) => v === boxes.get(node)?.place[i]) === true);
+    /*}else{*//*}ends*/boxes = next;
     if (again) {
       for (const start of starts) aim(...start);
       release();
@@ -96,7 +104,8 @@
       motion.time = time;
       return;
     }
-    let moves = [];
+    /*ends{*/motion?.end?.(false);
+    /*}else{*//*}ends*/let moves = [];
     if (motion && spring && motion.moves.every(move => move.spring)) {
       moves = motion.moves.filter(move => (move.age += time) < move.end);
     } else if (motion) change = sum(motion, time).map((v, i) => v + change[i]);
@@ -104,7 +113,9 @@
     if (duration + delay > 0 && (moves.length || change.some(v => Math.abs(v) >= .01))) {
       moves.push({change, clock, spring, age: 0, end: duration + delay});
       moving.set(node, {moves, time: 0, parts: []});
-    } else moving.delete(node);
+    /*ends{*/  // `motion-end.js` waits for this promise, which says whether the box arrived.
+      node._move = new Promise(end => moving.get(node).end = end);
+    /*}else{*//*}ends*/} else moving.delete(node);
   }
 
   // The keyframes of `pose`, sampled only where one easing cannot describe the motion.
@@ -177,13 +188,15 @@
     const animate = (target, pose, options) => {
       const [frames, timing] = track(motion, pose), animation = target.animate(frames, {...timing, fill: 'backwards', ...options});
       animation.currentTime = motion.time;
-      motion.parts.push(animation);
+      /*ends{*/animation.id = 'exact-move';
+      /*}else{*//*}ends*/motion.parts.push(animation);
     };
     const composite = !free && added ? 'add' : 'replace';
     motion.since = stamp;
     animate(node, pose => place(pose, scales), {composite});
     motion.parts[0].onfinish = () => {
-      stop(node);
+      /*ends{*/motion.end?.(true);
+      /*}else{*//*}ends*/stop(node);
       changes.takeRecords();
     };
     if (clips) animate(node, ([, , w, h]) => ({clipPath: `inset(${px(top, right - w, bottom - h, left)} round ${inner})`}));
@@ -229,7 +242,8 @@
     const motion = moving.get(node);
     moving.delete(node);
     if (motion) hide(motion);
-    if (!moving.size) release();
+    /*ends{*/motion?.end?.(false);
+    /*}else{*//*}ends*/if (!moving.size) release();
   }
 
   const changes = new MutationObserver(() => check(true)), sizes = new ResizeObserver(() => check(false)), options = {capture: true};
@@ -239,6 +253,11 @@
     // A field that fits its content grows before the app hears of it.
     root.addEventListener('input', () => queueMicrotask(() => check(true)), options);
     root.addEventListener('load', () => check(false, true), options);
+    /*still{*/
+    root.addEventListener('exact-still', ({detail}) => {
+      if (changes.takeRecords().length) check(true, true, detail);
+    }, options);
+    /*}else{*//*}still*/
     still.addEventListener('change', () => check(false), options);
   };
   /*embed{*/

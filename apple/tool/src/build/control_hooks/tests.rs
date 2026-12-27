@@ -170,7 +170,14 @@ fn a_control_description_links_just_the_hint_reader() {
         hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
-        source.contains(".accessibilityHint =")
+        let names = source.contains("applyAccessAdvice(");
+        let options = [
+            "-exact-input-labels",
+            "-exact-accessibility-activation-point",
+        ];
+        let used = options.iter().any(|option| element.contains(option));
+        assert_eq!(names, reloadable || used);
+        names || source.contains(".accessibilityHint =")
     };
     let toggle = r#"input type="checkbox" switch aria-label="Daily reminder""#;
     assert!(reader(
@@ -184,6 +191,14 @@ fn a_control_description_links_just_the_hint_reader() {
     ));
     assert!(reader(r#"button "Favorites""#, true));
     assert!(!reader(r#"button "Favorites""#, false));
+    assert!(reader(
+        r#"button "Favorites" -exact-input-labels=["Starred"]"#,
+        false
+    ));
+    assert!(reader(
+        r#"button "Favorites" -exact-accessibility-activation-point="80% 50%""#,
+        false
+    ));
     assert!(!reader(r#"button "Favorites" title="Favorites""#, false));
 }
 
@@ -264,6 +279,31 @@ fn a_selection_action_selects_no_other_menu() {
         .unwrap();
         assert_eq!(crate::selection::selection_actions(&plan), action, "{menu}");
         assert_eq!(crate::selection::menu_commands(&plan), command, "{menu}");
+    }
+}
+
+#[test]
+fn writing_suggestions_link_only_where_a_field_sets_them() {
+    for (attribute, linked) in [
+        ("spellcheck=false", false),
+        ("writingsuggestions=false", true),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    textarea aria-label=\"Answer\" {attribute}\n");
+        let plan = contract::compile(&source).unwrap();
+        let writing_suggestions = crate::selection::writing_suggestions(&plan);
+        assert_eq!(writing_suggestions, linked, "{attribute}");
+        assert!(crate::selection::native_hints(&plan), "{attribute}");
+        let mut links = String::new();
+        let hooks = SwiftHooks {
+            field: true,
+            native_hints: true,
+            writing_suggestions,
+            ..Default::default()
+        };
+        hooks.emit(&mut links);
+        let call = "applyWritingSuggestions(";
+        assert_eq!(links.contains(call), linked, "{attribute}");
     }
 }
 

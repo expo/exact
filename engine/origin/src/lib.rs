@@ -239,6 +239,14 @@ impl Collecting {
         pub fn set_row_pairs(&mut self, config: Option<RowPairConfig>);
         /// Install the store of the root component's persisted state, before the first open.
         pub fn set_root_settings(&mut self, store: std::sync::Arc<dyn RootSettings>);
+        /// Share the root component's persisted state in `store` with the other windows of
+        /// `app`, before the first open.
+        #[cfg(not(exact_core_product))]
+        pub fn share_settings(
+            &mut self,
+            app: std::sync::Arc<exact_core_engine::ExactApp>,
+            store: std::sync::Arc<dyn RootSettings>,
+        );
         /// The display's pixels to a point, before the first open.
         #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
         pub fn set_display_scale(&mut self, scale: f32);
@@ -254,6 +262,12 @@ impl Collecting {
         pub fn account_seal(&self) -> Option<&str>;
         /// Take the updated `EXKP` kept-answers image when any declared `keep` resource changed.
         pub fn take_kept(&mut self) -> Option<Vec<u8>>;
+    }
+
+    /// Take the persisted values that other windows of the app saved.
+    #[cfg(not(exact_core_product))]
+    pub fn take_shared_settings(&mut self) {
+        self.turn(CoreEngine::sync_auth_fence);
     }
 
     /// Open an ascending primary-key origin or a flat served collection with
@@ -459,30 +473,27 @@ impl Collecting {
         })
     }
 
-    /// Keep the collection window in sync with an authored viewport change.
+    /// Take a whole sample of the window.
     #[cfg(feature = "development")]
     pub fn resize_with_sample(&mut self, sample: ViewportSample) -> Verdict {
-        self.resize_using(sample.viewport(), |engine, _| {
-            engine.resize_with_sample(sample)
-        })
+        self.measured(|engine| engine.resize_with_sample(sample))
     }
 
-    fn resize_using(
-        &mut self,
-        viewport: Viewport,
-        apply: impl FnOnce(&mut CoreEngine, Viewport) -> Verdict,
-    ) -> Verdict {
+    /// Take what the host measured of its window, a page or a mounted view. The collection's
+    /// window of rows follows the height of the viewport.
+    pub fn measured(&mut self, report: impl FnOnce(&mut CoreEngine) -> Verdict) -> Verdict {
         while self.engine.posted_len() > 0 {
             let _ = self.run();
         }
         let before = self.engine.next_turn_index();
-        let verdict = apply(&mut self.engine, viewport);
+        let verdict = report(&mut self.engine);
         self.after_turns(before);
-        if verdict == Verdict::Accepted {
-            self.viewport = viewport;
+        let height = self.engine.viewport_height();
+        if height != self.viewport.height {
+            self.viewport.height = height;
             if let Some(hook_rc) = self.hook.as_ref() {
                 let mut hook = hook_rc.borrow_mut();
-                let due = hook.state.set_viewport(viewport.height as f64);
+                let due = hook.state.set_viewport(height as f64);
                 hook.due |= due;
             }
         }
@@ -1260,7 +1271,7 @@ impl Engine for Collecting {
     }
 
     fn resize(&mut self, viewport: Viewport) -> Verdict {
-        self.resize_using(viewport, Engine::resize)
+        self.measured(|engine| engine.resize(viewport))
     }
 
     forward_engine!(history Collecting);

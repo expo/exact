@@ -292,6 +292,7 @@ class GestureController(
         if (h == 0L) return
 
         val now = nowSeconds()
+        val still = MOTION_TRANSACTION && scene.still
         val next = HashMap<Int, MotionBinding>()
         for (id in ids) {
             val node = scene.nodes[id] ?: continue
@@ -378,18 +379,18 @@ class GestureController(
                     queueGeometry(id, live)
                     priorScales[binding.target]?.let { setStyle(id.toLong(), 1, null, now, it.first) }
                 }
-                syncTarget(id, live, now)
+                syncTarget(id, live, now, still)
                 continue
             }
             val smask = node.gestureStyleMask
             if (smask != 0 && registrations.containsKey(id)) {
                 val nowS = nowSeconds()
-                var wake = syncTransform(node, nowS)
+                var wake = syncTransform(node, nowS, still)
                 if ((smask and (1 shl 3)) != 0) {
-                    if (Native.gestureObserveStyle(h, id.toLong(), 3, node.gestureAuthoredOpacity.toDouble(), 0.0, nowS)) wake = true
+                    if (observe(id, 3, node.gestureAuthoredOpacity, 0f, nowS, still)) wake = true
                 }
                 if ((smask and (1 shl 4)) != 0) {
-                    if (Native.gestureObserveStyle(h, id.toLong(), 4, node.gestureAuthoredHeight.toDouble(), 0.0, nowS)) wake = true
+                    if (observe(id, 4, node.gestureAuthoredHeight, 0f, nowS, still)) wake = true
                 }
                 if (wake) ensureAnimating()
             }
@@ -406,6 +407,9 @@ class GestureController(
             }
             val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.timing != null) 1f to 1f else null
             start?.let { (x, y) -> setStyle(styleKey(id), 1, null, now, x, y) }
+            if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
+                setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
+            }
             styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState())
         }
         syncReorderToNative(h)
@@ -430,19 +434,32 @@ class GestureController(
             timing?.p2?.toDouble() ?: 0.0, timing?.p3?.toDouble() ?: 0.0, timing?.p4?.toDouble() ?: 0.0, now))
     }
 
-    private fun syncTransform(node: SceneNode, now: Double) = node.observeTransform { property, x, y ->
-        Native.gestureObserveStyle(handle, node.id.toLong(), property, x.toDouble(), y.toDouble(), now)
+    /**
+     * Give an element with a gesture its authored value, and return whether it now plays. A property that a finger
+     * holds ignores the value.
+     */
+    private fun observe(id: Int, prop: Int, x: Float, y: Float, now: Double, still: Boolean): Boolean {
+        val changed = Native.gestureObserveStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), now)
+        if (MOTION_TRANSACTION && still && changed) {
+            check(Native.gestureSetBoxStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), 0.0, 0.0, 0.0, 0.0,
+                LAND, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, now))
+            return false
+        }
+        return changed
     }
 
-    private fun syncTarget(id: Int, binding: MotionBinding, now: Double) {
+    private fun syncTransform(node: SceneNode, now: Double, still: Boolean = false) =
+        node.observeTransform { property, x, y -> observe(node.id, property, x, y, now, still) }
+
+    private fun syncTarget(id: Int, binding: MotionBinding, now: Double, still: Boolean = false) {
         val node = scene.nodes[binding.target] ?: return
         if (binding.kind == HEIGHT_HANDLE) {
             if (id in settlements) return
-            Native.gestureObserveStyle(handle, id.toLong(), 4, node.height.toDouble(), 0.0, now)
+            observe(id, 4, node.height, 0f, now, still)
         } else if (binding.kind == PHOTO_HANDLE) {
             val m = node.motion
-            Native.gestureObserveStyle(handle, id.toLong(), 0, m?.tx?.toDouble() ?: 0.0, m?.ty?.toDouble() ?: 0.0, now)
-            Native.gestureObserveStyle(handle, id.toLong(), 1, m?.scale?.toDouble() ?: 1.0, 0.0, now)
+            observe(id, 0, m?.tx ?: 0f, m?.ty ?: 0f, now, still)
+            observe(id, 1, m?.scale ?: 1f, 0f, now, still)
         }
     }
 
@@ -1331,6 +1348,8 @@ class GestureController(
 
     companion object {
         private val EMPTY_LONGS = LongArray(0)
+        /** A curve code for `gestureSetBoxStyle`: end the transition and keep its declaration. */
+        private const val LAND = -2
         private const val PHASE_DOWN = 0
         private const val PHASE_MOVE = 1
         private const val PHASE_UP = 2

@@ -94,7 +94,8 @@ final class TextMeasurementResources {
         if !text.utf8.contains(where: { $0 == 9 || $0 == 10 || ($0 == 32 && spaceExceedsOffer) })
           && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: p.whitespace)!)
         {
-          size = (text as NSString).size(withAttributes: [.font: font])
+          let plain: [NSAttributedString.Key: Any] = [.font: font]
+          size = (text as NSString).size(withAttributes: inLanguage(plain, run, bytes))
         }
       }
       if let s = size, height.map({ (s.height / $0).rounded() <= 1 }) ?? true,
@@ -118,9 +119,11 @@ final class TextMeasurementResources {
         mode: settings.1, spacing: run.style.spacing, direction: p.direction, useBounds: useBounds,
         hyphenate: hyphenate)
       let text = measurementText(run, bytes)
-      if let hit = attributes[style] {
-        return atomRun(roomRun(NSAttributedString(string: text, attributes: hit), index))
+      func content(_ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let words = NSAttributedString(string: text, attributes: inLanguage(attributes, run, bytes))
+        return atomRun(roomRun(words, index))
       }
+      if let hit = attributes[style] { return content(hit) }
       var built = lineAttributes(
         font, height, textAlignment(p.alignment), settings.1, CGFloat(run.style.spacing),
         rtl ? .rightToLeft : .leftToRight, hyphenate: hyphenate)
@@ -129,7 +132,7 @@ final class TextMeasurementResources {
       if useBounds, height != nil { built[.baselineOffset] = 0 }
       if attributes.count == 64 { attributes.removeAll(keepingCapacity: true) }
       attributes[style] = built
-      return atomRun(roomRun(NSAttributedString(string: text, attributes: built), index))
+      return content(built)
     }
     func buildParagraph() -> NSAttributedString {
       let content =
@@ -190,6 +193,11 @@ final class TextMeasurementResources {
       baseline: clampBaseline(baseline, height: mh))
   }
 }
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func inLanguage<T>(
+  _ attributes: T, _: ExactSceneMeasureRun, _: UnsafeBufferPointer<UInt8>
+) -> T { attributes }
 
 // A text with inline atoms links the concrete overloads.
 @inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }

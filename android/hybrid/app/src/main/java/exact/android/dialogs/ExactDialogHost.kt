@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.BackEvent
@@ -108,6 +109,8 @@ internal class ExactDialogHost(
     ) {
         // Outside the constructor, so that an app without anchors has no trace of it in `hashCode`.
         var place: PopoverPlace? = null
+        /** One batch closed the dialog and opened it again, so it needs a new window. */
+        var reopened = false
         val open get() = presentation != 0
         val popover get() = POPOVERS && presentation >= 2
         val routed get() = ROUTE_SHEETS && root != 0
@@ -541,7 +544,9 @@ internal class ExactDialogHost(
         if (ROUTE_SHEETS) followRoutes()
 
         for (held in ArrayList(presented.values)) {
-            if (held.spec.node in desiredSet) continue
+            val again = specs[held.spec.node]?.takeIf { it.reopened }
+            if (again == null && held.spec.node in desiredSet) continue
+            again?.reopened = false
             // Android posts onDismiss after this batch has already cleared the field.
             if (FIELD_COMMANDS && activityActive &&
                 commands?.blursField(
@@ -1262,6 +1267,11 @@ internal class ExactDialogHost(
         // ensuring ExactNativeInstance.destroy() precedes ExactModule.destroy() and sheet recreation.
         held.destroyNativeViews()
         if (held.dialog.isShowing) {
+            // Android 10 and 11 leave the keyboard open. Without its window it cannot be closed any more.
+            if (!held.replacedByRecreation) held.dialog.window?.let {
+                activity.getSystemService(InputMethodManager::class.java)
+                    ?.hideSoftInputFromWindow(it.decorView.windowToken, 0)
+            }
             try {
                 held.dialog.dismiss()
             } catch (_: Throwable) {

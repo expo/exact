@@ -312,7 +312,7 @@ struct Port {
     #[cfg(feature = "tray")]
     bar: Option<bar::Bar>,
     #[cfg(feature = "shell")]
-    moved: shell::Moved,
+    moved: shell::Moves,
     #[cfg(feature = "global-shortcuts")]
     hotkey: Option<hotkey::Hotkey>,
     #[cfg(feature = "full-screen")]
@@ -920,10 +920,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         WM_LBUTTONDOWN => {
             #[cfg(feature = "slider")]
             (*sender).drag.take();
+            #[cfg(feature = "pointers")]
+            post(Input::MouseDown(x, y, modifiers()));
+            #[cfg(not(feature = "pointers"))]
             post(Input::Down(x, y));
             SetCapture(hwnd);
         }
-        #[cfg(feature = "slider")]
+        // With `pointers`, a slider follows the moves that the elements hear.
+        #[cfg(all(feature = "slider", not(feature = "pointers")))]
         WM_MOUSEMOVE if GetCapture() == hwnd => {
             // One replaceable sample per capture. A release carries its own final position.
             let drag = (*sender).drag.borrow().clone();

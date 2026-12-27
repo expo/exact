@@ -376,7 +376,9 @@ extension SessionView {
     let trimmed = (row?.trim ?? 0) != 0
     func styled(_ height: CGFloat?) -> NSAttributedString? {
       inlineParagraph(self, id, label, height, dir, hyphenate, white)
-        ?? markdownText(self, id, text, label, height, dir, hyphenate, spacing, [:])
+        ?? markdownText(
+          self, id, text, label, height, dir, hyphenate, spacing, languageAttributes(self, id)
+        )
         .map { paragraphText($0, white) }
     }
     if var paragraph = styled(height) {
@@ -400,7 +402,11 @@ extension SessionView {
       font: label.font, height: Double(authored ?? 0).bitPattern,
       spacing: Double(spacing).bitPattern, packed: packed)
     let next = (ObjectIdentifier(cache), key, white)
-    if let (key, old) = cached?.applied, key == next, old.utf8.elementsEqual(text.utf8) { return }
+    if let (key, old) = cached?.applied, key == next, old.utf8.elementsEqual(text.utf8),
+      keepsLanguage(self, id, label)
+    {
+      return
+    }
     cached?.applied = (next, text)
     typo?.wrapHints = prewrap && needsPrewrapHints(text)
     // Uniform runs already tell us whether they use tracking. Inline runs still need the scan.
@@ -410,7 +416,7 @@ extension SessionView {
     let line = height ?? normalLineHeight(label.font, trimmed ? nil : text)
     let platform = line == nil && normalLineHeight(label.font) == nil
     if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural
-      && typo?.projectsText != true && !text.contains("\t")
+      && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)
     {
       if label.attributedText != nil { label.attributedText = nil }
@@ -427,6 +433,7 @@ extension SessionView {
       if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }
       cache.attrs[key] = attributes
     }
+    markLanguage(&attributes, self, id)
     var content = NSAttributedString(string: text, attributes: attributes)
     if line == nil { content = strutted(content, trimmed ? nil : label.font) }
     label.attributedText = spaceLines(paragraphText(content, white), gap)
@@ -445,6 +452,16 @@ func markdownText(
   _: CGFloat,
   _: [NSAttributedString.Key: Any]
 ) -> NSAttributedString? { nil }
+// An app with `lang` links the concrete overloads.
+@inline(__always) private func hasLanguage<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@inline(__always) private func keepsLanguage<T: UIView>(_: T, _: UInt32, _: UILabel) -> Bool {
+  true
+}
+@inline(__always) private func markLanguage<T>(_: inout T, _: some UIView, _: UInt32) {}
+@inline(__always) private func languageAttributes<T: UIView>(_: T, _: UInt32)
+  -> [NSAttributedString.Key: Any]
+{ [:] }
+
 private func inlineParagraph(
   _: some UIView, _: UInt32, _: UILabel?, _: CGFloat?, _: NSWritingDirection, _: Bool, _: UInt32
 ) -> NSAttributedString? { nil }

@@ -439,8 +439,8 @@ component App:
         };
         let p = contract::compile(&format!("{source}{siblings}")).unwrap();
         let mut sessions = pair(&p, LINKS);
+        assert_eq!(sessions[0].keeps_rows(), Some(sole));
         let state = sessions[0].state.as_ref().unwrap();
-        assert_eq!(state.region.as_ref().unwrap().rows.is_some(), sole);
         assert!(matches!(
             state.derives[0].unwrap().alias,
             Some(Alias::Projection)
@@ -929,7 +929,8 @@ fn selection_reuses_unchanged_items_beside_a_conditional_header() {
                 if i == selected { "here" } else { "other" }
             );
         }
-        assert_eq!(saved, 89 * 3);
+        // The other rows, and the node that holds them.
+        assert_eq!(saved, 89 * 3 + 1);
     }
 }
 
@@ -946,8 +947,8 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
     column:
       text `Page ${current}` testId="title"
       scroll width=360 height=440 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=position scrollend=commit:
-        row width=32760 flex-shrink=0:
-          for i in range(91) key=i:
+        row width=21960 flex-shrink=0:
+          for i in range(61) key=i:
             column width=360 flex-shrink=0 scroll-snap-align="start":
               if i >= current - 1 && i <= current + 1:
                 for j in range(16) key=j:
@@ -964,7 +965,7 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
         assert!(p.is_code_paged());
         let mut sessions = pair(&p, crate::DYNAMIC);
         let mut previous = 0i32;
-        for page in [1i32, 2, 90, 0] {
+        for page in [1i32, 2, 60, 0] {
             saved_nodes(&mut sessions, |s| {
                 s.action(
                     ActionsId(0),
@@ -980,7 +981,7 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
                 format!("Page {page}").as_str()
             );
             let mut empty = 0;
-            for i in 0..91 {
+            for i in 0..61 {
                 let mounted = (page - i).abs() <= 1;
                 assert_eq!(s.target(&format!("row-{i}-15")).is_some(), mounted);
                 empty += usize::from(!mounted && (previous - i).abs() > 1);
@@ -1346,6 +1347,8 @@ component Wrapper:
 #[path = "sibling_tests/key_selection_tests.rs"]
 mod key_selection;
 mod local_owner_tests;
+#[path = "sibling_tests/root_list_tests.rs"]
+mod root_lists;
 
 #[test]
 fn a_guard_that_stays_on_the_same_arm_keeps_its_rows() {

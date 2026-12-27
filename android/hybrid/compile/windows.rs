@@ -25,6 +25,7 @@ pub(crate) struct Features {
     keyboard: bool,
     keyboard_dismissal: bool,
     scroll_drags: bool,
+    snap_changes: bool,
     key_routes: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -59,7 +60,9 @@ pub(crate) struct Features {
     image_blur: bool,
     hit_slop: bool,
     keyframes: bool,
+    exits: bool,
     press: bool,
+    hover: bool,
     access_actions: bool,
     access_sets: bool,
     tier2: bool,
@@ -93,6 +96,7 @@ impl Features {
         let decoration = link::plan_uses_text_decoration(plan);
         let language = exact_core_plan::text_language(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
+        let hover = exact_core_plan::hover_looks(plan);
         let typography =
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
         let keyboard = crate::uses_ime(plan);
@@ -116,6 +120,7 @@ impl Features {
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
         flags.extend(language.then_some("--cfg=exact_text_language"));
         flags.extend(scroll_clip.then_some("--cfg=exact_scroll_clip"));
+        flags.extend(hover.then_some("--cfg=exact_hover_look"));
         flags.extend(tier2.then_some("--cfg=exact_tier2_text"));
         flags.extend(images.then_some("--cfg=exact_canvas_images"));
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
@@ -131,12 +136,16 @@ impl Features {
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
+        let exits = link::plan_uses_exits(plan);
+        flags.extend(exits.then_some("--cfg=exact_exit_motion"));
         let live_options = exact_core_plan::select_mounts(plan).next().is_some();
         flags.extend(live_options.then_some("--cfg=exact_live_options"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
         flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
         let scroll_drags = exact_core_plan::scroll_drags(plan);
         flags.extend(scroll_drags.then_some("--cfg=exact_scroll_drags"));
+        let snap_changes = exact_core_plan::snap_changes(plan);
+        flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
         let key_routes = exact_core_plan::routes_keys(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
@@ -151,6 +160,7 @@ impl Features {
             keyboard,
             keyboard_dismissal,
             scroll_drags,
+            snap_changes,
             key_routes,
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
@@ -185,7 +195,9 @@ impl Features {
             image_blur: link::plan_uses_foreground_blur(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
             keyframes,
+            exits,
             press: link::plan_uses_press_feedback(plan),
+            hover,
             access_actions: exact_core_plan::access_actions(plan),
             access_sets: exact_core_plan::access_sets(plan),
             // The paragraph's measurer takes the language of a plain text too.
@@ -226,6 +238,9 @@ impl Features {
         if self.keyframes {
             map.push_str(" Java_exact_android_KeyframesNative_play;");
         }
+        if self.exits {
+            map.push_str(" Java_exact_android_ExitNative_*;");
+        }
         map.push_str(" local: *; };");
         map
     }
@@ -259,6 +274,7 @@ impl Features {
             (self.scroll_clip, "scroll", "ScrollClip"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.scroll_drags, "scroll", "ScrollDrags"),
+            (self.snap_changes, "scroll", "SnapChanges"),
             (self.pull_refresh, "scroll", "PullRefresh"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
@@ -269,7 +285,10 @@ impl Features {
             (self.image_blur, "paint", "ImageBlur"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.keyframes, "keyframes", "Keyframes"),
+            (self.exits, "motion", "ExitMotion"),
+            (self.exits, "motion", "InView"),
             (self.press, "press", "PressFeedback"),
+            (self.hover, "hover", "HoverLook"),
             (self.context, "press", "ContextPress"),
             (self.access_actions, "press", "ElementActions"),
             (self.access_sets, "controls", "AccessSets"),
@@ -298,6 +317,7 @@ impl Features {
             (self.decoration, "text", "TextDecoration"),
             (self.language, "text", "TextLanguage"),
             (self.text_selection, "text", "TextSelection"),
+            (self.text_selection && self.tier2, "text", "ShapedSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),

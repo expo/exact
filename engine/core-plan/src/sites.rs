@@ -806,12 +806,25 @@ pub fn needs_toggle(p: &Plan) -> bool {
 
 /// Shared by saved-plan admission and the AppKit suppression button link.
 pub fn alert_checkboxes(p: &Plan) -> bool {
-    let mut cache = crate::ComponentCache::default();
-    let mounts = crate::Mounts::new(p, &mut cache);
-    p.nodes.iter().any(|n| {
+    in_alert(p, |n| {
         n.node_type == NodeType::Control as u8
-            && literal_text(p, &n, PropId::Type) == Some("checkbox")
-            && mounts.ancestors(&n).into_iter().any(|id| {
+            && literal_text(p, n, PropId::Type) == Some("checkbox")
+    })
+}
+
+/// Whether an alert has a picture of its own.
+pub fn alert_icon(p: &Plan) -> bool {
+    in_alert(p, |n| n.node_type == NodeType::Image as u8)
+}
+
+fn in_alert(p: &Plan, asks: impl Fn(&NodesRow) -> bool) -> bool {
+    let mut cache = crate::ComponentCache::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut cache);
+    p.nodes.iter().any(|n| {
+        // A button of the alert has rows of its own, so only a direct row counts.
+        let parents = || mounts.ancestors_until(n.parent, n.arm, None, |_, _, _| true);
+        asks(&n)
+            && parents().into_iter().any(|id| {
                 let owner = p.node(id);
                 dialog_block(p, &owner)
                     && literal_text(p, &owner, PropId::AccessibilityRole) == Some("alertdialog")
@@ -834,6 +847,11 @@ pub fn needs_time_picker(p: &Plan) -> bool {
 /// File inputs need a document picker on the target host.
 pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)
+}
+
+/// Whether `node` is an `input type="file"`.
+pub fn file_input(p: &Plan, node: &NodesRow) -> bool {
+    form_control(p, node) == Some(LayoutKind::File)
 }
 
 pub fn range_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
@@ -925,6 +943,12 @@ pub fn scroll_drags(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
+}
+
+/// Whether a scroller can snap and hears which element it came to rest on.
+pub fn snap_changes(p: &Plan) -> bool {
+    let event = exact_plan::EventKind::Scrollsnapchange;
+    p.handlers.iter().any(|h| h.event == event) && crate::native_tables::uses_scroll_snap(p)
 }
 
 /// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be

@@ -8,7 +8,8 @@ addEventListener('scrollend',event=>gliding.delete(scroller(event)),true);
   const args=arguments;
 /*}else{*/const commitBrowserTurn=turn;
 turn=(...args)=>{
-/*}module*/  const previous=browserCommands, commands=[];
+/*}module*/  /*ends{*/startMotions();
+  /*}else{*//*}ends*/const previous=browserCommands, commands=[];
   /*covered{*/const visit=routeTop()[0];
   commandVisit=null;
   /*}else{*//*}covered*/browserCommands=commands;
@@ -18,6 +19,7 @@ turn=(...args)=>{
   if(result==='Accepted'){/*loop{*/
     soundCommand.leave();/*}else{*//*}loop*/
     /*glides{*/const moving=[...gliding].map(node=>[node,node.scrollLeft,node.scrollTop]);/*}else{*//*}glides*/
+    /*still{*/if(commands.still)/*commit-blur{*/if(previous&&routeBlur.field)previous.still??=commands.still;else /*}else{*//*}commit-blur*/endStill(commands.still);/*}else{*//*}still*/
     /*commit-blur{*/if(previous&&routeBlur.field)previous.push(...commands/*covered{*/.map(([apply,target,key,from=visit])=>[apply,target,key,from])/*}else{*//*}covered*/);else /*}else{*//*}commit-blur*/for(const [apply,target,key/*covered{*/,from=visit/*}else{*//*}covered*/] of commands)/*covered{*/{
       commandVisit=from;
       try/*}else{*//*}covered*//*kept{*/{

@@ -74,6 +74,32 @@ fn seeded_linux_view_command_requires_a_single_delivery_and_typed_fields() {
 }
 
 #[test]
+fn seeded_linux_view_command_answers_with_fields_that_linux_carries() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/item-entry"]}"#);
+    app.file("modules/item-entry/linux/lib.rs", "");
+    let generate = |command: &str, field: &str| {
+        app.file("modules/item-entry/module.contract", &format!(
+            "type Detail = {{ note: {field} }}\ntype Entry = {{ value: string, detail: Detail }}\nmodule:\n  view item-entry:\n    prop prompt: string\n    command {command}() -> Entry once\n"
+        ));
+        crate::codegen::generate_linux(&load(&app.0, "local/item-entry", Target::Linux)?)
+    };
+    let binding = generate("take", "string").unwrap();
+    assert!(binding.contains("fn take(&mut self, args: TakeArgs) -> Result<super::Entry, String>;"));
+    assert!(!binding.contains("enum Command"));
+    let refusal = generate("take", "bytes").unwrap_err();
+    assert!(refusal.contains("Detail.note for take"), "{refusal}");
+    let refusal = generate("update", "string").unwrap_err();
+    assert!(
+        refusal.contains("a Linux view has a method named `update`"),
+        "{refusal}"
+    );
+    // Another host has no such method.
+    app.file("modules/item-entry/web/index.js", "");
+    load(&app.0, "local/item-entry", Target::Web).unwrap();
+}
+
+#[test]
 fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
     let app = App::new();
     let id = "local/lens";

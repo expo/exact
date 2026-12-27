@@ -21,6 +21,10 @@ pub mod revision {
 mod observation {
     include!(concat!(env!("OUT_DIR"), "/observation.rs"));
 }
+#[cfg(exact_text_language)]
+mod language {
+    include!(concat!(env!("OUT_DIR"), "/language.rs"));
+}
 use captured::run_captured;
 use std::collections::{BTreeSet, VecDeque};
 

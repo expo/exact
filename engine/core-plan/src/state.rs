@@ -83,8 +83,8 @@ struct MountedRegion {
     row_names: core::cell::OnceCell<bool>,
     program: Box<dyn core::any::Any>,
     reads: Subscriptions<Value>,
-    /// The kept occurrences, when the region is the root's only content, behind the link
-    /// that keeps them.
+    /// The kept occurrences, behind the link that keeps them: the region's, when it is the
+    /// root's only content, or those of the root's lists.
     rows: Option<(crate::KeptLinks, Box<dyn core::any::Any>)>,
     positions: bool,
 }
@@ -142,6 +142,9 @@ struct State {
     shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
     settled: guards::Settled,
+    /// After a `reset` the guards ask again once no mutation runs. An earlier request could reach
+    /// the server before the one that signs out.
+    guards_ask: bool,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
@@ -195,7 +198,9 @@ type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Ro
 
 impl State {
     /// After a `reset` no screen starts with a kept answer, and none that is on its way is kept.
+    /// The guards ask for their answers again.
     fn end_kept(&mut self) {
+        self.guards_ask = true;
         self.kept_seed = None;
         self.kept_from = self.data.as_ref().map_or(0, |data| data.next_ticket());
     }
@@ -724,7 +729,7 @@ impl MountedRegion {
             }
             RegionChange::Rows(patch) => {
                 let (kept, rows) = self.rows.as_mut().expect("kept region");
-                (kept.fns.install)(rows.as_mut(), patch, &mut self.live);
+                (kept.fns.install)(rows.as_mut(), patch, &mut self.live, &mut self.reads);
             }
             RegionChange::WithWindows(_) => unreachable!("outer region change"),
         }
@@ -820,10 +825,14 @@ fn install<const DATA: bool, const SELECT: u32>(
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         if exact_plan::command_result(&name).is_some() {
             let around = around.next().unwrap_or_default();
+            #[cfg(exact_motion_results)]
+            let (id, args) = reveals::moved(&name, args);
             let ticket = state.reveals.wait(&name, args, around);
-            state
-                .commands
-                .push((name, vec![Value::Number(ticket.into())]));
+            #[cfg_attr(not(exact_motion_results), allow(unused_mut))]
+            let mut sent = vec![Value::Number(ticket.into())];
+            #[cfg(exact_motion_results)]
+            sent.extend(id);
+            state.commands.push((name, sent));
             continue;
         }
         #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
@@ -1312,7 +1321,7 @@ mod keyed_tests;
 pub(crate) mod delivered;
 pub use delivered::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
-    DeliveredRegion, DELIVERED,
+    rows_beside, DeliveredRegion, DELIVERED,
 };
 #[cfg(test)]
 mod budget_tests;

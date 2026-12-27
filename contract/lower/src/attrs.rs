@@ -123,6 +123,10 @@ fn style_fallback(value: &Expr) -> Option<&Expr> {
     (absent && (identity || clear) && matches!(**none, Expr::Str(..))).then_some(none)
 }
 
+fn is_string_list(ty: &Ty) -> bool {
+    matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
+}
+
 impl Lowerer<'_> {
     fn encode_drag_list(
         &mut self,
@@ -132,14 +136,22 @@ impl Lowerer<'_> {
         asm: &mut Asm,
         depth: &mut u16,
     ) -> Result<(), LowerError> {
-        if !matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
-        {
+        if !is_string_list(ty) {
             return err(
                 "lower-attr-type",
                 format!("{field} takes a list of strings"),
                 span,
             );
         }
+        self.encode_list(asm, span, depth)
+    }
+
+    fn encode_list(
+        &mut self,
+        asm: &mut Asm,
+        span: contract_syntax::Span,
+        depth: &mut u16,
+    ) -> Result<(), LowerError> {
         // Each string owns its terminator so [] and [""] stay distinct.
         let end = asm.label();
         asm.each_item(exact_plan::Opcode::Map, end);
@@ -153,6 +165,38 @@ impl Lowerer<'_> {
         asm.str(self.b.str(""));
         asm.call(exact_plan::Stdlib::Join);
         Ok(())
+    }
+
+    /// The names travel as one text, each encoded and with a line of its own.
+    fn input_labels(
+        &mut self,
+        tag: &str,
+        a: &Attr,
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<Code, LowerError> {
+        if tag != "button" {
+            return err(
+                "lower-attr-tag",
+                "`-exact-input-labels` names a `button` for Voice Control. Move it to the `button`.",
+                a.span,
+            );
+        }
+        let (mut asm, mut depth) = (Asm::new(), locals);
+        let ty = expr::compile(self, &mut asm, &a.value, scope, &mut depth)?;
+        if !is_string_list(&ty) {
+            let one = match &a.value {
+                Expr::Str(name, _) => format!("{name:?}"),
+                _ => "\"Listen\"".into(),
+            };
+            return err(
+                "lower-attr-type",
+                format!("`-exact-input-labels` takes a list of names. Write `-exact-input-labels=[{one}]`."),
+                a.span,
+            );
+        }
+        self.encode_list(&mut asm, a.span, &mut depth)?;
+        Ok(self.b.code(asm))
     }
 
     fn bind_transfer(
@@ -715,6 +759,35 @@ impl Lowerer<'_> {
                         sites.speak_as.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AppRegion {
+                    let boxed = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View);
+                    // A label and a pressable box take every press on them.
+                    let pressed = tag == "label" || siblings.iter().any(|b| b.name == "press");
+                    if !boxed || pressed || tag == "dialog" {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`app-region` moves the window by the empty space of a box, such as a `column`. Write it on the box around `{tag}`. A control and selectable text keep their own drag without it."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.app_region.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AccessibilityActivationPoint {
+                    if let Some(sites) = &mut self.sites {
+                        sites.activation_point.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AccessibilityInputLabels {
+                    if let Some(sites) = &mut self.sites {
+                        sites.input_labels.get_or_insert(a.span);
+                    }
+                    let code = self.input_labels(tag, a, scope, locals)?;
+                    bindings.push(prop_row(prop, code, a.written));
+                    return Ok(());
+                }
                 if prop == PropId::Lang {
                     if let Some(sites) = &mut self.sites {
                         sites.text_language.get_or_insert(a.span);
@@ -769,6 +842,13 @@ impl Lowerer<'_> {
                     return err(
                         "lower-attr-tag",
                         format!("`{}` belongs on a text input or textarea", a.name),
+                        a.span,
+                    );
+                }
+                if prop == PropId::Alpha && tag != "video" {
+                    return err(
+                        "lower-attr-tag",
+                        "`alpha` belongs on a `source` in a `video`. For the opacity of an element, use `opacity`",
                         a.span,
                     );
                 }
