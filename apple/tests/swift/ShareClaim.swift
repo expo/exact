@@ -1,12 +1,25 @@
 import Foundation
 
-struct CallContext {}
+@MainActor final class CallContext {
+  var live = true
+  /// Runs once, after a check that the call passed.
+  var afterCheck: (() -> Void)?
+}
 
-enum ModuleCallError: Error { case busy(resource: String) }
+enum ModuleCallError: Error {
+  case busy(resource: String)
+  case cancelled
+}
 
 @MainActor struct ExactModuleContext {
   let anchor: AnyObject?
-  func sdk(_ call: CallContext) throws -> Self { self }
+  func sdk(_ call: CallContext) throws -> Self {
+    guard call.live, !Task.isCancelled else { throw ModuleCallError.cancelled }
+    let action = call.afterCheck
+    call.afterCheck = nil
+    action?()
+    return self
+  }
 }
 
 let shareNames = ["article", "", ""]
@@ -73,6 +86,22 @@ let shareNames = ["article", "", ""]
       precondition(result == nil && view?.opened.count == count, reason)
     }
     try await busy(nil, "a headless call reported an inbox result")
+    func cancelled(_ view: SessionView) async {
+      let count = view.opened.count
+      for cancelsTask in [false, true] {
+        let call = CallContext()
+        call.afterCheck = {
+          if cancelsTask { withUnsafeCurrentTask { $0?.cancel() } } else { call.live = false }
+        }
+        let result = await Task { @MainActor in
+          try await ExactModuleContext(anchor: view).openNextShare(for: call)
+        }.result
+        guard case .failure(ModuleCallError.cancelled) = result else {
+          fatalError("a call that ended during the read gave \(result)")
+        }
+        precondition(view.opened.count == count, "a call that ended opened a share")
+      }
+    }
     func article(_ view: SessionView) -> String {
       URLComponents(string: view.opened.last!)!.queryItems![0].value!
     }
@@ -85,8 +114,10 @@ let shareNames = ["article", "", ""]
       try await busy(visit, "a share opened over an unsaved one")
       scene.activationState = .background
       try await acknowledge(visit, String(visit.opened.last!.suffix(36)), true)
-      if index < 2 { try await busy(visit, "a share opened behind another app") }
+      let hidden = try await openNext(visit)
+      precondition(hidden == (index < 2 ? nil : false), "wrong answer behind another app")
       scene.activationState = .foregroundActive
+      await cancelled(visit)
       if index == 1 {
         visit.refuse = true
         try await busy(visit, "a refused share counted as open")

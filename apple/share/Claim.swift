@@ -30,20 +30,25 @@ extension SessionView: ExactShareReceiver {
     return true
   }
 
-  func openNextShare() async throws -> Bool? {
+  func openNextShare(while live: @escaping @MainActor () -> Bool) async throws -> Bool? {
     guard shareClaim == nil else { return nil }
-    return try await Task.detached {
-      let inbox = try ShareInbox.shared(shareGroup)
-      var delivery: ShareDelivery?
-      try await inbox.deliver { text, file in
-        guard let value = shareValue(text) else { return false }
-        delivery = await self.presentShare(value, file)
-        return false
-      }
-      if let delivery { return delivery == .claimed ? true : nil }
-      // Another delivery can hold the oldest file's lock.
-      return try inbox.pending().isEmpty ? false : nil
-    }.value
+    return try await openOldestShare(while: live)
+  }
+
+  // Not detached, so that `live` sees the cancellation of the caller's task.
+  private nonisolated func openOldestShare(
+    while live: @escaping @MainActor () -> Bool
+  ) async throws -> Bool? {
+    let inbox = try ShareInbox.shared(shareGroup)
+    var delivery: ShareDelivery?
+    try await inbox.deliver { text, file in
+      guard let value = shareValue(text) else { return false }
+      delivery = await MainActor.run { live() ? self.presentShare(value, file) : .retry }
+      return false
+    }
+    if let delivery { return delivery == .claimed ? true : nil }
+    // Another delivery can hold the oldest file's lock.
+    return try inbox.pending().isEmpty ? false : nil
   }
 }
 
