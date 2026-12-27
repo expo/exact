@@ -1342,8 +1342,9 @@ ASCII characters and no space, as in
 `throw Object.assign(new Error("The meter is off"), { code: "Unavailable" })`.
 When Contract calls the operation, it reads the `code` and `message` from
 `failure(value)`. If the error has no valid code, Contract reads the code
-`refused` and the same message. When `app.ts` awaits the operation, it catches
-the error itself, with the `code` that the module set, if any.
+`refused` and the same message. When `app.ts` awaits the operation, it can
+catch the original error. If it lets the rejection through without a valid
+`code`, Contract reads `error`.
 
 The app can show or log the message of any error that a web module throws, so
 put no token or address in it.

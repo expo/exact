@@ -1894,13 +1894,7 @@ During a drag, macOS checks up to 200 items for folders and file types. An unkno
 
 A folder, symbolic link or unreadable file prevents the entire import. If copying fails, the preview ends with `dragleave`. Then the target’s `error` action receives `"copy-failed"` once, and `drop` never runs. Removing or replacing the row during the copy discards the result.
 
-On iOS, use the literal value `x-exact/file` to [receive regular files from other apps](interactions.md#drag-and-drop), as in `column dropAccept="x-exact/file" drop=receive:`. The action reads the same records from `event.files`. If any file cannot be copied, `drop` does not run. If the app calls no module that requires `fs.read` or `fs.write`, Exact deletes the copies after the action runs.
-
-`exact check ios` refuses:
-
-- `files`, `*/*` or a list of file types in `dropAccept`. To limit the types, use a [file input](controls.md#which-control-each-host-draws) with `accept`.
-- An `error` action on the drop target. Only macOS reports a failed import.
-- A file target in an app with an `origin` collection or a `canvas` drawn by `data/`. Remove the target there. A `canvas` declared in `surfaces` or `worlds` in `app.json` does not cause this refusal.
+On iOS, omit the `error` action. If any file cannot be copied, the target receives `dragleave` and no `drop`. If the app calls no module that requires `fs.read` or `fs.write`, Exact deletes the copies after the drop action runs.
 
 ### Clipboard
 

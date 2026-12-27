@@ -270,7 +270,7 @@ Without a domain code, `failure(x).code` uses one of the six
 | --- | --- |
 | `offline` | A request the source made reached no server (no connection, DNS, TLS, a reset, the driver's `fail fetch`) and the source let the rejection through |
 | `timeout` | A request reached its source's `timeout`, its deadline in `app.ts` (`exactTimeout`, let through) or the host's own limit |
-| `refused` | The host refused a request outside the app's grants or limits (admission, or a response over its size limit), let through, or on the web a module operation called from Contract threw an error [without a valid `code`](../../../modules/AUTHORING.md#choose-the-public-interface) |
+| `refused` | A request exceeded the app's grants or limits and the source let the refusal through. On the web, this code also covers a module operation that Contract calls directly if the operation throws [without a valid `code`](../../../modules/AUTHORING.md#choose-the-public-interface). |
 | `shape` | The answer is outside the resource's declared shape |
 | `storage` | A storage call failed (a coded storage refusal: `denied`, `full`, `EBUSY`, a filesystem error, storage unavailable here), let through |
 | `error` | Anything else: the source's own error (a TypeScript `throw` or rejection, a Rust source's `Err`), an aborted request, a host that cannot make it, a module over its time budget |
