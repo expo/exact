@@ -1025,6 +1025,78 @@ final class SessionView: UIView {
     parent.insertSublayer(layer, below: upper)
   }
   #if SCROLL || NOTES
+    func scrollPort(_ view: UIView?) -> UIScrollView? {
+      guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
+      return scroll
+    }
+    func scrollAncestor(_ id: UInt32) -> UInt32? {
+      guard let snapshot else { return nil }
+      var at = snapshot.parent(id)
+      while at >= 0 {
+        if scrollPort(views[UInt32(at)]) != nil { return UInt32(at) }
+        at = snapshot.parent(at)
+      }
+      return nil
+    }
+
+    struct ReadingPosition {
+      let scroll: UIScrollView
+      let row: UIView
+      let size: CGSize
+      let inset: UIEdgeInsets
+      let top: CGFloat
+
+      @MainActor func restore() {
+        guard scroll.bounds.size == size, scroll.adjustedContentInset == inset,
+          row.isDescendant(of: scroll)
+        else { return }
+        let end = scroll.contentSize.height + inset.bottom - size.height
+        let y = row.convert(row.bounds, to: scroll).minY - top
+        let clamped = max(-inset.top, min(end, y))
+        if clamped != scroll.contentOffset.y { scroll.contentOffset.y = clamped }
+      }
+    }
+
+    func readingPosition(_ extent: ExactSceneScrollExtent) -> ReadingPosition? {
+      guard let scroll = scrollPort(views[extent.node]),
+        extent.height > 0,
+        CGFloat(extent.height) - 2 * scrollBorder(scroll) != scroll.contentSize.height,
+        scroll.maximumZoomScale == 1, !scroll.isTracking, !scroll.isDragging,
+        !scroll.isDecelerating, !endRevealActive(scroll)
+      else { return nil }
+      if #available(iOS 17.4, *), scroll.isScrollAnimating { return nil }
+      let inset = scroll.adjustedContentInset
+      let port = scroll.bounds.inset(by: inset)
+      guard port.minY > 0, !port.isEmpty else { return nil }
+
+      // Descend through a row cut by the top edge. If all its children are
+      // above the port, only its padding remains. Keep looking among its siblings.
+      func first(in parent: UIView) -> (UIView, CGFloat)? {
+        var best: (UIView, CGFloat)?
+        var hasChildren = false
+        for view in parent.subviews where views[UInt32(clamping: view.tag)] === view {
+          hasChildren = true
+          guard !view.isHidden, view.alpha > 0 else { continue }
+          let box = view.convert(view.bounds, to: scroll)
+          guard !box.intersection(port).isEmpty, box.minY < (best?.1 ?? port.maxY)
+          else { continue }
+          if box.minY < port.minY, !(view is UIScrollView) {
+            if let child = first(in: view), child.1 < (best?.1 ?? port.maxY) { best = child }
+          } else {
+            best = (view, box.minY)
+          }
+        }
+        if !hasChildren && parent !== scroll {
+          return (parent, parent.convert(parent.bounds, to: scroll).minY)
+        }
+        return best
+      }
+      guard let (row, y) = first(in: scroll) else { return nil }
+      return ReadingPosition(
+        scroll: scroll, row: row, size: scroll.bounds.size, inset: inset,
+        top: y - scroll.contentOffset.y)
+    }
+
     func preGrowScrollExtents<S: Sequence>(
       _ extents: S, frameSet: Set<UInt32>, scrolls: inout Set<UInt32>,
       resize: (UIScrollView, UInt32, CGSize) -> Void
@@ -1177,6 +1249,7 @@ final class SessionView: UIView {
   if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
   followKeyboardDrag(scroll)
 }
+private func endRevealActive(_: some UIScrollView) -> Bool { false }
 private func followKeyboardDrag<T: UIScrollView>(_: T) {}
 
 #if SCROLL && VIEWPORT

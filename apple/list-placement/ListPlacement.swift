@@ -3,6 +3,10 @@ import UIKit
 
 typealias ListPlacementRow = ExactSceneScrollPlacement
 
+@MainActor func placesListRows(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  (snapshot.row(id, .scrollplacement) as ListPlacementRow?) != nil
+}
+
 /// Keep UIKit's content range and mounted rows stable until the request settles.
 private final class UIKitPlacement: AppliedPlacement {
   var pendingHeight: CGFloat?

@@ -222,18 +222,6 @@ extension SessionView {
     #if SCROLL || NOTES
       var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       var rests = SnapRests(self, snapshot, revision)
-      func scrollPort(_ view: UIView?) -> UIScrollView? {
-        guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
-        return scroll
-      }
-      func scrollAncestor(_ id: UInt32) -> UInt32? {
-        var at = snapshot.parent(id)
-        while at >= 0 {
-          if scrollPort(views[UInt32(at)]) != nil { return UInt32(at) }
-          at = snapshot.parent(at)
-        }
-        return nil
-      }
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
     #endif
     let trackReadouts = chromeReadoutsEnabled(self)
@@ -569,6 +557,8 @@ extension SessionView {
       #if VIEWPORT && SCROLL
         var positions: [UInt32: ViewportScrollInsets.Position] = [:]
         let followCaret = followVisibleCaret(in: self, framing: frameSet)
+      #else
+        let followCaret: (() -> Void)? = nil
       #endif
       let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
@@ -579,6 +569,10 @@ extension SessionView {
           }
         #endif
         scroll.contentSize = size
+      }
+      let readers = revision.scroll_extents.compactMap { extent -> ReadingPosition? in
+        guard !whole, !placesListRows(snapshot, extent.node) else { return nil }
+        return readingPosition(extent)
       }
       preGrowScrollExtents(
         revision.scroll_extents, frameSet: frameSet, scrolls: &scrolls, resize: resizeScroll)
@@ -817,10 +811,11 @@ extension SessionView {
         #else
           applyScrollInsets(cover: cover, barChanges: [], positions: positions)
         #endif
-        followCaret?()
       #endif
     #endif
     #if SCROLL || NOTES
+      for reader in readers { reader.restore() }
+      followCaret?()
       placeField?()
     #endif
     #if VIEWPORT
@@ -1426,6 +1421,7 @@ private func sharesElement(_: some UIView, _: ExactSceneNode) -> Bool { false }
 private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
+private func placesListRows<T>(_: T, _: UInt32) -> Bool { false }
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }

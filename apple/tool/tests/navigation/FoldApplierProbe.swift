@@ -211,6 +211,8 @@ final class PlatformControl: UIButton {
 }
 typealias SceneScroll = PlatformScroll
 final class PlatformScroll: UIScrollView {
+  var simulatesTracking = false
+  override var isTracking: Bool { simulatesTracking || super.isTracking }
   var portBorder: CGFloat = 0
   var material: UIVisualEffectView?
 }
@@ -391,6 +393,7 @@ struct FoldApplierProbeMain {
     }
     func check(_ ok: Bool, _ msg: String) { if !ok { fail(msg) } }
 
+    checkReadingPosition(check)
     checkFlatRows(check)
     checkContainerRows(check)
     guard #available(iOS 27.1, *) else {
@@ -764,6 +767,67 @@ struct FoldApplierProbeMain {
     check(port.fieldRooms == [80, 140], "a taller port did not place its field again")
     print("FOLD_APPLIER_PASSED")
     exit(0)
+  }
+
+  private static func checkReadingPosition(_ check: (Bool, String) -> Void) {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let list = SessionView(frame: window.bounds)
+    window.addSubview(list)
+    window.isHidden = false
+    list.snapshot = Snapshot()
+    func render(_ revision: UInt64, reply: Float, tail: Float = 500, height: Float = 200) {
+      let change = SceneRevision()
+      change.header = ExactSceneHeader(revision: revision, whole: revision == 1 ? 1 : 0)
+      change.children = [1, 2, 4, 5, 3]
+      change.nodes = [
+        ExactSceneNode(
+          node: 1, flags: SceneFlag.scrolls, children_offset: 1, children_count: 3,
+          width: 300, height: height),
+        ExactSceneNode(
+          node: 2, children_offset: 4, children_count: 1, width: 300, height: reply),
+        ExactSceneNode(node: 3, kind: SceneKind.text.rawValue, width: 300, height: reply - 20),
+        ExactSceneNode(node: 4, kind: SceneKind.text.rawValue, y: reply, width: 300, height: 60),
+        ExactSceneNode(node: 5, y: reply + 60, width: 300, height: tail),
+      ]
+      change.scroll_extents = [.init(node: 1, width: 0, height: reply + 60 + tail)]
+      _ = try! list.apply(change)
+    }
+    render(1, reply: 300)
+    let port = list.views[1] as! PlatformScroll
+    let row = list.views[4]!
+    func top() -> CGFloat { row.convert(CGPoint.zero, to: window).y }
+    render(2, reply: 320)
+    check(port.contentOffset.y == 0, "growth scrolled away from the start")
+    // Only the last ten points of the reply's bottom padding are visible.
+    port.contentOffset.y = 310
+    let start = top()
+    render(3, reply: 340)
+    check(top() == start, "reply growth moved the next row from \(start) to \(top())")
+    render(4, reply: 360)
+    check(top() == start, "a second update moved the reader")
+    port.contentOffset.y = 375
+    let partial = top()
+    render(5, reply: 290)
+    check(top() == partial, "reply shrinkage moved a partially visible row")
+    render(6, reply: 290, tail: 560)
+    check(top() == partial, "growth below the reader moved the row")
+    render(7, reply: 310, tail: 560, height: 240)
+    check(port.contentOffset.y == 305, "resizing the port applied a row correction")
+    port.contentOffset.y = 320
+    port.simulatesTracking = true
+    render(8, reply: 330)
+    check(port.contentOffset.y == 320, "row correction moved a tracked scroll")
+    port.simulatesTracking = false
+    port.maximumZoomScale = 2
+    render(9, reply: 350)
+    check(port.contentOffset.y == 320, "row correction moved a zoomable scroll")
+    port.maximumZoomScale = 1
+    port.contentInset.top = 12
+    port.contentOffset.y = 348
+    render(10, reply: 370)
+    check(port.contentOffset.y == 368, "row correction lost the adjusted inset")
+    render(11, reply: 390, tail: 80)
+    check(port.contentOffset.y == 330, "row correction passed the new end")
   }
 
   private static func checkContainerRows(_ check: (Bool, String) -> Void) {
