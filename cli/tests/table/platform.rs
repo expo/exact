@@ -658,6 +658,37 @@ fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
 }
 
 #[test]
+fn a_native_host_names_the_overflow_that_a_state_cannot_choose() {
+    let app = |other: &str| {
+        format!("component App:\n  state open = false\n  view:\n    list:\n      section:\n        row:\n          view height=20 overflow=(open ? \"{other}\" : \"hidden\"):\n            text \"Milk\"\n")
+    };
+    for command in [
+        "exact check ios",
+        "exact check macos",
+        "exact check android",
+    ] {
+        let out = run_app(command, &app("visible"));
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        for scrolls in ["auto", "scroll"] {
+            let out = run_app(command, &app(scrolls));
+            let refused = finding(&out, "style-binding.computed").unwrap();
+            let fix = format!(
+                "Take `{scrolls}` out of the choice and put content that scrolls in a `scroll`."
+            );
+            assert!(refused.message.contains(&fix), "{command}: {refused:?}");
+        }
+        // What scrolls already needs no other scroll around it.
+        let scroll =
+            app("auto").replace("view height=20 overflow=", "scroll height=20 overflow-x=");
+        let refused = finding(&run_app(command, &scroll), "style-binding.computed")
+            .unwrap()
+            .message
+            .clone();
+        assert!(!refused.contains("in a `scroll`"), "{command}: {refused}");
+    }
+}
+
+#[test]
 fn a_native_host_names_a_grid_template_that_changes_and_what_to_write() {
     let wide = "type Page = { width: number }\n\ncomponent App:\n  resource page = exactViewport() as shape Page\n  derive wide = page.width > 700\n  view:\n    column:\n";
     let grid = |tracks: &str| {
@@ -903,4 +934,40 @@ fn only_android_saves_a_picture_of_a_canvas() {
         let said = out.findings.iter().any(|f| f.message.contains(says));
         assert!(said, "{host}: {:?}", out.findings);
     }
+}
+
+#[test]
+fn a_refused_command_shows_how_to_leave_it_out_for_the_host() {
+    let app = |edit: &str| {
+        let source = format!(
+            r#"type Page = {{ platform: string }}
+
+component App:
+  resource page = exactPage() as shape Page
+  action add:
+{edit}
+  view:
+    column:
+      input id="note" aria-label="Note"
+      button "Add" press=add
+"#
+        );
+        run_app("exact check android", &source)
+    };
+    let out = app(r#"    setRangeText("note", "Hello")"#);
+    let hint = finding(&out, "command.setRangeText").unwrap();
+    let hint = hint.expected.as_deref().unwrap();
+    let condition = r#"if page.platform != "android":"#;
+    for part in [
+        condition,
+        "resource page = exactPage() as shape Page",
+        "type Page = { platform: string }",
+    ] {
+        assert!(hint.contains(&format!("`{part}`")), "{hint}");
+    }
+    let edit = format!("    {condition}\n      setRangeText(\"note\", \"Hello\")");
+    let out = app(&edit);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = app(r#"    selectText("note")"#);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }

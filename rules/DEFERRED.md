@@ -577,13 +577,15 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events and
-  `ratechange`. Both elements in an Android app report all but `ratechange`. `fastSeek` also moves a
-  `video` or `audio` on the Web and on Android and a video of a standalone iOS or Mac app. Videos in
-  those standalone apps and on Android can float above other apps (picture in picture). The owner
-  waiver of 2026-12-23 also covers playing a part of a video with `startTime` and `endTime` on the
-  web and in standalone iOS and macOS apps, `waiting` and `playing` on standalone iOS audio, and Now
-  Playing seeks for background audio with `currentTime`.
+  `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
+  so do both elements in an Android app. A standalone iOS or Mac app can also listen for
+  `ratechange` on a `video`. `fastSeek` moves a `video` or `audio` on the Web and on
+  Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
+  can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.
+  The same waiver covers these times on standalone iOS `audio`.
+  It covers `waiting` and `playing` on standalone iOS audio and Now Playing seeks for
+  background audio with `currentTime`.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

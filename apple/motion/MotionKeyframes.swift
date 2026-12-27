@@ -685,8 +685,9 @@ extension MotionHost: AppleKeyframeTracks {
   func authoredTransform(
     for id: UInt32, size: CGSize, on session: SessionView
   ) -> MotionRestTransform {
+    if let gesture = gestureMotionTarget(session, id) { return gesture }
     guard var box = boxTransform(for: id, size: size, on: session) else {
-      return gestureMotionTarget(session, id) ?? MotionRestTransform()
+      return MotionRestTransform()
     }
     // A gesture encodes a planar rotation as signed degrees around positive z.
     if box.axisX == 0 && box.axisY == 0 {
@@ -699,8 +700,8 @@ extension MotionHost: AppleKeyframeTracks {
   func restingTransform(
     for id: UInt32, size: CGSize, on session: SessionView
   ) -> MotionRestTransform {
-    boxTransform(for: id, size: size, on: session)
-      ?? gestureMotionPose(session, id)?.transform ?? MotionRestTransform()
+    gestureMotionPose(session, id)?.transform
+      ?? boxTransform(for: id, size: size, on: session) ?? MotionRestTransform()
   }
 
   private func boxTransform(

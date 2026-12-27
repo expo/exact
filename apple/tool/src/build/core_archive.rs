@@ -218,7 +218,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             ),
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.picture, "exact_video_picture"),
-            (plan.playback.part, "exact_video_part"),
+            (
+                plan.playback.part || plan.playback.audio_part,
+                "exact_video_part",
+            ),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.sounds, "exact_sounds"),
@@ -510,6 +513,7 @@ pub struct CoreArchivePlan {
     pub header_default: bool,
     pub title_segments: bool,
     pub invokers: bool,
+    pub layout_pan: bool,
     pub interest: bool,
     pub file_picker: bool,
     pub file_cancel: bool,
@@ -610,6 +614,7 @@ impl CoreArchivePlan {
             reach,
             gaps,
         )?;
+        self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
@@ -700,6 +705,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.layout_pan, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.slider_limits, "exact_slider_limits"),

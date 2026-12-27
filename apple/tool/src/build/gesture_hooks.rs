@@ -26,6 +26,7 @@ void exact_gesture_measure(void *, uint64_t, double);\n\
 void exact_gesture_detach_node(void *, uint64_t);\n\
 size_t exact_gesture_take_haptics(void *, uint32_t *, size_t);\n\
 size_t exact_gesture_take_commits(void *, void *, ExactGestureCommitEmit);\n\
+bool exact_gesture_set_transitions(void *, uint64_t, const ExactSceneTransform *);\n\
 bool exact_gesture_observe_style(void *, uint64_t, uint32_t, double, double, double);\n\
 bool exact_gesture_sample_transform(void *, uint64_t, double, double *);\n\
 bool exact_gesture_reorder_sync_snapshot(void *, const void *, ExactReorderVisit, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);\n\

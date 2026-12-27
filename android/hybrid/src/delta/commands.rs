@@ -28,6 +28,9 @@ pub(super) fn encode(buf: &mut Vec<u8>, commands: &mut Vec<Command>) {
             Command::Blur => [0, 4, 0, 0, 0, 0],
             #[cfg(exact_field_commands)]
             Command::BlurField(id) => [id, 4, 0, 0, 0, 0],
+            // Focus the field, then select from the start to past any end.
+            #[cfg(exact_field_commands)]
+            Command::SelectText(id) => [id, 6, 0, i32::MAX as u32, 0, 0],
             #[cfg(exact_field_commands)]
             Command::TextRange(id, range) => {
                 let [start, end] = range.offsets.map(|at| at.min(i32::MAX as u32));

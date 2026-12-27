@@ -477,7 +477,10 @@ pub fn appearance(plan: &Plan) -> bool {
             (!StyleMask::LAYOUT.has(style)
                 && !matches!(
                     style,
-                    StyleId::OutlineStyle | StyleId::PositionArea | StyleId::ScrollBehavior
+                    StyleId::OutlineStyle
+                        | StyleId::PositionArea
+                        | StyleId::Resize
+                        | StyleId::ScrollBehavior
                 ))
                 || field.starts_with("border_")
                 || ["order", "overflow_x", "overflow_y"].contains(&field)
@@ -609,8 +612,8 @@ pub use fields::{
     password_field, prompt_fields, search_field, spaced_field, textarea, textarea_input,
 };
 pub(crate) use fields::{
-    alert_nodes, field_completion, field_handles, field_insets, field_policy, field_refuses,
-    markdown_menu, secure_field_text, DatePickers,
+    alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
+    field_refuses, markdown_menu, secure_field_text, DatePickers,
 };
 
 pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {

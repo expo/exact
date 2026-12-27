@@ -17,6 +17,7 @@
 //! was generated, and its check fails for a kind, an edit or a property never produced.
 #![allow(dead_code)]
 pub mod lists;
+mod moves;
 pub mod pages;
 use exact_core::{
     codec::{FieldDesc, TypeDesc, WireKind},
@@ -57,10 +58,12 @@ pub enum Draw {
     Pages,
     /// A long list, most of whose edits set a text.
     Lists,
+    /// Boxes, most of whose edits change nothing but the insets of one.
+    Moves,
 }
 
 /// The edits a generated turn makes, by name.
-pub const EDITS: [&str; 21] = [
+pub const EDITS: [&str; 22] = [
     "insert",
     "insert a caption",
     "remove, promoting children",
@@ -82,9 +85,10 @@ pub const EDITS: [&str; 21] = [
     "covered box shown",
     "page set aside",
     "page put back",
+    "box moved",
 ];
 /// The driver's entry points, each of which the generated turns must reach.
-pub const DRIVER: [&str; 9] = [
+pub const DRIVER: [&str; 10] = [
     "mount",
     "unmount",
     "place_before",
@@ -94,6 +98,7 @@ pub const DRIVER: [&str; 9] = [
     "constrain_root",
     "set_covered",
     "set_aside",
+    "move_box",
 ];
 
 /// What the generated turns produced, counted.
@@ -210,6 +215,8 @@ pub struct Probe {
     seed: Seed,
     seen: Rc<RefCell<Seen>>,
     before: Option<(String, HashMap<SlotId, LayoutDelta>)>,
+    /// The styles that the driver has lent, now and before the turn.
+    lent: [HashMap<SlotId, Rc<ComputedStyle>>; 2],
     flushes: u32,
     retexted: Option<SlotId>,
 }
@@ -271,6 +278,7 @@ impl LayoutDriver for Probe {
         self.inner.settle();
         self.before = Some((self.inner.state_text(), self.seen.borrow().frames.clone()));
         self.retexted = None;
+        self.lent[1] = self.lent[0].clone();
         self.inner.begin()
     }
     fn commit(&mut self) -> bool {
@@ -278,6 +286,7 @@ impl LayoutDriver for Probe {
     }
     fn rollback(&mut self) -> Option<u64> {
         let replayed = self.inner.rollback()?;
+        self.lent[0] = self.lent[1].clone();
         if let (Seed::LeftEdit, Some(id)) = (self.seed, self.retexted) {
             self.inner.begin();
             self.inner.set_text(id, "left by the seed").unwrap();
@@ -335,8 +344,31 @@ impl LayoutDriver for Probe {
         self.inner.place_before(id, parent, before)
     }
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault> {
+        self.set_and_retain_style(id, style).map(drop)
+    }
+    /// A box whose insets alone change is moved where the driver can, as the session asks it to.
+    fn set_and_retain_style(
+        &mut self,
+        id: SlotId,
+        style: &ComputedStyle,
+    ) -> Result<Option<Rc<ComputedStyle>>, CoreFault> {
+        if let Some(from) = self.lent[0].get(&id).cloned() {
+            let mut to = (*from).clone();
+            to.insets = style.insets;
+            let to = Rc::new(to);
+            if *to == *style && *to != *from && self.inner.move_box(id, &from, &to)? {
+                self.count(9);
+                self.lent[0].insert(id, to.clone());
+                return Ok(Some(to));
+            }
+        }
         self.count(3);
-        self.inner.set_style(id, style)
+        let lent = self.inner.set_and_retain_style(id, style)?;
+        match &lent {
+            Some(lent) => self.lent[0].insert(id, lent.clone()),
+            None => self.lent[0].remove(&id),
+        };
+        Ok(lent)
     }
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault> {
         self.count(4);
@@ -434,6 +466,7 @@ pub fn session(seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) 
         seed,
         seen: seen.clone(),
         before: None,
+        lent: Default::default(),
         flushes: 0,
         retexted: None,
     })));
@@ -1006,6 +1039,8 @@ pub fn generate(
             0
         } else if draw == Draw::Lists && bits.next(8) != 0 {
             10
+        } else if draw == Draw::Moves && bits.next(4) != 0 {
+            usize::MAX
         } else {
             bits.next(choices)
         };
@@ -1171,6 +1206,7 @@ pub fn generate(
                 coverage.edits[if modal { 15 } else { 16 }] += 1;
                 Op::Modal(at, modal)
             }),
+            usize::MAX => moves::edit(bits, &after, coverage),
             20..=22 => pages::edit(bits, &after, true, coverage),
             23.. => pages::edit(bits, &after, false, coverage),
             _ => pick(&roots, bits).map(|at| {
@@ -1199,7 +1235,7 @@ pub fn sequence(
 ) -> Result<Counts, String> {
     let measurer = match draw {
         Draw::Lists => 0,
-        Draw::Boxes | Draw::Pages => (seed_bits as usize >> 3) & 1,
+        Draw::Boxes | Draw::Pages | Draw::Moves => (seed_bits as usize >> 3) & 1,
     };
     let (live, seen) = session(seed, measurer);
     let how = (turns, prefixes, draw);

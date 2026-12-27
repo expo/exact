@@ -77,6 +77,79 @@ component App:
 }
 
 #[test]
+fn a_picture_beside_computed_paths_is_refused_at_its_share() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let manifest = r#"{"app":{"id":"test.share","name":"Share"},"modules":["app-sources"]}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        "export function shareFiles(paths: string[]) { return paths.map(path => new File([], path)) }",
+    )
+    .unwrap();
+    let source = |setup: &str, files: &str| {
+        r##"type Page = { canSharePictures: bool }
+component App:
+  resource page = exactPage() as shape Page
+  state report = "app:/data/1"
+  mutation outcome as shape string queue
+  action rename:
+    report = "app:/data/2"
+  action send:
+    SETUP
+    CALL
+  view:
+    column:
+      text "12 reviewed" id="card"
+      button "Rename" press=rename
+      button "Share" press=send
+"##
+        .replace("SETUP", setup)
+        .replace("CALL", &format!("share(title=\"Report\", files={files})"))
+    };
+    let picture = r##"let picture = "#card""##;
+    let plain = "let picture = report";
+    for (setup, files) in [
+        (plain, r##"[report, "#card"]"##),
+        (plain, r##"["#card", report]"##),
+        (plain, r##"["app:/data/1", "#card", report]"##),
+        (picture, "[report, picture]"),
+    ] {
+        let source = source(setup, files);
+        for source in [
+            source.replace("    share(", "    send outcome = share("),
+            source,
+        ] {
+            let found = crate::check_source(&entry, &source);
+            let [one] = &found[..] else {
+                panic!("{source}\n{found:?}")
+            };
+            assert!(one.message.contains("cannot share `#card`"), "{one:?}");
+            let line = source
+                .lines()
+                .position(|line| line.contains("share("))
+                .unwrap()
+                + 1;
+            let at = one.range.as_ref().unwrap();
+            assert_eq!(at.line, line, "{source}\n{one:?}");
+        }
+    }
+    for (at, files) in [
+        r#"["app:/data/1", report]"#,
+        r##"[page.canSharePictures ? "#card" : report, "app:/data/1"]"##,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = source(plain, files);
+        let found = crate::check_source(&entry, &source);
+        assert!(found.is_empty(), "{source}\n{found:?}");
+        std::fs::write(&entry, source).unwrap();
+        crate::tests::publish(app.path(), &app.path().join(format!("out{at}")));
+    }
+}
+
+#[test]
 fn a_refused_share_or_link_says_why_and_a_closed_sheet_says_nothing() {
     let said = crate::tests::run_js(&format!(
         r#"{}

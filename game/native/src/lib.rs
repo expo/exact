@@ -641,10 +641,11 @@ fn live_world<G: Game>(
     scale: f32,
     seed: Option<Seed>,
 ) -> Result<World, String> {
-    let mut session = options.start.session(seed)?;
-    let restored = options
-        .start
-        .restore(&mut session, options.bindings.clone())?;
+    let mut session = options.start.session_for(seed, display.as_ref())?;
+    let restored =
+        options
+            .start
+            .restore(&mut session, options.bindings.clone(), display.as_ref())?;
     if let Some(reason) = &restored.refusal {
         eprintln!("{reason}");
     }

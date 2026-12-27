@@ -20,6 +20,12 @@ extension SessionView {
 func nativeSearchField(_ view: UIView?) -> Bool { false }
 func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 
+private final class Photo: UIView {}
+
+@MainActor func applyGestureTransform(_ row: ExactSceneTransform, in host: SessionView) -> Bool {
+  host.views[row.node] is Photo
+}
+
 @main @MainActor
 struct OpacityProbe {
   static func checkBacking(_ check: (Bool, String) -> Void) {
@@ -364,8 +370,33 @@ struct OpacityProbe {
     check(box.frame == frame, "detach missed a sparse node")
   }
 
+  static func checkMovingPhoto(_ check: (Bool, String) -> Void) {
+    let host = SessionView()
+    let photo = Photo()
+    host.views[1] = photo
+    let presenter = TransformHost.ensure(on: host)
+    var row = ExactSceneTransform()
+    row.node = 1
+    row.transitions = 2 | 4
+    row.opacity_timing.duration = 1
+    row.translate_timing.duration = 1
+    row.scale = 1
+    row.scale_y = 1
+    for x: Float in [0, 100] {
+      row.tx = x
+      host.snapshot!.transform = row
+      photo.layer.opacity = x == 0 ? 1 : 0.5
+      photo.layer.transform = CATransform3DMakeTranslation(CGFloat(x / 4), 0, 0)
+      presenter.sync(1, on: host)
+      presenter.finish(in: host)
+    }
+    check(photo.layer.transform.m41 == 25, "a second presenter moved the photo")
+    check(photo.layer.animation(forKey: "exact.opacity") != nil, "the moving photo lost its fade")
+  }
+
   static func main() {
     var failures: [String] = []
+    checkMovingPhoto { if !$0 { failures.append($1) } }
     checkPositions { if !$0 { failures.append($1) } }
     checkCorners { if !$0 { failures.append($1) } }
     checkBacking { if !$0 { failures.append($1) } }
