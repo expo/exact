@@ -4,6 +4,9 @@ component App:
   state words = ""
   action type(v: string):
     words = v
+  action shortcut(key: string):
+    if key == "a":
+      shown = "first"
   action clear:
     shown = ""
   action first:
@@ -19,7 +22,7 @@ component App:
   task bring key=shown:
     change(follow)
   view:
-    main width="100%" height="100%" interactive-widget="resizes-content":
+    main keydown=shortcut width="100%" height="100%" interactive-widget="resizes-content":
       column position="absolute" inset=0 display="flex" flex-direction="column":
         column flex=1 min-height=0 padding-top=80 gap=8:
           row gap=8:

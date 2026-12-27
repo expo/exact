@@ -32,6 +32,7 @@ import UIKit
   guard let leaving = host.leavingField, leaving.editor.isDescendant(of: view) else { return false }
   // A replacement can already own this node when the old editor resigns.
   if view === leaving.editor {
+    leaving.editor.clearWindowEditing()
     leaving.editor.textInputRetireDelegate()
     (view as? UITextField)?.removeTarget(host, action: nil, for: .allEvents)
   }

@@ -41,8 +41,13 @@ import UIKit
     }
     do {
       try await opened("one")
+      let retired = view("one")
       try await remove("one")
-      press("first")
+      // UIKit can retain the retired editor while the window handles the next shortcut.
+      withExtendedLifetime(retired) {
+        host?.window?.sendEvent(ShortcutEvent())
+      }
+      try await watch("window keydown missed A after the field left") { _ in view("one") != nil }
       try await opened("one")
       try await replace("one", with: "two", pressing: "second")
       // The task brings the third field in the following revision.
@@ -128,4 +133,21 @@ import UIKit
     if hides != 0 { failures.append("the keyboard hid between \(old) and \(name)") }
     if lowest < start - 60 { failures.append("the bar fell between \(old) and \(name)") }
   }
+}
+
+private final class ShortcutEvent: UIPressesEvent {
+  override var allPresses: Set<UIPress> { [ShortcutPress()] }
+}
+
+private final class ShortcutPress: UIPress {
+  override var phase: UIPress.Phase { .began }
+  override var responder: UIResponder? { nil }
+  override var key: UIKey? { ShortcutKey() }
+}
+
+private final class ShortcutKey: UIKey {
+  override var keyCode: UIKeyboardHIDUsage { .keyboardA }
+  override var characters: String { "a" }
+  override var charactersIgnoringModifiers: String { "a" }
+  override var modifierFlags: UIKeyModifierFlags { [] }
 }
