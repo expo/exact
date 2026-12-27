@@ -185,6 +185,30 @@ fn only_a_listening_scroller_that_snaps_selects_the_snap_changes() {
 }
 
 #[test]
+fn only_an_app_that_hears_a_pinch_selects_its_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attrs, selected) in [
+        (r#"gesture="pinch(min-delta=0.05)""#, false),
+        (r#"gesture="tap(taps=2)""#, false),
+        (r#"gesture="pinch" pinch=heard"#, true),
+        (r#"gesture="pinch" pinchrelease=heard"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state scale = 1\n  action heard(by: number, x: number, y: number):\n    scale = by\n  view:\n    column height=80 {attrs}:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("gestures/Pinches.kt"), selected, "{attrs}");
+        assert_eq!(has("PinchesStub.kt"), !selected, "{attrs}");
+        let flag = "--cfg=exact_pinch";
+        assert_eq!(features.link_flags.contains(&flag), selected, "{attrs}");
+    }
+}
+
+#[test]
 fn a_markdown_text_selects_its_runs_and_faces_select_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

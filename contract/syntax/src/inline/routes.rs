@@ -9,8 +9,8 @@ use crate::Span;
 use std::collections::BTreeSet;
 
 mod refused;
-pub use refused::asks_guards;
-use refused::{guards_around, names_read, not_refused};
+pub use refused::{asks_guards, names_read};
+use refused::{guards_around, not_refused};
 mod visits;
 use super::{Component, Owner, SyntaxError};
 pub(super) use visits::{
