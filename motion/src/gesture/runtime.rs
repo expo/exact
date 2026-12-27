@@ -435,7 +435,11 @@ impl GestureRuntime {
                 ..
             } => {
                 self.by_gesture.remove(&gesture_id);
-                let _ = self.arena.unregister(gesture_id, now_s);
+                for ev in self.arena.unregister(gesture_id, now_s) {
+                    if ev.gesture_id == gesture_id {
+                        super::pinch::report(&ev, out);
+                    }
+                }
                 if let Some(start) = active {
                     let _ = engine.end_hold(start.token, now_s, HoldEnd::Cancel);
                     out.push(cancelled_event(id, node, Property::Translate));

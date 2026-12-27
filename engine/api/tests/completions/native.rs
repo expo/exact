@@ -109,6 +109,8 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::Pan
             | NativeEvent::PanCancel
             | NativeEvent::PanRelease
+            | NativeEvent::Pinch
+            | NativeEvent::PinchRelease
             | NativeEvent::ReorderDrop
             | NativeEvent::Contextmenu
             | NativeEvent::ControlInput

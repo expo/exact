@@ -346,7 +346,63 @@ export async function engine({
     scope.addEventListener('pointerdown', endTaken, true);
   };
   /*}else{*//*}surface*/
-  /*percent{*/// The module takes a knee as a number. The default one stands until a press measures the element.
+  /*pinch{*/const pinchDeltaOf = dsl => {
+    const clause = dsl.match(/\bpinch\b\s*(\([^)]*)?/);
+    return clause ? +(clause[1]?.match(/\bmin-delta\s*=\s*([^\s,)]+)/)?.[1] ?? 0.05) : undefined;
+  };
+  // The module recognizes two fingers. A trackpad sends no pointers, so its pinch is measured here.
+  const hearPinches = (el, delta, fingers) => {
+    const listeners = new AbortController(), active = {passive: false, signal: listeners.signal};
+    let last = null, frame = 0, scale = 1, rest;
+    el.$pinched = (values, ended) => {
+      last = ended ? null : values;
+      if (!ended) {
+        frame ||= requestAnimationFrame(() => { frame = 0; el.$pinch?.(...last); });
+        return;
+      }
+      cancelAnimationFrame(frame);
+      frame = 0;
+      el.$pinchrelease?.(...values);
+    };
+    // The page can change the declaration from an action or a patch, so the release waits for it.
+    el.$interrupt = () => {
+      if (last) queueMicrotask(el.$pinched.bind(null, [1, last[1], last[2]], true));
+    };
+    const heard = () => el.$pinch || el.$pinchrelease;
+    // A browser that scrolls with both fingers would cancel their pointers.
+    el.addEventListener('touchmove', e => { if (fingers() > 1 && e.cancelable) e.preventDefault(); }, active);
+    const zoom = (next, e) => {
+      scale = next;
+      if (last || Math.abs(scale - 1) >= delta) el.$pinched([scale, e.clientX, e.clientY]);
+    };
+    const end = () => {
+      scale = 1;
+      if (last) el.$pinched(last, true);
+    };
+    // Browsers send a trackpad's pinch as a wheel with Control and do not say when it ends.
+    el.addEventListener('wheel', e => {
+      if (!e.ctrlKey || e.defaultPrevented || !heard()) return;
+      e.preventDefault();
+      clearTimeout(rest);
+      rest = setTimeout(end, 250);
+      const by = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+      zoom(scale * Math.exp(-Math.min(25, Math.max(-25, by)) / 100), e);
+    }, active);
+    // Safari sends events of its own, also for two fingers on the screen.
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) el.addEventListener(type, e => {
+      if (e.defaultPrevented || !heard()) return;
+      e.preventDefault();
+      if (fingers()) return;
+      zoom(e.scale, e);
+      if (type === 'gestureend') end();
+    }, active);
+    return () => {
+      listeners.abort();
+      clearTimeout(rest);
+      cancelAnimationFrame(frame);
+    };
+  };
+  /*}else{*//*}pinch*//*percent{*/// The module takes a knee as a number. The default one stands until a press measures the element.
   const withKnee = (dsl, width) => dsl.replace(/(\bknee\s*=)([^,)%]*)%/g, (text, name, percent) =>
     percent > 0 && percent <= 100 ? name + (percent * width / 100 || 64) : text);
   /*}else{*//*}percent*//*rules{*/// The module does not know `cancel-press` or `haptic`. Each node keeps the rules of its swipes, by program.
@@ -424,7 +480,7 @@ export async function engine({
       /*rules{*/rules.delete(node);
       /*}else{*//*}rules*/return gpResult(w.m_gp_cancel_node?.(node));
     },
-    attachProgram(el, programId, { onEvent, onPresent, onHaptic, onCommit, ancestorScrollAxes, cancelNodeOnDetach, handleBinding } = {}) {
+    attachProgram(el, programId, { onEvent, onPresent, onHaptic, onCommit, ancestorScrollAxes, cancelNodeOnDetach, handleBinding/*pinch{*/, pinchDelta/*}else{*//*}pinch*/ } = {}) {
       const id = handleBinding?.node ?? viewId(el);
       if (id == null) return () => {};
       const prevTouchAction = el.style?.touchAction ?? '';
@@ -527,7 +583,8 @@ export async function engine({
                 }
               }
               else if (ev.wireKind === 15) /*surface{*/takeClick(targetEl), /*}else{*//*}surface*/targetEl.$longpress?.();
-              else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
+              /*pinch{*/else if (ev.wireKind === 76 || ev.wireKind === 77) targetEl.$pinched?.(v.slice(0, 3), ev.wireKind === 77);
+              /*}else{*//*}pinch*/else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
               onCommit?.(ev);
             }
           }
@@ -551,7 +608,7 @@ export async function engine({
       let contacts;
       /*percent{*/el.$held = () => contacts;
       /*}else{*//*}percent*/// A native drag, of a link or of selected text, would cancel the pointer of a gesture that moves.
-      const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)) e.preventDefault(); };
+      const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)/*pinch{*/ && el.style.touchAction !== 'pan-x pan-y'/*}else{*//*}pinch*/) e.preventDefault(); };
       const stopTracking = () => {
         scope.removeEventListener('dragstart', keepPointer, true);
         for (const type of GP_SAMPLES) scope.removeEventListener(type, onPointer, true);
@@ -605,7 +662,10 @@ export async function engine({
           }
         }
         /*}else{*//*}tap*/
-        const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
+        /*pinch{*/// An element inside this one gave the sample with the whole chain. A second down would be a new contact.
+        const given = !handleBinding && e.$given;
+        e.$given = !handleBinding;
+        /*}else{*//*}pinch*/const batch = /*pinch{*/given ? gpResult() : /*}else{*//*}pinch*/gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null/*knee{*/, e/*}else{*//*}knee*/);
         /*surface{*/
         // An unsteady press moves a little. Until the drag takes it, its click belongs to the button inside.
@@ -620,13 +680,15 @@ export async function engine({
         scheduleDeadline(timeS);
       };
       el.addEventListener('pointerdown', onPointer);
-      let detached = false;
+      /*pinch{*/const endPinches = pinchDelta === undefined ? null : hearPinches(el, pinchDelta, () => contacts?.size);
+      /*}else{*//*}pinch*/let detached = false;
       const detach = () => {
         if (detached) return;
         detached = true;
         if (deadlineTimer != null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
         el.removeEventListener('pointerdown', onPointer);
-        if (contacts) stopTracking();
+        /*pinch{*/endPinches?.();
+        /*}else{*//*}pinch*/if (contacts) stopTracking();
         /*surface{*/if (!handleBinding) el.$touchAction = el.$live = undefined;
         /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
         if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
@@ -690,7 +752,8 @@ export async function engine({
     gesture(el, dsl, opts) {
       if (!w.m_gp_register_dsl) return null;
       if (el.$gestureDsl === dsl && el.$gestureDetach) return el.$gestureDetach;
-      if (el.$gestureDetach) { el.$gestureDetach(); el.$gestureDetach = null; el.$gestureDsl = null; }
+      /*pinch{*/el.$interrupt?.();
+      /*}else{*//*}pinch*/if (el.$gestureDetach) { el.$gestureDetach(); el.$gestureDetach = null; el.$gestureDsl = null; }
       if (!dsl) return null;
       const id = viewId(el);
       if (id == null) return null;
@@ -702,7 +765,7 @@ export async function engine({
         gpHeightNodes.add(id);
         if (heights.has(id)) observeHeight(id, heights.get(id));
       }
-      const rawDetach = gestureProgram.attachProgram(el, pid, { ...opts, cancelNodeOnDetach: true });
+      const rawDetach = gestureProgram.attachProgram(el, pid, { ...opts, cancelNodeOnDetach: true/*pinch{*/, pinchDelta: pinchDeltaOf(dsl)/*}else{*//*}pinch*/ });
       const detach = () => {
         if (el.$gestureDetach === detach) { el.$gestureDetach = null; el.$gestureDsl = null; }
         if (bindsHeight) gpHeightNodes.delete(id);

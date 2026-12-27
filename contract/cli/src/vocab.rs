@@ -437,6 +437,9 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/site/pages/motion.md");
         }
+        if matches!(name, "pinch" | "pinchrelease") {
+            println!("  with `gesture=\"pinch(...)\"` on the element: `pinch` runs while two fingers move, at most once per frame, and `pinchrelease` once at the end. The action takes three numbers: the scale relative to the start and the midpoint's `x` and `y` in the viewport. A pinch that the system takes away ends at scale 1. Put buttons beside it for a mouse and a keyboard. For one photo use `-exact-max-zoom`. Web and Android. docs/site/pages/motion.md");
+        }
         if matches!(name, "scrolldragstart" | "scrolldragend") {
             println!("  on a scroller: a finger began to drag it, and let go or lost the touch. Each `scrolldragstart` is followed by one `scrolldragend` while the scroller stays on the page. `scrolldragend`'s action may take `ScrollDragEvent(velocityX: number, velocityY: number, targetLeft: option<number>, targetTop: option<number>, settling: bool)`: CSS pixels per millisecond, positive as `scrollLeft`/`scrollTop` grow; where the scroller will stop, or `none` where the host cannot tell; and whether it still moves, by momentum or to a snap position, so that a `scrollend` follows. A cancelled drag ends with no velocity and `settling` false. A wheel, a keyboard or a programmatic scroll sends neither. iOS sends the start, Android both");
         }

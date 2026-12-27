@@ -811,7 +811,8 @@ that zooms at the tapped point.
 
 A standalone publisher reads the motion module from the path in
 `EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
-matching checkout. Add `--features tap-position` only if a `dblclick`
+matching checkout. Add `--features pinch` if the app has a `pinch` or
+`pinchrelease` action, or `--features tap-position` if only a `dblclick`
 action takes a `TapEvent`.
 
 ```sh

@@ -6787,6 +6787,14 @@
     [
       "seeked",
       75
+    ],
+    [
+      "pinch",
+      76
+    ],
+    [
+      "pinch-release",
+      77
     ]
   ],
   "geometry_events": [

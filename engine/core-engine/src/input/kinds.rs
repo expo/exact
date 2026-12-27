@@ -50,6 +50,8 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Pan => EventKind::Pan,
         NativeEvent::PanCancel => EventKind::Pancancel,
         NativeEvent::PanRelease => EventKind::Panrelease,
+        NativeEvent::Pinch => EventKind::Pinch,
+        NativeEvent::PinchRelease => EventKind::Pinchrelease,
         NativeEvent::ReorderDrop => EventKind::Reorderdrop,
         NativeEvent::Focus => EventKind::Focus,
         NativeEvent::Blur => EventKind::Blur,
