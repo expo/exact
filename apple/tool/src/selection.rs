@@ -162,11 +162,12 @@ apple_links!(names);
 
 pub mod appkit;
 mod canvas;
+pub use canvas::app_drawers_requested;
 #[cfg(test)]
 pub(crate) use canvas::canvas;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use canvas::drawing_worker;
-pub(crate) use canvas::{app_canvas, app_drawers_requested, resident_canvas, CanvasSelection};
+pub(crate) use canvas::{app_canvas, resident_canvas, CanvasSelection};
 
 pub fn swift(bytes: &[u8]) -> Result<(String, String)> {
     swift_registry(bytes).map(|(registry, _)| registry)
@@ -343,7 +344,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || list_placement && icon_rows(plan)
         || selection_actions(plan)
         || marked_input(plan)
-        || composition_end(plan)
+        || composition(plan)
         || paste(plan)
         || exact_core_link::plan_paints_accent(plan)
         || selects_style(plan, |id| {
@@ -607,8 +608,13 @@ pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {
     fields::textareas(plan).any(|node| has_prop(plan, &node, PropId::KeyboardDismissMode))
 }
 
-pub(crate) fn composition_end(plan: &Plan) -> bool {
-    field_handles(plan, EventKind::Compositionend)
+/// Whether a text field hears either end of a composition. One observer serves both.
+pub(crate) fn composition(plan: &Plan) -> bool {
+    composition_start(plan) || field_handles(plan, EventKind::Compositionend)
+}
+
+pub(crate) fn composition_start(plan: &Plan) -> bool {
+    field_handles(plan, EventKind::Compositionstart)
 }
 
 /// Whether a text field hands pasted text and files to the app.
@@ -632,6 +638,10 @@ pub(crate) fn field_selection(plan: &Plan) -> bool {
 
 pub(crate) fn smart_typing(plan: &Plan) -> bool {
     native_property(plan, &[PropId::SmartQuotes, PropId::SmartDashes])
+}
+
+pub fn writing_suggestions(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::WritingSuggestions])
 }
 
 pub(crate) fn next_on_pad(plan: &Plan) -> bool {
@@ -888,10 +898,11 @@ pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
 }
 
 /// Lists read offsets for windowing and edges. Plain scrollers need reports
-/// only for authored callbacks (LLP 1172.005 E2).
+/// only for authored callbacks (LLP 1172.005 E2), such as the `toggle` of a row's swipe.
 pub fn reports(plan: &Plan) -> bool {
     has_node(plan, NodeType::List)
         || exact_core_plan::uses_scroll_metrics(plan)
+        || exact_core_plan::presentation::has_swipe_toggles(plan)
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,

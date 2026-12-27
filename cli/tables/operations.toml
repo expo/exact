@@ -2236,7 +2236,7 @@ handler = "crate::ops::update::run"
 hosts = []
 flags = [
     { name = "check", help = "Report the qualified pin without changing app.json." },
-    { name = "releases", help = "Verify and list qualified releases from the signed release catalog (read-only; requires --check)." },
+    { name = "releases", help = "With --check, verify and list the releases of the signed catalog." },
     { name = "all-pages", help = "Walk hash-chained catalog history pages back to sequence 1 (requires --releases)." },
 ]
 args = [
@@ -2857,21 +2857,21 @@ output = '''
 
 [[operation]]
 verb = "module"
-summary = "Manage app-owned native modules."
+summary = "Manage app-owned modules."
 description = """
-`exact module new barcode` writes modules/barcode and adds it to app.json.
-`exact module install NAME` adds Apple camera, contacts, reminders, scanner or
-speech, Apple/Android storage, Android documents, web camera, maps or
-reading-text, Windows global-shortcuts or screen-capture, Mac/Windows
-desktop-window, audio or midi on standalone iOS, Android, web, or
-speech-synthesis on those and macOS.
-`exact module inspect ios` lists members and grants."""
+`new NAME` creates modules/NAME and updates app.json.
+`install NAME` adds Apple camera, contacts, reminders, scanner or speech,
+Apple/Android storage, Android documents, web camera, maps or reading-text,
+Windows global-shortcuts or screen-capture, Mac window-capture, Mac/Windows
+desktop-window, Android/web microphone, audio or midi there and on standalone
+iOS, or speech-synthesis also on macOS.
+`inspect ios` lists members and grants."""
 handler = "crate::ops::module::run"
 hosts = []
 target = { name = "action", required = true, help = "Use new, install or inspect." }
 args = [
   { name = "name", type = "string", required = true, help = "Module name, or ios, android, macos or web for inspect.", positional = true },
-  { name = "receipt", type = "string", required = false, help = "For inspect: save a push candidate in this new file." },
+  { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
   { name = "app", type = "string", required = false, help = "The app directory." },
 ]
 side_effects = ["writes-files"]

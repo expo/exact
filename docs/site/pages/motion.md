@@ -87,6 +87,41 @@ The web and Android run it. For the other hosts `exact check` refuses it (`comma
 - On Android, updates that come before the screen has shown the last one are shown together. If one of them skips its transitions, all of them do.
 - `keyframes`, `-exact-exit-animation`, the change from one page to another and the switch of a `checkbox` still play.
 
+### Run an action when a motion ends
+
+`motion("card", then=advance)` in an action runs `advance` once the element with `id="card"` has finished the motion that the action starts. Here the next card takes the focus after the graded one has slid away:
+
+```contract
+component Deck:
+  state graded = false
+  action advance:
+    focus("next")
+  action grade:
+    graded = true
+    motion("card", then=advance)
+  action undo:
+    graded = false
+  view:
+    column gap=12:
+      box id="card" width=200 height=80 background-color="AccentColor"
+        opacity=(graded ? 0 : 1)
+        translate=(graded ? "240px 0px" : "0px 0px")
+        transition="opacity 200ms ease, translate -exact-spring(200, 20, 1)"
+      button "Good" press=grade
+      button "Undo" press=undo
+      button "Next card" id="next" press=grade
+```
+
+The web runs it. For the other hosts `exact check` refuses it (`command.motion.then`). There, run the action from a [timer](contract.md#timers) of the length that the motion declares.
+
+- It waits for every `transition`, finite `animation`, layout change and exit animation that the action starts or redirects on that element, and for a spring until it rests.
+- It does not wait for an animation without an end, for a motion that was already under way, or for another element.
+- If nothing plays, `advance` runs right after the action. That is so when no value changes, when no element or more than one has the `id`, after `motion(transition="none")`, and for a motion that Reduce Motion leaves out.
+- If a later action turns the motion around or replaces it, `advance` never runs. Above, that is a press of Undo before the card is gone.
+- If the action opens a page that has an element with the `id`, it waits for that one and not for the one on the page it came from.
+- `then=` can give the action values, as in `then=advance(card.id)`. They are the values at the time of the call.
+- An action cannot name itself. To repeat a motion, use `keyframes` with `infinite`.
+
 ### Animate a drawing
 
 A `transition` on an SVG element animates the values that the same element binds. This ring for iOS follows `done`, and a change during the 400 ms goes on from what the ring shows.
@@ -524,7 +559,8 @@ component Counter:
 | --- | --- | --- | --- | --- | --- |
 | `:active` with `scale` | Yes | Yes | Yes | Yes | Refused |
 | `-exact-press-haptic` | Yes | Yes | Yes | Refused | Refused |
-| `:hover` or `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Not yet |
+| `:hover` with `scale` | Yes | Not yet | Not yet | Yes | Yes |
+| `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Not yet |
 
 - iOS, macOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. The control keeps its resting touch area. On a Mac, a press shows while the mouse button is down, not for a key.
 - On iOS, a link dims while it is held, unless it has `:active` rows of its own.
@@ -639,6 +675,8 @@ With `swipe(both, knee=64)`, the matching handler runs if you release the elemen
 To let the distance follow the width of the element, write it as a percentage: with `swipe(both, knee=25%)`, it is 80 on a card 320 wide and 150 on a card 600 wide. The share is over 0% and at most 100% of the element's laid-out width with its padding and border, before any `scale`. The width at the start of the drag counts for the whole drag. `commit` stays a number. Write the percentage in the app's source: a gesture whose text arrives with data takes a number.
 
 Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
+
+On iOS, Android and the web, a released `pan(...)` returns the element to its `translate`. To leave it where the finger let go, add the `dx` and `dy` of the [`PanEvent`](#tell-one-pan-from-another) to that position in `panrelease`.
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
 
@@ -803,7 +841,7 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
 - **Windows:** refuses it.
 
-On iOS, macOS and Linux, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
+On iOS, macOS, Linux and the web, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
 
 - `touch-action="pan-y"` leaves scrolls up and down.
 - `touch-action="pan-x"` leaves scrolls to the sides.
@@ -839,6 +877,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `value.style.animation_timeline` | iOS, Android | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion` | All but the web and Android | `motion(transition="none")`. |
+| `command.motion.then` | All but the web | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate` or `translate` but cannot play. |

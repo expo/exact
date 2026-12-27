@@ -275,17 +275,26 @@ pub(super) fn for_hosts(
 ) -> Outcome {
     let mut out = run(None);
     let common = out.findings.len();
+    let mut found: Vec<(Diagnostic, Vec<&str>)> = Vec::new();
     for &host in hosts {
-        for mut d in run(Some(host)).findings {
-            if !out.findings[..common].contains(&d) {
-                d.message = format!("[{host}] {}", d.message);
-                out.findings.push(d);
+        for d in run(Some(host)).findings {
+            if out.findings.contains(&d) {
+                continue;
+            }
+            match found.iter_mut().find(|(other, _)| *other == d) {
+                Some((_, named)) if named.contains(&host) => {}
+                Some((_, named)) => named.push(host),
+                None => found.push((d, vec![host])),
             }
         }
     }
-    if out.findings.len() > common {
+    if !found.is_empty() {
+        let own = found.into_iter().map(|(mut d, named)| {
+            d.message = format!("[{}] {}", named.join(", "), d.message);
+            d
+        });
+        let own: Vec<_> = own.collect();
         // The refusal of one host stands for the warning that the others give about the same element.
-        let own = out.findings.split_off(common);
         let refused = |d: &Diagnostic| {
             let error = exact_diag::Severity::Error;
             own.iter()
@@ -442,6 +451,35 @@ fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnos
         .filter(|_| !matches!(host, "ios" | "preview"))?;
     let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
+}
+
+/// The refusals of the iPhone's widgets, or a warning for each that gets no values.
+fn widgets(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+    collection: bool,
+) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
+    let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
+    let timelines = contract::snapshot::timelines(&entries, plan)?;
+    let product = if collection {
+        Some("a collection")
+    } else {
+        exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
+            .then_some("canvas drawers")
+    };
+    let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
+    let missing = entries.keys().filter(|kind| !valued(kind));
+    Ok(missing
+        .map(|kind| {
+            let reason = match product {
+                Some(product) => format!("An app with {product} gives its widgets no values yet."),
+                None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
+            };
+            let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
+            Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets")
+        })
+        .collect())
 }
 
 fn check_report(
@@ -748,11 +786,14 @@ fn check_report(
         }
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
-        let mut refused = ios.map_or_else(Vec::new, |(manifest, _)| {
-            contract::snapshot::compile_drawn(app_dir, manifest)
-                .err()
-                .unwrap_or_default()
-        });
+        let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
+        let mut refused = match widgets.unwrap_or_else(|| Ok(Vec::new())) {
+            Ok(warnings) => {
+                findings.extend(warnings);
+                Vec::new()
+            }
+            Err(refused) => refused,
+        };
         let watch = ios
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
