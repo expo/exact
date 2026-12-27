@@ -436,11 +436,21 @@ fn a_command_reads_what_the_page_writes_until_the_page_ends_it() {
 
 #[test]
 fn a_command_that_closes_its_input_refuses_further_calls_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let script = "until [ -e \"$1\" ]; do sleep 0.05; done; exec 0<&-; exec sleep 60";
+    let args = asks("sh", &["-c", script, "sh", go.to_str().unwrap()], None);
     let mut provider = Provider::default();
-    let args = asks("sh", &["-c", "exec 0<&-; echo ready; exec sleep 60"], None);
     let page = Page::start(&mut provider, args, Some("lines")).unwrap();
-    assert_eq!(page.next().1, "ready");
-    let first = write(&mut provider, "one").answer().unwrap_err();
+    let blocked = write(&mut provider, &"a".repeat(MUCH));
+    let waiting = [write(&mut provider, "one"), close(&mut provider)];
+    assert!(waiting.iter().all(|call| call.answer.try_recv().is_err()));
+    fs::write(go, "").unwrap();
+    let first = blocked.answer().unwrap_err();
+    // Without the end that the blocked write found, this close would succeed.
+    for call in waiting {
+        assert_eq!(call.answer().unwrap_err(), first);
+    }
     let next = write(&mut provider, "two");
     let end = close(&mut provider);
     page.0.close();

@@ -761,14 +761,17 @@ impl Driver {
     }
 }
 
-/// Answers with its argument once a file of that name exists.
-struct Later;
+/// Answers with its argument once a file of that name exists. Each call can answer later once.
+pub(super) struct Later;
+
+pub(super) const NO_LATER: &str = "this call has no later answer to give";
 
 impl Service for Later {
     fn invoke(&mut self, ctx: &Context, _: &str, args: &Fields) -> Result<Json, String> {
         let name = args["value"].as_str().unwrap().to_owned();
-        ctx.later(move |cancelled| appears(name, cancelled))
-            .map(Json::from)
+        let answer = ctx.later(move |cancelled| appears(name, cancelled));
+        assert_eq!(ctx.later(|_| Ok(true)), Err(NO_LATER.into()));
+        answer.map(Json::from)
     }
 }
 
@@ -815,7 +818,7 @@ fn a_later_answer_leaves_the_module_free_and_comes_once() {
         d.send(5, &never);
         d.send(6, &quick);
         assert_eq!(d.reply(6), Ok(Value::str(&quick)));
-        let session = Arc::downgrade(&d.services.shared);
+        let session = Arc::downgrade(&d.services.gate.shared);
         drop(d.services);
         // The call holds the session until it has answered.
         let end = std::time::Instant::now() + LIMIT;

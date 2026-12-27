@@ -1,4 +1,5 @@
 use super::*;
+use crate::providers::tests::{appears, Later as Direct, NO_LATER};
 use crate::providers::{CallContext, Services, SessionGrants, Target};
 use exact_module_door::CallOrigin;
 use exact_module_schema::local::{self, rust::desktop};
@@ -43,8 +44,8 @@ impl module::Service for Provider {
             }
             "later" => {
                 let name = fields["value"].as_str().unwrap().to_owned();
-                let appears = super::super::tests::appears;
                 let answer = context.later(move |cancelled| appears(name, cancelled));
+                assert_eq!(context.later(|_| Ok(true)), Err(NO_LATER.into()));
                 answer.map(module::Json::from)
             }
             _ => panic!("the module's own fault"),
@@ -75,6 +76,21 @@ impl Linked {
 impl Service for Linked {
     fn invoke(&mut self, context: &Context, _: &str, args: &Fields) -> Result<Json, String> {
         self.0.call(context, "later", args, None)
+    }
+}
+
+#[test]
+fn a_call_that_opens_a_stream_cannot_answer_later() {
+    let services: [Box<dyn Service>; 2] = [Box::new(Direct), Box::new(Linked::open())];
+    for mut service in services {
+        let latest = StreamContract::LatestValue { window_ms: 16 };
+        let (output, ..) = super::super::stream::tests::output(latest);
+        let mut context = context(None);
+        context.owner = Some((output.session.clone(), output.key));
+        context.output = Some(Arc::new(output));
+        let fields = Fields::from([("value".into(), "/".into())]);
+        let answer = service.invoke(&context, "later", &fields);
+        assert_eq!(answer, Err(NO_LATER.into()));
     }
 }
 
