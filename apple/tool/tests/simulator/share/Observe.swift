@@ -20,12 +20,7 @@ final class Observe: XCTestCase {
     send.tap()
     expect(sender.cells["League"].firstMatch)
     XCTAssertFalse(target.exists, "an app that takes no text")
-    sender.launch()
-    let link = sender.buttons["Share link"].firstMatch
-    expect(link)
-    link.tap()
-    expect(target)
-    target.tap()
+    share("Share link", from: sender, to: target)
     expect(target, present: false)
     XCTAssertEqual(sender.state, .runningForeground)
     reader.launch()
@@ -34,10 +29,10 @@ final class Observe: XCTestCase {
     expect(reader.staticTexts["Home"].firstMatch)
   }
 
-  /// Opens the sheet of the sender and taps the app in it.
-  @MainActor private func share(
+  /// Opens the sheet of the sender and taps the app in it. Returns the time of the tap.
+  @MainActor @discardableResult private func share(
     _ button: String, from sender: XCUIApplication, to target: XCUIElement
-  ) {
+  ) -> ContinuousClock.Instant {
     sender.launch()
     let send = sender.buttons[button].firstMatch
     expect(send)
@@ -49,7 +44,9 @@ final class Observe: XCTestCase {
       frame = target.frame
       RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
+    let start = ContinuousClock.now
     target.tap()
+    return start
   }
 
   /// The share opens in the app once.
@@ -140,12 +137,7 @@ final class Observe: XCTestCase {
       ("Share invalid", "Can't accept share", "That isn't a puzzle result."),
       ("Share practice", "✓", "Practice time: 39 seconds"),
     ] {
-      sender.launch()
-      let source = sender.buttons[button].firstMatch
-      expect(source)
-      source.tap()
-      expect(target)
-      target.tap()
+      share(button, from: sender, to: target)
       expect(sender.staticTexts[title].firstMatch)
       let result = sender.staticTexts[line].firstMatch
       expect(result)
@@ -160,13 +152,7 @@ final class Observe: XCTestCase {
       ("Share score", score), ("Share score", score), ("Throw", "Throw"),
       ("Multiline", "Multiline"), ("Oversized", "Oversized"), ("Timeout", "Timeout"),
     ].enumerated() {
-      let send = sender.buttons[button].firstMatch
-      sender.launch()
-      expect(send)
-      send.tap()
-      expect(target)
-      let start = ContinuousClock.now
-      target.tap()
+      let start = share(button, from: sender, to: target)
       expect(target, present: false)
       if button == "Timeout" {
         XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(9))
