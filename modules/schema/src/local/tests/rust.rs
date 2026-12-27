@@ -79,6 +79,24 @@ opt-level = "s"
     repository
 }
 
+#[test]
+fn rustc_paths_are_relative_to_the_remapped_root() {
+    let repo = repository();
+    let dir = repo.0.join(PROVIDER);
+    let files = inputs(dir.parent().unwrap()).unwrap();
+    let provider = crate::local::rust::build::Provider::new(dir, files).unwrap();
+    let expected = Path::new("modules/barcode/rust/lib.rs");
+    for name in [
+        r"\apps\shop\modules\barcode\rust\lib.rs",
+        "/apps/shop/modules/barcode/rust/lib.rs",
+    ] {
+        assert_eq!(provider.source(name).as_deref(), Some(expected));
+    }
+    let reader = dunce::canonicalize(repo.0.join("crates/reader/src/lib.rs")).unwrap();
+    assert_eq!(provider.source("crates/reader/src/lib.rs"), Some(reader));
+    assert_eq!(provider.source("entry.rs"), None);
+}
+
 fn record(repository: &Path) -> Release {
     let app = repository.join("apps/shop");
     let record = |target| release_for(&app, target, "shop", &[ID]).unwrap();

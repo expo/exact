@@ -265,7 +265,7 @@ component App:
 
 ## Focus
 
-`focus("id")` moves keyboard focus. On iOS and Android it reaches a text field, and these elements when they have `tabindex` and `keydown`:
+`focus("id")` moves keyboard focus. On iOS and Android it reaches a text field, and these elements when they have `tabindex` and `keydown` or `keyup`:
 
 - a `canvas` (on iOS, only one that the app's Rust data crate, `data/Cargo.toml`, draws)
 - a box (on iOS, only one without `press` or `role="separator"`)
@@ -279,7 +279,7 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts it without effect. Linux refuses it.
+`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts it without effect. Linux refuses it.
 
 On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
@@ -295,6 +295,8 @@ A modal `dialog` without a `popover` attribute still works inside an inert part,
 On macOS, buttons, links and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. Set `tabindex=0` on one button or link to make it a stop without either setting. An explicit `tabindex=-1` still skips a control.
 
 A link inside a paragraph is a stop too, and the focus ring follows the link's words. Tab skips a link that is completely hidden behind an ellipsis, but still stops at one that is only partly cut off.
+
+On Android, Tab reaches the text fields. In an app with a slider, or with a `canvas` or `view` that takes keys, it also reaches those and the buttons, in reading order.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 

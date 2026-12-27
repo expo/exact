@@ -66,7 +66,7 @@ def module(raw, work, dest, meta, icon):
 
 
 def write_module(raw, proto, dest, meta):
-    world = meta.get("world")
+    drawn = release.draws(meta)
     with ZipFile(dest / "base.zip", "x", ZIP_DEFLATED) as base, ZipFile(proto) as apk:
         for name in apk.namelist():
             path = "manifest/" + name if name == "AndroidManifest.xml" else name
@@ -77,7 +77,7 @@ def write_module(raw, proto, dest, meta):
             add_bytes(base, "root/" + path.relative_to(raw).as_posix(), path.read_bytes())
         libraries = [path.relative_to(raw).as_posix() for path in (raw / "lib").rglob("*.so")]
         updates = (raw / "assets/delivery.json").exists()
-        for lib in release.android_libraries(world, updates, libraries).values():
+        for lib in release.android_libraries(drawn, updates, libraries).values():
             add_bytes(base, lib, (raw / lib).read_bytes())
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +92,7 @@ def write_module(raw, proto, dest, meta):
     mapping = raw / "unstripped/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, dest / "symbols/mapping.txt")
-    meta.update(release.android_input(dest, world))
+    meta.update(release.android_input(dest, meta.get("world"), drawn))
 
 
 def android(app, work, dest, meta, icon):
@@ -100,6 +100,8 @@ def android(app, work, dest, meta, icon):
     world = release.android_world(app)
     if world:
         meta["world"] = world
+    if release.android_surfaces(app):
+        meta["surfaces"] = True
     raw = work / "raw"
     subprocess.run([ROOT / "android/hybrid/build.sh", app, "--profile", "release", "--core",
                     "--name", "Exact", "--out", work / "unused.apk", "--play-input", raw],

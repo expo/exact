@@ -19,7 +19,7 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 15] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 16] = [
     AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::copy_image_required,
@@ -55,6 +55,12 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 15] = [
         used: exact_core_plan::button_value,
         site: |sites| sites.button_value,
         message: "has no value for a button. Remove `-exact-accessibility-value` and put the value into `aria-label`",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::slider_thumbless,
+        site: |sites| sites.slider_thumbless,
+        message: "does not support `-exact-thumbless`. Remove `appearance` from this range",
     },
     AppleOnly {
         hosts: APPLE,

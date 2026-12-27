@@ -787,8 +787,10 @@ fn check_report(
                     findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                 }
             }
-            let world = manifest.json.pointer("/worlds/world").is_some();
-            match exact_android_tool::minimum_sdk(&manifest.json, world) {
+            let surfaces = manifest.json["surfaces"].as_object();
+            let draws = manifest.json.pointer("/worlds/world").is_some()
+                || surfaces.is_some_and(|rows| !rows.is_empty());
+            match exact_android_tool::minimum_sdk(&manifest.json, draws) {
                 // Packaging checks these alongside the libraries produced by Gradle.
                 Ok(api) if request.verb == "check" || request.flags.get("plan") == Some(&true) => {
                     if let Err(message) = exact_android_tool::check_manifests(&plan, app_dir, api) {
@@ -1182,6 +1184,11 @@ fn check_report(
                     None,
                     files,
                 );
+            }
+            if !is_origin {
+                if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {
+                    refuse(refusal.message, Some(refusal.key.into()), None, [].into());
+                }
             }
             if let Some((key, message)) = android_url {
                 if is_origin || key != "command.openURL.reply" {

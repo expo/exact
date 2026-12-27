@@ -45,6 +45,8 @@ pub fn text_input_hints(selection: bool, smart_typing: bool, writing: bool) -> S
     var keyboard = field_keyboard(r.keyboard)
     var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default
     if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }
+    let oldView = input.inputView
+    let inputView = r.keyboard == 1 ? oldView ?? UIView(frame: .zero) : nil
 ";
     // UIKit turns these off when a secure field takes focus.
     out += swift(
@@ -59,10 +61,10 @@ pub fn text_input_hints(selection: bool, smart_typing: bool, writing: bool) -> S
     out += "    return ";
     out += r"input.textInputApplyTraits(
       field_capitalization(r.capitalization),
-      r.keyboard == 1 ? UIView(frame: .zero) : nil, keyboard,
+      inputView, keyboard,
       field_returnkey(r.returnkey), fieldContent(r.content),
       correction, r.spelling_off != 0 ? .no : .default,
-      r.secure != 0)";
+      r.secure != 0) || (oldView !== inputView && input.isFirstResponder)";
     out.when(smart_typing, " || typing");
     out.when(writing, " || writing");
     out += "\n  }\n";
@@ -235,7 +237,10 @@ impl SwiftHooks {
         swift_sources! { out;
             self.file_picker => [&flag("FileCancel", self.file_cancel)];
             self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
-            self.slider => [&flag("SliderNeutral", self.slider_neutral)];
+            self.slider => [
+                &flag("SliderNeutral", self.slider_neutral),
+                &flag("SliderThumbless", self.slider_thumbless)
+            ];
             self.select_control => [
                 &flag("LiveOptions", self.live_options),
                 &flag("OptionGroups", self.option_groups),

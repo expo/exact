@@ -49,8 +49,7 @@ pub(super) struct Control {
     pub sticky: Option<scroll::Sticky>,
     pub material: Option<u32>,
     pub background: Option<exact_scene::Paint>,
-    /// Only for a presenter that composes every box.
-    #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
+    /// For a presenter that composes every box, and for GTK text areas.
     pub inner: Option<Box<Inner>>,
     /// The width its text was measured with, before it moved to whole pixels.
     #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
