@@ -26,7 +26,10 @@ import kotlin.math.abs
  * `Paint.getTextRunAdvances` fallback, plus Android ICU `BreakIterator.getLineInstance` for
  * SA-script (Thai/Myanmar/Khmer) word breaks.
  */
-class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
+class Tier2Shaper(
+    private val fontRegistry: ExactFontRegistry? = null,
+    private val density: Float = 1f,
+) {
     private fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.textSize = sizePx
@@ -109,7 +112,10 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
     ): ByteArray {
         val safeStart = targetStart.coerceIn(0, context.length)
         val safeLen = targetLen.coerceIn(0, context.length - safeStart)
-        val paint = makePaint(faceKey, sizePx, weight, langTag)
+        // Before API 31, StaticLayout draws the text again at display density.
+        // Round advances at that size, then return them in layout units.
+        val scale = if (Build.VERSION.SDK_INT < 31) density else 1f
+        val paint = makePaint(faceKey, sizePx * scale, weight, langTag)
         val faces = ArrayList<String>()
         val faceIds = HashMap<String, Int>()
         fun internFace(key: String): Int {
@@ -170,7 +176,7 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         // Pre-API-31 fallback: per-code-unit advances from `Paint.getTextRunAdvances`.
         val fIdx = internFace(faceKey)
         val advances = FloatArray(safeLen)
-        val total = if (safeLen > 0) measure(advances) else 0f
+        val total = if (safeLen > 0) measure(advances) / scale else 0f
         val gIds = IntArray(safeLen)
         val gFaces = IntArray(safeLen) { fIdx }
         val gXOff = FloatArray(safeLen)
@@ -178,6 +184,7 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         val gUtf16 = IntArray(safeLen)
         for (i in 0 until safeLen) {
             val u = safeStart + i
+            advances[i] /= scale
             gIds[i] = context[u].code
             gUtf16[i] = u
         }

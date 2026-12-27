@@ -174,7 +174,7 @@ open class ExactActivity : CaptureActivity() {
         val density = resources.displayMetrics.density
         fonts = ExactFontRegistry(assets)
         scene.tier2.attachFonts(fonts)
-        measurer = PlanTextMeasurer(density, fonts, scene.tier2.createShaper())
+        measurer = PlanTextMeasurer(density, fonts, scene.tier2.createShaper(density))
 
         // Boot from a sample taken before the first inset callback.
         windowInsets = measureWindow(this, density, ::resizeWindow)

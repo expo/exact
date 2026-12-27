@@ -170,6 +170,7 @@ class CanvasProbe : Instrumentation() {
     override fun onStart() {
         val run = runCatching {
             onMain {
+                if (Build.VERSION.SDK_INT < 31) checkFallbackWidth()
                 checkBoxClips(targetContext)
                 checkSheetBars(targetContext)
                 checkDefaultSheetDrag(targetContext)
@@ -787,6 +788,21 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
     box.radiusTR = 0f
     box.radiusBR = 0f
     box.radiusBL = 0f
+}
+
+private fun checkFallbackWidth() {
+    val density = 1.5f
+    val label = SceneNode(1).apply {
+        text = "Delete"
+        fontSize = 16f
+    }
+    val paint = TextMeasurer(density).drawPaintFor(label, Color.WHITE)
+    val run = Tier2Shaper(density = density).shapeRun(
+        label.text, 0, label.text.length, "sans-serif", label.fontSize, 400, false, "en-US",
+    )
+    val width = ByteBuffer.wrap(run).order(ByteOrder.LITTLE_ENDIAN).float * density
+    val drawn = paint.measureText(label.text)
+    check(kotlin.math.abs(width - drawn) < 0.5f) { "Delete measured $width px but draws at $drawn px" }
 }
 
 private fun checkBoxClips(context: Context) {
