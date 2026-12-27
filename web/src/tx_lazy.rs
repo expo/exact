@@ -527,7 +527,7 @@ fn apply_external_wrap(
     nav_init: Option<&str>,
     plan: &Plan,
 ) -> String {
-    let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
+    const CAPTURE: &str = "const s=document.currentScript,r=s.parentElement;s.replaceWith('');\
 const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
 r.addEventListener('click',e=>{const t=e.target?.closest?.('/*buttons*/');\
 if(!t||/*closed*/)return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
@@ -535,43 +535,38 @@ r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPro
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     let closed = crate::control::Inert::for_plan(plan).closest("t", crate::tx_wake::CLOSED_OR_LINK);
-    use std::fmt::Write;
-    let removed = cand.script_end - cand.script_start;
-    let mut out = String::with_capacity(html.len() - removed + 920 + nav_init.map_or(0, str::len));
-    let head = &html[..cand.body.start];
-    if let Some(close) = head.rfind("</head>") {
-        out.push_str(&head[..close]);
-        write!(out, r#"<link rel="preload" as="script" fetchpriority="high" href="/{boot_path}" integrity="{sri}">"#).unwrap();
-        out.push_str(&head[close..]);
-    } else {
-        out.push_str(head);
-    }
-    out.push_str(
-        &capture_door
-            .replace("/*buttons*/", &buttons(cand.boot))
-            .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
-            .replace(
-                "/*point*/",
-                &crate::active::events::hold_point(plan.uses_mouse_offsets()),
-            )
-            .replace("/*closed*/", &closed),
-    );
+    let mut door = CAPTURE
+        .replace("/*buttons*/", &buttons(cand.boot))
+        .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
+        .replace(
+            "/*point*/",
+            &crate::active::events::hold_point(plan.uses_mouse_offsets()),
+        )
+        .replace("/*closed*/", &closed);
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]
         } else {
             init
         };
-        write!(out, "r._ir=initUrl=>({init});").unwrap();
+        door.push_str(&format!("r._ir=initUrl=>({init});"));
     }
-    out.push_str(&html[cand.body.end..cand.script_end]);
-    write!(
-        out,
-        r#"<script defer src="/{boot_path}" integrity="{sri}"></script>"#
-    )
-    .unwrap();
-    out.push_str(&html[cand.script_end..]);
-    out
+    let door = format!("<script>(()=>{{{door}}})();</script>");
+    let before = &html[..cand.script_start];
+    let (head, body) = before.split_at(before.rfind("</head>").unwrap_or(0));
+    let preload = optional(!head.is_empty(), || {
+        format!(
+            r#"<link rel="preload" as="script" fetchpriority="high" href="/{boot_path}" integrity="{sri}">"#
+        )
+    });
+    // The page can stall before its end, so the door stands before the first control. The recorder
+    // of an admitted page stands there already and keeps what the fields held at each press.
+    let open = body.find("<body").filter(|_| !cand.boot.early_actions);
+    let open = open.and_then(|at| Some(at + body[at..].find('>')? + 1));
+    let (open, markup) = body.split_at(open.unwrap_or(body.len()));
+    let script = format!(r#"<script defer src="/{boot_path}" integrity="{sri}"></script>"#);
+    let after = &html[cand.script_end..];
+    [head, &preload, open, &door, markup, &script, after].concat()
 }
 
 #[cfg(test)]
@@ -751,6 +746,8 @@ mod tests {
             r#"<link rel="preload" as="script" fetchpriority="high" href="/{path}""#
         )));
         assert!(body.contains(&format!(r#"<script defer src="/{path}""#)));
+        // The page can stall behind a button, so the door that keeps a press stands before it.
+        assert!(body.starts_with("<body><script>(()=>{const s=document.currentScript"));
 
         // A press in a modal dialog that escapes an inert part waits for the script too.
         let dialog = contract::compile(

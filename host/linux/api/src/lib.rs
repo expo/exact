@@ -1161,7 +1161,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     }
                     continue;
                 }
-                if matches!(prop, SmartQuotes | SmartDashes | TextReplacement) {
+                if matches!(
+                    prop,
+                    SmartQuotes | SmartDashes | SmartInsertDelete | TextReplacement
+                ) {
                     if exact_core_plan::binding_literal_value(p, &b)
                         != Some(exact_plan::Value::Bool(false))
                     {
