@@ -26,7 +26,11 @@ const FRUIT: &str = r#"component App:
 fn a_host_without_suggestions_refuses_the_list_by_name() {
     let path = std::path::Path::new("app.contract");
     for (source, hosts, instead) in [
-        (GOAL, &["web", "linux"][..], "the slider moves by `step`"),
+        (
+            GOAL,
+            &["web", "linux", "windows"][..],
+            "the slider moves by `step`",
+        ),
         (FRUIT, &["web"][..], "show a `button` for each suggestion"),
     ] {
         let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();

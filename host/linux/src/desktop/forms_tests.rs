@@ -486,6 +486,156 @@ fn a_slider_marks_its_suggestions_in_a_real_window() {
     in_window(name, contract::compile(GOALS).unwrap(), use_marks());
 }
 
+const LEVELS: &str = r#"component App:
+  state level = 0
+  action most:
+    level = 100
+  view:
+    column width=300 align-items="stretch":
+      input type="range" bind=level aria-label="Plain"
+      input type="range" bind=level list="levels" aria-label="Marked"
+      input type="range" bind=level aria-label="Low" height=20
+      datalist id="levels":
+        option "0"
+        option "50"
+        option "100"
+      button "Most" press=most
+      text `Level ${level}`
+"#;
+
+async fn fit_thumbs() {
+    fn all<W: IsA<Widget>>(root: &Widget, found: &mut Vec<W>) {
+        found.extend(root.downcast_ref().cloned());
+        for child in std::iter::successors(root.first_child(), |w| w.next_sibling()) {
+            all(&child, found);
+        }
+    }
+    let hand = Hand::opened("Level 0").await;
+    let mut sliders = Vec::<gtk4::Scale>::new();
+    all(hand.0.upcast_ref(), &mut sliders);
+    // The box with its padding, which `height` leaves out.
+    let room = |slider: &gtk4::Scale| slider.compute_bounds(slider).unwrap();
+    let need = |slider: &gtk4::Scale| slider.measure(gtk4::Orientation::Vertical, 300).0;
+    // GTK draws a slider past a lower box, so the next element tells the height of the box.
+    let top = |w: &Widget| w.compute_bounds(&hand.0).unwrap().y();
+    let below: Button = first(hand.0.upcast_ref()).unwrap();
+    let tops = [
+        top(sliders[0].upcast_ref()),
+        top(sliders[1].upcast_ref()),
+        top(sliders[2].upcast_ref()),
+        top(below.upcast_ref()),
+    ];
+    let boxes: Vec<_> = tops.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let needs: Vec<_> = sliders.iter().map(|slider| need(slider) as f32).collect();
+    assert!(
+        boxes[0] >= needs[0] && boxes[1] >= needs[1],
+        "{boxes:?} {needs:?}"
+    );
+    assert_eq!(boxes[2], 20.);
+    for level in [0, 100] {
+        if level == 100 {
+            hand.click("1", "Most").await;
+            hand.shows("Level 100").await;
+        }
+        for slider in &sliders[..2] {
+            let room = room(slider);
+            let mut parts = Vec::<Widget>::new();
+            all(slider.upcast_ref(), &mut parts);
+            for part in parts.iter().filter(|w| w.css_name() == "slider") {
+                let at = part.compute_bounds(slider).unwrap();
+                assert!(room.contains_rect(&at), "{at:?} in {room:?}");
+            }
+        }
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_slider_without_a_height_fits_its_thumb_in_a_real_window() {
+    let name = "forms::tests::a_slider_without_a_height_fits_its_thumb_in_a_real_window";
+    in_window(name, contract::compile(LEVELS).unwrap(), fit_thumbs());
+}
+
+const TINT: &str = r##"component App:
+  state tint = "#336699"
+  state log = ""
+  action preview(v: string):
+    tint = v
+    log = log + " input " + v
+  action save(v: string):
+    log = log + " change " + v
+  action reset:
+    tint = "#00ff00"
+  view:
+    column width=400 height=200 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight"
+      button "Reset" press=reset
+      text `Tint ${tint}`
+      text `Heard${log}`
+"##;
+
+#[allow(deprecated)]
+async fn use_color() {
+    use gtk4::prelude::{ColorChooserExt, DialogExt};
+    let hand = Hand::opened("Tint #336699").await;
+    let button: &Button = &first(hand.0.upcast_ref()).unwrap();
+    let face = button.child().unwrap();
+    assert_eq!((button.width(), button.height()), (36, 36));
+    let shown = || {
+        let paintable = gtk4::WidgetPaintable::new(Some(&face));
+        let frame = gtk4::Snapshot::new();
+        paintable.snapshot(&frame, 8., 8.);
+        let picture = hand.0.renderer().unwrap().render_texture(
+            frame.to_node().unwrap(),
+            Some(&gtk4::graphene::Rect::new(0., 0., 8., 8.)),
+        );
+        let mut pixels = vec![0; 8 * 8 * 4];
+        picture.download(&mut pixels, 8 * 4);
+        // Blue, green, red, alpha.
+        let at = &pixels[4 * (8 * 4 + 4)..][..3];
+        format!("#{:02x}{:02x}{:02x}", at[2], at[1], at[0])
+    };
+    let chooser = &|| {
+        let all = Window::list_toplevels().into_iter();
+        let open = all.filter_map(|w| w.downcast::<gtk4::ColorChooserDialog>().ok());
+        open.filter(|w| w.is_visible()).collect::<Vec<_>>()
+    };
+    let wait = || glib::timeout_future(std::time::Duration::from_millis(50));
+    let choose = |from: &'static str, to: &'static str, answer| async move {
+        // The second click finds the dialog open.
+        button.emit_clicked();
+        button.emit_clicked();
+        let open = chooser();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].rgba(), gdk::RGBA::parse(from).unwrap());
+        assert!(!open[0].uses_alpha());
+        open[0].set_rgba(&gdk::RGBA::parse(to).unwrap());
+        open[0].response(answer);
+        while !chooser().is_empty() {
+            wait().await;
+        }
+    };
+    assert_eq!(shown(), "#336699");
+    choose("#336699", "#cc3366", gtk4::ResponseType::Cancel).await;
+    choose("#336699", "#cc3366", gtk4::ResponseType::Ok).await;
+    // A cancelled dialog sent nothing before the one choice.
+    hand.shows("Heard input #cc3366 change #cc3366").await;
+    assert_eq!(shown(), "#cc3366");
+    hand.click("1", "Reset").await;
+    hand.shows("Tint #00ff00").await;
+    assert_eq!(shown(), "#00ff00");
+    hand.shows("Heard input #cc3366 change #cc3366").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_color_button_opens_the_system_dialog_in_a_real_window() {
+    let name = "forms::tests::a_color_button_opens_the_system_dialog_in_a_real_window";
+    in_window(name, contract::compile(TINT).unwrap(), use_color());
+}
+
 const GROUP: &str = r#"component App
   state log = ""
   action left(e: FocusEvent)

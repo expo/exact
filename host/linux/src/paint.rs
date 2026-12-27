@@ -57,6 +57,8 @@ pub use offsets::Effects;
 pub use pages::PageBox;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
+#[cfg(feature = "slider")]
+pub use slider::Suggestions;
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
@@ -313,6 +315,9 @@ pub struct View<'a> {
     /// The captured slider and pointer fraction before release.
     #[cfg(feature = "slider")]
     pub slider: Option<(u32, f32)>,
+    /// Reads the marks of a slider.
+    #[cfg(feature = "slider")]
+    pub suggestions: Option<&'a dyn Suggestions>,
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
     #[cfg(feature = "artwork")]

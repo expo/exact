@@ -163,13 +163,6 @@ pub(super) fn project<const MOTION: bool>(
             .map(|id| paint::label(scene, id));
         texts.collect::<Vec<_>>().join(" ")
     };
-    #[cfg(feature = "commands")]
-    let marks = |node: u32, state: &exact_core_engine::forms::FormState| {
-        let list = host.engine.suggestion_list(node)?;
-        let named = companion.nearest(scene, |id| id == list);
-        let options = exact_core_engine::forms::options(scene, named.find(scene, node, &list)?)?;
-        Some(state.marks(&options))
-    };
     let mut dialog = None;
     let mut in_dialog = false;
     let mut controls = Vec::new();
@@ -679,7 +672,8 @@ pub(super) fn project<const MOTION: bool>(
                 .then(|| host.engine.form_state(node))
                 .flatten()
                 .map(|state| {
-                    let marks = marks(node, &state).unwrap_or_default();
+                    let marks = host.engine.track_marks(scene, companion, node);
+                    let marks = marks.map(|(_, marks)| marks).unwrap_or_default();
                     Box::new(forms::Form { state, marks })
                 }),
             #[cfg(feature = "commands")]

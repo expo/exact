@@ -754,6 +754,8 @@ struct Options {
     entry: LaunchUrl,
     system_titlebar: bool,
     skip_theme_row: bool,
+    #[cfg(feature = "commands")]
+    slider: bool,
     #[cfg(feature = "signed-updates")]
     witness: Option<updates::Witness>,
     #[cfg(feature = "signed-live")]
@@ -861,6 +863,8 @@ impl Options {
             surfaces: surface::App::new(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
+            #[cfg(feature = "commands")]
+            slider: exact_core_plan::needs_slider(plan),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
             #[cfg(feature = "commands")]
             commands: (provider.base() == api::Provider::Commands || provider.data_commands())
@@ -1056,6 +1060,13 @@ async fn session(
     let context = window.pango_context();
     let font = text::Font {
         row: text::theme_row(options.skip_theme_row),
+        #[cfg(feature = "commands")]
+        slider: options
+            .slider
+            .then(forms::slider_height)
+            .unwrap_or_default(),
+        #[cfg(not(feature = "commands"))]
+        slider: 0.,
         round: context.is_round_glyph_positions(),
         theme: Some(context.font_description().unwrap_or_default()),
     };

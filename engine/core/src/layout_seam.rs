@@ -209,6 +209,11 @@ pub trait TextMeasurer {
     fn min_content(&self, text: &str, size: MeasureFont<'_>) -> Result<Measurement, CoreFault>;
     /// The host answers in points, and positions follow its receipts.
     fn point_geometry(&self) -> bool;
+    /// The height of the platform's slider, where that is not the control table's.
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> Option<i32> {
+        None
+    }
 }
 /// A hostless measurer on the 1/64 grid: one question, no point receipts.
 pub trait GridMeasure {

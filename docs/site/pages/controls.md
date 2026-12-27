@@ -665,7 +665,7 @@ component App:
       text `${speed}×`
 ```
 
-On the web and in a GTK window on Linux, a slider can mark suggested values along its track. Put them in a `datalist` in the same component and name it with `list`:
+On the web, Linux and Windows, a slider can mark suggested values along its track. Put them in a `datalist` in the same component and name it with `list`:
 
 ```contract
 component App:
@@ -682,7 +682,7 @@ component App:
       text `Daily goal: ${goal} min`
 ```
 
-A mark changes no value: `min`, `max` and `step` decide what the slider can hold. An `option` that is `disabled`, is outside `min` and `max` or falls between two steps has no mark. Linux shows no marks while two of them would be closer than 8 pixels. A browser decides for itself what to draw, and draws none on a slider with your own track or thumb. iOS, macOS, Android and Windows refuse `list`. The slider moves by `step` there without it.
+A mark changes no value: `min`, `max` and `step` decide what the slider can hold. An `option` that is `disabled`, is outside `min` and `max` or falls between two steps has no mark. Linux and Windows show no marks while two of them would be closer than 8 pixels. A browser decides for itself what to draw, and draws none on a slider with your own track or thumb. iOS, macOS and Android refuse `list`. The slider moves by `step` there without it.
 
 On the web, on Windows and in a GTK window on Linux, a drag sends `input` for each new value, and `change` once if it ends at another value. To show a preview only while the person holds the slider, use the pointer events of the range. They also run when the drag ends at the value it began from, which sends no `change`:
 

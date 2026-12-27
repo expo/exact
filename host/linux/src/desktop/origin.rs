@@ -485,6 +485,8 @@ impl Display {
                 typed: &self.typed,
                 #[cfg(feature = "slider")]
                 slider: None,
+                #[cfg(feature = "slider")]
+                suggestions: None,
                 pictures: &self.pictures,
                 #[cfg(feature = "artwork")]
                 artwork: None,
