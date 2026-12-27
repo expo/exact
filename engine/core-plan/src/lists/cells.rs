@@ -240,9 +240,15 @@ fn section_space(
     host: &crate::Links,
     footer: Option<&BindingsRow>,
 ) -> Option<SectionSpace> {
+    use crate::translate::{binding, Binding};
+
     let margin = |b: &BindingsRow| {
-        fixed(&crate::literal_value(p, b)?)
-            .or_else(|| points(crate::translate::linked_literal(p, b, *host)?))
+        let value = Scan::scalar(&p.code_at(b.expr))?;
+        let rule = crate::rule_of(b, None)?;
+        match binding::<{ crate::STYLED }>(p, b, rule, value, *host)? {
+            Binding::Style(_, length) | Binding::Linked(_, length) => points(length),
+            _ => None,
+        }
     };
     let top = margin(&style(p, id, StyleId::MarginTop)?)?;
     let bottom = style(p, id, StyleId::MarginBottom)?;
