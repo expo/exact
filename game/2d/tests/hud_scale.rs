@@ -72,8 +72,6 @@ fn changing_eight_times_as_many_rects_stays_below_quadratic_cost() {
     // Allow three times linear growth for tree depth, cache misses and host load.
     let small = sync_time(500);
     let large = sync_time(4000);
-    assert!(
-        large < small * 24,
-        "500 rects took {small:?}, 4000 took {large:?}"
-    );
+    println!("500 rects took {small:?}, 4000 took {large:?}");
+    assert!(large < small * 24);
 }

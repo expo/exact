@@ -7,12 +7,11 @@
 use crate::encode::{encode_payload, uv, PAYLOAD, QUAD};
 use crate::{font, Alignment, Atlas, Number, Region, Sprites};
 use exact_game_core::math::{Vec2, Vec3};
-use exact_game_core::{components, Insets, Owner, Size, ViewId};
+use exact_game_core::{components, data::OrderedMap, Insets, Owner, Size, ViewId};
 use exact_game_render_core::{
     Batch, Blend as CoreBlend, Changes, ClipId, Draw, Filter, GeometryId, Pass, Pipeline,
     PipelineId, Placed, Producer, Records, Registrar, Reported, Role, VertexFormat, ViewMath,
 };
-use std::collections::BTreeMap;
 
 const HUD_KIND_RECT: u32 = 0;
 const HUD_KIND_SPRITE: u32 = 1;
@@ -305,9 +304,9 @@ fn hud_fragment(in: HudVertexOut) -> @location(0) vec4f {
 type ClipKey = [u32; 4];
 type SingleHud = ([f32; 4], [f32; 4], u32, [u8; 4], i16, i32, Option<[f32; 4]>);
 
-type HeldSlots = BTreeMap<(Owner, u8), HeldSlot>;
+type HeldSlots = OrderedMap<(Owner, u8), HeldSlot>;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct HeldSlot {
     parts: u32,
     clip: Option<ClipKey>,
@@ -319,7 +318,7 @@ pub struct ScreenHud {
     drawn: Option<(PipelineId, GeometryId)>,
     clips: Vec<(ClipKey, ClipId, u32)>,
     pending_views: Vec<ViewId>,
-    held: BTreeMap<Option<ViewId>, HeldSlots>,
+    held: OrderedMap<Option<ViewId>, HeldSlots>,
 }
 
 impl Sprites {
@@ -337,7 +336,7 @@ impl ScreenHud {
             drawn: None,
             clips: Vec::new(),
             pending_views: Vec::new(),
-            held: BTreeMap::new(),
+            held: OrderedMap::new(),
         }
     }
 
@@ -361,7 +360,7 @@ impl ScreenHud {
     }
 
     fn acquire_clip(
-        clips: &mut Vec<(ClipKey, ClipId, u32)>,
+        &mut self,
         out: &mut Records<'_>,
         old_key: Option<ClipKey>,
         new_rect: Option<[f32; 4]>,
@@ -369,7 +368,7 @@ impl ScreenHud {
         let new_key = new_rect.map(|r| r.map(f32::to_bits));
         if new_key == old_key {
             let id = new_key.and_then(|k| {
-                clips
+                self.clips
                     .iter()
                     .find(|(key, _, _)| *key == k)
                     .map(|(_, id, _)| *id)
@@ -377,27 +376,28 @@ impl ScreenHud {
             return (id, new_key, None);
         }
         if let (Some(ok), Some(rect), Some(nk)) = (old_key, new_rect, new_key) {
-            let new_exists = clips.iter().any(|(k, _, _)| *k == nk);
+            let new_exists = self.clips.iter().any(|(k, _, _)| *k == nk);
             if !new_exists {
-                if let Some(pos) = clips
+                if let Some(pos) = self
+                    .clips
                     .iter()
                     .position(|(k, _, count)| *k == ok && *count == 1)
                 {
-                    let id = clips[pos].1;
+                    let id = self.clips[pos].1;
                     out.update_clip(id, rect);
-                    clips[pos].0 = nk;
+                    self.clips[pos].0 = nk;
                     return (Some(id), Some(nk), None);
                 }
             }
         }
         let id = match (new_rect, new_key) {
             (Some(rect), Some(nk)) => {
-                if let Some(entry) = clips.iter_mut().find(|(k, _, _)| *k == nk) {
+                if let Some(entry) = self.clips.iter_mut().find(|(k, _, _)| *k == nk) {
                     entry.2 += 1;
                     Some(entry.1)
                 } else {
                     let id = out.alloc_clip(rect);
-                    clips.push((nk, id, 1));
+                    self.clips.push((nk, id, 1));
                     Some(id)
                 }
             }
@@ -452,12 +452,44 @@ impl ScreenHud {
         }
     }
 
+    fn held_slot(&self, scope: Option<ViewId>, key: &(Owner, u8)) -> HeldSlot {
+        self.held
+            .get(&scope)
+            .and_then(|slots| slots.get(key))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn set_slot(
+        &mut self,
+        scope: Option<ViewId>,
+        key: (Owner, u8),
+        old: HeldSlot,
+        parts: u32,
+        clip: Option<ClipKey>,
+    ) {
+        let next = HeldSlot { parts, clip };
+        if old == next {
+            return;
+        }
+        if let Some(slots) = self.held.get_mut(&scope) {
+            slots.insert(key, next);
+        } else {
+            let mut slots = HeldSlots::new();
+            slots.insert(key, next);
+            self.held.insert(scope, slots);
+        }
+    }
+
     fn remove_slot(&mut self, out: &mut Records<'_>, owner: &Owner, slot: u8) {
-        if let Some(old) = self
-            .held
-            .get_mut(&out.view())
-            .and_then(|slots| slots.remove(&(owner.clone(), slot)))
-        {
+        let scope = out.view();
+        let Some(slots) = self.held.get_mut(&scope) else {
+            return;
+        };
+        if let Some(old) = slots.remove(&(owner.clone(), slot)) {
+            if slots.is_empty() {
+                self.held.remove(&scope);
+            }
             Self::remove_parts(out, owner, Self::base_part(slot), 0, old.parts);
             self.release_clip(out, old.clip);
         }
@@ -511,8 +543,8 @@ impl ScreenHud {
         if let Some(pos) = self.pending_views.iter().position(|&v| v == scope) {
             self.pending_views.swap_remove(pos);
             if let Some(slots) = self.held.remove(&Some(scope)) {
-                for ((owner, slot), held) in slots {
-                    Self::remove_parts(out, &owner, Self::base_part(slot), 0, held.parts);
+                for ((owner, slot), held) in slots.iter() {
+                    Self::remove_parts(out, owner, Self::base_part(*slot), 0, held.parts);
                     self.release_clip(out, held.clip);
                 }
             }
@@ -532,10 +564,9 @@ impl ScreenHud {
             self.remove_slot(out, owner, slot);
             return;
         };
-        let slots = self.held.entry(out.view()).or_default();
-        let held = slots.entry((owner.clone(), slot)).or_default();
-        let (clip_id, new_key, to_release) =
-            Self::acquire_clip(&mut self.clips, out, held.clip, clip_rect);
+        let key = (owner.clone(), slot);
+        let held = self.held_slot(out.view(), &key);
+        let (clip_id, new_key, to_release) = self.acquire_clip(out, held.clip, clip_rect);
         let bytes = encode_payload(pos_size, uv_rect, [0.0, 0.0], 0, 0);
         Self::upsert_record(
             out,
@@ -546,11 +577,8 @@ impl ScreenHud {
             &bytes,
             clip_id,
         );
-        *held = HeldSlot {
-            parts: 1,
-            clip: new_key,
-        };
         self.release_clip(out, to_release);
+        self.set_slot(out.view(), key, held, 1, new_key);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -569,14 +597,13 @@ impl ScreenHud {
         order: i32,
         clip_rect: Option<[f32; 4]>,
     ) {
-        let Some(text) = text else {
+        let Some(text) = text.filter(|s| !s.trim_start_matches([' ', '\n']).is_empty()) else {
             self.remove_slot(out, owner, slot);
             return;
         };
-        let slots = self.held.entry(out.view()).or_default();
-        let held = slots.entry((owner.clone(), slot)).or_default();
-        let (clip_id, new_key, to_release) =
-            Self::acquire_clip(&mut self.clips, out, held.clip, clip_rect);
+        let key = (owner.clone(), slot);
+        let held = self.held_slot(out.view(), &key);
+        let (clip_id, new_key, to_release) = self.acquire_clip(out, held.clip, clip_rect);
         let unit = size / font::LINE_HEIGHT;
         let glyph_w = 5.0 * unit;
         let glyph_h = 7.0 * unit;
@@ -614,15 +641,8 @@ impl ScreenHud {
         if count < held.parts {
             Self::remove_parts(out, owner, base_part, count, held.parts);
         }
-        if count == 0 && new_key.is_none() {
-            slots.remove(&(owner.clone(), slot));
-        } else {
-            *held = HeldSlot {
-                parts: count,
-                clip: new_key,
-            };
-        }
         self.release_clip(out, to_release);
+        self.set_slot(out.view(), key, held, count, new_key);
     }
 }
 
