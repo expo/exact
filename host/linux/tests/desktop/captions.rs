@@ -84,7 +84,7 @@ fn drawn(lines: &[String]) -> Vec<(f32, f32, pango::Layout)> {
 #[test]
 fn a_line_that_fits_its_box_is_not_cut_off() {
     let line = |width: &str, limit: u32| {
-        format!("      text \"Wednesday 25 December\" {width} font-size=20 white-space=\"nowrap\" text-fit=\"shrink {limit}%\"\n")
+        format!("      text \"Wednesday 25 December\" {width} font-size=20 white-space=\"nowrap\" text-overflow=\"ellipsis\" text-fit=\"shrink {limit}%\"\n")
     };
     let drawn = |lines: &[String]| -> Vec<_> {
         let lines = drawn(lines).into_iter();
@@ -137,6 +137,29 @@ fn a_line_cut_in_its_middle_keeps_its_ending() {
 }
 
 #[gtk4::test]
+#[cfg(feature = "wayland-desktop")]
+#[test]
+fn only_an_authored_ellipsis_cuts_a_line_and_the_rest_runs_on() {
+    let line = |styles: &str| {
+        format!("      text \"Wednesday 25 December\" width=100 white-space=\"nowrap\" {styles}\n")
+    };
+    let lines = drawn(&[line(""), line("text-overflow=\"ellipsis\"")]);
+    let [(span, _, on), (_, _, cut)] = &lines[..] else {
+        panic!("two lines")
+    };
+    assert!(!on.is_ellipsized() && cut.is_ellipsized());
+    assert_eq!((on.line_count(), cut.line_count()), (1, 1));
+    // A line that runs on starts where its box does, also when it is aligned to the middle.
+    let place = |rtl| {
+        let mut face = exact_core_engine::ParagraphFacts::default();
+        face.rtl = Some(rtl);
+        let placed = crate::shaped::Caption::lay(on.copy(), (0.5, &face), *span, [0.; 4], 20, 0.);
+        placed.lines[0].1
+    };
+    let over = f64::from(*span) - f64::from(on.size().0) / f64::from(pango::SCALE);
+    assert_eq!((place(false), place(true)), (0., over.round()));
+}
+
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_button_release_in_a_scrolled_window() {
     let source = r#"component App

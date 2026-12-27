@@ -391,10 +391,18 @@ pub(crate) fn from_meta(
     }
 }
 
-/// Which part of a line that is too long gives way.
-pub(crate) fn ellipsize(meta: &TerminalNodeMeta) -> pango::EllipsizeMode {
+pub(crate) fn wraps(meta: &TerminalNodeMeta) -> bool {
+    !matches!(meta.white_space, 1 | 2)
+}
+
+/// Which part of a text gives way to an ellipsis. A `line-clamp` always shows one, and another
+/// line only for its `text-overflow`.
+pub(crate) fn ellipsize(meta: &TerminalNodeMeta, clamp: u32) -> pango::EllipsizeMode {
+    let one_line = !wraps(meta);
     match meta.text_overflow {
-        2 => pango::EllipsizeMode::Middle,
-        _ => pango::EllipsizeMode::End,
+        2 if clamp != 0 || one_line => pango::EllipsizeMode::Middle,
+        1 if one_line => pango::EllipsizeMode::End,
+        _ if clamp != 0 => pango::EllipsizeMode::End,
+        _ => pango::EllipsizeMode::None,
     }
 }

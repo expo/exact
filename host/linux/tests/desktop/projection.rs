@@ -6,6 +6,8 @@ mod pickers;
 
 #[path = "captions.rs"]
 mod captions;
+#[path = "fitting.rs"]
+mod fitting;
 #[path = "composition.rs"]
 mod composition;
 #[path = "dials.rs"]

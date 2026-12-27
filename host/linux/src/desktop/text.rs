@@ -97,12 +97,19 @@ pub(super) fn fit(layout: &pango::Layout, c: &Control, width: f32) -> (f32, Para
         .unwrap_or_default();
     let alignment = c.style.map_or(0, |s| s.alignment);
     (
-        crate::shaped::fit(layout, &c.meta, &face, alignment, width),
+        crate::shaped::fit(layout, &c.meta, (&face, cut), alignment, width),
         face,
     )
 }
 
 pub(super) fn draw_caption(
+    let cut = match ellipsize(&c.meta, face.clamp) {
+        // The title of a control has no `text-overflow` of its own.
+        pango::EllipsizeMode::None if c.kind != Kind::Text && !wraps(&c.meta) => {
+            pango::EllipsizeMode::End
+        }
+        cut => cut,
+    };
     snapshot: &gtk4::Snapshot,
     rect: crate::Rect,
     layout: &pango::Layout,
@@ -128,18 +135,19 @@ pub(super) fn apply(label: &Label, c: &Control) {
         return;
     }
     let face = c.meta.paragraph.unwrap_or_default();
-    let wrap = !matches!(c.meta.white_space, 1 | 2);
-    label.set_wrap(wrap);
+    label.set_wrap(wraps(&c.meta));
     label.set_wrap_mode(pango::WrapMode::WordChar);
     label.set_lines(if face.clamp == 0 {
         -1
     } else {
         face.clamp.min(i32::MAX as u32) as i32
     });
-    label.set_ellipsize(if face.clamp != 0 || !wrap {
-        ellipsize(&c.meta)
+    let cut = ellipsize(&c.meta, face.clamp);
+    label.set_ellipsize(cut);
+    label.set_overflow(if c.spills {
+        gtk4::Overflow::Visible
     } else {
-        pango::EllipsizeMode::None
+        gtk4::Overflow::Hidden
     });
     label.set_max_width_chars(1);
     label.set_selectable(!c.meta.pointer_ignored);
@@ -148,9 +156,11 @@ pub(super) fn apply(label: &Label, c: &Control) {
     let alignment = c.style.map_or(0, |s| s.alignment);
     label.set_xalign(crate::font::xalign(alignment, face.rtl == Some(true)));
     if face.balance {
+    let width = c.rect.w.max(offered(c.span));
+    label.set_width_request(width);
         let layout = label.layout().copy();
-        layout.set_width(units(c.rect.w as f32));
-        label.set_width_request(balanced(&layout, c.rect.w));
+        layout.set_width(units(width as f32));
+        label.set_width_request(balanced(&layout, width));
     }
 }
 
