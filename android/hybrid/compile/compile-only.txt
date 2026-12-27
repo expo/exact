@@ -9,6 +9,7 @@ BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
+CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
 ChildOrderStubKt.class
@@ -21,6 +22,7 @@ DialPaintsStubKt.class
 DisclosureStubKt.class
 DisplayCornerStubKt.class
 ElementActionsStubKt.class
+EventFactsStubKt.class
 EventStreamsStubKt.class
 ExactAudioHostStubKt.class
 ExactBackdropBlurStubKt.class
@@ -34,6 +36,8 @@ ExactPageStubKt.class
 ExactPickerHostStubKt.class
 ExactProtocolStubKt.class
 ExactWallClockStubKt.class
+ExactWorldHostKt.class
+ExactWorldHostStubKt.class
 ExitMotionStub.class
 ExitMotionStubKt.class
 FieldCommandsStubKt.class
@@ -41,6 +45,7 @@ FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FocusPairsStubKt.class
+FocusStopsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
 HitSlopStubKt.class

@@ -95,19 +95,43 @@ struct Probe {
     precondition(stepper.accessibilityValue == "20 cards")
 
     // Back where it started, there is nothing to save.
+    for end: UIControl.Event in [.touchUpOutside, .touchCancel] {
+      fire(.touchDown)
+      step(25)
+      step(20)
+      fire(end)
+      answer(2)
+      expect(20, ["input 25.0", "input 20.0"], "returned")
+    }
+
+    // Cancellation can arrive before or after the scene shows the preview.
+    for shown in [false, true] {
+      fire(.touchDown)
+      step(25)
+      if shown {
+        scene.form.value = 25
+        scene.valueText = "25 cards"
+        host.syncStepperFace(7)
+        answer(1)
+        precondition(stepper.accessibilityValue == "25 cards")
+      }
+      fire(.touchCancel)
+      expect(20, ["input 25.0", "input 20.0"], "cancelled, preview shown: \(shown)")
+      precondition(host.activations.suffix(2) == [false, false])
+      precondition(stepper.accessibilityValue == "20")
+      scene.form.value = 20
+      scene.valueText = "20 cards"
+      host.syncStepperFace(7)
+      answer(shown ? 1 : 2)
+      precondition(stepper.accessibilityValue == "20 cards")
+    }
+
+    // Lifting outside still commits once, even if the app keeps 20.
     fire(.touchDown)
     step(25)
-    step(20)
     fire(.touchUpOutside)
     answer(2)
-    expect(20, ["input 25.0", "input 20.0"], "returned")
-
-    // The app keeps 20.
-    fire(.touchDown)
-    step(25)
-    fire(.touchCancel)
-    answer(2)
-    expect(20, ["input 25.0", "change 25.0"], "refused")
+    expect(20, ["input 25.0", "change 25.0"], "released outside")
 
     scene.form.value = 25
     host.syncStepperFace(7)

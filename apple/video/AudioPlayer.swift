@@ -12,11 +12,12 @@ import AVFoundation
   private var observers: [NSKeyValueObservation] = []
   private var ticker: Any?
   private var source = ""
-  /// Counts the sources, so that a late callback of an earlier one is dropped.
+  /// A retry at the same address also retires the previous load’s callbacks.
   private var load = 0
   private var paused = true
   private var looping = false
   private var ended = false
+  private var length = 0.0
   /// The system stopped the player. Only a new Play starts it again.
   private var held = false
   /// The app has not heard of that stop yet.
@@ -68,15 +69,21 @@ import AVFoundation
     !player.isMuted && player.volume > 0
   }
 
+  /// A player without event handlers can fail without a status observer.
+  private var needsRetry: Bool {
+    guard let player else { return true }
+    return player.status == .failed || player.currentItem?.status == .failed
+  }
+
   func configure(
     source: String, flags: UInt32, volume: Float, rate: Float, position: Float = -1,
     bundle: URL = Bundle.main.bundleURL
   ) {
     let source = story.source(source, flags)
-    let changed = self.source != source
     let (previousRate, previousPosition) = (self.rate, self.position)
     let wasPaused = paused
     let pressedPlay = wasPaused && flags & 1 == 0
+    let changed = !self.source.utf8.elementsEqual(source.utf8) || (pressedPlay && needsRetry)
     let stops = changed && !pressedPlay && (isStopped || owesPause)
     if changed { unload() }
     self.source = source
@@ -87,7 +94,7 @@ import AVFoundation
     if stops { hold() }
     if changed && !source.isEmpty {
       guard let url = Self.url(source, bundle: bundle) else { return send(.mediaerror) }
-      install(url)
+      install(AVPlayerItem(url: url))
     }
     guard let player else { return }
     if MediaPlayback.background && player.defaultRate != rate { player.defaultRate = rate }
@@ -123,24 +130,26 @@ import AVFoundation
     story.follow(phase == .suspended || ended ? nil : player)
   }
 
-  private func install(_ url: URL) {
-    let item = AVPlayerItem(url: url)
+  private func install(_ item: AVPlayerItem) {
     let player = AVPlayer(playerItem: item)
     // The end is handled here, so that a rate of zero always is a stop.
     player.actionAtItemEnd = .none
     self.player = player
     measure(item)
     observe(AVPlayerItem.didPlayToEndTimeNotification, item) { $0.reachedEnd() }
+    observe(AVPlayerItem.failedToPlayToEndTimeNotification, item) { $0.failed() }
     guard MediaPlayback.audioReports else { return }
-    observe(AVPlayerItem.failedToPlayToEndTimeNotification, item) { $0.send(.mediaerror) }
     let current = load
     observers = [
       player.observe(\.timeControlStatus) { [weak self] _, _ in
         self?.later(current) { $0.statusChanged() }
       },
-      item.observe(\.status) { [weak self] item, _ in
+      item.observe(\.duration) { [weak self] _, _ in
+        self?.later(current) { $0.reportDuration() }
+      },
+      item.observe(\.status, options: .initial) { [weak self] item, _ in
         switch item.status {
-        case .failed: self?.later(current) { $0.send(.mediaerror) }
+        case .failed: self?.later(current) { $0.failed() }
         case .readyToPlay: self?.later(current) { $0.loaded() }
         default: break
         }
@@ -162,10 +171,16 @@ import AVFoundation
   /// AudioLevel.swift replaces this in an app that reads how loud its audio plays.
   @inline(__always) private func measure<T>(_: T) {}
 
+  private func reportDuration() {
+    guard let item = player?.currentItem, item.status == .readyToPlay else { return }
+    let seconds = item.duration.seconds
+    guard seconds.isFinite, seconds > 0, seconds != length else { return }
+    length = seconds
+    send(.durationchange, seconds)
+  }
+
   private func loaded() {
-    if let seconds = player?.currentItem?.duration.seconds, seconds.isFinite, seconds > 0 {
-      send(.durationchange, seconds)
-    }
+    reportDuration()
     guard let goal else { return }
     seek(to: goal)
     start()
@@ -296,9 +311,16 @@ import AVFoundation
     }
   }
 
+  /// Keep the address so a redraw cannot start another load.
+  private func failed() {
+    unload()
+    send(.mediaerror)
+  }
+
   /// Forget the source and what the system did to it.
   func stop() {
     unload()
+    source = ""
     paused = true
     (held, owesPause) = (false, false)
   }
@@ -313,8 +335,8 @@ import AVFoundation
     player?.pause()
     player?.replaceCurrentItem(with: nil)
     player = nil
-    source = ""
     load += 1
+    length = 0
     ended = false
     running = false
     started = false

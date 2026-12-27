@@ -173,6 +173,10 @@ row_hooks! {
     menu_pointer: bool = false,
     character: bool = false,
     primary: bool = false,
+    /// The other fields of a pointer event that only an app that reads them has.
+    pointer_fields: String = String::new(),
+    /// A pointer action reads `isPrimary`.
+    every_pointer: bool = false,
     /// An element that is no field hears `paste`.
     paste_outside: bool = false,
     paste_html: bool = false,
@@ -182,6 +186,8 @@ row_hooks! {
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
+    /// A row hears its swipe actions open and close.
+    swipe_toggles: bool = false,
     /// A layout pan starts only near one side of its box.
     pan_start: bool = false,
     /// A condition turns a layout pan on and off.

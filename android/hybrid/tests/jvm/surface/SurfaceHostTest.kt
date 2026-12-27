@@ -1,0 +1,225 @@
+package exact.android
+
+import android.util.Log
+import android.widget.FrameLayout
+import dev.exact.shell.ExactAppSurface
+import dev.exact.shell.ExactWorldSurface
+
+/** The host of an app's own surfaces, between a stand-in view and a stand-in page. */
+class SurfaceHostTest {
+    private val activity = ExactActivity()
+    private val root = FrameLayout()
+    private val page = ExactCanvasView()
+    private val host = ExactWorldHost()
+    private val queue = ExactWorldPostQueue()
+
+    init {
+        ExactAppSurface.opened.clear()
+        Log.lines.clear()
+        SurfaceNative.heard.clear()
+        SurfaceNative.shown = emptyList()
+        SurfaceNative.scene = emptyList()
+        host.attach(activity, root, page, { _, _ -> })
+        host.onStart()
+        host.onResume()
+        host.onWindowFocusChanged(true)
+    }
+
+    private fun row(node: Int, name: String, args: String, generation: Int = 1) =
+        ShownSurface(node, generation, name, args.toByteArray())
+
+    /** A turn after which the page shows `rows`, and the host has its scene. */
+    private fun shows(vararg rows: ShownSurface) {
+        SurfaceNative.shown = rows.toList()
+        turn()
+        SurfaceNative.scene = rows.toList()
+        turn()
+    }
+
+    private fun turn() {
+        activity.onOwner.addLast { queue.drainOnOwner(1L, host) {} }
+        activity.settle()
+    }
+
+    private fun mounted() = ExactAppSurface.opened.last()
+
+    private fun heard() = SurfaceNative.heard.toList().also { SurfaceNative.heard.clear() }
+
+    fun aSurfaceGetsItsArgumentsBeforeWhatThePageSends() {
+        Native.posts.addLast(arrayOf("meter", "first"))
+        Native.posts.addLast(arrayOf("meter", "second"))
+        shows(row(4, "meter", "a=1"))
+        val started = listOf("args a=1", "start", "resume", "focus true")
+        expect(started + listOf("post first", "post second"), mounted().calls)
+        expect(1, root.children.size)
+
+        mounted().calls.clear()
+        Native.posts.addLast(arrayOf("meter", "third"))
+        shows(row(4, "meter", "a=2"))
+        turn()
+        expect(listOf("args a=2", "post third"), mounted().calls)
+        expect(1, ExactAppSurface.opened.size)
+    }
+
+    fun thePageHearsEachTextOnceItHasTheCanvas() {
+        SurfaceNative.shown = listOf(row(4, "meter", ""))
+        turn()
+        mounted().sends("one")
+        mounted().sends("two")
+        mounted().listener.onFailure("lost")
+        activity.settle()
+        expect(emptyList<String>(), heard())
+        SurfaceNative.scene = SurfaceNative.shown
+        turn()
+        expect(listOf("4 message one", "4 message two", "4 error lost"), heard())
+        expect(1, activity.drains)
+
+        mounted().sends("three")
+        turn()
+        expect(listOf("4 message three"), heard())
+    }
+
+    fun aNewCanvasGetsANewSurface() {
+        shows(row(4, "meter", "a=1"))
+        val first = mounted()
+        shows(row(4, "meter", "a=1", generation = 2))
+        expect("destroy", first.calls.last())
+        expect(2, ExactAppSurface.opened.size)
+        expect(1, root.children.size)
+        first.sends("late")
+        activity.settle()
+        expect(emptyList<String>(), heard())
+        shows()
+        expect("destroy", mounted().calls.last())
+        expect(0, root.children.size)
+    }
+
+    fun aSecondSurfaceFailsWhileTheFirstStays() {
+        val (log, terminal) = row(4, "log", "") to row(5, "terminal", "")
+        shows(log, terminal)
+        shows(log, row(5, "terminal", "a=1"))
+        expect(1, root.later.size)
+        expect("log", mounted().name)
+        expect(emptyList<String>(), heard())
+        root.later.forEach(Runnable::run)
+        activity.settle()
+        val why = "One app surface can be mounted at a time. Remove \"log\" before showing \"terminal\"."
+        expect(listOf("5 error $why"), heard())
+        turn()
+        expect(emptyList<String>(), heard())
+
+        shows(log, terminal, row(6, "meter", ""))
+        root.later.forEach(Runnable::run)
+        activity.settle()
+        expect(listOf("6 error " + why.replace("terminal", "meter")), heard())
+        shows(log)
+        shows(log, terminal)
+        expect(1, root.later.size)
+        shows(terminal)
+        expect(0, root.later.size)
+        expect("terminal", mounted().name)
+        root.later.forEach(Runnable::run)
+        activity.settle()
+        expect(emptyList<String>(), heard())
+    }
+
+    fun aRefusalWaitsForItsCanvas() {
+        val (log, terminal) = row(4, "log", "") to row(5, "terminal", "")
+        shows(log, terminal)
+        SurfaceNative.scene = listOf(log)
+        root.later.forEach(Runnable::run)
+        activity.settle()
+        expect(emptyList<String>(), heard())
+        SurfaceNative.scene = listOf(log, terminal)
+        turn()
+        expect(1, heard().size)
+    }
+
+    fun aRefusalOfACanvasThatIsGoneEnds() {
+        val (log, terminal) = row(4, "log", "") to row(5, "terminal", "")
+        shows(log, terminal)
+        SurfaceNative.scene = listOf(log)
+        root.later.forEach(Runnable::run)
+        activity.settle()
+        shows(log)
+        SurfaceNative.asked = 0
+        turn()
+        expect(0, SurfaceNative.asked)
+        shows(log, terminal)
+        host.onDestroy()
+        expect(0, root.later.size)
+    }
+
+    fun aMessageThatNoSurfaceTakesIsLogged() {
+        Native.posts.addLast(arrayOf("terminal"))
+        Native.posts.addLast(arrayOf("terminal", "x"))
+        shows(row(4, "meter", ""))
+        mounted().answer = ExactWorldSurface.POST_FULL
+        Native.posts.addLast(arrayOf("meter", "y"))
+        turn()
+        expect(
+            listOf(
+                "Exact: Expected a surface name and message from the session.",
+                "Exact: a message for surface terminal was dropped: the surface is not mounted",
+                "Exact: a message for surface meter was dropped: its earlier messages wait",
+            ),
+            Log.lines,
+        )
+    }
+
+    fun theSurfaceFollowsTheActivity() {
+        shows(row(4, "meter", ""))
+        mounted().calls.clear()
+        host.onPause()
+        host.onStop()
+        host.onTrimMemory(20)
+        host.onDestroy()
+        expect(listOf("pause", "stop", "trim 20", "destroy"), mounted().calls)
+        shows(row(6, "meter", ""))
+        expect(1, ExactAppSurface.opened.size)
+    }
+
+    fun thePagePaintsItsGroundUnlessAPictureIsBehindIt() {
+        shows(row(4, "meter", ""))
+        val first = mounted()
+        expect(false, page.isOverSurface)
+        first.listener.onReady()
+        expect(true, page.isOverSurface)
+        shows(row(4, "meter", "", generation = 2))
+        expect(false, page.isOverSurface)
+        first.listener.onReady()
+        expect(false, page.isOverSurface)
+        mounted().listener.onReady()
+        first.listener.onFailure("late")
+        expect(true, page.isOverSurface)
+        mounted().listener.onFailure("lost")
+        expect(false, page.isOverSurface)
+    }
+
+    fun aPageThatStartsBeforeTheViewsShowsItsSurface() {
+        val (early, activity) = ExactWorldHost() to ExactActivity()
+        SurfaceNative.shown = listOf(row(4, "meter", "a=1"))
+        ExactWorldPostQueue().drainOnOwner(1L, early) {}
+        expect(0, ExactAppSurface.opened.size)
+        early.attach(activity, root, ExactCanvasView(), { _, _ -> })
+        activity.settle()
+        expect(listOf("args a=1", "focus false"), mounted().calls)
+    }
+
+    private fun expect(expected: Any?, actual: Any?) =
+        check(expected == actual) { "expected $expected, got $actual" }
+}
+
+fun main() {
+    SurfaceHostTest().aSurfaceGetsItsArgumentsBeforeWhatThePageSends()
+    SurfaceHostTest().thePageHearsEachTextOnceItHasTheCanvas()
+    SurfaceHostTest().aNewCanvasGetsANewSurface()
+    SurfaceHostTest().aSecondSurfaceFailsWhileTheFirstStays()
+    SurfaceHostTest().aRefusalWaitsForItsCanvas()
+    SurfaceHostTest().aRefusalOfACanvasThatIsGoneEnds()
+    SurfaceHostTest().aMessageThatNoSurfaceTakesIsLogged()
+    SurfaceHostTest().theSurfaceFollowsTheActivity()
+    SurfaceHostTest().thePagePaintsItsGroundUnlessAPictureIsBehindIt()
+    SurfaceHostTest().aPageThatStartsBeforeTheViewsShowsItsSurface()
+    println("SurfaceHostTest passed")
+}

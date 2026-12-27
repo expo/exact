@@ -86,13 +86,19 @@ fn edit_widget_has_the_declared_parameter() -> Result<()> {
 type Entry = { date: number, props: Props }
 type Options = { categories: string, country: string?, city: string? }
 type Row = { id: string, title: string, within: string }
+type Placement = { family: string, categories: string, country: string?, city: string? }
+type Placed = { readAt: number?, placements: Placement[] }
 component App:
+  resource placed = placedWidgets(kind="plan-card") as shape Placed
   state title = "Plan"
   derive countries = [Row(id="no", title="Norway", within="")]
   derive cities = [Row(id="oslo", title="Oslo", within="no")]
   derive card = [Entry(date=0, props=Props(title=title))]
   view:
-    text title
+    column hatch="marker":
+      text (placed.readAt == none ? "Waiting" : "Read")
+      text placed.placements.map(p => p.family + " " + p.categories).join(", ")
+      text placed.placements.map(p => p.city ?? "No city").join(", ")
 component Card:
   inject:
     snapshot_configuration: Options
@@ -113,13 +119,43 @@ component Card:
         .unwrap()
         .append(parameters.as_array_mut().unwrap());
     rows["intents"]["entities"]["city"]["search"] = false.into();
+    let mut unread = widget.clone();
+    unread["kind"] = "other".into();
+    unread["configuration"]["parameters"][1]["entity"] = "region".into();
+    unread["configuration"]["parameters"][2]["entity"] = "town".into();
+    rows["intents"]["entities"]["region"] = json!({"title":"Region","rows":"countries"});
+    rows["intents"]["entities"]["town"] = json!({"title":"Town","rows":"cities","within":"region"});
     let manifest = json!({"app": {"id": "org.example.dailyplan", "name": "Daily Plan"},
-        "intents": rows["intents"], "widgets": [widget]});
+        "hatches": {"marker":["ios"]}, "intents": rows["intents"], "widgets": [widget, unread]});
     fs::write(app.path().join("app.json"), manifest.to_string())?;
+    let modules = app.path().join("modules/apple");
+    fs::create_dir_all(&modules)?;
+    fs::write(
+        modules.join("Local.swift"),
+        r#"import UIKit
+final class MarkerModule: ExactModule, ExactHatchProvider {
+  func updateHatch(_ name: String, view: UIView, data: [String: String]) {}
+}
+let exactModule: ExactModule.Type = MarkerModule.self
+"#,
+    )?;
     let product = build_path(Options::development(true), "daily-plan", &source, true)?;
+    let data = fs::read(
+        product
+            .bundle
+            .join("Metadata.appintents/extract.actionsdata"),
+    )?;
+    let app_intents: Value = serde_json::from_slice(&data)?;
     let extension = product.bundle.join(EXTENSION);
     let data = fs::read(extension.join("Metadata.appintents/extract.actionsdata"))?;
     let intents: Value = serde_json::from_slice(&data)?;
+    let generated =
+        fs::read_to_string(product.bundle.parent().unwrap().join("PlacedWidgets.swift"))?;
+    for name in ["Choices_other", "Row_region", "Row_town"] {
+        assert!(intents.to_string().contains(name), "{name}");
+        assert!(!generated.contains(name), "{name}");
+        assert!(!app_intents.to_string().contains(name), "{name}");
+    }
     let parameters = &intents["actions"]["Choices_plan_2dcard"]["parameters"];
     assert_eq!(parameters[1]["name"], "choice_country", "{intents}");
     assert_eq!(parameters[2]["name"], "choice_city", "{intents}");
@@ -161,9 +197,13 @@ component Card:
         "{city}"
     );
     let row = &parameters[0];
+    assert_eq!(
+        parameters,
+        &app_intents["actions"]["Choices_plan_2dcard"]["parameters"]
+    );
     assert_eq!(row["name"], "choice_categories", "{intents}");
     assert_eq!(row["title"]["key"], "Categories");
-    let cases = intents["enums"][0]["cases"].as_array().unwrap();
+    let cases = app_intents["enums"][0]["cases"].as_array().unwrap();
     let titles: Vec<_> = cases
         .iter()
         .map(|item| {
@@ -407,6 +447,26 @@ fn an_unused_activity_adds_nothing_to_a_widget_bundle() {
     let names = digests(app.path(), &manifest, &plan).unwrap();
     assert_eq!(names.len(), 1, "{names:?}");
     assert!(names[0].starts_with("host.ios.v1.widget:card#"));
+
+    let action = BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
+    let mut selected = core_product::Selected::of(&action);
+    selected.select_companions(&action, &manifest).unwrap();
+    let mut sources = Vec::new();
+    selected
+        .link_companions(
+            app.path(),
+            &manifest,
+            &plan,
+            &mut String::new(),
+            &mut sources,
+        )
+        .unwrap();
+    assert!(sources.iter().any(|path| path.ends_with("Values.swift")));
+    assert!(!sources.iter().any(|path| path.ends_with("Placed.swift")));
+    assert!(selected.placed_widgets.is_none());
 
     manifest.json.as_object_mut().unwrap().remove("widgets");
     let selected = crate::build::activities::for_plan(&manifest, &plan, false);

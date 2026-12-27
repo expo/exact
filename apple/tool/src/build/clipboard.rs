@@ -8,6 +8,8 @@ pub(crate) fn select(
     standalone: bool,
 ) -> std::result::Result<bool, String> {
     let selected = exact_apple_stamp::clipboard_writer(plan, manifest)?;
+    reject_if!(!standalone && exact_core_plan::copy_image_required(plan) =>
+        "Use copyImage in a standalone UIKit app, or copy a description with copyText");
     reject_if!(selected && !standalone && plan.account_call().is_none() =>
         "copyText requires a standalone UIKit product with the clipboard writer linked");
     Ok(selected)
@@ -15,19 +17,22 @@ pub(crate) fn select(
 
 pub(super) fn link(
     prefix: &str,
+    pictures: bool,
     header: &mut String,
     registry: &mut String,
     sources: &mut Vec<PathBuf>,
 ) {
-    register(prefix, header, registry);
+    register(prefix, pictures, header, registry);
     sources.push(root().join("apple/clipboard/ClipboardCommands.swift"));
 }
 
-pub fn register(prefix: &str, header: &mut String, registry: &mut String) {
+pub fn register(prefix: &str, pictures: bool, header: &mut String, registry: &mut String) {
     *header += &format!(
-        "void {prefix}take_clipboard(void *, void *, void (*)(void *, const uint8_t *, size_t));\n"
+        "void {prefix}take_clipboard(void *, void *, void (*)(void *, const uint8_t *, size_t, uint32_t, uint32_t));\n"
     );
-    *registry += &format!("let takeClipboardWrites = {prefix}take_clipboard\n");
+    *registry += &format!(
+        "let takeClipboardWrites = {prefix}take_clipboard\n@inline(__always) func clipboardPicturesLinked() -> Bool {{ {pictures} }}\n"
+    );
 }
 
 pub fn attach(

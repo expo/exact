@@ -42,8 +42,9 @@ names the type for each canvas surface: `"surfaces": { "meter": "meter_view::Met
 
 **D2. A host mounts it as a `World`.** The adapter `game/surface` implements the interface that a
 game's world has, so `game/mount` paces, sleeps, recovers and presents for both. A second mount
-would repeat the hardest code (P11). `surfaces` and `worlds` share one generated table, and an
-app can have both. The adapter links no game session.
+would repeat the hardest code (P11). `surfaces` and `worlds` share one generated table on iOS and
+macOS, and an app can have both there. The adapter links no game session. `toolchain/surfaces` reads
+`app.json`, checks the canvases and bakes the shaders for every host, as Metal or as SPIR-V.
 
 **D3. Each method has one time to run.**
 
@@ -197,7 +198,8 @@ no gap between them.
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone and that one surface runs at a time. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android, Windows | `exact check` refuses `surfaces` by name |
+| Android | Built from API 30, the level that a game needs. The surface fills the window behind the page, which paints no ground of its own while the surface has a picture. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
+| Windows | `exact check` refuses `surfaces` by name |
 
 **D16. On Linux the surfaces are a library beside the app.** The window's program comes from the
 toolchain and cannot link the app's crate. `exact build linux` therefore compiles the crate and its

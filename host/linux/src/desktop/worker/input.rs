@@ -194,8 +194,9 @@ pub(in crate::desktop) enum Action {
     Hover(Target, bool),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
+    /// A key by name, and the lock keys that are on.
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
-    FieldKey(Target, String),
+    FieldKey(Target, String, u8),
     #[cfg(feature = "origin")]
     Change(Target, String),
     /// A field gains or loses the focus. The last value is the node and generation of the
