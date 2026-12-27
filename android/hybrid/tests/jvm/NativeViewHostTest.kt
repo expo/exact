@@ -726,17 +726,23 @@ object NativeViewHostTest {
         requireTrue(!shouldHandoffToAncestorScroll(axes, 4f, 32f, 24f, true)) { "child requestDisallowIntercept keeps drag" }
 
         // Asymmetric rounded-corner hit testing matches per-corner Path clipping.
-        requireTrue(pointOutsideRoundedRect(2f, 2f, 100f, 100f, 24f, 0f, 0f, 0f)) {
+        requireTrue(pointOutsideRoundedRect(2f, 2f, 100f, 100f, floatArrayOf(24f, 24f, 0f, 0f, 0f, 0f, 0f, 0f))) {
             "point outside top-left 24px corner radius must be excluded"
         }
-        requireTrue(!pointOutsideRoundedRect(2f, 2f, 100f, 100f, 0f, 24f, 0f, 0f)) {
+        requireTrue(!pointOutsideRoundedRect(2f, 2f, 100f, 100f, floatArrayOf(0f, 0f, 24f, 24f, 0f, 0f, 0f, 0f))) {
             "sharp top-left corner admits (2,2) even when top-right is rounded"
         }
-        requireTrue(pointOutsideRoundedRect(98f, 2f, 100f, 100f, 0f, 24f, 0f, 0f)) {
+        requireTrue(pointOutsideRoundedRect(98f, 2f, 100f, 100f, floatArrayOf(0f, 0f, 24f, 24f, 0f, 0f, 0f, 0f))) {
             "point outside top-right 24px corner radius must be excluded"
         }
-        requireTrue(!pointOutsideRoundedRect(50f, 50f, 100f, 100f, 24f, 24f, 24f, 24f)) {
+        requireTrue(!pointOutsideRoundedRect(50f, 50f, 100f, 100f, floatArrayOf(24f, 24f, 24f, 24f, 24f, 24f, 24f, 24f))) {
             "interior point inside rounded rect remains interactive"
+        }
+        val ellipses = floatArrayOf(30f, 10f, 10f, 30f, 0f, 0f, 0f, 0f)
+        for ((x, y, outside) in listOf(
+            Triple(8f, 3f, false), Triple(3f, 3f, true), Triple(97f, 8f, false), Triple(97f, 3f, true),
+        )) {
+            requireEquals(outside, pointOutsideRoundedRect(x, y, 100f, 60f, ellipses), "elliptical corner at ($x, $y)")
         }
 
         // Effective inert/disabled on offscreen hidden bindings checks effective node.inert,

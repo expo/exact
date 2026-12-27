@@ -488,14 +488,16 @@ pub(super) fn split(
                 let retry = crate::routes::select_template(&retry, "asked", asked);
                 out.push_str(&crate::routes::select_template(&retry, "guards", guards));
             } else {
+                // `turn.reads` belongs to one wait (LLP 1172.007.001 D3).
                 out.push_str(concat!(
                     "function turn(...a){const o=routeTop(),v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;",
                     "if(routeTop()[0]!==o[0])regionVisit++;",
-                    "if(!p){regionSeen();return v;}",
+                    "if(!p){/*split-reads{*/if(turn.reads?.visit!==regionVisit)turn.reads?.drop();/*}split-reads*/regionSeen();return v;}",
                     "const to=turn.error.to,t=++regionVisit,u=location.href,tr=traversing;regionEntry=historyEntry().key;",
+                    "/*split-reads{*/const reads=turn.reads;reads.visit=t;/*}split-reads*/",
                     "p.then(()=>{if(t!==regionVisit||tr===true&&u!==location.href)return;",
                     "traversing=tr;try{if(turn(...a)!=='Accepted')return}finally{traversing=false}",
-                    "if(tr===true)routeRestore()},e=>regionFailed(e,to,tr,()=>t===regionVisit&&u===location.href));",
+                    "if(tr===true)routeRestore()},e=>regionFailed(e,to,tr,()=>t===regionVisit&&u===location.href))/*split-reads{*/.finally(reads.drop)/*}split-reads*/;",
                     "return 'Deferred'}",
                     "let regionScope,regionVisit=0,regionEntry;addEventListener('popstate',()=>{const k=historyEntry().key;if(!globalThis.navigation||k!==regionEntry){regionEntry=k;regionVisit++;}});",
                 ));

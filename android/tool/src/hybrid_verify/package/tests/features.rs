@@ -186,6 +186,8 @@ fn seeded_source_selects_visuals_independently() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("ExactGradientsStub.kt"), !gradient);
         assert_eq!(has("gradients/ExactGradients.kt"), gradient);
+        assert_eq!(has("gradients/BackgroundLayersStub.kt"), gradient);
+        assert!(!has("gradients/BackgroundLayers.kt"));
         assert_eq!(has("Tier2HostStub.kt"), !tier2);
         for name in [
             "Tier2Shaper.kt",
@@ -203,17 +205,32 @@ fn seeded_source_selects_visuals_independently() {
         format!("{PARAGRAPH}\n      text \"Title\" text-wrap=\"balance\""),
         format!("{PARAGRAPH} background-image=\"linear-gradient(#fff, #000)\""),
         r##"text "Title" background-image="linear-gradient(#fff, #000)""##.into(),
-        r##"view background-image="radial-gradient(#fff, #000)""##.into(),
+        r##"view background-image="conic-gradient(#fff, #000)""##.into(),
     ] {
         check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
     }
-    for image in [
-        "radial-gradient(#fff, #000)",
-        "linear-gradient(#fff, #000), linear-gradient(#000, #fff)",
+    for (image, layered) in [
+        ("linear-gradient(#fff, #000)", false),
+        ("radial-gradient(#fff, #000)", true),
+        (
+            "linear-gradient(#fff, #000), linear-gradient(#000, #fff)",
+            true,
+        ),
     ] {
         let body = format!("view background-image=\"{image}\"");
-        let refusal = check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
-        assert!(refusal.contains("one linear gradient"), "{refusal}");
+        let plan = hello_plan(dir.path(), &body);
+        check_resource_plan(None, &plan).unwrap();
+        let features = Features::for_plan(&plan);
+        let flag = "--cfg=exact_background_layers";
+        assert_eq!(features.link_flags.contains(&flag), layered, "{image}");
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |file: &str| sources.iter().any(|path| path.ends_with(file));
+        assert_eq!(has("gradients/BackgroundLayers.kt"), layered, "{image}");
+        assert_eq!(
+            has("gradients/BackgroundLayersStub.kt"),
+            !layered,
+            "{image}"
+        );
     }
 }
 

@@ -244,15 +244,17 @@ pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
     format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
 }
 
+/// A page that another one hides. A modal leaves its immediate presenter inert but visible. A retained
+/// modal in another tab is itself inert and must reveal nothing.
+pub(crate) const COVERED_UNDER_MODALS: &str = r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#;
+
 // Normal declarations in the first layer yield to authored table collapse.
 // Important declarations there keep later layers from delaying the clip.
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
-        // A modal leaves its immediate presenter inert but visible. A retained
-        // modal in another tab is itself inert and must reveal nothing.
         let overlay = has_overlay(plan);
         let covered = if overlay {
-            r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#
+            COVERED_UNDER_MODALS
         } else {
             r#"[data-route-pane=""][inert]"#
         };

@@ -247,6 +247,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !cfg!(exact_background_layers) && link::plan_uses_background_layers(plan) {
+        "Android radial and layered backgrounds require --cfg exact_background_layers"
     } else if !(native && cfg!(exact_field_decorations)) && exact_core_plan::field_decorations(plan)
     {
         "Android decorations require --cfg exact_native --cfg exact_field_decorations"
@@ -410,6 +412,8 @@ pub(crate) fn open_ibc_carrier(
             let carrier = carrier.and_then(|carrier| {
                 carrier.with_http_transport(std::sync::Arc::new(crate::app_http::NoRequests))
             });
+            #[cfg(exact_app_secrets)]
+            let carrier = carrier.and_then(crate::kept_secrets::keep);
             carrier
                 .map(|carrier| Some(carrier.with_local_arrays()))
                 .map_err(|e| format!("open_ibex_carrier: {e}"))

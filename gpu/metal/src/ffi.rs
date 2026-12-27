@@ -14,6 +14,7 @@ pub(super) fn native<T>(operation: &str, run: impl FnOnce() -> T) -> Result<T, S
 
 mod compute;
 mod encode;
+mod layer_memory;
 mod link;
 mod present;
 mod timestamps;
@@ -23,6 +24,7 @@ pub(super) use encode::{
     TextureCopy, bind, bind_buffer, copy_buffer, copy_image, copy_region, draw, pass_color,
     pass_depth, pipeline_color, read, sizes, texture, write, write_rows, zero,
 };
+pub use layer_memory::LayerMemory;
 pub(super) use link::{LinkConfig, LinkControl, LinkThread, SendDrawable};
 pub(super) use present::*;
 pub(super) use timestamps::*;
