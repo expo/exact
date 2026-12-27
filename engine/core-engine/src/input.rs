@@ -1215,9 +1215,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let record = released.unwrap_or(value);
-                let Some(event) = crate::carried::parse_keyboard_event(record) else {
+                let (locks, record) = crate::carried::split_locks(record);
+                let Some(mut event) = crate::carried::parse_keyboard_event(record) else {
                     return Verdict::AppRefused;
                 };
+                if exact_core_plan::EVENT_FACTS {
+                    let session = self.session.as_ref().unwrap();
+                    let focused = session.reader().resolve(target.node);
+                    event.1 =
+                        exact_core_plan::with_facts(event.1, session.key_facts(focused, locks));
+                }
                 value.clear();
                 // A veto belongs to the entire key route, including capture handlers.
                 #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
@@ -1333,7 +1340,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {
                 let edge = self.view.scene.snapshot().padding_edge(target.node);
-                let Some(record) = gesture_commit::mouse(value, edge) else {
+                let Some((record, _flags, _offset)) = gesture_commit::mouse(value, edge) else {
                     return Verdict::AppRefused;
                 };
                 // The host applies a published invocation. Links and other defaults still need Press.
@@ -1343,6 +1350,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return self.dispatch(&mut Event::Press { node: target.node }, writes);
                     }
                 }
+                #[cfg(not(exact_core_no_std))]
+                let record =
+                    Self::press_facts(&self.view, session, target.node, _flags, _offset, record);
                 (Some(record), None, 0)
             }
             EventKind::Press | EventKind::Close => (None, None, 0),
@@ -1459,7 +1469,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
-    [primary, character]: [Option<Value>; 2],
+    optional: impl IntoIterator<Item = Value>,
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1467,6 +1477,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(primary.into_iter().chain(character));
+    fields.extend(optional);
     Value::record(fields)
 }

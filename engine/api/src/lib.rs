@@ -311,7 +311,8 @@ pub struct MouseRelease {
     pub client: [f32; 2],
     /// Present when the host places the control itself, relative to its border box.
     pub border: Option<[f32; 2]>,
-    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta, bits 4 and 5 the [`PointerType`], and
+    /// bits 6 and 7 Caps Lock and Num Lock.
     pub modifiers: u8,
     pub detail: u32,
 }
@@ -326,7 +327,7 @@ impl MouseRelease {
 
     pub fn valid(self) -> bool {
         self.detail > 0
-            && self.modifiers <= 15
+            && self.modifiers >> 4 & 3 <= PointerType::Pen as u8
             && self.client.into_iter().all(f32::is_finite)
             && self
                 .border

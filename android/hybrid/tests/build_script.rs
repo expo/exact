@@ -1040,6 +1040,11 @@ echo "$f"
             "keyboard/KeySurface.kt",
         ),
         (
+            "EventFactsStub.kt",
+            "has_event_facts",
+            "press/EventFacts.kt",
+        ),
+        (
             "FocusPairsStub.kt",
             "has_focus_pairs",
             "fields/FocusPairs.kt",

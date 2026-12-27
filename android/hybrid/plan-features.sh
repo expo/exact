@@ -28,6 +28,7 @@ read_plan_features() {
         has_dialogs:--has-dialogs \
         has_disclosures:--has-disclosures \
         has_drag_timelines:--has-drag-timelines \
+        has_event_facts:--has-event-facts \
         has_exit_motion:--has-exit-motion \
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \

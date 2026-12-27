@@ -267,6 +267,8 @@ pub(super) struct DevState {
     pub(super) authored: bool,
     views: Option<Rc<BTreeMap<String, views::View>>>,
     focused: Option<Mount>,
+    /// Where the last touch was in the window.
+    touched: Option<[f64; 2]>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
@@ -296,6 +298,7 @@ impl DevState {
             authored: false,
             views: None,
             focused: None,
+            touched: None,
             autofocus: None,
             tracks_context: false,
             open_menu: None,

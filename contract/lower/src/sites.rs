@@ -438,13 +438,15 @@ impl Sites {
             ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
             ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
             ("MouseEvent", "detail") => "MouseEvent.detail",
-            ("PointerEvent", "characterRange") => "PointerEvent.characterRange",
             ("FocusEvent", "within") => {
                 self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
                     if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
                 "FocusEvent.within"
             }
-            _ => return,
+            _ => match contract_types::optional_field(shape, field) {
+                Some(i) => contract_types::OPTIONAL_EVENT_FIELDS[i],
+                None => return,
+            },
         };
         let read = self.event_fields.entry(name).or_insert_with(|| EventField {
             first: span,

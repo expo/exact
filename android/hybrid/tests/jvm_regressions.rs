@@ -641,6 +641,7 @@ object PlainStubParityTest {
         "ContextPressStubKt.class",
         "DisclosureStubKt.class",
         "ElementActionsStubKt.class",
+        "EventFactsStubKt.class",
         "EventStreamsStubKt.class",
         "ExactControlsStubKt.class",
         "ExactDynamicPaletteStubKt.class",
@@ -785,6 +786,7 @@ object PlainStubParityTest {
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
+                "\0\u{1e}exact/android/EventFactsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",
                 "\0\u{b}bootSession",

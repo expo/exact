@@ -17,6 +17,7 @@ ContextPressStubKt.class
 DeliveryStubKt.class
 DisclosureStubKt.class
 ElementActionsStubKt.class
+EventFactsStubKt.class
 EventStreamsStubKt.class
 ExactAudioHostStubKt.class
 ExactBackdropBlurStubKt.class

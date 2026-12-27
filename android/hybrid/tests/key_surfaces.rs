@@ -124,3 +124,68 @@ fn the_scene_says_which_elements_take_keys_and_which_opens_the_keyboard() {
     scene.apply(&delta);
     assert_eq!(flags(&scene, "screen"), TAKES_KEYS);
 }
+
+/// The host names the lock keys before the modifiers of a chord, and gives a press its pointer
+/// after them.
+#[cfg(all(exact_event_facts, exact_press_detail))]
+#[test]
+fn a_key_and_a_press_say_what_they_were_meant_for_and_what_sent_them() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action first(key: string, e: KeyboardEvent):
+    if key == "ArrowDown":
+      preventDefault()
+  action last(key: string, e: KeyboardEvent):
+    log = `${log}${key} ${e.target}${e.defaultPrevented ? " prevented" : ""}${e.getModifierState("CapsLock") ? " caps" : ""}${e.getModifierState("NumLock") ? " num" : ""}${e.shiftKey ? " shift" : ""};`
+  action pressed(e: MouseEvent):
+    log = `${log}${e.target}[${e.pointerType}]${e.getModifierState("CapsLock") ? " caps" : ""};`
+  view:
+    column keydown=last:
+      column keydown=first:
+        view id="grid" testId="grid" tabindex=0 keydown=last role="group" aria-label="Grid" height=60
+      button id="save" testId="save" press=pressed width=200 height=100 box-sizing="border-box" border-width=0 padding=0 appearance="none" aria-label="Save":
+        view id="left" testId="left" width=60 height=40
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let grid = scene.by_test_id("grid").unwrap();
+    let (shown, generation) = (scene.revision, scene.nodes[&grid].generation);
+    for key in [
+        "CapsLock+Shift+A\nKeyA",
+        "CapsLock+NumLock+ArrowDown\nArrowDown",
+        "b\nKeyB",
+    ] {
+        session.key(shown, grid, generation, format!("{key}\nfalse\nfalse"), 1);
+    }
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let save = scene.by_test_id("save").unwrap();
+    let kind = exact_scene::NativeEvent::Activate as u32;
+    let [x, y, ..] = scene.nodes[&scene.by_test_id("left").unwrap()].frame;
+    let inner = format!("90,90,80,1,{},{}", x + 5., y + 5.);
+    let edge = "199,99,32,1,199,99".to_owned();
+    for value in [inner, edge, String::new()] {
+        let (shown, generation) = (scene.revision, scene.nodes[&save].generation);
+        assert!(session.native_event(shown, save, generation, kind, value, 1));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    }
+    assert_eq!(
+        scene.nodes[&scene.by_test_id("log").unwrap()].text,
+        concat!(
+            "A grid caps shift;A grid caps shift;",
+            "ArrowDown grid caps num;ArrowDown grid prevented caps num;",
+            "b grid;b grid;left[touch] caps;save[pen];save[];"
+        )
+    );
+}

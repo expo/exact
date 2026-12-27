@@ -91,7 +91,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Value::record(vec![zero(), zero(), Value::str("")])
                     })
             } else {
-                mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2]))
+                mouse().unwrap_or_else(|| {
+                    let record = mouse_record(0, 0., 0., 0., [0.; 2]);
+                    if crate::EVENT_FACTS {
+                        with_facts(record, self.press_facts(target, None))
+                    } else {
+                        record
+                    }
+                })
             });
         }
         Ok((action, args, context))

@@ -100,6 +100,24 @@ pub(in super::super) fn hatch_payload(
     Some(format!("{tag}\0{}", props.as_deref().unwrap_or("{}")))
 }
 
+/// Takes the lock keys that are on, which a host names before the chord for an app that reads
+/// them.
+#[cfg(exact_native)]
+pub(in super::super) fn split_locks(mut value: &str) -> (u8, &str) {
+    let mut locks = 0;
+    if exact_core_plan::EVENT_FACTS {
+        for (name, bit) in [
+            ("CapsLock+", exact_core_plan::CAPS_LOCK),
+            ("NumLock+", exact_core_plan::NUM_LOCK),
+        ] {
+            if let Some(rest) = value.strip_prefix(name) {
+                (locks, value) = (locks | bit, rest);
+            }
+        }
+    }
+    (locks, value)
+}
+
 /// The terminal supplies a decoded chord. Only the native wire format uses
 /// line feeds to separate the chord from the other fields.
 #[cfg(any(exact_native, not(exact_core_no_std)))]

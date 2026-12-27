@@ -178,6 +178,8 @@ pub(super) fn hooks(
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
     row_hooks.primary = plan.names_primary();
+    row_hooks.pointer_fields = events::optional_fields(plan, "PointerEvent");
+    row_hooks.every_pointer = plan.handlers.iter().any(|h| plan.reads_primary(h));
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
     row_hooks.drop_tokens = events::drops::DropTokens::of(plan);

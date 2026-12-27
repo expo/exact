@@ -83,7 +83,8 @@ internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long
         val h = sessionHandle
         if (h == 0L) return@execute
         val taken = KeyNative.send(h, rev, node, gen, key, nowMs())
-        val step = if (key.startsWith("Tab\n")) View.FOCUS_FORWARD else if (key.startsWith("Shift+Tab\n")) View.FOCUS_BACKWARD else 0
+        val chord = key.withoutLocks()
+        val step = if (chord.startsWith("Tab\n")) View.FOCUS_FORWARD else if (chord.startsWith("Shift+Tab\n")) View.FOCUS_BACKWARD else 0
         if (step != 0 && !taken) postOwnerResult { canvas.keys.moveOn(node, step) }
         drainOwner()
     }
@@ -198,7 +199,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
         if (event.isSystem || event.keyCode == KeyEvent.KEYCODE_BACK) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
             val key = keyOf(event) ?: return false
-            send(node, event.modifiers() + key, if (soft) "" else codeOf(event.keyCode), event.repeatCount > 0)
+            send(node, event.locks() + event.modifiers() + key, if (soft) "" else codeOf(event.keyCode), event.repeatCount > 0)
         }
         // Chords with Meta are Android's too.
         return !event.isMetaPressed

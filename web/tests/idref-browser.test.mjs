@@ -287,7 +287,7 @@ component App:
 ${each(i => `  state n${i} = ${i}`)}
 ${record ? `  state detail = -1
   action hear(e: MouseEvent):
-    detail = ${nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
+    detail = ${record === 'pointer' ? 'e.pointerType == "touch" ? 1 : 0' : nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
     heard = heard + 1
   action follow(url: string):
     nav = go(nav, url)
@@ -373,6 +373,29 @@ for (const nested of ['text', 'button']) {
     expect(await evaluate(`${query('detail')}.textContent`)).toBe(nested === 'button' ? '13' : '56');
   }, 30000);
 }
+
+test('a held tap is still a tap when the page replays it', async () => {
+  const out = await firstPressPage('popover', {record:'pointer', nested:'text'});
+  const requested = Promise.withResolvers(), release = Promise.withResolvers();
+  delays.set(basename(out), {requested, release});
+  try {
+    await open(out);
+    const point = await evaluate(`(() => {
+      const {x,y} = ${query('day')}.getBoundingClientRect();
+      return {x:x+16,y:y+20};
+    })()`);
+    await send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+    await send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    await requested.promise;
+    expect(await evaluate(heard)).toBe('0');
+  } finally {
+    delays.delete(basename(out));
+    release.resolve();
+  }
+  await fixtureReady({evaluate}, 'card activation', active('card'));
+  expect(await evaluate(heard)).toBe('1');
+  expect(await evaluate(`${query('detail')}.textContent`)).toBe('1');
+}, 30000);
 
 test('inline startup keeps the point and cancels unavailable buttons', async () => {
   const out = await firstPressPage('menu', {record:true});

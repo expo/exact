@@ -114,6 +114,10 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
+        flags.extend(
+            plan.reads_event_facts()
+                .then_some("--cfg=exact_event_facts"),
+        );
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
         let localized = plan.locale.is_some();
@@ -280,6 +284,10 @@ impl Features {
         if self.link_flags.contains(&"--cfg=exact_press_detail") {
             sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
             sources.push(src.join("press/PressDetail.kt"));
+        }
+        if self.link_flags.contains(&"--cfg=exact_event_facts") {
+            sources.retain(|p| !p.ends_with("EventFactsStub.kt"));
+            sources.push(src.join("press/EventFacts.kt"));
         }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));

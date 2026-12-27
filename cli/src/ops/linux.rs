@@ -515,6 +515,7 @@ fn stamp(
         || needs_verification(provider, extended_origin)
         || api::field_groups(plan)
         || plan.reads_focus_pairs()
+        || plan.reads_event_facts()
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
