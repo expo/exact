@@ -264,6 +264,7 @@ selection_flags! {
         inline_atoms: false from exact_core_plan::atom_faces(plan),
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
+        clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),

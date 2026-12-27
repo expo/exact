@@ -132,12 +132,15 @@ fn write_options() -> [FieldDecl; 2] {
     ]
 }
 
-/// `Module.swift` holds the class that each call extends.
-fn apple_sources(call: &str) -> Vec<BundleContribution> {
+/// `Module.swift` holds the class that each call extends. A host links only the files that the
+/// calls of its plan need (`exact_module_schema::local::clipboard_provider`).
+fn apple_sources(files: &[&str]) -> Vec<BundleContribution> {
+    let files = ["Module"].iter().chain(files);
+    let paths: Vec<_> = files.map(|name| format!("swift/{name}.swift")).collect();
     [Target::Ios, Target::Macos]
         .map(|target| BundleContribution::AdapterSources {
             target,
-            paths: vec!["swift/Module.swift".into(), call.into()],
+            paths: paths.clone(),
         })
         .into()
 }
@@ -195,15 +198,15 @@ pub fn schema() -> ModuleSchema {
             shared_rust_core: Some("exact_pkg_clipboard".into()),
             host_services: vec![],
             grants: vec![],
-            // The reader. The Apple hosts link the writer themselves.
-            contributions: apple_sources("swift/ReadText.swift"),
+            // The Apple hosts write plain text themselves.
+            contributions: apple_sources(&["ReadText", "Sanitizer", "Write", "WriteHtml"]),
             required_config_keys: vec![],
             doc: "Text, sanitized HTML, and sanitized PNG/APNG clipboard read/write.".into(),
         },
         slice(LINK, "exact_clipboard_link", "Write an address."),
         slice(KINDS, "exact_clipboard_kinds", "Follow the kinds of content on the clipboard."),
         SliceDecl {
-            contributions: apple_sources("swift/WebURL.swift"),
+            contributions: apple_sources(&["WebURL"]),
             ..slice(DETECT, "exact_clipboard_detect", "What the clipboard probably holds, without its contents.")
         }],
         providers: vec![ProviderDecl {

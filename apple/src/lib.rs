@@ -6,7 +6,7 @@ extern crate alloc;
 mod boot_bytes;
 #[doc(hidden)]
 pub use boot_bytes::BootBytes;
-#[cfg(feature = "clipboard-writer")]
+#[cfg(feature = "clipboard-html")]
 extern crate exact_pkg_clipboard;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]

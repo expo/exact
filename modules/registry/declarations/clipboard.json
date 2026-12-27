@@ -233,11 +233,17 @@
       "adapterSources": {
         "ios": [
           "swift/Module.swift",
-          "swift/ReadText.swift"
+          "swift/ReadText.swift",
+          "swift/Sanitizer.swift",
+          "swift/Write.swift",
+          "swift/WriteHtml.swift"
         ],
         "macos": [
           "swift/Module.swift",
-          "swift/ReadText.swift"
+          "swift/ReadText.swift",
+          "swift/Sanitizer.swift",
+          "swift/Write.swift",
+          "swift/WriteHtml.swift"
         ]
       },
       "grants": [],

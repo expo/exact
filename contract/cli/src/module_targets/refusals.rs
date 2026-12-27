@@ -219,10 +219,10 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     };
     let (hosts, instead) = match (operation, target) {
         (WRITE_HTML | WRITE_URL, "web" | "linux") | (CHANGES, "linux") => return None,
-        (WRITE_HTML, "android") | (HAS_WEB_URL, "ios" | "macos") => return None,
+        (WRITE_HTML, "ios" | "macos" | "android") | (HAS_WEB_URL, "ios" | "macos") => return None,
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML, _) => ("Android, Linux and the web", copy),
+        (WRITE_HTML, _) => ("iOS, macOS, Android, Linux and the web", copy),
         (WRITE_URL, _) => ("Linux and the web", copy),
         (CHANGES, _) => ("Linux", paste),
         _ => return None,

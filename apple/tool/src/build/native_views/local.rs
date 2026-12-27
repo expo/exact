@@ -6,7 +6,9 @@ use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
-pub use exact_module_schema::local::{approves, protocol_routes, ICLOUD_DOCUMENTS};
+pub use exact_module_schema::local::{
+    approves, protocol_routes, writes_clipboard_html, ICLOUD_DOCUMENTS,
+};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1134,6 +1136,11 @@ impl Packages {
             registry.push_str("@_exported import ExactAppModules\n");
         }
         for provider in &self.providers {
+            // The C interface of the package's Rust, which the app's engine archive links.
+            let headers = provider.directory.with_file_name("swift/include");
+            if !local::app_owned(&provider.package) && headers.is_dir() {
+                search.extend(["-I".into(), headers.display().to_string()]);
+            }
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];

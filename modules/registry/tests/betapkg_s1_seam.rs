@@ -1,7 +1,7 @@
 //! The Apple adapters' seams, run in macOS executables:
 //!
 //! - the host and auth-session package receive browser results off the main queue;
-//! - `ExactClipboard.swift`'s `exactClipboardSanitize`, over the C ABI of the Rust sanitizer
+//! - `Sanitizer.swift`'s `exactClipboardSanitize`, over the C ABI of the Rust sanitizer
 //!   linked as a static library, answers every shared vector
 //!   (`modules/packages/clipboard/vectors/sanitize.json`) as the Rust sanitizer does
 //!   (LLP 1172.008.000 §3.7);
@@ -165,11 +165,11 @@ fn runtime_for(out: &Path, sdk: &str, target: &str) -> PathBuf {
     lib
 }
 
-/// One adapter, its generated stub, the runtime module, a driver (`tests/<driver>`, built
+/// An adapter's files, its generated stub, the runtime module, a driver (`tests/<driver>`, built
 /// as `main.swift`) and `libraries`, linked into one macOS executable.
 struct Driver {
     package: &'static str,
-    adapter: &'static str,
+    adapter: &'static [&'static str],
     schema: fn() -> exact_module_schema::ModuleSchema,
     driver: &'static str,
 }
@@ -202,7 +202,7 @@ impl Driver {
         }
         command
             .arg(&stub_path)
-            .arg(swift.join(self.adapter))
+            .args(self.adapter.iter().map(|file| swift.join(file)))
             .arg(&main)
             .arg(runtime)
             .args(libraries)
@@ -215,14 +215,14 @@ impl Driver {
 
 const CLIPBOARD: Driver = Driver {
     package: "clipboard",
-    adapter: "ExactClipboard.swift",
+    adapter: &["ExactClipboard.swift", "Sanitizer.swift"],
     schema: exact_pkg_clipboard::schema,
     driver: "betapkg_s1_clipboard.swift",
 };
 
 const KEYBOARD: Driver = Driver {
     package: "keyboard",
-    adapter: "ExactKeyboard.swift",
+    adapter: &["ExactKeyboard.swift"],
     schema: exact_pkg_keyboard::schema,
     driver: "betapkg_s1_keyboard.swift",
 };

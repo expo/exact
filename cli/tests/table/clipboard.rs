@@ -122,8 +122,8 @@ component App:
         panic!()
     };
     for (host, refused, instead) in [
-        ("ios", 3, "`readText`"),
-        ("macos", 3, "`readText`"),
+        ("ios", 2, "`readText`"),
+        ("macos", 2, "`readText`"),
         ("android", 2, "`readText`"),
         ("windows", 3, "`copyText`"),
         ("web", 1, "asking to read it"),
@@ -250,21 +250,11 @@ pub(super) fn refuses(op: &str, config: &[u8], entry: &str, found: &[&[&str]]) {
 
 #[test]
 fn each_host_refuses_the_clipboard_writes_that_it_lacks() {
-    for op in [
-        "exact check android",
-        "exact check linux",
-        "exact check web",
-    ] {
-        copies(op, COPY, &[]);
+    for host in ["android", "linux", "web"] {
+        copies(&format!("exact check {host}"), COPY, &[]);
     }
     let html = "`writeHtml` from `@exact/clipboard` is not available on";
-    for (host, instead) in [
-        ("ios", "with `writeText`"),
-        ("macos", "with `writeText`"),
-        ("windows", "with `copyText`"),
-    ] {
-        copies(&format!("exact check {host}"), COPY, &[&[html, instead]]);
-    }
+    copies("exact check windows", COPY, &[&[html, "with `copyText`"]]);
 
     let text = r#"use writeText as put from "@exact/clipboard"
 component App:

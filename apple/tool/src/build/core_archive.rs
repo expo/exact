@@ -84,6 +84,11 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (actor, "data-actor"),
         (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
+        // The writer has the sanitizer too.
+        (
+            plan.clipboard_html && !plan.clipboard_writer,
+            "clipboard-html",
+        ),
         (streams, "event-streams"),
     ])
     .map(|name| {
@@ -488,6 +493,8 @@ pub struct CoreArchivePlan {
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
+    /// A linked provider calls the HTML sanitizer of `@exact/clipboard`.
+    pub clipboard_html: bool,
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
@@ -626,6 +633,7 @@ impl CoreArchivePlan {
             && !self.ibex_carrier
             && !self.app_modules
             && !self.clipboard_writer
+            && !self.clipboard_html
             && self.event_streams.is_empty()
             && self.mac_store.is_none()
             && self.catalogue == "rust"

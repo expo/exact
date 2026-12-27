@@ -1,5 +1,5 @@
 // Runs the clipboard adapter's sanitizer seam (`exactClipboardSanitize` in
-// `ExactClipboard.swift`) over a cases file and reports every answer that differs.
+// `Sanitizer.swift`) over a cases file and reports every answer that differs.
 // Each line: `html|png <input hex> =<output hex>` or `html|png <input hex> !<wire code>`.
 // An HTML line can end with a fourth field, the expected plain text as =<hex>.
 // Prints `ran <n> mismatches <m>` and exits nonzero on any mismatch.

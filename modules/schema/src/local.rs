@@ -799,7 +799,10 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
                 Some((name, id))
             }
             clipboard::PACKAGE_ID
-                if matches!(name, clipboard::READ_TEXT | clipboard::HAS_WEB_URL) =>
+                if matches!(
+                    name,
+                    clipboard::READ_TEXT | clipboard::HAS_WEB_URL | clipboard::WRITE_HTML
+                ) =>
             {
                 Some((name, id))
             }
@@ -883,7 +886,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
-            matches!(target, "android" | "linux")
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => target == "linux",
@@ -954,6 +957,14 @@ pub fn writes_clipboard_html(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+/// The Swift files of `@exact/clipboard` that only some calls of their slice need, each with those calls.
+const CLIPBOARD_FILES: [(&str, &[&str]); 4] = [
+    ("swift/ReadText.swift", &[clipboard::READ_TEXT]),
+    ("swift/Sanitizer.swift", &[clipboard::WRITE_HTML]),
+    ("swift/Write.swift", &[clipboard::WRITE_HTML]),
+    ("swift/WriteHtml.swift", &[clipboard::WRITE_HTML]),
+];
+
 /// Keeps only the calls of the plan. Each carries its own grant, because the calls of one slice
 /// need different ones.
 pub fn clipboard_provider(
@@ -998,6 +1009,14 @@ pub fn clipboard_provider(
         let calls = schema.operations.iter().filter(|op| op.slice == slice.name);
         let grants: BTreeSet<_> = calls.flat_map(|op| op.grants.iter().cloned()).collect();
         slice.grants = grants.into_iter().collect();
+        for part in &mut slice.contributions {
+            if let BundleContribution::AdapterSources { paths, .. } = part {
+                paths.retain(|path| {
+                    let mut only = CLIPBOARD_FILES.iter().filter(|(file, _)| file == path);
+                    only.all(|(_, calls)| calls.iter().any(|name| core.contains(name)))
+                });
+            }
+        }
     }
     // Each call reads or replaces the whole clipboard at once, so none waits for another. Android's
     // calls run on a pool, so its writes do.
