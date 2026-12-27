@@ -270,6 +270,16 @@ final class InterruptedScrollTest {
         written.settle();
         written.ended("3 at 900.0/1200.0");
 
+        // A touch elsewhere closes a row of swipe actions, also while the row glides to a stop.
+        for (var touch : List.of(Touch.NATIVE, Touch.PAGE)) {
+            var swiped = new InterruptedScrollTest();
+            swiped.rail.setFlags(FLAG_SCROLLS | FLAG_SWIPE_ROW);
+            swiped.flickRail();
+            swiped.tap(touch);
+            swiped.settle();
+            swiped.ended("3 at 0.0/1200.0");
+        }
+
         // A page that is covered on the way holds a rail at rest when it returns.
         var covered = new InterruptedScrollTest();
         covered.flickRail();
