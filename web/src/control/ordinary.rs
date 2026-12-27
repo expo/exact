@@ -67,11 +67,13 @@ impl Hooks {
         // A text that the page kept runs at its turn among the choices and presses, with the value
         // that the field had then. An event that is still on its way delivers the last one itself.
         // A change-only reader leaves its last focused draft for the native change event.
+        // `sent` is the focused field once its last text has run, which the next press releases.
         let reader = if self.change {
             "&&(n._input||n._change&&!p.change&&p===t.last&&n===active)"
         } else {
             pick(!self.ordinary_inputs_only(), "&&n._input")
         };
+        let ran = pick(self.change, "(n._input||p.change)&&");
         let [read, kept] = pick(
             self.picks,
             [
@@ -80,7 +82,7 @@ impl Hooks {
                     "if(t){{\
                        if(r._ed?.target===n&&{opening_edit})picks.delete(t.n);\
                        else if(cur!==t.last.value)picks.set(t.n,t.last={{t,value:cur,input:1,change:n!==active}});\
-                       t.run=p=>{{{start}if(p.input{reader}){{{input}}}{}}};\
+                       t.run=p=>{{{start}if(p.input{reader}){{{input}}}{}if({ran}n===active&&p===t.last&&p.value===n.value)picks.sent=n;}};\
                      }}",
                     pick(self.change, "if(p.change&&n._change)controlRun(n,{type:'change',_early:true,stopPropagation(){}},n._change,p);"),
                 ),

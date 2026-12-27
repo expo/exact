@@ -327,8 +327,14 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
             "deliverPicks(rest);",
         ),
     );
+    // A press can change the text of the focused field, as it does live. Activation holds that
+    // field, so a field whose last text has run is released first.
+    let release = pick(
+        cold.picks.is_some() && cold.mounted_reader,
+        "if(rest.sent){controlRelease(rest.sent);rest.sent=null;}",
+    );
     format!(
-        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}){{{ran}n.onclick(e);}}}}{last}}}"
+        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}){{{ran}{release}n.onclick(e);}}}}{last}}}"
     )
 }
 

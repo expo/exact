@@ -857,9 +857,6 @@ impl<'a> NodeContext<'a> {
                     body.insert_str(0, &crate::routes::dev_link_press(plan));
                 }
             }
-            if h.event == EventKind::Press {
-                body.insert_str(0, crate::press_keys::label(plan, &node));
-            }
             let extra = events::extended(h.event);
             let mut capture = String::new();
             let read = plan.event_field_read(h.action, events::WITHIN);
@@ -871,6 +868,14 @@ impl<'a> NodeContext<'a> {
                 let authored = props::idref::field::authored(plan);
                 capture = props::idref::field::read_authored(authored.clone(), &early);
                 body = props::idref::field::read_authored(authored, &prefix) + &body;
+            }
+            if h.event == EventKind::Press {
+                let label = crate::press_keys::label(plan, &node);
+                if shape.is_some() {
+                    body.insert_str(0, label);
+                } else {
+                    capture.insert_str(0, label);
+                }
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {

@@ -196,9 +196,15 @@ pub(crate) fn cold_doors(
             );
             let batch = cold.picks.is_some();
             script.push_if(batch, &large_presses::seal(cold));
+            // The browser sends the click on a label on to its control, even an inert one.
+            let target = choose(
+                cold.labelled,
+                "(e.target.closest('label')??e.target)",
+                "e.target",
+            );
             script.push_script(
                 &include_str!("early-queue.js")
-                    .replace("/*control.inert*/", &cold.inert.blocks("e.target"))
+                    .replace("/*control.inert*/", &cold.inert.blocks(target))
                     .replace(
                         "/*control.point*/",
                         &crate::active::events::hold_point(cold.press_point),

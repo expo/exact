@@ -294,6 +294,9 @@ const form = `component App:
       label role="button" press=add:
         text "Closed" testId="closed"
         input type="checkbox" disabled=true aria-label="Closed box"
+      label role="button" press=add:
+        text "Idle" testId="idle"
+        input type="checkbox" inert=true aria-label="Idle box"
       text saved testId="saved"
       text log testId="log"
 `;
@@ -747,6 +750,11 @@ for (const engine of engines) test(`${engine}: early edits and presses run in th
     expect(['draft new,save new,', 'draft oldnew,save oldnew,'], `${name}, a return`).toContain(log);
     expect(draft).toBe('');
     expect(await run(html, [type('one'), 'save'])).toEqual(['draft one,save one,', '']);
+    // Save empties the field that the person went back to, and the next text starts there.
+    const back = html => visit(engine, html, [type('one'), 'save', page => page.getByTestId('draft').focus()], [type('x')], written);
+    const emptied = [['draft one,save one,', ''], ['draft one,save one,draft x,', 'x']];
+    expect(await back(html), `${name}, the field again`).toEqual(emptied);
+    expect(await back(once(html, 'if(rest.sent){', 'if(0){')), 'a field that stays held').not.toEqual(emptied);
     expect(await run(once(html, ',seal()]', ']'), early), 'presses that hold no edit').not.toEqual(kept);
     expect(await run(once(html, 'p.value=n.value', 'p.value=n'), early), 'the text of the last moment').not.toEqual(kept);
   }
@@ -764,6 +772,9 @@ for (const engine of engines) test(`${engine}: a new draft leaves an earlier cha
       .toEqual([['add,' + first, 'ab'], ['add,' + log, 'ab']]);
     expect((await visit(engine, pages[name], [...early, 'save'], [], written))[0], name)
       .toEqual([log + 'save ab,', '']);
+    const again = [type('a'), blur, 'save', page => page.getByTestId('draft').focus()];
+    expect((await visit(engine, pages[name], again, [], written))[0], `${name}, the field again`)
+      .toEqual([(name === 'both' ? 'draft a,' : '') + 'commit a,save a,', '']);
   }
 }, 60000);
 
@@ -786,6 +797,8 @@ for (const engine of engines) test(`${engine}: a press on a label runs its actio
     expect(await run(pages[name], ['tick', 'tick'])).toEqual(['add,flip,add,flip,', false]);
     // A disabled control gets no click, so the one on the text counts.
     expect(await run(pages[name], ['closed'], ['closed'])).toEqual(['add,add,', false]);
+    // The browser sends the click on to an inert control, and that one counts.
+    expect(await run(pages[name], ['idle'], ['idle']), `${name}, an inert control`).toEqual(['add,add,', false]);
     const twice = once(pages[name], "else if(n===l&&!c.matches(':disabled'))return;", '').replaceAll("&&!c.onclick&&!c.matches(':disabled'))return;", '&&0)return;');
     expect(await run(twice, ['tick']), 'both clicks').not.toEqual(['add,flip,', true]);
   }

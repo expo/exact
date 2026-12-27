@@ -87,6 +87,42 @@ component App:
     assert!(html.contains("[data-exact-material=glass]"));
 }
 
+/// Two labels run one action, whose body then stands in a function of its own.
+#[test]
+fn seeded_label_presses_share_an_action_on_a_page_with_a_route_condition() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab other "/other"
+component App:
+  state n = 0
+  state on = false
+  state log = ""
+  action add:
+    n = n + 1
+    log = log + "add,"
+  action flip(value: bool):
+    on = value
+  view:
+    column:
+      if top(nav).name == "home":
+        text "Home"
+      label role="button" press=add:
+        text "One"
+        input type="checkbox" checked=on change=flip
+      label role="button" press=add:
+        text "Two"
+        input type="checkbox" checked=on change=flip
+      text log
+"#;
+    let (_temp, mut request) = regressions_tests::fixture(source);
+    request.development = false;
+    let site = prepare(&request).unwrap_or_else(|error| panic!("{error:?}"));
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // The click that the browser sends on is dropped before it opens a turn.
+    let guard = "e=>{e.stopPropagation();{const l=e.target.closest('label')";
+    assert_eq!(html.matches(guard).count(), 2, "{html}");
+}
+
 /// The document of a live reader or an editor carries a policy, also when it has no inline
 /// script. A shell keeps early presses at any size, because it is painted before its file arrives.
 #[test]
