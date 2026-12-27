@@ -71,16 +71,16 @@ public final class ImageFitTest {
                     near(40, large[0], "the left edge in a large box" + at);
                     near(160, large[1], "the right edge in a large box" + at);
                 }
-                var small = shown(density, FIT_SCALE_DOWN, 60, radius);
+                var small = shown(density, FIT_SCALE_DOWN, 72, radius);
                 near(0, small[0], "a picture that shrinks" + at);
-                near(60, small[1], "a picture that shrinks" + at);
+                near(72, small[1], "a picture that shrinks" + at);
                 // The corners belong to the visible part of the picture, which the box cuts.
-                var cut = shown(density, FIT_NONE, 60, radius);
-                near(radius > 0 ? 0 : -30, cut[0], "a picture that is cut" + at);
-                near(radius > 0 ? 60 : 90, cut[1], "a picture that is cut" + at);
+                var cut = shown(density, FIT_NONE, 72, radius);
+                near(radius > 0 ? 0 : -24, cut[0], "a picture that is cut" + at);
+                near(radius > 0 ? 72 : 96, cut[1], "a picture that is cut" + at);
             }
         }
-        for (float[] box : new float[][]{{FIT_NONE, 200}, {FIT_NONE, 60}, {FIT_SCALE_DOWN, 200}, {FIT_SCALE_DOWN, 60}}) {
+        for (float[] box : new float[][]{{FIT_NONE, 200}, {FIT_NONE, 72}, {FIT_SCALE_DOWN, 200}, {FIT_SCALE_DOWN, 72}}) {
             var low = blurred(1, (int) box[0], box[1]);
             var high = blurred(2.625f, (int) box[0], box[1]);
             // The blur is kept in sixteenths of a device pixel, and a wide one is drawn from fewer pixels.

@@ -143,7 +143,9 @@ public class Canvas {
     }
 
     public void drawGlyphs(int[] ids, int from, float[] places, int at, int count, android.graphics.fonts.Font font, Paint p) {}
-    public void drawText(String text, float x, float y, Paint p) {}
+    public void drawText(String text, float x, float y, Paint p) {
+        ops.add(new DrawOp("drawText", x, y, x, y, p.getColor(), 255, false, false));
+    }
     public void drawBitmap(Bitmap bitmap, Rect from, RectF to, Paint p) {
         ops.add(new DrawOp("drawBitmap", to.left, to.top, to.right, to.bottom, 0, 255, false, false));
     }

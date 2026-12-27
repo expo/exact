@@ -13,7 +13,6 @@ import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.OverScroller
 import exact.android.GestureController.TouchDecision
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** HWUI scene canvas with native scrolling, adaptive refresh hints and virtual accessibility nodes. */
@@ -651,8 +650,12 @@ class ExactCanvasView(
     private fun drawDialog(canvas: Canvas, root: SceneNode) {
         val save = canvas.save()
         val colX = scene.columnOf(root.id)?.colX ?: 0f
-        canvas.translate(-(root.shownX + colX + scene.transforms.dx(root)) * density, -(root.shownY + scene.transforms.dy(root)) * density)
-        drawNode(canvas, root, canCache = false, cacheDepth = 0, allowDialogRoot = true)
+        val x = -((root.shownX + scene.transforms.dx(root)) * density + colX * density)
+        val y = -(root.shownY + scene.transforms.dy(root)) * density
+        canvas.translate(x, y)
+        primitives.grid.within(pastPixel(x), pastPixel(y), whole = false) {
+            drawNode(canvas, root, canCache = false, cacheDepth = 0, allowDialogRoot = true)
+        }
         canvas.restoreToCount(save)
     }
 
@@ -694,20 +697,37 @@ class ExactCanvasView(
             (SHARED_ELEMENTS && scene.shared.hides(node))) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
-        val xPx = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx
-        val yPx = (node.shownY + scene.transforms.dy(node)) * density
-        if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
-        val wPx = node.shownWidth * density
+        val layoutX = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx
+        val layoutY = (node.shownY + scene.transforms.dy(node)) * density
+        var wPx = node.shownWidth * density
         val effHeightDp = gt.heightOr(node.shownHeight)
-        val hPx = effHeightDp * density
-        if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
-        val colClipWPx = if (colEntry != null) colEntry.colW * density else 0f
-        if (!(NATIVE_CONTROLS && node.isPressable) && !holdsExit &&
-            tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
+        var hPx = effHeightDp * density
         val hasVideoDescendant = videoAncestorCheck?.invoke(node.id) == true
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
         val hasOverlayDescendant = hasVideoDescendant || hasNativeViewDescendant
         val isOverlayLeaf = (node.kind == KIND_VIDEO && !drawsVideo(node, wPx, hPx)) || (WEB_FRAMES && node.kind == KIND_FRAME) || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
+        // The view behind a hole is placed from the layout, and the platform rounds the baseline of a text itself.
+        val snaps = !isOverlayLeaf && !hasOverlayDescendant && node.kind != KIND_TEXT
+        val grid = primitives.grid
+        // Its place at rest: a moving group keeps its recording.
+        val gridX = pastPixel(grid.x + if (snaps) node.x * density + colOffsetXPx else layoutX)
+        val gridY = pastPixel(grid.y + if (snaps) node.y * density else layoutY)
+        var xPx = if (grid.whole) grid.x + layoutX else layoutX
+        var yPx = if (grid.whole) grid.y + layoutY else layoutY
+        var colClipWPx = if (colEntry != null) colEntry.colW * density else 0f
+        if (snaps) {
+            xPx -= if (node.animatingLayout) gridX else pastPixel(grid.x + layoutX)
+            yPx -= if (node.animatingLayout) gridY else pastPixel(grid.y + layoutY)
+            if (!node.animatingLayout) {
+                wPx = pixelsAcross(gridX, wPx)
+                if (effHeightDp == node.shownHeight) hPx = pixelsAcross(gridY, hPx)
+            }
+            if (colClipWPx > 0f) colClipWPx = pixelsAcross(gridX, colClipWPx)
+        }
+        if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
+        if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
+        if (!(NATIVE_CONTROLS && node.isPressable) && !holdsExit &&
+            tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
         if (nativeViewsEnabled && gt != null && gt.opacity <= 0f && (isOverlayLeaf || hasNativeViewDescendant)) return
 
         if (MATERIAL_BACKDROPS) node.updateBackdropLayer(scene, minOf(opacity, gt?.opacity ?: 1f))
@@ -731,17 +751,12 @@ class ExactCanvasView(
             wPx >= 1f && hPx >= 1f && wPx <= MAX_RENDER_NODE_PX && hPx <= MAX_RENDER_NODE_PX
 
         if (shouldCache) {
-            val rw = ceil(wPx).toInt().coerceAtLeast(1)
-            val rh = ceil(hPx).toInt().coerceAtLeast(1)
-            val rn = node.renderNode ?: node.newRecording()
-            if (node.renderDirty || rn.width != rw || rn.height != rh || !rn.hasDisplayList()) {
-                rn.setPosition(0, 0, rw, rh)
-                val rec = rn.beginRecording(rw, rh)
+            val rn = node.recorded(wPx, hPx, gridX, gridY) { rec ->
                 // One nested RenderNode limits re-recording to the group containing the changed leaf.
-                val nestChildren = cacheDepth == 0 && node.children.size >= 4 && hPx >= 180f * density
-                drawNodeBody(rec, node, wPx, hPx, childrenCanCache = nestChildren, childCacheDepth = cacheDepth + 1)
-                rn.endRecording()
-                node.renderDirty = false
+                val nestChildren = cacheDepth == 0 && node.children.size >= 4 && effHeightDp >= 180f
+                grid.within(gridX, gridY, snaps) {
+                    drawNodeBody(rec, node, wPx, hPx, childrenCanCache = nestChildren, childCacheDepth = cacheDepth + 1)
+                }
             }
             val save = canvas.save()
             if (gt != null && gt.hasNonIdentity()) {
@@ -752,7 +767,7 @@ class ExactCanvasView(
                     primitives.saveLayer(canvas, scene, node, wPx, hPx, gt.opacity)
                 }
             } else {
-                canvas.translate(xPx.roundToInt().toFloat(), yPx.roundToInt().toFloat())
+                canvas.translate(xPx, yPx)
             }
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
@@ -767,13 +782,15 @@ class ExactCanvasView(
                 canvas, scene, node, isDarkMode, xPx, yPx, wPx, hPx,
                 colClipWPx, height.toFloat(), density, gt, pbFrame,
             ) { targetCanvas ->
-                drawNodeBody(
-                    targetCanvas, node, wPx, hPx,
-                    childrenCanCache = canCache, childCacheDepth = cacheDepth,
-                    clipLeftDp = clipLeftDp, clipRightDp = clipRightDp,
-                    clipTopDp = clipTopDp, clipBottomDp = clipBottomDp,
-                    hasVideoDescendant = false, suppressVideoPunch = true,
-                )
+                grid.within(gridX, gridY, snaps) {
+                    drawNodeBody(
+                        targetCanvas, node, wPx, hPx,
+                        childrenCanCache = canCache, childCacheDepth = cacheDepth,
+                        clipLeftDp = clipLeftDp, clipRightDp = clipRightDp,
+                        clipTopDp = clipTopDp, clipBottomDp = clipBottomDp,
+                        hasVideoDescendant = false, suppressVideoPunch = true,
+                    )
+                }
             }
             return
         }
@@ -786,13 +803,15 @@ class ExactCanvasView(
                 // A page that slides in must not cover what is beside its outlet.
                 if (pb?.sliding == true) wPx else colClipWPx, height.toFloat(), pbFrame, hasVideoDescendant,
             ) { targetCanvas ->
-                drawNodeBody(
-                    targetCanvas, node, wPx, hPx,
-                    childrenCanCache = canCache, childCacheDepth = cacheDepth,
-                    clipLeftDp = clipLeftDp, clipRightDp = clipRightDp,
-                    clipTopDp = clipTopDp, clipBottomDp = clipBottomDp,
-                    hasVideoDescendant = hasVideoDescendant, suppressVideoPunch = suppressVideoPunch,
-                )
+                grid.within(gridX, gridY, snaps) {
+                    drawNodeBody(
+                        targetCanvas, node, wPx, hPx,
+                        childrenCanCache = canCache, childCacheDepth = cacheDepth,
+                        clipLeftDp = clipLeftDp, clipRightDp = clipRightDp,
+                        clipTopDp = clipTopDp, clipBottomDp = clipBottomDp,
+                        hasVideoDescendant = hasVideoDescendant, suppressVideoPunch = suppressVideoPunch,
+                    )
+                }
             }
             return
         }
@@ -818,6 +837,7 @@ class ExactCanvasView(
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
         }
+        grid.within(gridX, gridY, snaps) {
             drawNodeBody(
                 canvas, node, wPx, hPx,
                 childrenCanCache = canCache, childCacheDepth = cacheDepth,
@@ -825,29 +845,8 @@ class ExactCanvasView(
                 clipTopDp = clipTopDp, clipBottomDp = clipBottomDp,
                 hasVideoDescendant = hasVideoDescendant, suppressVideoPunch = suppressVideoPunch,
             )
+        }
         canvas.restoreToCount(save)
-    }
-
-    private fun punchVideoShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
-        if (drawsVideo(node, wPx, hPx)) return
-        if (EXACT_NATIVE_VIEWS_ENABLED && node.kind == KIND_NATIVE_VIEW) {
-            val s = nativeViewPunchClipOut?.invoke(canvas, node.id, density, wPx, hPx) ?: PUNCH_SKIP_HIDDEN
-            if (s == PUNCH_SKIP_HIDDEN) return
-            primitives.punchClearShape(canvas, node, wPx, hPx)
-            if (s >= 0) canvas.restoreToCount(s)
-            return
-        }
-        if (EXACT_VIDEO_ENABLED && node.kind == KIND_VIDEO && edges.recording) {
-            val save = canvas.save()
-            // The `object-fit` of a TextureView can reach past its box.
-            canvas.clipPath(primitives.roundPath(node, wPx, hPx))
-            videoPaint?.inRow?.invoke(node, canvas, wPx, hPx)
-            canvas.restoreToCount(save)
-            return
-        }
-        if (videoVisibleCheck?.invoke(node.id) == true || (WEB_FRAMES && scene.frames?.visible(node.id) == true)) {
-            primitives.punchClearShape(canvas, node, wPx, hPx)
-        }
     }
 
     internal fun drawNodeBody(
@@ -918,7 +917,7 @@ class ExactCanvasView(
             if (node.imageUrl.startsWith("exact-vec:")) {
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
             } else {
-                val bmp = imageBitmap(node, wPx, hPx)
+                val bmp = imageBitmap(node)
                 if (bmp != null) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }
