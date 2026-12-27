@@ -172,3 +172,41 @@ omit_compile_only() (
     fi
     rm -f "$@"
 )
+
+compile_host() {
+    if [ -n "$drawn" ]; then
+        xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
+    fi
+    host_cp="$android_jar:$kotlin_stdlib:$stage/classes"
+    if [ "$has_frame_tabs" = 1 ]; then
+        for lib in "$nv_stage"/src/*.jar; do
+            host_cp="$host_cp:$lib"
+        done
+    fi
+    compile_kotlin java -classpath "$host_cp" \
+        -d "$stage/classes" "$@"
+
+    if [ "$has_native_views$has_local_calls" != "00" ]; then
+        mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
+        for cls in \
+            ExactActivityResult ExactCallFailure ExactPermissionDenied ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
+            ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels; do
+            for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
+                if [ -f "$cf" ]; then
+                    cp "$cf" "$nv_stage/api/exact/android/"
+                fi
+            done
+        done
+        for km in "$stage"/classes/META-INF/*.kotlin_module; do
+            if [ -f "$km" ]; then
+                cp "$km" "$nv_stage/api/META-INF/"
+            fi
+        done
+        (cd "$nv_stage/api" && zip -q -r "$nv_stage/exact-native-api.jar" .)
+        if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
+            rm "$stage/classes/exact/android/ExactProtocolKt.class"
+        fi
+    fi
+    omit_compile_only
+    (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
+}

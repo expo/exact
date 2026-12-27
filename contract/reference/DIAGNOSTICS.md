@@ -7880,6 +7880,24 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-lowest-param`
+
+```contract
+routes nav:
+  home "/":
+    topic "/topic/:id"
+    phrase "/phrase/:id"
+component App:
+  derive id = params(nav, "id").at(0) ?? ""
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text id
+```
+
+```text
+6:33 warning [lower-lowest-param] this is the `id` of the lowest screen that has one, not of the current screen. The routes `topic` and `phrase` both have the parameter `id`, so with one open over the other this is the lower one's. For the current screen, read `top(nav).params.id`. If you want the lower one's, give the two parameters different names
+```
+
 ## Lowering M to R
 
 ### `lower-match-subject`
@@ -9698,6 +9716,18 @@ component App:
 6:7 [lower-virtualized-list-slot] `virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`
 ```
 
+### `lower-visible-ellipsis`
+
+```contract
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+```
+
+```text
+3:46 warning [lower-visible-ellipsis] With visible overflow, the web lets the line run past the box even when a native label shows an ellipsis. For `text-overflow="ellipsis"`, add overflow="hidden" to this element.
+```
+
 ### `lower-visible-keys`
 
 ```contract
@@ -11142,7 +11172,7 @@ a … dial has a closed range: `in low..high`
 `…` is a …: only a `number` dial can change while the app runs
 `…` is fixed at build. Add `runtime` to its line to change it while the app runs
 `…` is not a run-time dial of the design. It has …
-`…` mixes `…` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C …)`
+`…` mixes `…` in with `color-mix()`, in a form that the hosts do not compute. Mix two colours that are each fixed or `oklch(L C …)`, with a share above 0%
 `…` reads `…` and `…`. A token, and a token with its `pair`, can follow one run-time dial
 `…` reads `…`, which changes while the app runs. Only a colour can follow it
 `…` replaces a colour role and cannot follow `…` yet. Give the colour a name of its own, such as `accent.fill`

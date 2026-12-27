@@ -1209,11 +1209,13 @@ final class CanvasHandoffTest extends CanvasDragTest {
         var board = new android.content.ClipboardManager();
         context.services.put(android.content.ClipboardManager.class, board);
         var presses = new ArrayList<Integer>();
+        var reports = new ArrayList<String>();
         var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
                 (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
                 (r, i, g, kind, value) -> {
-                    presses.add(i);
+                    if (kind == 44) reports.add(i + " " + value);
+                    else presses.add(i);
                     return Unit.INSTANCE;
                 }, () -> Unit.INSTANCE);
         view.setSizeForTest(400, 700);
@@ -1224,7 +1226,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
                 return events.add(event);
             }
         }.addView(view);
-        return new SelectionDesk(view, () -> board.copied, presses, events);
+        return new SelectionDesk(view, () -> board.copied, presses, events, reports);
     }
 
     private static void selections() {

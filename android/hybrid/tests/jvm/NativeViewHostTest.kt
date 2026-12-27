@@ -740,7 +740,8 @@ object NativeViewHostTest {
         }
         val ellipses = floatArrayOf(30f, 10f, 10f, 30f, 0f, 0f, 0f, 0f)
         for ((x, y, outside) in listOf(
-            Triple(8f, 3f, false), Triple(3f, 3f, true), Triple(97f, 8f, false), Triple(97f, 3f, true),
+            Triple(3f, 3f, true), Triple(8f, 3f, true), Triple(9f, 3f, false),
+            Triple(97f, 3f, true), Triple(97f, 8f, true), Triple(97f, 9f, false),
         )) {
             requireEquals(outside, pointOutsideRoundedRect(x, y, 100f, 60f, ellipses), "elliptical corner at ($x, $y)")
         }

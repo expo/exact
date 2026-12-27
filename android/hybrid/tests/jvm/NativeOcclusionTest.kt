@@ -186,7 +186,7 @@ internal object NativeOcclusionTest {
         addNode(sPunch, 2, parentId = 1, kind = KIND_NATIVE_VIEW, w = 100f, h = 100f)
         sPunch.roots = intArrayOf(1)
         var punched = 0
-        punchNativeViewDescendantsGeometry(
+        CanvasPrimitives().punchNativeViewDescendantsGeometry(
             canvas = Canvas(),
             scene = sPunch,
             container = pRoot,

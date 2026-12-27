@@ -29,6 +29,7 @@
     "blank-tab-top",
     "box-swallows-press",
     "button-applier-highlight",
+    "button-dims-inert",
     "button-ignores-colour",
     "button-intrinsic-frame",
     "button-keeps-enabled-face",
@@ -740,11 +741,12 @@
     {
       "file": "ApplierApply.swift",
       "seeds": [
+        "button-dims-inert",
         "button-keeps-enabled-face"
       ],
       "infrastructure": false,
       "find": "          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }\n        }\n      #endif\n",
-      "replace": "          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }\n        }\n      #endif\n      #if BUTTON\n        if seeded(\"button-keeps-enabled-face\"), let c = view as? UIButton { c.isEnabled = true }\n      #endif\n"
+      "replace": "          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }\n        }\n      #endif\n      #if BUTTON\n        if seeded(\"button-dims-inert\"), let c = view as? UIButton { c.isEnabled = enabled }\n        if seeded(\"button-keeps-enabled-face\"), let c = view as? UIButton { c.isEnabled = true }\n      #endif\n"
     },
     {
       "file": "Applier.swift",
@@ -1030,8 +1032,8 @@
         "chrome-bar"
       ],
       "infrastructure": false,
-      "find": "    let hidden =\n      syncChromeBackBindings(for: entries)\n      && !(results != nil && nav.topViewController === results)\n",
-      "replace": "    let hidden = (\n      syncChromeBackBindings(for: entries)\n      && !(results != nil && nav.topViewController === results)) != (column && seeded(\"chrome-bar\"))\n"
+      "find": "    let hidden = hidesBar(\n      nav,\n      syncChromeBackBindings(for: entries)\n        && !(results != nil && nav.topViewController === results))\n",
+      "replace": "    let hidden = hidesBar(\n      nav,\n      (syncChromeBackBindings(for: entries)\n        && !(results != nil && nav.topViewController === results)) != (column && seeded(\"chrome-bar\")))\n"
     },
     {
       "file": "Chrome.swift",
@@ -2059,8 +2061,8 @@
         "resets-tab-stack"
       ],
       "infrastructure": false,
-      "find": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      stacks[outlet] = group.map { modalEntryController($0, forcesBackTitle: true) }\n    }\n",
-      "replace": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      stacks[outlet] = group.map { modalEntryController($0, forcesBackTitle: true) }\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
+      "find": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      stacks[outlet] = withChoices(group.map { modalEntryController($0, forcesBackTitle: true) }, on: navigation[outlet])\n    }\n",
+      "replace": "    for (outlet, group) in groups {\n      prepareTabStack(self, outlet, group)\n      #if DEVELOPMENT\n        let resets =\n          seeded(\"resets-tab-stack\") && group.count > 1\n          && group.last.flatMap { controllers[$0.visit] }.map { c in\n            navigation[outlet]?.viewControllers.contains(c) == false\n          } == true\n      #endif\n      stacks[outlet] = withChoices(group.map { modalEntryController($0, forcesBackTitle: true) }, on: navigation[outlet])\n      #if DEVELOPMENT\n        if resets { stacks[outlet]?.removeLast() }\n        if seeded(\"blank-tab-top\") { stacks[outlet, default: []].append(UIViewController()) }\n      #endif\n    }\n"
     },
     {
       "file": "BackStack.swift",
@@ -2225,8 +2227,8 @@
         "root-paint-clears-nonfill"
       ],
       "infrastructure": false,
-      "find": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n          let backingEntry = destination\n          for entry in nav.viewControllers {\n            if pendingPops[outlet] != nil && entry === nav.topViewController\n",
-      "replace": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n            || (backing != nil && seeded(\"root-paint-clears-nonfill\"))\n          let backingEntry =\n            seeded(\"keeps-outgoing-backing\") ? nav.topViewController : destination\n          for entry in nav.viewControllers\n          where entry === backingEntry || !seeded(\"keeps-covered-backing\") {\n            if pendingPops[outlet] != nil && entry === nav.topViewController\n"
+      "find": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n          let backingEntry = destination\n          for entry in nav.viewControllers where routePage(entry) === entry {\n            if pendingPops[outlet] != nil && entry === nav.topViewController\n",
+      "replace": "          }\n          let clear =\n            backing.flatMap {\n              (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha\n            } == 1\n            || (backing != nil && seeded(\"root-paint-clears-nonfill\"))\n          let backingEntry =\n            seeded(\"keeps-outgoing-backing\") ? nav.topViewController : destination\n          for entry in nav.viewControllers\n          where routePage(entry) === entry\n            && (entry === backingEntry || !seeded(\"keeps-covered-backing\"))\n          {\n            if pendingPops[outlet] != nil && entry === nav.topViewController\n"
     },
     {
       "file": "Navigation.swift",

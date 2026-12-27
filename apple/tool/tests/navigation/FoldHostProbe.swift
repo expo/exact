@@ -118,8 +118,14 @@ func bindLinkDestination(_: SessionView, _: UIView) {}
   return revision == 9 && view.views[node] is UIScrollView ? view.terms : nil
 }
 
+@MainActor func rememberWidthReaders(_ host: SessionView) { host.sampledWidth = true }
+@MainActor func cancelWidthReader(_ scroll: UIScrollView) {
+  (scroll as? ViewportScrollBase)?.widthCancelled = true
+}
+
 // UIKit can choose either edge inside the frame setter when travel returns.
 class ViewportScrollBase: UIScrollView {
+  var widthCancelled = false
   var chooseEnd: Bool?
   override var frame: CGRect {
     didSet {
@@ -129,6 +135,7 @@ class ViewportScrollBase: UIScrollView {
 }
 struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
 final class SessionView: UIView {
+  var sampledWidth = false
   var modals = ProbeSheets()
   var installing = false
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
@@ -234,6 +241,17 @@ struct FoldHostProbeMain {
     runSelectedProbe()
     let os = UIDevice.current.systemVersion
     print("SIM_OS=\(os)")
+
+    let changing = SessionView(frame: CGRect(x: 0, y: 0, width: 382, height: 600))
+    changing.viewport = changing.bounds.size
+    changing.viewportInsets.top = 58
+    changing.scheduleViewportUpdate()
+    check(changing.sampledWidth, "missed the safe area before a fold")
+    let written = ViewportScroll(frame: changing.bounds)
+    changing.acceptScrollPosition(written, id: 9, axes: 1)
+    check(!written.widthCancelled, "a horizontal scroll released the row")
+    changing.acceptScrollPosition(written, id: 9, axes: 2)
+    check(written.widthCancelled, "an explicit scroll left the old row active")
 
     // 1. Continuous 1x1 fold (no divisions, not folded).
     let flat = FoldHost.computeFold(

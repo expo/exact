@@ -155,6 +155,7 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
     var allowVerticalScroll: Boolean = false
     var appliedLineHeight: Float = -1f
     var linePitchPx: Float = 0f
+    var lineRoomPx: Int = 0
     var appliedDensity: Float = 0f
     var appliedFontSize: Float = -1f
     var appliedTypeface: Long = -1L
@@ -252,7 +253,7 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
             paddingBottomPx = extendedPaddingBottom,
             currentScrollY = scrollY,
             lineCount = textLayout.lineCount,
-            explicitLineHeightPx = if (tightLineHeightPx > 0) linePitchPx else 0f,
+            explicitLineHeightPx = if (tightLineHeightPx > 0 && lineRoomPx == 0) linePitchPx else 0f,
         )
         allowVerticalScroll = decision.allowVerticalScroll
         if (isVerticalScrollBarEnabled != decision.allowVerticalScroll) {
@@ -314,21 +315,25 @@ internal fun syncGrowingField(
             setElegantTextHeight = { growing.isElegantTextHeight = it },
         )
     }
-    val lineHeight = if (FONT_LINES && node.lineHeight == 0f && growing.paint.hasLineGap) {
+    val own = lineOf(node.lineHeight)
+    val lineHeight = if (FONT_LINES && own == 0f && growing.paint.hasLineGap) {
         growing.paint.lineBox(density).run { above + below }.toFloat()
     } else {
-        node.lineHeight
+        own
     }
+    val room = roomPx(lineRoom(node.lineHeight), density)
     val fSize = node.fieldFontSize
     val face = typefaceKey(node.fontFamily, if (node.fontWeight > 0) node.fontWeight else 400, node.italic)
     if (!wasContentSized ||
         growing.appliedDensity != density ||
         growing.appliedLineHeight != lineHeight ||
+        LINE_ROOM && growing.lineRoomPx != room ||
         growing.appliedFontSize != fSize ||
         growing.appliedTypeface != face
     ) {
         growing.appliedDensity = density
         growing.appliedLineHeight = lineHeight
+        growing.lineRoomPx = room
         growing.appliedFontSize = fSize
         growing.appliedTypeface = face
         val pitch = lineHeight * density
@@ -338,10 +343,10 @@ internal fun syncGrowingField(
             // EditText.lineHeight includes the font gap that Android omits between baselines.
             growing.paint.fontMetricsInt.run { descent - ascent }
         }
-        growing.linePitchPx = if (pitch > 0f) pitch else natural.toFloat()
+        growing.linePitchPx = (if (pitch > 0f) pitch else natural.toFloat()) + room
         val tightPx = resolveTightLineHeightPx(lineHeight, density, natural)
         if (tightPx > 0) {
-            growing.setLineSpacing(0f, 1f)
+            growing.setLineSpacing(room.toFloat(), 1f)
             if (growing.tightLineHeightPx != tightPx || growing.tightLineHeightSpan == null) {
                 growing.clearTightLineHeightSpan()
                 growing.tightLineHeightPx = tightPx
@@ -350,7 +355,7 @@ internal fun syncGrowingField(
         } else {
             growing.clearTightLineHeightSpan()
             val addPx = computeLineSpacingAddPx(lineHeight, density, natural)
-            growing.setLineSpacing(addPx, 1f)
+            growing.setLineSpacing(addPx + room, 1f)
         }
     }
     growing.ensureTightLineHeightSpan()

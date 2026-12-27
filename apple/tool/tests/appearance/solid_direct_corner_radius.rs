@@ -151,7 +151,9 @@ final class Snapshot {
     default: return nil
     }
   }
-  func parent(_ id: UInt32) -> Int64 { -1 }
+  func parent(_ id: UInt32) -> Int64 {
+    childIDs.first { $0.value.contains(id) }.map { Int64($0.key) } ?? -1
+  }
   var childIDs: [UInt32: [UInt32]] = [:]
   func children(_ id: UInt32) -> [UInt32] { childIDs[id] ?? [] }
   func firstChild(_ id: UInt32) -> UInt32? { children(id).first }

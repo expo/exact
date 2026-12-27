@@ -9,6 +9,7 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.text.Spanned;
+import android.text.style.LocaleSpan;
 import android.view.accessibility.AccessibilityNodeInfo;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
@@ -23,6 +24,8 @@ import static exact.android.SceneKt.*;
 /** Pills on the app's own canvas: a screen reader's actions, one width to measure and draw, and the icon's place. */
 public final class AtomCanvasTest {
     private static final int TEXT = 7;
+    private static final int OUTER = 8;
+    private static final int FIRST = 9;
     /** The action of the first pill. */
     private static final int PRESS = 0x02040000;
     private static final String PICTURE = "https://example.com/sam.png";
@@ -76,17 +79,41 @@ public final class AtomCanvasTest {
                 + "[23,3,\"3 0 0 \",3,\"\",\"[new](who:2)\",0,-1,null,null,null,0,0,\"\",[1,30,42]]]";
         byte[] wire = (Base64.getEncoder().encodeToString(runs.array()) + "\n" + rows).getBytes(StandardCharsets.UTF_8);
         var tail = bytes(21 + wire.length).put("ATOM".getBytes(StandardCharsets.UTF_8)).putInt(0).putInt(1);
-        AtomsKt.readAtoms(scene, tail.putInt(TEXT).put((byte) 0).putInt(wire.length).put(wire).flip());
+        TextRunsKt.readAtoms(scene, tail.putInt(TEXT).put((byte) 0).putInt(wire.length).put(wire).flip());
     }
 
-    private List<String> actions() {
-        var info = canvas.getAccessibilityNodeProvider().createAccessibilityNodeInfo(TEXT);
+    private List<String> actions() { return actions(TEXT); }
+
+    private List<String> actions(int id) {
+        var info = canvas.getAccessibilityNodeProvider().createAccessibilityNodeInfo(id);
         return info.getActionList().stream().filter(action -> action.getLabel() != null)
                 .map(action -> action.getId() + " " + action.getLabel()).toList();
     }
 
-    private boolean perform(int action) {
-        return canvas.getAccessibilityNodeProvider().performAction(TEXT, action, null);
+    private boolean perform(int action) { return perform(TEXT, action); }
+
+    private boolean perform(int id, int action) {
+        return canvas.getAccessibilityNodeProvider().performAction(id, action, null);
+    }
+
+    /** Put the text with the pills in another node, after a run of its own. */
+    private SceneNode wrap(int kind, int flags) {
+        var outer = new SceneNode(OUTER);
+        outer.setKind(kind);
+        outer.setFlags(flags);
+        outer.setWidth(400);
+        outer.setHeight(20);
+        var first = new SceneNode(FIRST);
+        first.setKind(KIND_TEXT);
+        first.setText("By ");
+        outer.setChildren(new int[]{FIRST, TEXT});
+        first.setParentId(OUTER);
+        text.setParentId(OUTER);
+        scene.getNodes().put(OUTER, outer);
+        scene.getNodes().put(FIRST, first);
+        scene.setRoots(new int[]{OUTER});
+        canvas.syncGesturesFromScene$main();
+        return outer;
     }
 
     private void screenReader(String press) {
@@ -104,6 +131,79 @@ public final class AtomCanvasTest {
         same(false, perform(PRESS), "a press on a text without pointer events");
         text.setTextFlags(0);
         same(2, actions().size(), "the text takes presses again");
+    }
+
+    /** A button and a paragraph offer the pills of the texts inside, and a press reaches the text of its pill. */
+    private void nested(String press, int kind, int flags) {
+        var outer = wrap(kind, flags);
+        pills("3 20 2 ", 0, PICTURE, 0);
+        same(List.of(PRESS + " Sam from sales", PRESS + 2 + " new"), actions(OUTER), "the pills inside");
+        same(List.of(true, false), List.of(perform(OUTER, PRESS), perform(OUTER, PRESS + 1)), "a press by name");
+        same(List.of("7 " + press + " 4 20 0\n[Sam Lee](who:1)"), presses, "only the pill is pressed");
+        text.setFlags(FLAG_AX_HIDDEN);
+        same(List.of(), actions(OUTER), "a text that the screen reader skips");
+        text.setFlags(0);
+        outer.setFlags(flags | FLAG_DISABLED);
+        same(List.of(), actions(OUTER), "a disabled element");
+    }
+
+    private void spokenPills() {
+        wrap(KIND_TEXT, 0);
+        pills("3 0 0 ", 3, "", 1);
+        var provider = canvas.getAccessibilityNodeProvider();
+        text.setLabel("les ventes");
+        same("By les ventes", provider.createAccessibilityNodeInfo(OUTER).getContentDescription().toString(), "the label");
+        scene.getNodes().get(FIRST).setLanguage("en");
+        text.setLanguage("fr");
+        var info = provider.createAccessibilityNodeInfo(OUTER);
+        var words = info.getContentDescription();
+        same("By les ventes", words.toString(), "the spoken label replaces the run");
+        same(true, words instanceof Spanned, "the spoken languages");
+        var speech = (Spanned) words;
+        for (int at : List.of(0, 3)) {
+            var span = speech.getSpans(at, at + 1, LocaleSpan.class)[0];
+            same(at == 0 ? "en" : "fr", span.getLocale().getLanguage(), "the language of the run");
+            same(at, speech.getSpanStart(span), "the first letter");
+            same(at == 0 ? 3 : words.length(), speech.getSpanEnd(span), "the end of the spoken run");
+        }
+    }
+
+    /** The highlight covers the fill of a pill, and its label stays above both. */
+    private void highlighted(boolean inParagraph) {
+        var node = inParagraph ? wrap(KIND_TEXT, FLAG_SELECTABLE) : text;
+        node.setFlags(FLAG_SELECTABLE);
+        text.setTextFlags(16);
+        text.setTextColor(0xff000000);
+        node.setTextFlags(16);
+        node.setTextColor(0xff000000);
+        pills("3 0 0 ", 3, "", 1);
+        if (!inParagraph) same(List.of("fill", "letters"), PillCanvas.INSTANCE.layers(canvas, node).stream().sorted().toList(), "no selection");
+        PillCanvas.INSTANCE.layers(canvas, node);
+        int drawn = node.getCachedLayout().drawsForTest;
+        PillCanvas.INSTANCE.layers(canvas, node);
+        same(drawn + 1, node.getCachedLayout().drawsForTest, "a text without a selection is drawn once");
+        same(true, PillCanvas.INSTANCE.select(canvas, node.getId(), 14), "a selection");
+        same(List.of("fill", "highlight", "letters"), PillCanvas.INSTANCE.layers(canvas, node), "the selection of a pill");
+    }
+
+    /** A finger on a pill inside a paragraph presses it, and beside it does not. */
+    private void nestedPress() {
+        var outer = wrap(KIND_TEXT, 0);
+        pills("3 0 0 ", 3, "", 1);
+        PillCanvas.INSTANCE.layers(canvas, outer);
+        // The pill starts after "By Ask ", and its label is 70 pixels wide.
+        var hit = PillCanvas.INSTANCE.hit(scene, 75, 10);
+        same("[Sam Lee](who:1)", hit.getAtom() == null ? "none" : hit.getAtom().getSource(), "the pill under the finger");
+        same(TEXT, hit.getPressableId(), "the text that is told");
+        same(true, PillCanvas.INSTANCE.hit(scene, 45, 10).getAtom() == null, "the letters before it");
+        outer.setClipEnabled(true);
+        outer.setClipW(400);
+        outer.setClipH(8);
+        same(true, PillCanvas.INSTANCE.hit(scene, 75, 10).getAtom() == null, "the part of a pill that its text cuts off");
+        same(false, PillCanvas.INSTANCE.hit(scene, 75, 5).getAtom() == null, "the part that shows");
+        outer.setClipEnabled(false);
+        text.setInert(true);
+        same(true, PillCanvas.INSTANCE.hit(scene, 75, 10).getAtom() == null, "an inert text");
     }
 
     /** The stand-in refuses the numbers that Android 10 refuses. */
@@ -196,6 +296,12 @@ public final class AtomCanvasTest {
 
     public static void main(String[] args) {
         new AtomCanvasTest().screenReader(args[0]);
+        new AtomCanvasTest().nested(args[0], KIND_BUTTON, FLAG_PRESSABLE);
+        new AtomCanvasTest().nested(args[0], KIND_TEXT, 0);
+        new AtomCanvasTest().highlighted(false);
+        new AtomCanvasTest().highlighted(true);
+        new AtomCanvasTest().nestedPress();
+        new AtomCanvasTest().spokenPills();
         reorder();
         new AtomCanvasTest().width();
         new AtomCanvasTest().icon();

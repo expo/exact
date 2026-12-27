@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -21,6 +22,37 @@ private const val EDGE_DP = 1e-3f
 
 private val OUTSIDE = object : ViewOutlineProvider() {
     override fun getOutline(view: View, outline: Outline) = outline.setRect(-2, -2, -1, -1)
+}
+
+/**
+ * The canvas clears its ground along with the page where a native view shows through. Put the
+ * same colour below the entire stack so a transparent pixel can still show a lower view.
+ */
+internal class NativeGround(private val root: FrameLayout, private val page: ExactCanvasView) :
+    ViewTreeObserver.OnPreDrawListener {
+    // Padding the safe area gives the root its own background. A plain setBackgroundColor
+    // would let the insets code recolour our drawable in place and lose track of who owns it.
+    private val fill = GradientDrawable()
+    private var color = 0
+
+    init {
+        root.viewTreeObserver.addOnPreDrawListener(this)
+    }
+
+    override fun onPreDraw(): Boolean {
+        val next = page.primitives.themeState.surfaceArgb(page.isDarkMode)
+        if (next != color) {
+            fill.setColor(next)
+            color = next
+        }
+        if (root.background == null) root.background = fill
+        return true
+    }
+
+    fun detach() {
+        root.viewTreeObserver.removeOnPreDrawListener(this)
+        if (root.background === fill) root.background = null
+    }
 }
 
 // ViewRootImpl draws the focus outline of a real view using its ancestors' layout

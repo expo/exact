@@ -229,6 +229,61 @@ pub(super) struct LayoutPan {
     selection: bool,
 }
 
+// The alternatives of a region share one position in the parent. A loop can
+// fill its position more than once, even with a single scroll declaration.
+pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{ComponentCache, Mounts};
+    use exact_plan::RegionKind;
+    use exact_schema::NodeType;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let scroll = |id| {
+        matches!(
+            NodeType::from_wire(plan.node(id).node_type),
+            Some(NodeType::ScrollView | NodeType::List)
+        )
+    };
+    let mut first = BTreeMap::new();
+    let mut second = |parent, arm, order| *first.entry((parent, arm)).or_insert(order) != order;
+    let mut found = false;
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    // Placement skips layout-only views. Count their positions too, up to
+    // the enclosing scroll or the controller that owns a navigation entry.
+    let mut panes = BTreeSet::new();
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let id = exact_plan::NodesId(i as u32);
+        if scroll(id) {
+            panes.insert(id);
+            mounts.ancestors_until(node.parent, node.arm, None, |parent, _, _| {
+                let wrapper = plan.node(parent);
+                NodeType::from_wire(wrapper.node_type) != Some(NodeType::View)
+                    || selection::has_prop(plan, &wrapper, PropId::NavigationKey)
+                    || !panes.insert(parent)
+            });
+        }
+    }
+    mounts.visit_child_sites(|child, parent, order| {
+        if found || !panes.contains(&child) || scroll(parent) {
+            return;
+        }
+        found = second(parent, None, order);
+        let node = plan.node(child);
+        let mut position = node.order;
+        let mut scope = node.arm.filter(|_| node.parent.is_none());
+        while let Some(arm) = scope {
+            let region = plan.region(plan.arm(arm).region);
+            found |= region.kind == RegionKind::Each || second(parent, Some(arm), position);
+            if found || region.parent.is_some() {
+                break;
+            }
+            position = region.order;
+            scope = region.arm;
+        }
+    });
+    found
+}
+
 pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     use exact_core_plan::presentation::{hears_pan, resolve};
     use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
@@ -393,6 +448,7 @@ pub(super) struct SwiftHooks {
     pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub select_push: bool,
     pub slider_thumbless: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
@@ -477,6 +533,7 @@ pub(super) struct SwiftHooks {
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
     pub review_checks: bool,
+    pub gesture_timing: bool,
     pub appearance_acceptance: bool,
     pub alerts_acceptance: bool,
     pub fields_acceptance: bool,
@@ -614,6 +671,7 @@ impl SwiftHooks {
             tabs_acceptance, "tabs", "TabChecks";
             navigation_acceptance, "navigation", "NavigationChecks";
             review_checks, "review", "ReviewChecks";
+            gesture_timing, "gesture-timing", "GestureTimingChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";
@@ -652,6 +710,11 @@ impl SwiftHooks {
         self.emit_scroll_links(out);
         let universal = self.universal_readers();
         let mut scroll = swift(self.scroll_touch, "SceneTapScroll", "UIScrollView");
+        if self.scroll && !self.canvas && (self.owner.sibling_scrolls || self.owner.reloadable) {
+            let _ = writeln!(out, "typealias ChainScrollBase = {scroll}");
+            out.push_str(include_str!("../../../scroll/ChainScroll.swift"));
+            scroll = "ChainScroll";
+        }
         if self.scroll && self.viewport {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";

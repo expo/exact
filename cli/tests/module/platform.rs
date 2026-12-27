@@ -143,3 +143,70 @@ fn link_keeps_a_package_that_no_arm_of_the_host_uses() {
         "{refused}"
     );
 }
+
+/// A mutation keeps its place on a host whose arms never send to it, and its `then` action goes.
+#[test]
+fn a_host_that_never_sends_a_call_needs_no_provider_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/tape");
+    fs::create_dir_all(module.join("web")).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  async cameFrom() -> string\n",
+    )
+    .unwrap();
+    fs::write(
+        module.join("web/index.mjs"),
+        "export const implementation = () => ({async cameFrom() {return location.href;}});\n",
+    )
+    .unwrap();
+    let named =
+        json!({"app": {"id": "org.example.tape", "name": "Tape"}, "packages": ["local/tape"]});
+    fs::write(app.join("app.json"), named.to_string()).unwrap();
+    let source = r#"use { cameFrom } from "local/tape"
+type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  state arrived = false
+  state address = ""
+  mutation first as shape string
+    then ask
+    on failed(e):
+      address = e.code
+  mutation came as shape string then landed
+  action start:
+    if page.platform == "web":
+      send first = cameFrom()
+  action ask:
+    if page.platform == "web" && !arrived:
+      send came = cameFrom()
+  action landed:
+    arrived = true
+    address = came ?? ""
+  view:
+    column:
+      button "Start" press=start
+      text address
+"#;
+    for (source, passes) in [
+        (source.to_owned(), true),
+        (source.replace("page.platform == \"web\" &&", ""), true),
+        (
+            source.replace("page.platform == \"web\"", "!arrived"),
+            false,
+        ),
+    ] {
+        fs::write(app.join("app.contract"), source).unwrap();
+        for host in ["web", "ios", "android"] {
+            let out = run(app, &format!("check {host}"));
+            let expected = passes || host == "web";
+            assert_eq!(
+                out.verdict == Verdict::Pass,
+                expected,
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
