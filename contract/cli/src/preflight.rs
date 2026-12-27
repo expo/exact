@@ -1105,9 +1105,9 @@ impl<'a> Issues<'a> {
             self.diagnostics.last_mut().unwrap().call = call;
             return;
         };
-        if call.is_some() && (reported.call.is_none() || call < reported.call) {
-            reported.call = call;
-        }
+        let place = |call: &Box<(PathBuf, Span)>| (call.1.source_id, call.1.line, call.1.col);
+        let calls = reported.call.take().into_iter().chain(call);
+        reported.call = calls.min_by_key(place);
     }
 
     fn push(&mut self, code: &str, pointer: String, remedy: String, name: Option<String>) {

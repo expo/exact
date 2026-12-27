@@ -185,6 +185,9 @@ fn lines(out: &exact_op::Envelope, needles: &[&str]) -> Vec<Option<usize>> {
 fn a_missing_grant_is_reported_at_the_first_call_that_needs_it() {
     let module =
         include_bytes!("../../../modules/schema/src/local/install/storage/module.contract");
+    let provider =
+        include_bytes!("../../../modules/schema/src/local/install/storage/Provider.swift");
+    let swift = include_bytes!("../../../modules/schema/src/local/install/storage/Files.swift");
     let manifest = br#"{"app":{"id":"org.example.grants","name":"Grants"},
         "packages":["@exact/clipboard","@exact/notifications","@exact/sign-in","local/storage"],
         "config":{"@exact/sign-in":{"apple.clientId":"org.example.grants"}}}"#;
@@ -217,6 +220,8 @@ component App:
         ("app.json", manifest),
         ("app.contract", calls.as_bytes()),
         ("modules/storage/module.contract", module),
+        ("modules/storage/apple/Provider.swift", provider),
+        ("modules/storage/apple/Files.swift", swift),
     ];
     let grants = [
         "Add `clipboard.write` to grants in app.json.",
@@ -247,6 +252,48 @@ component App:
 }
 
 #[test]
+fn a_missing_grant_names_the_first_call_and_its_file() {
+    let manifest =
+        br#"{"app":{"id":"org.example.first","name":"First"},"packages":["@exact/clipboard"]}"#;
+    let copies = "use writeText from \"@exact/clipboard\"\n";
+    let second = "component Second:\n  action again:\n    writeText(text=\"Tea\")\n  view:\n    button \"Again\" press=again\n";
+    let app = |calls: &str| {
+        format!("component App:\n{calls}  view:\n    column:\n      Second()\n      button \"Copy\" press=copy\n")
+    };
+    let copy = "  action copy:\n    writeText(text=\"Tea\")\n";
+    let both = format!("{copies}{}{second}", app(copy));
+    let imported = format!(
+        "use Second from \"./second.contract\"\n{}",
+        app("  state copied = false\n  action copy:\n    copied = true\n")
+    );
+    let part = format!("\n\n{copies}{second}");
+    let one: Files = &[("app.json", manifest), ("app.contract", both.as_bytes())];
+    let two: Files = &[
+        ("app.json", manifest),
+        ("app.contract", imported.as_bytes()),
+        ("second.contract", part.as_bytes()),
+    ];
+    for (files, place) in [(one, ("app.contract", 4)), (two, ("second.contract", 6))] {
+        for command in [
+            "exact check macos",
+            "exact check ios",
+            "exact build macos --plan",
+        ] {
+            let (out, _) = run(command, files);
+            let [finding] = &out.findings[..] else {
+                panic!("{command}: {out:?}");
+            };
+            let range = finding.range.as_ref().expect(command);
+            assert_eq!(
+                (range.file.as_str(), range.line),
+                place,
+                "{command}: {out:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_macos_plan_refuses_the_source_that_the_build_refuses() {
     let week = b"component App:\n  state due = \"\"\n  view:\n    input value=due type=\"week\" aria-label=\"Due\"\n";
     let field = "AppKit cannot present input type=\"week\"";
@@ -261,8 +308,37 @@ fn a_macos_plan_refuses_the_source_that_the_build_refuses() {
         assert_eq!(out.exit_code, 1, "{command}: {out:?}");
         assert_eq!(lines(&out, &[field]), [Some(4)], "{command}: {out:?}");
     }
-    // A plan does not open the files that the bundle copies.
+    let source = b"type Edit = { text: string }\nsource changes() -> Edit:\n  origin serving\n  url \"/changes\"\ncomponent App:\n  state last = \"\"\n  resource edit = changes() as shape Edit\n  action record:\n    last = edit.text\n  view:\n    text last\n";
+    let streams = br#"{"app":{"id":"org.example.plan","name":"Plan"},
+        "event_streams":{"edit":{"on_event":"record"}}}"#;
     let hello = b"component App:\n  view:\n    text \"Hello\"\n";
+    let streaming: Files = &[("app.contract", source), ("app.json", streams)];
+    for (flags, files, refusal) in [
+        (
+            "--bundle-id bad/id",
+            &[("app.contract", &hello[..])][..],
+            "invalid CFBundleIdentifier",
+        ),
+        (
+            "--host-pack Pack",
+            streaming,
+            "event_streams needs a standalone app",
+        ),
+        (
+            "--export-host-pack",
+            streaming,
+            "event_streams needs a standalone app",
+        ),
+    ] {
+        let command = format!("exact build macos --release --plan {flags}");
+        let (out, _) = run(&command, files);
+        assert_eq!(out.exit_code, 1, "{command}: {out:?}");
+        assert!(
+            out.findings[0].message.contains(refusal),
+            "{command}: {out:?}"
+        );
+    }
+    // A plan does not open the files that the bundle copies.
     let files: Files = &[("app.contract", hello), ("app.json", missing)];
     let (out, _) = run("exact build macos --release --plan", files);
     assert_eq!(out.exit_code, 0, "{out:?}");
@@ -279,7 +355,10 @@ fn macos_reports_a_refused_app_module_at_its_line() {
     let greeting = "export function greeting(): string {\n  return 'Tea';\n}\n";
     let grants = format!("const host = 'a';\nexport const grants = host + 1;\n{greeting}");
     let types = greeting.replace("'Tea'", "7");
+    let name = "/* éé😀 */ eval('1')";
+    let admission = format!("export function greeting(): string {{\n  return {name};\n}}\n");
     for (module, code) in [
+        (admission, "[contract-ts-admission]"),
         (grants, "[contract-ts-grants]"),
         (types, "[contract-ts-typecheck]"),
     ] {
@@ -289,6 +368,9 @@ fn macos_reports_a_refused_app_module_at_its_line() {
             assert_eq!(lines(&out, &[code]), [Some(2)], "{command}: {out:?}");
             let range = out.findings[0].range.as_ref().unwrap();
             assert_eq!(range.file, "app.ts", "{command}");
+            if code.contains("admission") {
+                assert!(module[range.start..].starts_with("eval"), "{range:?}");
+            }
         }
     }
 }

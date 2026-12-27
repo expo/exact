@@ -618,14 +618,10 @@ fn check_report(
             }
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());
-                report.ok = false;
-                report
-                    .diagnostics
-                    .extend(errors.into_iter().map(Into::into));
+                session.add_target_errors(&path, report, errors);
                 None
             }
         }?;
-        // Scroll view selection also checks the app's bundle resources.
         if host == "macos"
             && (!direct_profile(request) || request.flags.get("unsigned") == Some(&true))
         {

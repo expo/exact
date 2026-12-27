@@ -5,6 +5,9 @@ mod compatibility;
 #[path = "prebuilt.rs"]
 mod prebuilt;
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
+#[path = "build_plan.rs"]
+mod plan;
+pub use plan::record_signing_plan;
 #[path = "publish.rs"]
 mod publish;
 use publish::{copy_dir_recursive, directory_bytes};
@@ -653,46 +656,6 @@ pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn account_signing() -> String {
-    format!("{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle.")
-}
-
-/// Refuse what the build refuses in the source, and list what it needs to sign.
-pub fn record_signing_plan(
-    result: &mut serde_json::Value,
-    app_dir: &Path,
-    options: &MacosBuildOptions,
-    blockers: &mut Vec<String>,
-) -> Result<Option<&'static str>, BuildError> {
-    let config = MacosAppConfig::load(app_dir).map_err(BuildError::Admission)?;
-    result["info_plist"] = serde_json::json!(config.info_keys);
-    // Plans inspect destinations without opening any resource files.
-    let helper = crate::resources::declares_helper(app_dir).map_err(BuildError::Admission)?;
-    if helper && !permits_helper(options) {
-        blockers.push(HELPER_SIGNING.into());
-    }
-    let (plan, map, envelope, account) = compile_mapped_app(app_dir, None)?;
-    let (whole, sites) = match map.unpruned() {
-        Some((plan, map)) => (plan, map),
-        None => (&plan, &map),
-    };
-    crate::admit::check_build_plan(whole, app_dir, sites, envelope.is_some())
-        .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
-    if account.is_some() && options.signing_identity.is_some() {
-        blockers.push(account_signing());
-    }
-    let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
-    if packages.needs_profile() {
-        result["entitlements"] = crate::plist::module_entitlements(&packages).into();
-        if options.unsigned {
-            result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
-            return Ok(Some(EXTERNAL_PROFILE));
-        }
-        blockers.push(BuildError::ExternalSigning.to_string());
-    }
-    Ok(None)
-}
-
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
@@ -733,23 +696,9 @@ impl From<String> for BuildError {
     }
 }
 
-/// Compile and check all requested products in one private generation.
-pub fn build_artifacts(
-    app_dir: &Path,
-    options: &MacosBuildOptions,
-    release: &ReleaseOptions<'_>,
-) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
-    reject_if!(!options.release && (release.dmg || release.notary_profile.is_some()) =>
-        "packaging requires a macOS release");
-    if let Some(profile) = release.notary_profile {
-        let id = package::identity(options.signing_identity.as_deref());
-        reject_if!(profile.trim().is_empty() || options.unsigned || matches!(id, None | Some("-")) =>
-            "notarization requires a keychain profile and a Developer ID identity");
-    }
-    reject_if!(!cfg!(target_os = "macos") =>
-        "building a native macOS .app requires macOS with the Xcode macOS SDK");
-    let app_dir = resolve(app_dir)?;
-    let mut config = MacosAppConfig::load(&app_dir).map_err(|reason| {
+/// The app's settings with the options that replace them.
+fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppConfig, BuildError> {
+    let mut config = MacosAppConfig::load(app_dir).map_err(|reason| {
         let mut finding = Diagnostic::new(ids::CHECK_FINDING, reason);
         finding.range = fs::read_to_string(app_dir.join("app.json"))
             .ok()
@@ -767,13 +716,45 @@ pub fn build_artifacts(
     if let Some(b) = &options.build_number_override {
         config.build_number = b.clone();
     }
-    config.validate()?;
+    config.validate().map_err(BuildError::Admission)?;
+    Ok(config)
+}
 
+/// The manifest and its event streams, as this kind of product can use them.
+fn admit_manifest(
+    app_dir: &Path,
+    plan: &Plan,
+    standalone: bool,
+    release: bool,
+) -> Result<(contract::Manifest, String), String> {
+    let manifest = contract::Manifest::read(app_dir)?;
+    manifest.admit_data_actor(standalone, !release)?;
+    let streams = manifest.native_streams(plan, standalone)?;
+    Ok((manifest, streams))
+}
+
+/// Compile and check all requested products in one private generation.
+pub fn build_artifacts(
+    app_dir: &Path,
+    options: &MacosBuildOptions,
+    release: &ReleaseOptions<'_>,
+) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
+    reject_if!(!options.release && (release.dmg || release.notary_profile.is_some()) =>
+        "packaging requires a macOS release");
+    if let Some(profile) = release.notary_profile {
+        let id = package::identity(options.signing_identity.as_deref());
+        reject_if!(profile.trim().is_empty() || options.unsigned || matches!(id, None | Some("-")) =>
+            "notarization requires a keychain profile and a Developer ID identity");
+    }
+    reject_if!(!cfg!(target_os = "macos") =>
+        "building a native macOS .app requires macOS with the Xcode macOS SDK");
+    let app_dir = resolve(app_dir)?;
+    let config = configured(&app_dir, options)?;
     let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
     let has_identity = options.signing_identity.is_some();
     reject_if!(compiled.packages.needs_profile() && (!options.unsigned || has_identity) =>
         BuildError::ExternalSigning);
-    reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(account_signing()));
+    reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(plan::account_signing()));
     build_compiled(&app_dir, config, options, compiled, release, None, None)
 }
 
@@ -798,8 +779,8 @@ fn build_compiled(
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
-    let manifest = contract::Manifest::read(app_dir)?;
-    manifest.admit_data_actor(!use_pack && origin.is_none(), !options.release)?;
+    let standalone = !use_pack && origin.is_none();
+    let (manifest, streams) = admit_manifest(app_dir, plan, standalone, options.release)?;
     let ibc = crate::calls::compile_mapped(
         plan,
         app_dir,
@@ -817,8 +798,7 @@ fn build_compiled(
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor();
-    selected.archive_plan.event_streams =
-        manifest.native_streams(plan, !use_pack && origin.is_none())?;
+    selected.archive_plan.event_streams = streams;
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
         selected.archive_plan.mac_store_package =

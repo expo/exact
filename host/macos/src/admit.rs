@@ -15,7 +15,7 @@ use std::path::Path;
 
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
-    let inspect = macos_checker(map.compiled_app_root(), Some(map), false, true);
+    let inspect = macos_checker(map.compiled_app_root(), Some(map), false, false);
     map.select_native_scroll_views(plan, "macos", inspect);
 }
 
@@ -427,7 +427,7 @@ pub fn check_macos_plan(
     macos_checker(app_dir, map, is_origin, true)(plan, check_links)
 }
 
-/// Check what a build presents. A build plan does not open the files of `host.macos.resources`.
+/// Check what a build presents, without opening the files of `host.macos.resources`.
 pub(crate) fn check_build_plan(
     plan: &Plan,
     app_dir: &Path,

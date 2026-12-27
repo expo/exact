@@ -142,7 +142,9 @@ pub(super) fn build_macos(
         Err(e) => return host_unavailable(e),
     };
     let flavor = if release { "release" } else { "development" };
-    let builder = if export_host_pack && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+    let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+    let use_pack = installed || host_pack.is_some() || export_host_pack;
+    let builder = if export_host_pack && installed {
         Err("Export a macOS host pack from the source build of this CLI.".into())
     } else if host_pack.is_some() || export_host_pack {
         Ok(host_pack)
@@ -175,8 +177,9 @@ pub(super) fn build_macos(
             return Outcome::refused(findings);
         }
         let mut blockers = builder.err().into_iter().collect::<Vec<_>>();
+        let (app, blocked) = (&request.cwd, &mut blockers);
         let instruction =
-            match build::record_signing_plan(&mut result, &request.cwd, &options, &mut blockers) {
+            match build::record_signing_plan(&mut result, app, &options, use_pack, blocked) {
                 Ok(step) => step,
                 Err(error) => return build_refusal(request, release, error),
             };

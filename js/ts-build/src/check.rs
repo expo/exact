@@ -233,7 +233,7 @@ pub(super) fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
     )
 }
 
-fn byte_column(row: &str, utf16_column: u32) -> u32 {
+pub(crate) fn byte_column(row: &str, utf16_column: u32) -> u32 {
     let mut units = 1;
     for (offset, ch) in row.char_indices() {
         if units >= utf16_column {
