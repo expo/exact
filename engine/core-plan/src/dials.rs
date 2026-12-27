@@ -4,18 +4,22 @@
 use crate::modes::{self, Moded, INK};
 use crate::paint::{PaintField as F, PaintRows, PaintValue as V, ShadowColour};
 use crate::{baked::Operands, Declaration, Links, StyleLink};
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
 pub use exact_color::{
     dial::{Formula, Hue},
     HueMethod, Interpolation, MixSpace, Space, Wide,
 };
 use exact_core::{
-    layout_seam::{DialPaint, Modes},
+    layout_seam::{dial_set, DialPaint, DialSet, Modes},
     style_ir::StyleValue,
     CoreFault, CoreSession, Turn,
 };
 use exact_plan::{DerivesId, NodesId, Plan, Value};
 
+#[cfg(any(
+    exact_hover_look,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+))]
 mod hovers;
 
 /// The most stops that a scene's ramp holds.
@@ -71,6 +75,10 @@ impl Dialed {
             Stop::Fixed(_) => None,
         });
         self.colours.iter().map(|(_, dial)| dial.0).chain(stops)
+    }
+
+    pub(crate) fn set(&self) -> DialSet {
+        self.dials().fold(0, |set, dial| set | dial_set(dial))
     }
 
     pub(crate) fn follows(&self, changed: &dyn Fn(u8) -> bool) -> bool {
@@ -229,7 +237,8 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
 pub(crate) struct Inks {
     /// The text colours that follow a dial: the place of each in [`Modes::inks`], and its value.
     tokens: Vec<(usize, Box<Moded>)>,
-    hovers: hovers::Hovers,
+    /// The declarations whose look under a pointer reads a dial.
+    hovers: BTreeMap<u32, DialSet>,
 }
 
 impl Inks {
@@ -241,11 +250,11 @@ impl Inks {
         let Some(parse) = links.styles.map(|unit| unit.parse) else {
             return Some(Box::default());
         };
-        let read = || Self::read(p, parse);
+        let read = || Self::read(p, links, parse);
         Some(Box::new(crate::theme::in_batch(links, p, read)))
     }
 
-    fn read(p: &Plan, parse: StyleLink) -> Self {
+    fn read(p: &Plan, links: &Links, parse: StyleLink) -> Self {
         let each = modes::ink_texts(p).enumerate().filter_map(|(at, text)| {
             match parse(p, &INK, &Value::str(text?))? {
                 Declaration::Moded(ink) => Some((at, ink)),
@@ -254,7 +263,7 @@ impl Inks {
         });
         Self {
             tokens: each.collect(),
-            hovers: hovers::Hovers::of(p),
+            hovers: hovers(p, links),
         }
     }
 
@@ -271,6 +280,27 @@ impl Inks {
             }
         }
         tokens
+    }
+}
+
+/// Empty on a host that draws no look under a pointer.
+fn hovers(p: &Plan, links: &Links) -> BTreeMap<u32, DialSet> {
+    #[cfg(any(
+        exact_hover_look,
+        not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+    ))]
+    {
+        let parse = links.styles.map(|unit| unit.parse);
+        let looks = parse.and_then(|parse| crate::paint::hover::Looks::new(p, parse));
+        looks.map_or_else(BTreeMap::new, |looks| hovers::of(p, &looks))
+    }
+    #[cfg(not(any(
+        exact_hover_look,
+        not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+    )))]
+    {
+        let _ = (p, links);
+        BTreeMap::new()
     }
 }
 
@@ -300,38 +330,51 @@ pub(crate) fn stage(
     let mut modes = turn.modes().clone();
     modes.dials.clone_from(&next);
     let tokens = inks.fill(&mut modes, &changed);
+    let dials = (0..next.len()).filter_map(|dial| u8::try_from(dial).ok());
+    let dials = dials.filter(|dial| changed(*dial));
+    let dials = dials.fold(0, |set, dial| set | dial_set(dial));
     turn.set_dials(
         modes,
+        dials,
         |token| tokens.contains(&token),
         |declaration, properties, mode| {
             paint.is_some_and(|rows| rows.follows(p, declaration, properties, mode, &changed))
-                || inks.hovers.follows(declaration, &changed)
+                || inks
+                    .hovers
+                    .get(&declaration)
+                    .is_some_and(|read| read & dials != 0)
         },
     )
 }
 
 /// The declarations that a step can paint anew, by the slot of a node that mounts once, or by
 /// the declaration of a repeated one.
-pub(crate) fn readers(p: &Plan, paint: Option<&PaintRows>, order: &[NodesId]) -> Option<DialPaint> {
+pub(crate) fn readers(
+    p: &Plan,
+    links: &Links,
+    paint: Option<&PaintRows>,
+    order: &[NodesId],
+) -> Option<DialPaint> {
     if !p.has_dials() {
         return None;
     }
     let names: Vec<_> = (p.theme.iter())
-        .filter(|row| modes::dialled(p, row))
-        .map(|row| p.str(row.name))
+        .map(|row| (p.str(row.name), modes::dialled(p, &row)))
+        .filter(|(_, dials)| *dials != 0)
         .collect();
-    let hovers = hovers::Hovers::of(p);
-    let reads: Box<[bool]> = (0..p.nodes.len() as u32)
+    let hovers = crate::theme::in_batch(links, p, || hovers(p, links));
+    let reads: Box<[DialSet]> = (0..p.nodes.len() as u32)
         .map(|id| {
-            paint.is_some() && crate::paint::may_follow(p, NodesId(id), &names)
-                || hovers.follows(id, &|_| true)
+            let paint = paint.map_or(0, |_| crate::paint::may_follow(p, NodesId(id), &names));
+            paint | hovers.get(&id).copied().unwrap_or_default()
         })
         .collect();
     let order: Box<[NodesId]> = order.into();
-    reads.contains(&true).then(|| {
+    reads.iter().any(|dials| *dials != 0).then(|| {
         Box::new(move |slot: u32, declaration: Option<u32>| {
             let id = declaration.or_else(|| Some(order.get(slot as usize)?.0))?;
-            (reads.get(id as usize) == Some(&true)).then_some(id)
+            let dials = *reads.get(id as usize)?;
+            (dials != 0).then_some((id, dials))
         }) as DialPaint
     })
 }
@@ -363,13 +406,20 @@ pub(crate) fn refill(styles: &mut Option<Box<dyn Operands>>, core: &CoreSession)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn compile(design: &str, source: &str) -> Plan {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.forma"), design).unwrap();
+        let app = dir.path().join("app.contract");
+        std::fs::write(&app, source).unwrap();
+        contract::compile_path(&app).unwrap()
+    }
 
     /// A token that only a mode changes needs no visit in a step of a dial.
     #[test]
     fn a_step_visits_no_box_for_a_colour_that_only_a_mode_changes() {
-        let dir = tempfile::tempdir().unwrap();
         let design = "forma dials
 
 dials
@@ -383,8 +433,6 @@ theme
   surface.bar = #112233
     when dark-style=dim: #445566
 ";
-        std::fs::write(dir.path().join("app.forma"), design).unwrap();
-        let app = dir.path().join("app.contract");
         let source = r#"component App:
   action pick:
     setDial("hue", 120)
@@ -396,13 +444,12 @@ theme
       button "120" press=pick
       button "Dim" press=dim
 "#;
-        std::fs::write(&app, source).unwrap();
-        let p = contract::compile_path(&app).unwrap();
+        let p = compile(design, source);
         let links = crate::tests::DYNAMIC;
         let unit = links.styles.unwrap();
         let prepare = unit.paint.unwrap().prepare;
         let paint = prepare(&p, unit.parse, unit.metric, links.style_column);
-        let read = readers(&p, paint.as_ref(), &[]).unwrap();
+        let read = readers(&p, &links, paint.as_ref(), &[]).unwrap();
         let read = (0..p.nodes.len() as u32).filter(|&id| read(0, Some(id)).is_some());
         assert_eq!(read.collect::<Vec<_>>(), [0]);
     }

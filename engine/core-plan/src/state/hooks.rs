@@ -615,7 +615,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Vec::new()
         };
         #[cfg(exact_dials)]
-        let dial_paint = crate::dials::readers(&plan, next_paint, &order);
+        let dial_paint = crate::dials::readers(&plan, &links, next_paint, &order);
         let mut mounted_slots = Vec::new();
         let p = &*plan;
         let lower = links.body.lower;
@@ -793,7 +793,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             slot,
                             dial_paint
                                 .as_ref()
-                                .is_some_and(|reads| reads(slot.slot, Some(id.0)).is_some()),
+                                .and_then(|reads| reads(slot.slot, Some(id.0)))
+                                .map_or(0, |(_, dials)| dials),
                         )?;
                         turn.set_body_paint(
                             slot,

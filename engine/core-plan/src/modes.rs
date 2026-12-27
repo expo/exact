@@ -113,11 +113,6 @@ pub fn pin(p: &Plan, text: &str) -> StyleValue {
     Modes::pin(mask, mode)
 }
 
-/// Whether the design has an axis, or a dial that changes while the app runs.
-pub fn any(p: &Plan) -> bool {
-    !p.axes.is_empty() || p.has_dials()
-}
-
 /// Whether a mode or a dial changes this token, and the engine can follow it.
 pub fn follows(p: &Plan, row: &ThemeRow) -> bool {
     row.kind == 0 && (row.slices.len != 0 || dials(p, row))
@@ -225,15 +220,24 @@ pub(crate) fn open(p: &Plan, parse: Option<StyleLink>, window: u8) -> Modes {
     #[cfg(exact_dials)]
     if p.has_dials() {
         modes.dials = crate::dials::initial(p);
-        modes.dialled = (p.theme.iter()).map(|row| dialled(p, row)).collect();
+        modes.dialled = (p.theme.iter()).map(|row| dialled(p, &row)).collect();
     }
     modes
 }
 
-/// Whether the colour of a token follows a dial in some mode.
+/// The dials that the colour of a token follows in some mode.
 #[cfg(exact_dials)]
-pub(crate) fn dialled(p: &Plan, row: &exact_plan::ThemeRow) -> bool {
-    row.kind == 0 && slices(p, row).any(exact_color::dial::follows)
+pub(crate) fn dialled(p: &Plan, row: &exact_plan::ThemeRow) -> exact_core::layout_seam::DialSet {
+    let mut dials = 0;
+    for text in slices(p, row).filter(|_| row.kind == 0) {
+        exact_color::dial::replaced(text, |_, _, name| {
+            let dial = p.dials.iter().position(|dial| p.str(dial.name) == name);
+            let dial = dial.and_then(|dial| u8::try_from(dial).ok());
+            dials |= dial.map_or(0, exact_core::layout_seam::dial_set);
+            None
+        });
+    }
+    dials
 }
 
 /// What a text reads for each token in each packed mode, in the order of [`Modes::inks`].

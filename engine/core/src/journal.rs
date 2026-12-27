@@ -40,7 +40,7 @@ pub(crate) enum Undo {
     Body(BodyFont),
     Named(u32),
     #[cfg(exact_dials)]
-    Dial(u32),
+    Dial(u32, bool, crate::layout_seam::DialSet),
     Insets([i32; 4]),
     LayoutEnv(Box<LayoutEnv>),
     FontViewport([f32; 2]),
@@ -269,10 +269,15 @@ impl TxnJournal {
     pub(crate) fn before_modes(&mut self, old: crate::layout_seam::Modes) -> Result<(), CoreFault> {
         self.push(Undo::Modes(Box::new(old)))
     }
-    /// Before the box in `slot` is marked as a reader of a dial or unmarked.
+    /// Before the box in `slot` is marked as a reader of these dials or unmarked.
     #[cfg(exact_dials)]
-    pub(crate) fn before_dial(&mut self, slot: u32) -> Result<(), CoreFault> {
-        self.push(Undo::Dial(slot))
+    pub(crate) fn before_dial(
+        &mut self,
+        slot: u32,
+        paint: bool,
+        dials: crate::layout_seam::DialSet,
+    ) -> Result<(), CoreFault> {
+        self.push(Undo::Dial(slot, paint, dials))
     }
     pub(crate) fn before_inset_reader(
         &mut self,
@@ -426,7 +431,7 @@ impl TxnJournal {
                 }
                 Undo::Named(slot) => session.layout.mark_named(slot),
                 #[cfg(exact_dials)]
-                Undo::Dial(slot) => session.layout.toggle_dial(slot),
+                Undo::Dial(slot, paint, dials) => session.layout.toggle_dial(slot, paint, dials),
                 Undo::Style(at, replaced) => session.layout.rollback_style(at, replaced),
                 Undo::Demand(id, previous) => session.demand.restore(
                     id,

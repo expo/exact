@@ -1,54 +1,48 @@
 //! The declarations whose look under a pointer follows a dial.
-use crate::{sites::BindingKey, vocab::StyleId};
+use crate::{modes, paint::hover::Looks, sites::BindingKey, vocab::StyleId};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     vec::Vec,
 };
-use exact_plan::{ArmsId, BindingsId, NodesId, Plan};
+use exact_core::{layout_seam::DialSet, style_ir::StyleValue};
+use exact_plan::{ArmsId, NodesId, Plan};
 
-/// Each declaration with a dial that its look can read.
-#[derive(Default)]
-pub(crate) struct Hovers(BTreeSet<(u32, u8)>);
-
-impl Hovers {
-    pub(crate) fn of(p: &Plan) -> Self {
-        let mut reads = BTreeSet::new();
-        // The nodes with a text colour under a pointer, and the dials of each.
-        let mut inks = Vec::new();
-        for look in p.looks.iter().filter(|look| look.held() == 1) {
-            for id in look.bindings.iter() {
-                let dials = dials(p, id);
-                if p.binding(id).is_style(StyleId::TextColor) {
-                    inks.push((look.node, dials));
-                } else {
-                    reads.extend(dials.into_iter().map(|dial| (look.node.0, dial)));
-                }
-            }
+/// Each declaration with the dials that its look reads. A text colour also reaches what is
+/// inside the element and has none of its own.
+pub(super) fn of(p: &Plan, looks: &Looks) -> BTreeMap<u32, DialSet> {
+    let mut reads = BTreeMap::new();
+    let mut inks = BTreeMap::new();
+    for (node, paint, ink) in looks.dials() {
+        if paint != 0 {
+            reads.insert(node, paint);
         }
-        if inks.iter().any(|(_, dials)| !dials.is_empty()) {
-            let inside = inside(p);
-            let writes = |id: NodesId| {
-                let mut bindings = p.node(id).bindings.iter().map(|id| p.binding(id));
-                inks.iter().any(|(node, _)| *node == id)
-                    || bindings.any(|b| b.is_style(StyleId::TextColor))
+        if let Some(ink) = ink {
+            let token = match ink {
+                StyleValue::ModeColor(token, _) => token.checked_sub(1),
+                _ => None,
             };
-            for (node, dials) in inks.iter().filter(|(_, dials)| !dials.is_empty()) {
-                let mut seen = BTreeSet::from([*node]);
-                let mut pending = Vec::from([*node]);
-                while let Some(id) = pending.pop() {
-                    reads.extend(dials.iter().map(|dial| (id.0, *dial)));
-                    let inner = inside.get(&id).into_iter().flatten();
-                    pending.extend(inner.filter(|id| !writes(**id) && seen.insert(**id)));
-                }
-            }
+            let row = token.and_then(|at| p.theme.get(usize::from(at)));
+            inks.insert(node, row.map_or(0, |row| modes::dialled(p, &row)));
         }
-        Self(reads)
     }
-
-    pub(crate) fn follows(&self, declaration: u32, changed: &dyn Fn(u8) -> bool) -> bool {
-        let mut dials = self.0.range((declaration, 0)..=(declaration, u8::MAX));
-        dials.any(|(_, dial)| changed(*dial))
+    if inks.values().all(|dials| *dials == 0) {
+        return reads;
     }
+    let inside = inside(p);
+    let writes = |id: NodesId| {
+        let mut bindings = p.node(id).bindings.iter().map(|id| p.binding(id));
+        inks.contains_key(&id.0) || bindings.any(|b| b.is_style(StyleId::TextColor))
+    };
+    for (&node, &dials) in inks.iter().filter(|(_, dials)| **dials != 0) {
+        let mut seen = BTreeSet::from([NodesId(node)]);
+        let mut pending = Vec::from([NodesId(node)]);
+        while let Some(id) = pending.pop() {
+            *reads.entry(id.0).or_default() |= dials;
+            let inner = inside.get(&id).into_iter().flatten();
+            pending.extend(inner.filter(|id| !writes(**id) && seen.insert(**id)));
+        }
+    }
+    reads
 }
 
 /// The declarations directly inside each one, in any mount of them. A component's outermost box
@@ -86,24 +80,4 @@ fn inside(p: &Plan) -> BTreeMap<NodesId, Vec<NodesId>> {
         }
     }
     inside
-}
-
-/// The dials that the tokens of a literal follow, in any mode.
-fn dials(p: &Plan, id: BindingsId) -> Vec<u8> {
-    let mut dials = Vec::new();
-    let value = crate::literal_value(p, &p.binding(id));
-    let Some(text) = value.as_ref().and_then(|value| value.as_str()) else {
-        return dials;
-    };
-    let named = |row: &&exact_plan::ThemeRow| row.kind == 0 && text.contains(p.str(row.name));
-    for row in p.theme.iter().filter(named) {
-        for slice in crate::modes::slices(p, row) {
-            exact_color::dial::replaced(slice, |_, _, name| {
-                let dial = p.dials.iter().position(|dial| p.str(dial.name) == name);
-                dials.extend(dial.and_then(|dial| u8::try_from(dial).ok()));
-                None
-            });
-        }
-    }
-    dials
 }

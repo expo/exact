@@ -47,26 +47,43 @@ struct Held {
     /// The properties whose colours follow a dial.
     #[cfg(exact_dials)]
     dialed: Box<[(Option<StyleId>, Box<crate::modes::Moded>)]>,
+    /// The looks at the values that the dials last had here, for all mounts of the node.
+    #[cfg(exact_dials)]
+    filled: core::cell::RefCell<(Box<[u64]>, Box<[Look]>)>,
 }
 
 impl Held {
     /// The look in `mode`, at the values that the dials have.
     fn at(&self, core: &CoreSession, mode: u8) -> Option<Look> {
-        let look = self.looks.get(usize::from(mode));
-        #[cfg_attr(not(exact_dials), allow(unused_mut))]
-        let mut look = *look.or(self.looks.first())?;
+        let of = |looks: &[Look]| looks.get(usize::from(mode)).or(looks.first()).copied();
         #[cfg(exact_dials)]
-        for (id, moded) in &self.dialed {
-            let value = moded.by.get(usize::from(mode)).or(moded.by.first());
-            let dial = moded.dials.iter().find(|dial| Some(&dial.value) == value);
-            if let Some(dial) = dial {
-                let declared = &moded.values[usize::from(dial.value)];
-                look.write(*id, dial.fill(declared, &core.modes().dials));
-            }
+        if !self.dialed.is_empty() {
+            self.fill(&core.modes().dials);
+            return of(&self.filled.borrow().1);
         }
         #[cfg(not(exact_dials))]
         let _ = core;
-        Some(look)
+        of(&self.looks)
+    }
+
+    #[cfg(exact_dials)]
+    fn fill(&self, dials: &[u64]) {
+        let mut filled = self.filled.borrow_mut();
+        if *filled.0 == *dials {
+            return;
+        }
+        let mut looks = self.looks.clone();
+        for (mode, look) in looks.iter_mut().enumerate() {
+            for (id, moded) in &self.dialed {
+                let value = moded.by.get(mode).or(moded.by.first());
+                let dial = moded.dials.iter().find(|dial| Some(&dial.value) == value);
+                if let Some(dial) = dial {
+                    let declared = &moded.values[usize::from(dial.value)];
+                    look.write(*id, dial.fill(declared, dials));
+                }
+            }
+        }
+        *filled = (dials.into(), looks);
     }
 }
 
@@ -129,6 +146,8 @@ impl Looks {
                     looks: looks.into(),
                     #[cfg(exact_dials)]
                     dialed: dialed.into(),
+                    #[cfg(exact_dials)]
+                    filled: Default::default(),
                 };
                 by_node.insert(row.node.0, held);
             }
@@ -136,6 +155,22 @@ impl Looks {
         let mut looks = by_node.values().flat_map(|held| held.looks.iter());
         let inks = looks.any(|look| look.ink.is_some());
         (!by_node.is_empty()).then_some(Self { by_node, inks })
+    }
+
+    /// Each node with the dials that its look's paint follows in some mode, and its text colour.
+    #[cfg(exact_dials)]
+    pub(crate) fn dials(
+        &self,
+    ) -> impl Iterator<Item = (u32, exact_core::layout_seam::DialSet, Option<StyleValue>)> + '_
+    {
+        self.by_node.iter().map(|(&node, held)| {
+            let dialed = held.dialed.iter().flat_map(|(_, moded)| &moded.dials);
+            (
+                node,
+                dialed.fold(0, |set, dialed| set | dialed.set()),
+                held.looks.first().and_then(|look| look.ink),
+            )
+        })
     }
 
     /// The look of the box `row` in its own mode.
@@ -225,5 +260,37 @@ impl Look {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(all(test, exact_dials))]
+mod tests {
+    use super::*;
+
+    /// All mounts of a node share the looks that one step computes.
+    #[test]
+    fn a_look_is_computed_once_for_each_value_of_the_dial() {
+        let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  surface.bar = oklch(0.6 0.1 hue)\n";
+        let source = r#"component App:
+  action pick:
+    setDial("hue", 120)
+  view:
+    column:
+      :hover:
+        background-color="surface.bar"
+      button "120" press=pick
+"#;
+        let p = crate::dials::tests::compile(design, source);
+        let looks = Looks::new(&p, crate::tests::DYNAMIC.styles.unwrap().parse).unwrap();
+        let held = looks.by_node.values().next().unwrap();
+        let filled = |hue: f64| {
+            held.fill(&[hue.to_bits()]);
+            let filled = held.filled.borrow();
+            (filled.1.as_ptr(), filled.1[0].background)
+        };
+        let first = filled(295.);
+        assert_eq!(filled(295.), first);
+        let next = filled(120.);
+        assert!(next.0 != first.0 && next.1 != first.1);
     }
 }

@@ -3,7 +3,7 @@ use super::{Op, OpSlab, PaintRows, Source};
 use crate::sites::BindingKey;
 use crate::vocab::StyleId;
 use alloc::{boxed::Box, vec::Vec};
-use exact_core::scene_delta::Properties;
+use exact_core::{layout_seam::DialSet, scene_delta::Properties};
 use exact_plan::{BindingKind, NodesId, Plan};
 
 /// The dials' values, and the operations to fill again when one changes.
@@ -132,23 +132,27 @@ impl PaintRows {
     }
 }
 
-/// Whether some value of the node's paint can hold one of `names`. An open value can.
-pub(crate) fn may_follow(p: &Plan, id: NodesId, names: &[&str]) -> bool {
+/// The dials of the `names` that some value of the node's paint can hold. An open value can
+/// hold each.
+pub(crate) fn may_follow(p: &Plan, id: NodesId, names: &[(&str, DialSet)]) -> DialSet {
     let node = p.node(id);
     let look = crate::pressed_look(p, id);
     let look = look.iter().flat_map(|look| look.bindings.iter());
-    node.bindings.iter().chain(look).any(|id| {
+    let mut dials = 0;
+    for id in node.bindings.iter().chain(look) {
         let b = p.binding(id);
         let colour = b.kind == BindingKind::Style
             && (b.style_id())
                 .and_then(|id| super::field(id.name()))
                 .is_some_and(crate::dials::has_colour)
             || b.is_style(StyleId::PlaceholderColor);
-        let mut found = false;
-        let closed = colour
-            && crate::closed_string_words(p, &b, |text| {
-                found |= names.iter().any(|name| text.contains(name));
-            });
-        colour && (found || !closed)
-    })
+        let mut add = |held: &dyn Fn(&str) -> bool| {
+            let held = names.iter().filter(|(name, _)| held(name));
+            dials = held.fold(dials, |set, (_, dials)| set | dials);
+        };
+        if colour && !crate::closed_string_words(p, &b, |text| add(&|name| text.contains(name))) {
+            add(&|_| true);
+        }
+    }
+    dials
 }

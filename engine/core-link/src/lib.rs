@@ -112,6 +112,11 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     links
 }
 
+/// Whether the design has an axis, or a dial that changes while the app runs.
+fn changes_colours(plan: &Plan) -> bool {
+    !plan.axes.is_empty() || plan.has_dials()
+}
+
 /// The code storage and evaluator features an archive needs for this plan.
 pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
     exact_plan::code_links::Archive {
@@ -134,7 +139,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
         accent_roles: predicates::follows_accent(plan),
-        theme_modes: exact_core_plan::modes::any(plan),
+        theme_modes: changes_colours(plan),
         dials: plan.has_dials(),
     }
 }
@@ -337,7 +342,7 @@ fn link_product<const EMIT: bool>(
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
-    if any || exact_core_plan::modes::any(p) {
+    if any || changes_colours(p) {
         out.push_str(exact_plan::code_links::THEME_MODES);
     }
     if p.has_dials() {

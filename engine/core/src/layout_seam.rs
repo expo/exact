@@ -3,7 +3,7 @@
 #[cfg(exact_dials)]
 mod dials;
 #[cfg(exact_dials)]
-pub use dials::DialPaint;
+pub use dials::{dial_set, DialPaint, DialSet};
 pub mod driver;
 pub mod env;
 pub use env::{LayoutEnv, LayoutRegions, SegmentRect, ViewportFold};
@@ -387,6 +387,7 @@ pub(crate) struct LayoutRow {
     atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
+    /// Zero until a step changes the box's paint, then 1 and 2 by turns.
     #[cfg(exact_dials)]
     dial: u8,
     kind: LayoutKind,

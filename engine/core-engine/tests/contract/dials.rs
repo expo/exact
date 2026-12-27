@@ -464,3 +464,63 @@ fn steps_that_no_frame_showed_reach_the_next_one() {
         assert_eq!(app.background("page"), at("page", steps.into()), "{steps}");
     }
 }
+
+/// A look belongs to the element's own block where another one names the element too, and a step
+/// reads no box for a token whose name only begins with that of one that follows the dial.
+#[test]
+fn a_step_reads_the_look_that_an_element_shows() {
+    let design = format!("{}  surface.bar.edge = #112233\n", design("runtime"));
+    let source = r##"component App:
+  action pick(value: number):
+    setDial("hue", value)
+  view:
+    column background-color="surface.bar" testId="page":
+      column testId="card":
+        :hover:
+          color="surface.page"
+          #inner:
+            color="#445566"
+        column id="inner":
+          :hover:
+            background-color="surface.bar.edge"
+          text "Text" testId="text"
+      for row in range(10) key=row:
+        column height=9:
+          :hover:
+            background-color="surface.bar.edge"
+      button "120" press=pick(120) testId="120"
+"##;
+    let mut app = Shown::open(&super::modes::compile(&design, source));
+    let [card, text] = ["card", "text"].map(|id| app.node(id));
+    assert!(app.press("120"));
+    for node in [card, text] {
+        let look = app.scene.row::<exact_scene::HoverFeedback>(node).unwrap().0;
+        assert_eq!([look.ink_light, look.ink_dark], at("page", 120.), "{node}");
+    }
+    let (rows, ..) = app.engine.work().unwrap();
+    assert_eq!(
+        rows.delta_row_reads, 4,
+        "the page, the card and what is in it"
+    );
+}
+
+/// The colour of a run inside a paragraph changes nothing that a measurement reads.
+#[test]
+fn a_step_measures_no_paragraph_with_a_coloured_run() {
+    let source = r##"component App:
+  action pick(value: number):
+    setDial("hue", value)
+  view:
+    column:
+      text color="surface.page":
+        text "Plain "
+        text "tinted" color="surface.bar" testId="run"
+        text " fixed" color="#123456"
+      button "120" press=pick(120) testId="120"
+"##;
+    let mut app = Shown::open(&compile(source));
+    assert!(app.press("120"));
+    let (_, work, _) = app.engine.work().unwrap();
+    assert_eq!((work.host_measurements, work.nodes_measured), (0, 0));
+    assert_eq!(ink(&mut app, "run"), at("fill", 120.));
+}
