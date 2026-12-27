@@ -342,11 +342,9 @@ fn windows_reservations_and_game_bindings_see_the_command_key() {
         warnings.iter().any(|e| e.message.contains("opening Start")),
         "{warnings:?}"
     );
-    assert!(
-        !warnings
-            .iter()
-            .any(|e| e.id == "analyze-shortcut-meta-only")
-    );
+    assert!(!warnings
+        .iter()
+        .any(|e| e.id == "analyze-shortcut-meta-only"));
     let file = contract_syntax::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let bound = serde_json::from_str(bindings).unwrap();
     for (host, key) in [("macos", "Meta"), ("windows", "Control")] {
