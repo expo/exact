@@ -11,9 +11,12 @@ public class KeyEvent {
     public static final int ACTION_DOWN = 0;
     public static final int ACTION_UP = 1;
     public static final int KEYCODE_BACK = 4;
+    public static final int KEYCODE_DPAD_UP = 19;
     public static final int KEYCODE_VOLUME_UP = 24;
     public static final int KEYCODE_A = 29;
     public static final int KEYCODE_Z = 54;
+    public static final int KEYCODE_SPACE = 62;
+    public static final int KEYCODE_ENTER = 66;
     public static final int KEYCODE_DEL = 67;
     private final int action;
     private final int keyCode;
@@ -30,6 +33,8 @@ public class KeyEvent {
     public int getKeyCode() { return keyCode; }
     public int getRepeatCount() { return repeat; }
     public int getMetaState() { return meta; }
+    public boolean isCanceled() { return false; }
+    public boolean hasNoModifiers() { return meta == 0; }
     public boolean isShiftPressed() { return (meta & META_SHIFT_ON) != 0; }
     public boolean isAltPressed() { return (meta & META_ALT_ON) != 0; }
     public boolean isCtrlPressed() { return (meta & META_CTRL_ON) != 0; }

@@ -734,7 +734,7 @@ component App:
 
 On iOS and Android, use `input` to preview each new value and `change` to save it on release. On iOS, lifting outside the slider track or stepper button still commits a changed value. If the system cancels a drag or a hold, the control returns to its starting value and sends no `change`. If the preview has changed, one last `input` carries the starting value.
 
-On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page.
+On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. Tab reaches the slider, and the arrow keys, Page Up, Page Down, Home and End move it. Each key sends `input` and `change`.
 
 ```contract
 component App:

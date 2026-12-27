@@ -330,6 +330,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
+                    #[cfg(exact_canvas_capture)]
+                    CaptureCanvas(..) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
                     #[cfg(exact_motion_results)]

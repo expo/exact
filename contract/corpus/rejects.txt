@@ -2457,6 +2457,15 @@ component A
     iframe "https://example.com" id="page" partition="work"
     button "back" press=back
 ---
+== lower-frame-command
+# LLP 1020.002 D7: a picture is of an iframe or a canvas.
+component A
+  action snap
+    captureScreenshot("ink", "app:/tmp/ink.png")
+  view
+    column id="ink"
+      button "snap" press=snap
+---
 == lower-frame-capture-path
 # LLP 1020.002 D7: a capture writes under the app's own roots.
 component A

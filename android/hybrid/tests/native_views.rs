@@ -1074,6 +1074,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/EventFactsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusPairsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FocusStopsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ShortcutsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/DisplayCornerStub.kt"))
