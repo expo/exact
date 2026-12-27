@@ -12,6 +12,7 @@ private const val PAD = 6
 private const val LEVEL = 7
 private const val NOTE = 8
 private const val MORE = 9
+private const val WORDS = 10
 
 private const val DOWN = 25
 private const val MOVE = 26
@@ -48,12 +49,13 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
             ToggleBox(LOCKED, CARD, listOf(310f, 10f, 70f, 80f), KIND_BUTTON, FLAG_DISABLED, pointer = true).takeIf { card },
             ToggleBox(PAD, PAGE, listOf(20f, 300f, 200f, 80f), pointer = true),
             ToggleBox(LEVEL, PAGE, listOf(20f, 400f, 104f, 48f), KIND_RANGE, pointer = false, range = listOf(2f, 0f, 10f, 1f)),
-            ToggleBox(NOTE, PAGE, listOf(20f, 500f, 200f, 20f), KIND_TEXT, FLAG_SELECTABLE, pointer = true),
+            ToggleBox(NOTE, PAGE, listOf(20f, 500f, 200f, 20f), children = listOf(WORDS), pointer = true),
+            ToggleBox(WORDS, NOTE, listOf(0f, 0f, 200f, 20f), KIND_TEXT, FLAG_SELECTABLE),
             ToggleBox(MORE, PAGE, listOf(20f, 560f, 200f, 40f), KIND_BUTTON, FLAG_PRESSABLE, context = true to 0, pointer = true),
         ))
         scene.nodes.getValue(PAGE).contentHeight = 2000f
         scene.nodes.getValue(PAD).motion = CanvasMotion(0, 0, 1, 0f, 0f, 1f, null)
-        scene.nodes.getValue(NOTE).run {
+        scene.nodes.getValue(WORDS).run {
             text = "Copy this note"
             singleLineState = 2
             cachedLayout = StaticLayout.Builder.obtain(text, 0, text.length, LabelPaint(0), 400).build()
@@ -207,7 +209,7 @@ private fun PointerRig.interruptions(held: String, taken: String) {
 private fun PointerRig.longPresses() {
     down(40, 510)
     rest()
-    expect("a long press that selects text", "$NOTE $DOWN 20.0,10.0,40.0,510.0,0.5,1,16", "$NOTE $CANCEL 20.0,10.0,40.0,510.0,0,0,16")
+    expect("a long press that selects text in it", "$NOTE $DOWN 20.0,10.0,40.0,510.0,0.5,1,16", "$NOTE $CANCEL 20.0,10.0,40.0,510.0,0,0,16")
     requireHybridEquals("Copy", scene.selection?.range?.toString(), "the selected word")
     move(60, 510)
     up(60, 510)
