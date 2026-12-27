@@ -181,9 +181,12 @@ test "Look up a label":
   expect no failures
 ```
 
-These steps answer one-shot calls in ordinary apps. The reply must fit
-the declared type. Use `null` for a command with no result. To fail a
-call once, use `fail call "normalize" as unavailable times 1`.
+These steps answer one-shot calls that Contract or `app.ts` makes. In an
+app with a [collection](data.md#keep-records-in-a-collection), run the test
+without `--target` or with `--target web`: no other platform can call a
+package there. The reply must fit the declared type. Use `null` for a
+command with no result. To fail a call once, use
+`fail call "normalize" as unavailable times 1`.
 To test an app that branches on a failure’s `code`, use
 `fail call "pay" as error "card_declined" times 1` with 1 to 64 printable
 ASCII characters and no spaces in the code (`reason` stays empty).
