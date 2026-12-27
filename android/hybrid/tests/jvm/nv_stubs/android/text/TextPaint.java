@@ -7,7 +7,9 @@ public class TextPaint extends Paint {
     public int bgColor;
 
     public TextPaint(int flags) { super(flags); }
-    public TextPaint(Paint paint) {
+    public TextPaint(Paint paint) { set(paint); }
+    public void set(TextPaint paint) { set((Paint) paint); }
+    private void set(Paint paint) {
         setTextSize(paint.getTextSize());
         setColor(paint.getColor());
     }

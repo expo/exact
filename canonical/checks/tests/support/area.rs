@@ -1,6 +1,6 @@
 //! Items drawn on the CPU by the exact area each covers of a pixel, in f64: what the
 //! shader approximates. Nothing here is shared with the shader or the atlas.
-use exact_canonical::{Item, Page, Picture, Shape};
+use exact_canonical::{Glyph, Item, Outlined, Page, Picture, Shape};
 use exact_canonical_text::rasterize;
 
 /// Rows a pixel is cut into. Across a row the area is exact.
@@ -104,16 +104,22 @@ impl Seen<'_> {
                 image.shape.edges.map(f64::from),
                 &|moved, x, y| covered(&image.shape, moved, x, y),
             ),
-            Item::Glyph(glyph) => {
-                let mask = rasterize(&glyph.key).unwrap_or_default();
-                let [left, top] = [glyph.origin[0] + mask.left, glyph.origin[1] + mask.top];
+            Item::Glyph(Glyph { origin, group, .. })
+            | Item::Outlined(Outlined { origin, group, .. }) => {
+                let mask = match item {
+                    Item::Glyph(glyph) => rasterize(&glyph.key),
+                    Item::Outlined(outlined) => outlined.outline.rasterize(),
+                    _ => None,
+                };
+                let mask = mask.unwrap_or_default();
+                let [left, top] = [origin[0] + mask.left, origin[1] + mask.top];
                 let edges = [
                     left,
                     top,
                     left + mask.width as i32,
                     top + mask.height as i32,
                 ];
-                part(glyph.group, edges.map(f64::from), &|[right, down], x, y| {
+                part(*group, edges.map(f64::from), &|[right, down], x, y| {
                     let x = (f64::from(x) - right) as i32 - left;
                     let y = (f64::from(y) - down) as i32 - top;
                     f64::from(mask.coverage[(y as u32 * mask.width + x as u32) as usize]) / 255.
@@ -127,6 +133,7 @@ impl Seen<'_> {
         let colour = match item {
             Item::Quad(quad) => quad.colour,
             Item::Glyph(glyph) => glyph.colour,
+            Item::Outlined(outlined) => outlined.colour,
             Item::Image(_) => [0; 4],
         };
         let alpha = f64::from(colour[3]);
