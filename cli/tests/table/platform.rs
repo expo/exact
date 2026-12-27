@@ -451,6 +451,42 @@ component App:
     }
 }
 
+/// Android cannot leave out the iOS arm, whose scroller the route names. Its other refusal would be
+/// of a line that it never runs.
+#[test]
+fn a_host_that_needs_an_arm_of_another_names_the_reason_first() {
+    let source = "routes nav:
+  home \"/\"
+
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  action follow(url: string):
+    nav = go(nav, url)
+  action all:
+    if page.platform != \"android\":
+      selectText(\"field\")
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      for screen in stack(nav) key=screen.id:
+        column navigationKey=screen.id.toString() navigationScroll=\"body\" height=\"100%\":
+          input id=\"field\" aria-label=\"Name\" placeholder=\"Name\"
+          button \"All\" press=all
+          if page.platform == \"ios\":
+            scroll id=\"body\" flex=1 min-height=0:
+              text \"Rows\"
+          else:
+            text \"Rows\"
+";
+    let out = run_app("exact check android", source);
+    let [finding] = &out.findings[..] else {
+        panic!("{:?}", out.findings);
+    };
+    assert!(finding.message.contains("body"), "{finding:?}");
+    assert_eq!(finding.range.as_ref().unwrap().line, 16, "{finding:?}");
+}
+
 #[test]
 fn the_declared_platforms_include_the_target_even_if_no_read_is_left() {
     let source = app("", "if page.platform == \"web\":\n  text \"Web\"")

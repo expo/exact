@@ -484,12 +484,23 @@ pub(super) fn check_source(
             .map(str::to_owned)
             .or_else(|| std::fs::read_to_string(&path).ok())
     };
-    let mut report = match source {
-        Some(text) => session.check_path_source_for_target(&path, &text, request.host),
-        None => contract::check_path(&path),
+    let check = |session: &mut contract::CompileSession| {
+        let mut report = match &source {
+            Some(text) => session.check_path_source_for_target(&path, text, request.host),
+            None => contract::check_path(&path),
+        };
+        check_report(request, target, path.clone(), session, &mut report)
     };
-
-    check_report(request, target, path, session, &mut report)
+    session.took_whole = false;
+    let mut checked = check(session);
+    // A host that takes the whole program can refuse a line that it never runs. The fault is then
+    // what kept it from leaving out the arms of other platforms.
+    if session.took_whole && checked.0.result["ok"] == false {
+        session.refuse_whole = true;
+        checked = check(session);
+        session.refuse_whole = false;
+    }
+    checked
 }
 
 /// The build that has the app's widgets, for a host that has none.
