@@ -970,7 +970,7 @@ component App:
 ```
 
 - `if` needs a bool (`type-condition`). Contract does not treat an empty string or zero as false.
-- `Card(id=selected) key=selected` gives one child a string, finite number or Boolean key. While the key stays equal, the child receives new props and keeps its state. Changing the key starts the child and its descendants afresh. Inside the parentheses, `key` is an ordinary prop.
+- `Card(id=selected) key=selected` gives one child a string, finite number or Boolean key. While the key stays equal, the child receives new props and keeps its state. Changing the key starts the child and its descendants afresh. Inside the parentheses, `key` is an ordinary prop. A `with style` outside the call reaches the text in the child if its values are fixed or read a state of the root component. One around `children` in the child can also read a prop (`lower-component-style`).
 - `for` needs `key=`, a value that no two items share, so that each row keeps its state. A loop over a collection takes no `key=`.
 - `empty:` follows a `for` at the same indentation, and draws when the list has no items.
 - `match` draws one case of an option, an enum, a string or the outcome of a resource or mutation. The outcome cases are `Ok(value)`, `Pending` and `Failed(e)`. Every mutation also has an `Idle` case. A resource needs `when` to admit `Idle` (`type-match-unreachable`).
