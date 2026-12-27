@@ -1,7 +1,14 @@
-use crate::*;
+use crate::{atlas::Atlas, lower::placed, *};
+use exact_canonical_text::InterShaper;
 use exact_gpu_device::*;
-use exact_painted::{Clip, Drawing};
-use exact_scene::{Paint, Role};
+use exact_layout::{
+    BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, Shaper,
+};
+use exact_painted::{Clip, Clipper, Drawing};
+use exact_scene::{
+    Paint, Role, TextColour,
+    exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
+};
 
 fn boxed(paint: Paint) -> Drawing {
     Drawing {
@@ -10,11 +17,13 @@ fn boxed(paint: Paint) -> Drawing {
         paint: Some(paint),
         patterns: 0,
         text: None,
+        glyphs: None,
         font: None,
         heading: None,
         colour: None,
         drawn_by_role: None,
         clip: Clip::Unclipped,
+        within: None,
     }
 }
 
@@ -43,9 +52,100 @@ fn bordered(width: f32) -> Paint {
 }
 
 fn one(drawing: Drawing, scheme: Scheme) -> Quad {
-    let quads = lower(&[drawing], scheme, 2.).unwrap();
-    assert_eq!(quads.len(), 1);
-    quads[0]
+    match lower(&[drawing], &[], scheme, 2.).unwrap().items[..] {
+        [Item::Quad(quad)] => quad,
+        ref items => panic!("not one box: {items:?}"),
+    }
+}
+
+/// `text` on one line with its baseline 30 below the box's top, as the engine publishes it.
+fn written(text: &str, style: &FontStyle) -> Drawing {
+    let mut shaper = InterShaper::default();
+    let font = shaper.fallback(text, style, Lang(0))[0].1;
+    let run = shaper.shape(&ShapeRequest {
+        paragraph: text,
+        shared: None,
+        target: 0..text.len(),
+        context: 0..text.len(),
+        font,
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: Lang(0),
+    });
+    let mut x = 0.;
+    let glyphs = run.glyphs.iter().map(|glyph| {
+        let at = x;
+        x += glyph.advance;
+        ExglGlyph {
+            gid: glyph.id as u16,
+            x: at + glyph.x_offset,
+            y: 30. - glyph.y_offset,
+            source_start: glyph.cluster,
+            ..ExglGlyph::default()
+        }
+    });
+    let run = ExglRun {
+        face_index: font.0,
+        size_bits: font.size().to_bits(),
+        glyphs: glyphs.collect(),
+        ..ExglRun::default()
+    };
+    Drawing {
+        text: Some(text.into()),
+        glyphs: Some(Box::new(ExglDocument {
+            source_text: text.into(),
+            lines: vec![ExglLine {
+                runs: vec![run],
+                ..ExglLine::default()
+            }],
+            ..ExglDocument::default()
+        })),
+        ..boxed(Paint::default())
+    }
+}
+
+fn run(drawing: &mut Drawing) -> &mut ExglRun {
+    &mut drawing.glyphs.as_mut().unwrap().lines[0].runs[0]
+}
+
+fn glyphs(drawing: Drawing, scheme: Scheme, scale: f32) -> Vec<Glyph> {
+    let glyph = |item| match item {
+        Item::Glyph(glyph) => glyph,
+        Item::Quad(quad) => panic!("a box: {quad:?}"),
+    };
+    let page = lower(&[drawing], &[], scheme, scale).unwrap();
+    page.items.into_iter().map(glyph).collect()
+}
+
+#[test]
+fn a_glyph_stands_on_a_quarter_pixel_across_and_a_whole_one_down() {
+    let mut text = written("I", &FontStyle::default());
+    run(&mut text).glyphs[0].x = 0.4;
+    run(&mut text).glyphs[0].y = 30.3;
+    let [glyph] = glyphs(text, Scheme::Light, 2.)[..] else {
+        panic!("not one glyph")
+    };
+    // 20.8 across is nearest 20 and three quarters, and 100.6 down is nearest 101.
+    assert_eq!((glyph.origin, glyph.key.quarter), ([20, 101], 3));
+}
+
+#[test]
+fn a_text_is_in_its_own_colour_or_in_its_schemes() {
+    let text = |scheme| glyphs(written("I", &FontStyle::default()), scheme, 1.)[0].colour;
+    assert_eq!(text(Scheme::Light), [0, 0, 0, 255]);
+    assert_eq!(text(Scheme::Dark), [255; 4]);
+    let mut text = written("I", &FontStyle::default());
+    text.colour = Some(TextColour::new(7, 0x112233ff, 0x445566ff));
+    assert_eq!(
+        glyphs(text.clone(), Scheme::Dark, 1.)[0].colour,
+        [0x44, 0x55, 0x66, 0xff]
+    );
+    run(&mut text).color_rgba = 0x778899ff;
+    assert_eq!(
+        glyphs(text, Scheme::Dark, 1.)[0].colour,
+        [0x77, 0x88, 0x99, 0xff]
+    );
 }
 
 #[test]
@@ -98,7 +198,7 @@ fn seeded_undrawn_parts_are_refused_by_name() {
     let refused = |change: &dyn Fn(&mut Drawing), part: &str| {
         let mut drawing = boxed(bordered(4.));
         change(&mut drawing);
-        let why = lower(&[drawing], Scheme::Light, 1.).unwrap_err();
+        let why = lower(&[drawing], &[], Scheme::Light, 1.).unwrap_err();
         assert!(
             why.starts_with("node 7: ") && why.contains(part) && why.contains("fix: "),
             "{why}"
@@ -116,6 +216,33 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         flags: 0,
     };
     refused(&|d| d.drawn_by_role = Some(control), "control");
+    let style = |font: FontId, size| FontStyle {
+        font,
+        size,
+        ..FontStyle::default()
+    };
+    for (font, part) in [
+        (FontId::generic(0, true), "italics"),
+        (FontId::generic(1, false), "serif"),
+        (FontId::generic(2, false), "monospaced"),
+        (FontId::custom_stack(8, false), "own font"),
+    ] {
+        refused(
+            &|d| d.clone_from(&written("Hello", &style(font, 16.))),
+            part,
+        );
+    }
+    let upright = style(FontId(0), 16.);
+    refused(&|d| d.clone_from(&written("a 字", &upright)), "'字'");
+    refused(
+        &|d| d.clone_from(&written("I", &style(FontId(0), 600.))),
+        "taller",
+    );
+    let underlined = |d: &mut Drawing| {
+        *d = written("Hello", &upright);
+        run(d).decorations = 1;
+    };
+    refused(&underlined, "underlined");
 }
 
 struct Host {
@@ -160,18 +287,51 @@ impl Host {
         }
     }
 
-    /// Draws `count` boxes in a frame the device layer accepts.
-    fn draw(&mut self, count: usize) -> Frame {
-        let quads = vec![one(boxed(filled()), Scheme::Light); count];
+    /// Shows `count` boxes and draws them.
+    fn boxes(&mut self, count: usize) -> Frame {
+        let item = Item::Quad(one(boxed(filled()), Scheme::Light));
+        self.show(&page(vec![item; count]), 0)
+    }
+
+    fn show(&mut self, page: &Page, scrolled: i32) -> Frame {
+        self.renderer.show(page).unwrap();
+        self.draw(scrolled)
+    }
+
+    /// Draws the page with node 5's content moved down, in a frame the device layer accepts.
+    fn draw(&mut self, scrolled: i32) -> Frame {
         let size = Size {
             width: 64,
             height: 64,
         };
-        let frame = self.renderer.draw(Self::VIEW, size, [255; 3], &quads);
+        let by = |node| [0, if node == 5 { scrolled } else { 0 }];
+        let frame = self.renderer.draw(Self::VIEW, size, [255; 3], by);
         self.table
             .commit(validate_native(&frame, &self.table, |_, _| Ok(())).unwrap());
         frame
     }
+}
+
+/// `items` in one group that the window does not clip.
+fn page(items: Vec<Item>) -> Page {
+    let groups = lower(&[], &[], Scheme::Light, 1.).unwrap().groups;
+    Page { items, groups }
+}
+
+/// `count` boxes 40 high, one below another, in a scroller 64 high.
+fn list(count: usize) -> Page {
+    let row = |at| Drawing {
+        rectangle: (0., at as f32 * 40., 64., 40.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let rows: Vec<_> = (0..count).map(row).collect();
+    let scroller = Clipper {
+        node: 5,
+        within: None,
+        clip: (0., 0., 64., 64.),
+    };
+    lower(&rows, &[scroller], Scheme::Light, 1.).unwrap()
 }
 
 fn count(frame: &Frame, what: impl Fn(&Command) -> bool) -> usize {
@@ -182,29 +342,188 @@ fn count(frame: &Frame, what: impl Fn(&Command) -> bool) -> usize {
         .count()
 }
 
+/// The bytes of each buffer write.
+fn writes(frame: &Frame) -> Vec<u32> {
+    let write = |command: &Command| match command {
+        Command::WriteBuffer { bytes, .. } => Some(bytes.length),
+        _ => None,
+    };
+    frame.commands.iter().filter_map(write).collect()
+}
+
+fn drawn(frame: &Frame) -> Vec<(u32, u32)> {
+    let draw = |command: &Command| match command {
+        Command::Draw(_, instances) => Some((instances.start, instances.end)),
+        _ => None,
+    };
+    frame.commands.iter().filter_map(draw).collect()
+}
+
 #[test]
-fn a_later_frame_makes_nothing_and_draws_once() {
+fn a_page_shown_again_makes_nothing_and_draws_once() {
     for quads in [10, 1000] {
         let mut host = Host::new();
-        host.draw(quads);
-        let frame = host.draw(quads);
-        // Two writes: the viewport and the quads.
-        assert_eq!(
-            count(&frame, |c| matches!(c, Command::WriteBuffer { .. })),
-            2
-        );
-        assert_eq!(count(&frame, |c| matches!(c, Command::Draw(..))), 1);
-        assert_eq!(frame.commands.len(), 8);
-        assert_eq!(frame.bytes.len(), 16 + quads * 116);
+        host.boxes(quads);
+        let frame = host.boxes(quads);
+        assert_eq!(writes(&frame), [quads as u32 * 108]);
+        assert_eq!(drawn(&frame), [(0, quads as u32)]);
+        assert_eq!(frame.commands.len(), 7);
     }
+}
+
+#[test]
+fn a_scroll_writes_one_group_and_no_instance() {
+    for rows in [10, 10_000] {
+        let mut host = Host::new();
+        host.show(&list(rows), 0);
+        let frame = host.draw(-7);
+        // The scroller's offset. Its clip, the viewport and the page's own group stay.
+        assert_eq!(writes(&frame), [16]);
+        assert_eq!(frame.bytes.len(), 16);
+        assert_eq!(writes(&host.draw(-7)), []);
+    }
+}
+
+#[test]
+fn only_what_reaches_the_screen_is_drawn() {
+    let mut host = Host::new();
+    host.show(&list(1000), 0);
+    for (scrolled, near) in [(0, 0), (-20_000, 500), (-39_900, 998)] {
+        let frame = host.draw(scrolled);
+        let [(start, end)] = drawn(&frame)[..] else {
+            panic!("not one range: {:?}", drawn(&frame))
+        };
+        assert!(
+            (start..end).contains(&near) && end - start <= 128,
+            "{start}..{end}"
+        );
+    }
+    assert_eq!(drawn(&host.draw(100)), []);
+}
+
+#[test]
+fn a_nested_scroller_moves_and_is_clipped_with_the_one_around_it() {
+    let clipper = |node, within, clip| Clipper { node, within, clip };
+    let around = clipper(5, None, (0., 10., 100., 50.));
+    let nested = clipper(6, Some(5), (20., 40., 200., 40.));
+    let page = lower(&[], &[around, nested], Scheme::Light, 2.).unwrap();
+    let placed = placed(&page.groups, |node| match node {
+        5 => [0, -30],
+        6 => [-8, 0],
+        _ => [0, 0],
+    });
+    assert_eq!(
+        (placed[1].offset, placed[1].clip),
+        ([0., -30.], [0., 20., 200., 120.])
+    );
+    // Down to 50 and 130 in the scroller's content, which has moved up by 30.
+    assert_eq!(
+        (placed[2].offset, placed[2].clip),
+        ([-8., -30.], [40., 50., 200., 120.])
+    );
+}
+
+#[test]
+fn seeded_page_of_too_many_clips_is_refused() {
+    let clipper = |node| Clipper {
+        node,
+        within: None,
+        clip: (0., 0., 64., 64.),
+    };
+    let page = |count| {
+        let clippers: Vec<_> = (1..=count).map(clipper).collect();
+        lower(&[], &clippers, Scheme::Light, 1.).unwrap()
+    };
+    let mut host = Host::new();
+    host.show(&page(254), 0);
+    let why = host.renderer.show(&page(255)).unwrap_err();
+    assert!(
+        why.contains("256 boxes that clip") && why.contains("fix: "),
+        "{why}"
+    );
 }
 
 #[test]
 fn a_growing_page_replaces_its_buffer_and_an_empty_one_only_clears() {
     let mut host = Host::new();
-    let empty = host.draw(0);
+    let empty = host.boxes(0);
     assert_eq!(count(&empty, |c| matches!(c, Command::Draw(..))), 0);
     for quads in [1, 65, 64, 5000] {
-        host.draw(quads);
+        host.boxes(quads);
     }
+}
+
+fn uploads(frame: &Frame) -> usize {
+    count(frame, |c| matches!(c, Command::WriteTexture(..)))
+}
+
+fn text(text: &str, style: &FontStyle) -> Vec<Item> {
+    let page = lower(&[written(text, style)], &[], Scheme::Light, 2.);
+    page.unwrap().items
+}
+
+#[test]
+fn a_page_with_no_new_glyph_draws_and_uploads_none() {
+    let style = FontStyle::default();
+    let mut host = Host::new();
+    let first = host.show(&page(text("one two one two", &style)), 0);
+    let kept = host.renderer.atlas.places.len();
+    assert!((5..=kept).contains(&uploads(&first)));
+    assert_eq!(uploads(&host.draw(0)), 0);
+    let later = host.show(&page(text("one two one", &style)), 0);
+    assert_eq!(
+        (uploads(&later), host.renderer.atlas.places.len()),
+        (0, kept)
+    );
+    // Only the new letter, though no frame drew the page before.
+    let mut more = text("one two one two", &style);
+    more.extend(text("x", &style));
+    host.renderer.show(&page(more)).unwrap();
+    assert_eq!(uploads(&host.show(&page(text("x", &style)), 0)), 1);
+}
+
+#[test]
+fn masks_on_the_atlas_never_overlap() {
+    let mut atlas = Atlas::new(1024);
+    for size in [11., 17., 34., 60.] {
+        let style = FontStyle {
+            size,
+            ..FontStyle::default()
+        };
+        let items = text("The quick brown fox, jumps: (over) @ the lazy dog!", &style);
+        assert!(atlas.add(&items).is_some());
+    }
+    let mut taken = vec![false; 1024 * 1024];
+    for place in atlas.places.values().flatten() {
+        for y in place.at[1]..place.at[1] + place.size[1] {
+            for x in place.at[0]..place.at[0] + place.size[0] {
+                let texel = &mut taken[(y * 1024 + x) as usize];
+                assert!(!std::mem::replace(texel, true), "{x}, {y} is held twice");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_full_atlas_grows_and_keeps_the_frame() {
+    let mut host = Host::new();
+    let letters = |size: usize| {
+        let style = FontStyle {
+            size: size as f32,
+            ..FontStyle::default()
+        };
+        text("ABCDEFGHIJKLMNOPQRSTUVWXYZ", &style)
+    };
+    let mut sides = vec![];
+    for size in 100..112 {
+        let items = letters(size);
+        host.show(&page(items.clone()), 0);
+        let held = |item: &Item| match item {
+            Item::Glyph(glyph) => host.renderer.atlas.places.contains_key(&glyph.key),
+            Item::Quad(_) => false,
+        };
+        assert!(items.iter().all(held));
+        sides.push(host.renderer.atlas.side);
+    }
+    assert_eq!((sides[0], sides[11]), (1024, 4096));
 }

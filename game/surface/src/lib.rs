@@ -17,6 +17,15 @@ pub trait HostEvent {
     fn input(&self) -> Option<surface::Input<'_>>;
 }
 
+/// A game's device events measure the window, and a surface hears points of its canvas. Android
+/// gives a surface none of them yet.
+#[cfg(feature = "device")]
+impl HostEvent for exact_game_session::DeviceEvent {
+    fn input(&self) -> Option<surface::Input<'_>> {
+        None
+    }
+}
+
 /// Mounts `S`, which `app.json` calls `name`, with the shaders that the build baked for it.
 /// `wake` is the one that the mount's channel signals. The host asks for a draw with it after
 /// it put new arguments in `link`. `glyphs` makes what `Cx::glyphs` answers.

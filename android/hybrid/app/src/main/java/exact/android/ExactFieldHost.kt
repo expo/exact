@@ -719,6 +719,8 @@ internal class ExactFieldHost(
                     }
                     current?.view?.clipAccessibilityBounds(info)
                     current?.view?.describeInput(info)
+                    if (DESCRIPTIONS) scene.nodes[id]?.describe(info)
+                    if (TEXT_LANGUAGE) info.contentDescription = info.contentDescription?.let { scene.nodes[id]?.spoken(it) ?: it }
                     val testId = current?.testId.orEmpty()
                     if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
                     if (current?.isReadonly == true) {
@@ -1059,6 +1061,7 @@ internal class ExactFieldHost(
             binding.contentDesc = desc
             edit.contentDescription = desc.ifEmpty { null }
         }
+        if (DESCRIPTIONS && !axHidden) node.tellDescription(edit)
         val fSize = if (node.fontSize > 0f) node.fontSize else 14f
         if (binding.fontSize != fSize) {
             binding.fontSize = fSize

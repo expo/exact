@@ -4,6 +4,7 @@
     "name": "Meter"
   },
   "host": {
+    "android": { "minSdkVersion": 30 },
     "ios": {},
     "linux": {},
     "macos": {},

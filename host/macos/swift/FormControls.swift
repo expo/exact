@@ -44,7 +44,7 @@ class MacFormView: NSView, MacFormControl {
   private(set) var nodeId: UInt32
   private(set) weak var host: SessionView?
   let control: NSControl
-  private var syncing = false
+  fileprivate var syncing = false
   private var lastAx: (String, String)?
 
   init(nodeId: UInt32, frame: NSRect, control: NSControl, action: Selector) {
@@ -316,6 +316,11 @@ func exactSwitchMetrics(_ out: UnsafeMutablePointer<ExactSceneMetrics>) {
 }
 
 private final class MacSlider: NSSlider {
+  override func mouseDown(with event: NSEvent) {
+    guard let range = target as? SceneRangeView else { return super.mouseDown(with: event) }
+    range.trackDrag { super.mouseDown(with: event) }
+  }
+
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
 
@@ -380,6 +385,8 @@ extension MacRangeControl {
 
 final class SceneRangeView: MacFormView, MacRangeControl {
   let slider: NSSlider = MacSlider(frame: .zero)
+  private var dragStart: Float?
+  private var lastValue: Float = 0
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     slider.isContinuous = true
@@ -393,6 +400,7 @@ final class SceneRangeView: MacFormView, MacRangeControl {
 
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
+    dragStart = nil
     updateBounds(nil)
   }
 
@@ -405,15 +413,36 @@ final class SceneRangeView: MacFormView, MacRangeControl {
     let step = Double(row?.step ?? 0)
     let inc = step.isFinite && step > 0 ? step : 0
     if slider.altIncrementValue != inc { slider.altIncrementValue = inc }
+    guard dragStart == nil else { return }
     let val = min(upper, max(lower, Double(row?.value ?? 50)))
+    lastValue = Float(val)
     if slider.doubleValue != val { slider.doubleValue = val }
     fillMacSlider(slider, row)
   }
 
+  func trackDrag(_ track: () -> Void) {
+    dragStart = lastValue
+    track()
+    guard let start = dragStart else { return }
+    dragStart = nil
+    if start != lastValue {
+      postMacControlValue(host: host, nodeId: nodeId, value: String(lastValue), emitInput: false)
+    }
+  }
+
   @objc private func sliderChanged() {
-    let event = NSApp.currentEvent?.type
-    let commit = event == .leftMouseUp || event == .keyDown || event == nil
-    send(String(slider.doubleValue), commit: commit)
+    guard !syncing else { return }
+    var next = slider.floatValue
+    if let row: ExactSceneFormControl = host?.snapshot?.row(nodeId, .formcontrol), row.step > 0 {
+      next = RangeSteps(row).snapped(next)
+    }
+    if let limits = sliderLimits(host?.snapshot, nodeId) {
+      next = limits.min > limits.max ? lastValue : min(limits.max, max(limits.min, next))
+    }
+    slider.doubleValue = Double(next)
+    guard next != lastValue else { return }
+    lastValue = next
+    send(String(next), commit: dragStart == nil)
     speakMacRange(self, host?.snapshot)
   }
 }

@@ -261,9 +261,12 @@ pub(crate) fn fragment_document(
     layout_css: &str,
     page_html: &str,
 ) -> String {
-    let scheme = scheme
-        .map(|s| format!(";color-scheme:{s}"))
-        .unwrap_or_default();
+    // The page around a fixed scheme may have the other one, and its ink with it.
+    let scheme = match scheme {
+        Some(scheme @ ("light" | "dark")) => format!(";color-scheme:{scheme};color:CanvasText"),
+        Some(scheme) => format!(";color-scheme:{scheme}"),
+        None => String::new(),
+    };
     let style_body = crate::sanitize::escape_inline_style(&format!(
         "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));

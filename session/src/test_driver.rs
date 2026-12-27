@@ -640,7 +640,7 @@ fn run_case<T>(
     Ok((value, warnings))
 }
 
-fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
+pub(crate) fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
     let Ok(sources) = crate::authored::Sources::read(app, platform) else {
         return Vec::new();
     };
@@ -659,7 +659,7 @@ fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
 }
 
 /// Why a node was not found: a source names it but it is not mounted, or it is misspelt.
-fn missing_hint(target: &str, known: &[String]) -> String {
+pub(crate) fn missing_hint(target: &str, known: &[String]) -> String {
     if known.iter().any(|id| id == target) {
         return " (the source has it; it is not on screen at this step)".into();
     }
@@ -855,10 +855,7 @@ fn run_lines(
                 target, present, ..
             } => {
                 let node = find(client, target)?;
-                if *present != node.is_some() {
-                    let verb = if *present { "have" } else { "omit" };
-                    fail(format!("expected tree to {verb} {target:?}"));
-                }
+                (expect::tree(target, *present, node.is_some()).into_iter()).for_each(fail);
             }
             Step::ExpectName { target, .. } => {
                 let Answer::TestName(name) = call(client, Op::TestName(target.clone()))? else {
@@ -1041,19 +1038,12 @@ fn run_lines(
                 }
             }
             Step::ExpectText { target, value, .. } => {
-                let Some(node) = find(client, target)? else {
-                    let hint = missing_hint(target, &known_ids);
-                    fail(format!(
-                        "expected text {target:?} to be {value:?}, but no node has testId {target:?}{hint}"
-                    ));
-                    continue;
+                let actual = match find(client, target)? {
+                    Some(node) => Some(read_text(client, node, target)?),
+                    None => None,
                 };
-                let actual = read_text(client, node, target)?;
-                if actual != *value {
-                    fail(format!(
-                        "expected text {target:?} to be {value:?}, got Some({actual:?})"
-                    ));
-                }
+                let hint = || missing_hint(target, &known_ids);
+                (expect::text(target, value, actual.as_deref(), hint).into_iter()).for_each(fail);
             }
             Step::ExpectWakelock { held, .. } => {
                 // The session's committed wake result, the one a UIKit host applies

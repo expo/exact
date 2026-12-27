@@ -608,8 +608,8 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
-    // The pages' policy then lets the surfaces' worker start.
-    plan.facts.modules.local_workers |= plan.facts.worlds.has_surfaces();
+    // The pages' policy then lets the canvases' worker start.
+    plan.facts.modules.local_workers |= plan.facts.worlds.has_workers();
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
@@ -641,7 +641,7 @@ fn prepare_inner(
     let preview_head =
         previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
-    let control_paired_paint = census.paired_paint;
+    let control_sides = census.sides;
     let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
@@ -955,7 +955,7 @@ fn prepare_inner(
         request_regions,
         literal_regions,
         baked_stack,
-        control_paired_paint,
+        control_sides,
     };
     if page_data::enabled(&plan, &shared) {
         census.own_resources();

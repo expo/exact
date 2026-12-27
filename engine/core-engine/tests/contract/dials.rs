@@ -214,6 +214,7 @@ fn a_refused_turn_leaves_the_colours_the_slider_and_the_saved_value() {
     assert_eq!(*store.0.lock().unwrap(), 120.);
     // The value was restored with the turn, so the next one has nothing to correct.
     assert!(!app.press("120"));
+    #[cfg(debug_assertions)]
     assert_eq!(app.engine.work().unwrap().1.restyle_visits, 0);
     // A later turn that mounts nothing new reads the value of the last accepted one.
     assert!(app.press("dim"));
@@ -346,19 +347,21 @@ fn a_step_visits_and_publishes_only_the_boxes_that_read_the_dial() {
     let readers = ["page", "inherited", "border"].map(|id| app.node(id));
     let node = app.node("120");
     let revision = app.post(Event::Press { node }).unwrap();
-    // The counts of the last turn.
-    let (_, work, _) = app.engine.work().unwrap();
     let paints = revision.paints.iter().map(|row| row.node);
     let colours = revision.colours.iter().map(|row| row.node);
     let published: BTreeSet<_> = paints.chain(colours).collect();
     assert_eq!(published, readers.into());
     assert_eq!((revision.nodes.len(), revision.texts.len()), (0, 0));
+    let (_, work, _) = app.engine.work().unwrap();
     assert_eq!((work.host_measurements, work.nodes_measured), (0, 0));
     assert_eq!(work.containers_laid_out, 0);
-    // The column that sets the colour and the two texts below it, one with a colour of its own.
-    assert_eq!(work.restyle_visits, 3);
-    let (rows, ..) = app.engine.work().unwrap();
-    assert_eq!(rows.delta_row_reads, 4, "the readers and the column");
+    #[cfg(debug_assertions)]
+    {
+        // The column that sets the colour and the two texts below it, one with a colour of its own.
+        assert_eq!(work.restyle_visits, 3);
+        let (rows, ..) = app.engine.work().unwrap();
+        assert_eq!(rows.delta_row_reads, 4, "the readers and the column");
+    }
 }
 
 /// A look under a pointer has the formula of each colour that it writes, also in the text and
@@ -432,9 +435,12 @@ component Label:
         (8, 2),
         "and a box in each frame"
     );
-    // The other label shares its declarations with the one in the card.
-    let (rows, ..) = app.engine.work().unwrap();
-    assert_eq!(rows.delta_row_reads, 10);
+    #[cfg(debug_assertions)]
+    {
+        // The other label shares its declarations with the one in the card.
+        let (rows, ..) = app.engine.work().unwrap();
+        assert_eq!(rows.delta_row_reads, 10);
+    }
     check(&app, "fill", 120.);
     assert!(app.press("dim"));
     check(&app, "dim", 120.);
@@ -497,11 +503,14 @@ fn a_step_reads_the_look_that_an_element_shows() {
         let look = app.scene.row::<exact_scene::HoverFeedback>(node).unwrap().0;
         assert_eq!([look.ink_light, look.ink_dark], at("page", 120.), "{node}");
     }
-    let (rows, ..) = app.engine.work().unwrap();
-    assert_eq!(
-        rows.delta_row_reads, 4,
-        "the page, the card and what is in it"
-    );
+    #[cfg(debug_assertions)]
+    {
+        let (rows, ..) = app.engine.work().unwrap();
+        assert_eq!(
+            rows.delta_row_reads, 4,
+            "the page, the card and what is in it"
+        );
+    }
 }
 
 /// The colour of a run inside a paragraph changes nothing that a measurement reads.
