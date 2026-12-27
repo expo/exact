@@ -187,7 +187,20 @@ final class KeySurfaceTest {
         test.expect("3 a|KeyA|false|false");
     }
 
-    /** A slider at 20 dp and a button at 100 dp, with no other element. */
+    /** The keyboard's focus stays with an element that a wheel scrolled away. */
+    private static void anElementOutOfSightIsPressed() {
+        var test = new KeySurfaceTest();
+        var button = test.button(4, 0);
+        test.update(4, 3);
+        check(test.stops().get(0).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus");
+        button.setY(500);
+        test.update(4, 3);
+        test.press(KEYCODE_ENTER, 0, 0);
+        test.canvas.dispatchKeyEvent(new KeyEvent(ACTION_UP, KEYCODE_ENTER));
+        check(test.pressed.equals(List.of(4)), "pressed " + test.pressed);
+    }
+
+    /** A slider at 20 dp and a button at 100 dp, over a box that takes keys. */
     private static void onlyAFocusedSliderMoves() {
         var test = new KeySurfaceTest();
         var slider = test.button(6, 0);
@@ -195,16 +208,24 @@ final class KeySurfaceTest {
         slider.setY(20);
         test.button(5, 0);
         SliderKt.readSlider(test.scene, slider, ByteBuffer.allocate(16).putFloat(5).putFloat(0).putFloat(10).putFloat(1).flip());
-        test.update(6, 5);
+        test.update(6, 3, 5);
         var stops = test.stops();
         List<Runnable> ways = List.of(
-                () -> check(stops.get(1).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus"),
+                () -> check(stops.get(2).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus"),
                 () -> {
                     for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
                         var touch = MotionEvent.obtain(1L, 1L, action, 50, 110, 0);
                         test.canvas.dispatchTouchEvent(touch);
                         touch.recycle();
                     }
+                },
+                () -> {
+                    KeySurfaceKt.commandKeys(test.canvas, 3, false);
+                    KeySurfaceKt.commandKeys(test.canvas, 0, true);
+                },
+                () -> {
+                    test.canvas.setFocusedForTest(false);
+                    test.canvas.setFocusedForTest(true);
                 });
         for (var leave : ways) {
             check(stops.get(0).requestFocus(View.FOCUS_FORWARD, null), "the slider takes no focus");
@@ -231,6 +252,7 @@ final class KeySurfaceTest {
 
     static void run() {
         drawnButtonsAreStops();
+        anElementOutOfSightIsPressed();
         onlyAFocusedSliderMoves();
         spacePressesNoLink();
         hardwareKeys();

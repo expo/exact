@@ -396,6 +396,9 @@ class KeySurfaceTest {
         box.role = ROLE_LINK
         canvas.keys.press(3, space = true)
         assertEquals("Space presses no link", listOf(3, 3), pressed)
+        update { box.y = 900f; scene.revision++ }
+        canvas.keys.press(3)
+        assertEquals("out of sight", listOf(3, 3, 3), pressed)
     }
 
     @Test fun aKeyboardWaitsForTheWindow() {

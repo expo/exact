@@ -8,7 +8,6 @@ import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
 
 internal const val FOCUS_STOPS = true
 
@@ -93,8 +92,8 @@ internal class FocusStops(private val view: StopCanvas) {
 
     /** The Material controls have a view of their own for each button. */
     private fun isButton(node: SceneNode) = !NATIVE_CONTROLS && node.isPressable && !node.isDisabled &&
-        !node.isPointerNone && !node.isFieldReadonly && scene.nodes[node.parentId]?.kind != KIND_TEXT &&
-        !canvas.primitives.isInvisibleLeaf(node, scene)
+        node.kind != KIND_RANGE && !node.isPointerNone && !node.isFieldReadonly &&
+        scene.nodes[node.parentId]?.kind != KIND_TEXT && !canvas.primitives.isInvisibleLeaf(node, scene)
 
     private fun isStop(node: SceneNode) = node.width > 0f && node.height > 0f &&
         (KEY_SURFACES && node.takesKeys || isSlider(node) || isButton(node)) &&
@@ -149,7 +148,7 @@ internal class FocusStops(private val view: StopCanvas) {
     private fun take(id: Int): Boolean {
         val node = scene.nodes[id]?.takeIf(::isStop) ?: return false
         leave()
-        if (SLIDERS) scene.keySlider(canvas, node.takeIf(::isSlider))
+        if (isSlider(node)) scene.keySlider(canvas, node)
         if (KEY_SURFACES && node.takesKeys) {
             if (!canvas.focusKeys(id)) return false
         } else {
@@ -167,6 +166,7 @@ internal class FocusStops(private val view: StopCanvas) {
     fun leave() {
         if (shown) view.invalidate()
         shown = false
+        if (SLIDERS) scene.keySlider(canvas, null)
         button = null
         pressed = null
     }
@@ -178,13 +178,11 @@ internal class FocusStops(private val view: StopCanvas) {
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) pressed = node
         } else {
-            if (pressed === node && !event.isCanceled) press(node.id)
+            if (pressed === node && !event.isCanceled) canvas.ax.press(node)
             pressed = null
         }
         return true
     }
-
-    fun press(id: Int) = canvas.accessibilityNodeProvider.performAction(id, ACTION_CLICK, null)
 
     /** A dark line in a light one shows on any ground. */
     fun draw(target: Canvas) {

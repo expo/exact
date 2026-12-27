@@ -269,7 +269,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
 
     fun press(from: Int, space: Boolean = false) {
         val node = current() ?: return
-        if (node.id == from && node.isPressable && !(space && node.role == ROLE_LINK)) view.stops.press(from)
+        if (node.id == from && node.isPressable && !(space && node.role == ROLE_LINK)) canvas.ax.press(node)
     }
 
     fun connect(attributes: EditorInfo): InputConnection? {
