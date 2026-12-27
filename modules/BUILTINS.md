@@ -101,7 +101,7 @@ Every host accepts all nine fields of `exactTime()`.
 | `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
 | `seed` | `number` | Random whole number below 2^32, new at each launch |
 
-On iOS, macOS and Android, `formatLocale` ends in `-u-hc-h23` or `-u-hc-h12`
+On iOS, macOS and Android, `formatLocale` includes `hc-h23` or `hc-h12`
 when the person chose 24- or 12-hour time and the locale has the other, as in
 `en-US-u-hc-h23`. Linux, Windows and the web do not tell this choice.
 
