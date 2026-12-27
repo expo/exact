@@ -4282,6 +4282,13 @@ interface = "canonical/src/lib.rs"
 ceiling = 600
 
 [[piece]]
+path = "canonical/text"
+check = "cargo test -p exact-canonical-text"
+seeded = "cargo test -p exact-canonical-text seeded_"
+interface = "canonical/text/src/lib.rs"
+ceiling = 450
+
+[[piece]]
 path = "studio"
 check = "cargo test -p exact-studio"
 seeded = "cargo test -p exact-studio --lib seeded_"
