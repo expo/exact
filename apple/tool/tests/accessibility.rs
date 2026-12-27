@@ -1,5 +1,7 @@
 //! The product screen's roles and states, read through UIKit's accessibility on a simulator,
 //! equal a hand-built UIKit screen of the same content before and after each state change.
+#[path = "accessibility/banner.rs"]
+mod banner;
 #[path = "accessibility/duplicate.rs"]
 mod duplicate;
 #[path = "hourly/mod.rs"]
@@ -16,6 +18,8 @@ use exact_apple_tool::{
 };
 use std::fs;
 
+#[path = "accessibility/group_press.rs"]
+mod group_press;
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
 #[path = "accessibility/press_point.rs"]

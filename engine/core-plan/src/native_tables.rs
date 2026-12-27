@@ -408,7 +408,7 @@ pub fn uikit_popover_side(plan: &Plan) -> bool {
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {
-    matches!(role, "dialog" | "group" | "generic")
+    matches!(role, "dialog" | "group" | "generic" | "alert" | "status")
 }
 
 pub fn uikit_panel_mode(mode: &str) -> bool {

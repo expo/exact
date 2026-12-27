@@ -77,6 +77,8 @@ paths = [
     "web/tests/request_adoption.rs",
     "web/tests/routed-input-mutation-browser.test.mjs",
     "web/tests/route-guards-browser.test.mjs",
+    "web/tests/route-guards-pages.mjs",
+    "web/tests/route-guards-resets.mjs",
     "web/tests/route-results-browser.test.mjs",
     "web/tests/route-loading/literal-browser.mjs",
     "web/tests/route-loading/publication-host.mjs",

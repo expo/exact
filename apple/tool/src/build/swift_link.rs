@@ -419,6 +419,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
     sources.swift(own.config.playback.video_reports, "video/VideoReportsUIKit");
+    sources.swift(own.config.playback.part, "video/VideoPart");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
     sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
     sources.swift(controls, "video/PlaybackControls");
@@ -466,6 +467,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
+    sources.swift(hooks.slider || hooks.stepper, "swift/RangeSteps");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
     hooks.slider_text = (reloadable && (hooks.slider || hooks.stepper))
@@ -536,6 +538,8 @@ pub(super) fn select_opt_in_hosts(
     hooks.font_lines = reloadable || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts =
         hooks.font_lines || !hooks.app_fonts.is_empty() || link::plan_uses_font_typography(plan);
+    hooks.face_options = reloadable || selection::face_options(plan);
+    hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
@@ -713,6 +717,30 @@ fn diagnostic(jobs: &SimulatorJobs, mut error: Failure) -> Failure {
 
 pub(super) fn optimized_module(name: &str, version: &str, sdk: &str, triple: &str) -> Vec<String> {
     module_command(name, version, sdk, triple, [SWIFT_OPTIMIZATION.into()])
+}
+
+/// The archive worker needs the line tables before either image is stripped.
+pub(super) fn device_symbols(args: &mut Vec<String>, options: Options) -> Option<PathBuf> {
+    if options.simulator || options.development {
+        return None;
+    }
+    let path = std::env::var_os("EXACT_DEVICE_DSYM")?;
+    args.push("-gline-tables-only".into());
+    Some(path.into())
+}
+
+pub(super) fn save_dsym(executable: &Path, destination: &Path) -> Result<()> {
+    let source = dsym_path(executable);
+    match fs::rename(&source, destination) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            fs::create_dir(destination)?;
+            resident::copy_dir(&source, destination, false)?;
+            fs::remove_dir_all(source)?;
+            Ok(())
+        }
+        Err(e) => Err(format!("preserve device dSYM: {e}").into()),
+    }
 }
 
 pub(super) fn module_command(

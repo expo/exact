@@ -3,7 +3,6 @@ package exact.android
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
-import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
@@ -11,11 +10,9 @@ import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -112,6 +109,10 @@ internal class ExactVideoHost(
         var surfaceReady: Boolean = false
         /** Its small window was closed, so it has no player until the person comes back. */
         var closed: Boolean = false
+        /** The player has drawn a frame. */
+        var framed: Boolean = false
+        /** The video has played or was moved, which ends HTML's poster. */
+        var begun: Boolean = false
 
         fun applyAlpha() {
             view.alpha = if (inRow) 0f else alpha
@@ -148,6 +149,7 @@ internal class ExactVideoHost(
         if (EXACT_VIDEO_CONTROLS_ENABLED) {
             scene.videoControls = { id -> bindings[id]?.controls }
         }
+        if (VIDEO_POSTER) canvasView.filmShows = { id -> bindings[id]?.run { framed && begun } == true }
     }
 
     fun clear() {
@@ -313,10 +315,18 @@ internal class ExactVideoHost(
         savedPositions.at(nodeId)?.move(ms)
     }
 
+    private fun leavePoster(binding: VideoBinding) {
+        if (VIDEO_POSTER && !binding.begun) {
+            binding.begun = true
+            canvasView.invalidate()
+        }
+    }
+
     private fun seek(binding: VideoBinding, mp: MediaPlayer, ms: Int) {
         binding.completed = !binding.started && atEnd(ms, mp.duration)
         if (PLAYER_REPORTS) reports?.moves(binding.nodeId, ms)
         mp.seekTo(ms.toLong(), MediaPlayer.SEEK_CLOSEST)
+        leavePoster(binding)
     }
 
     private fun rebuildAncestors() {
@@ -683,6 +693,7 @@ internal class ExactVideoHost(
 
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                 binding.surfaceReady = false
+                if (VIDEO_POSTER) binding.framed = false
                 val liveSpec = specs[id]
                 val liveNode = scene.nodes[id]
                 val retain = !destroyed &&
@@ -704,7 +715,13 @@ internal class ExactVideoHost(
                 return true
             }
 
-            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                // Before the player is ready, this is a late frame of the last file.
+                if (VIDEO_POSTER && binding.prepared && !binding.framed) {
+                    binding.framed = true
+                    canvasView.postInvalidateOnAnimation()
+                }
+            }
         }
         // Insert behind canvasView so canvas overlays render above the playing video.
         val canvasIndex = rootLayout.indexOfChild(canvasView).coerceAtLeast(0)
@@ -760,25 +777,10 @@ internal class ExactVideoHost(
             binding.view.clipBounds = null
         }
 
-        // Only apply a uniform ViewOutlineProvider when all four corners share the same radius;
-        // asymmetric corners are clipped accurately by ExactCanvasView's PorterDuff.Mode.CLEAR path.
-        val uniformCorner = abs(node.radiusTL - node.radiusTR) < 0.01f &&
-            abs(node.radiusTR - node.radiusBR) < 0.01f &&
-            abs(node.radiusBR - node.radiusBL) < 0.01f
-        val radiusPx = if (uniformCorner) node.radiusTL * density else 0f
+        val radiusPx = node.videoRadius(density)
         if (binding.radiusPx != radiusPx) {
             binding.radiusPx = radiusPx
-            if (radiusPx > 0.5f) {
-                binding.view.outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) {
-                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
-                    }
-                }
-                binding.view.clipToOutline = true
-            } else {
-                binding.view.clipToOutline = false
-                binding.view.outlineProvider = ViewOutlineProvider.BACKGROUND
-            }
+            binding.view.applyVideoOutline(radiusPx)
         }
 
         if (binding.alpha != projection.alpha) {
@@ -843,6 +845,7 @@ internal class ExactVideoHost(
             binding.completed = binding.ended && atEnd(clamped, dur)
             if (PLAYER_REPORTS) reports?.moves(binding.nodeId, clamped)
             mp.seekTo(clamped)
+            leavePoster(binding)
         }
     }
 
@@ -908,6 +911,7 @@ internal class ExactVideoHost(
         mp.start()
         binding.started = true
         binding.ended = false
+        leavePoster(binding)
         if (PLAYER_REPORTS) reportState(binding.nodeId)
         applyRate(binding, mp)
         if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
@@ -1188,6 +1192,7 @@ internal class ExactVideoHost(
                     if (plan.seekToMs != null) {
                         if (PLAYER_REPORTS) reports?.moves(binding.nodeId, plan.seekToMs, back = true)
                         player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+                        if (plan.seekToMs > 0) leavePoster(binding)
                     }
                     if (plan.shouldStart) {
                         start(binding, player)
@@ -1246,6 +1251,11 @@ internal class ExactVideoHost(
         binding.hasAppliedPlayback = false
         binding.appliedRate = 1f
         binding.started = false
+        if (VIDEO_POSTER) {
+            binding.framed = false
+            binding.begun = false
+            canvasView.invalidate()
+        }
         if (VIDEO_ALPHA && binding.spec.stacked) {
             // The view keeps the last frame of this player, and the next file can have another size.
             binding.videoHeight = 0
@@ -1428,20 +1438,6 @@ internal class ExactVideoHost(
             val sourceKind = if (bundled) "bundled" else "remote"
             val kind = err.javaClass.simpleName.ifEmpty { "Throwable" }
             return "video setup failed node=$nodeId source=$sourceKind error=$kind"
-        }
-
-        fun computeVideoAncestors(scene: SceneState, videoIds: Set<Int>): HashSet<Int> {
-            val next = HashSet<Int>(videoIds.size.coerceAtLeast(4) * 4)
-            for (vid in videoIds) {
-                var cur = scene.nodes[vid]?.parentId ?: 0
-                var depth = 0
-                while (cur != 0 && depth < MAX_SCENE_DEPTH) {
-                    if (!next.add(cur)) break
-                    cur = scene.nodes[cur]?.parentId ?: 0
-                    depth++
-                }
-            }
-            return next
         }
 
         fun projectVideoGeometry(

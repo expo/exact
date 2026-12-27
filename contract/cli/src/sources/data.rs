@@ -705,7 +705,7 @@ fn imported(
         });
         let mut local = Vec::new();
         for (spec, bindings) in imports {
-            if spec == "exact:http" {
+            if spec == "exact:http" || spec == "exact:fetch" {
                 *grants = None;
             } else if spec.starts_with('.') {
                 let Some(target) = ts_file(&lexical(&dir.join(&spec))) else {

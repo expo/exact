@@ -2235,8 +2235,9 @@
           "u32",
           [
             0,
-            1
-          ]
+            37
+          ],
+          "Bit 0 selects tabular figures, bits 1 and 2 select capitals, bit 3 requests a filled symbol and bits 4 and 5 select tightening."
         ],
         [
           "decoration",
@@ -3261,7 +3262,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls, bit 6 continue in background when audible, bit 7 src is followed by NUL-separated title, artist and album, bit 8 picture in picture is off, bit 9 the lower half of each frame is the mask of the upper half"
+        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls, bit 6 continue in background when audible, bit 7 src is followed by NUL-separated title, artist and album, bit 8 picture in picture is off, bit 9 the lower half of each frame is the mask of the upper half, bit 10 src ends with NUL-separated startTime and endTime in seconds (hexadecimal binary64 bits or empty)"
       }
     },
     {
@@ -4552,7 +4553,7 @@
           "u32",
           [
             0,
-            43
+            107
           ]
         ],
         [
@@ -4568,7 +4569,7 @@
       ],
       "rules": {
         "type_select": "The macOS workspace table uses this string for keyboard selection independently of cell text and accessible names.",
-        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 5 marks a control owned by its sibling search field."
+        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 5 marks a control owned by its sibling search field. Bit 6 marks a toolbar with `aria-orientation=\"vertical\"`."
       }
     },
     {
@@ -5484,6 +5485,8 @@
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "box_shadow",
@@ -5513,6 +5516,8 @@
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "direction"
@@ -5521,6 +5526,7 @@
       "object_fit",
       "symbol_palette",
       "symbol_rendering",
+      "symbol_variant",
       "tint_color"
     ],
     "typography": [
@@ -5535,6 +5541,8 @@
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "direction"

@@ -248,7 +248,7 @@ export const sections: NavSection[] = [
         route: 'styles',
         path: '/docs/learn/styles',
         source: 'site/pages/styles.md',
-        description: 'Reuse styles, style states and parts, bundle fonts, draw symbols and lay out around safe areas and folds.',
+        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants and lay out around safe areas and folds.',
       },
       {
         route: 'motion',
@@ -394,7 +394,7 @@ export const sections: NavSection[] = [
         route: 'platformMacos',
         path: '/docs/platforms/macos',
         source: 'site/pages/platforms/macos.md',
-        description: 'Run a native macOS app while you edit, then build it, sign it and notarize it for sharing.',
+        description: 'Run a native macOS app, add commands to the menu bar, then build, sign and notarize the app for sharing.',
       },
       {
         route: 'platformLinux',

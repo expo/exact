@@ -339,6 +339,13 @@ fn link_product<const EMIT: bool>(
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
+    if any
+        || has("style.font_variant_caps")
+        || has("style.symbol_variant")
+        || has("style.allows_tightening")
+    {
+        out.push_str(exact_plan::code_links::FACE_OPTIONS);
+    }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }

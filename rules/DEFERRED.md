@@ -234,9 +234,12 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   Release stays closed until the owner decides whether this contract
   protects users and the client passes qualification on a physical iPhone.
-  The owner waiver of 2026-12-23 covers eight asynchronous
-  `exact:http` requests at a time under the actor’s `net.fetch` grants.
-  New globals, durable state, streaming and heap migration remain deferred.
+  The owner waiver of 2026-12-23 covers eight asynchronous requests at
+  a time under the actor’s `net.fetch` grants. In standalone Apple development
+  apps the owner also released incremental response reads for chat replies.
+  Readers from `exact:fetch` share the eight slots with `exact:http`.
+  New globals, durable state, streaming source results and heap migration
+  remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
@@ -267,7 +270,8 @@ than the beta still needs that reason answered.
   app port uses 369 clip paths. The owner released local static linear and
   radial gradients on UIKit on 2026-12-23. The standing waiver of the same
   day admits transitions and a bound dash offset on UIKit, and keyed loops
-  on UIKit and AppKit, which were requested. Motion on the other hosts,
+  on UIKit and AppKit, which were requested. It also admits a transition of
+  `stroke-dashoffset` on Android. Other motion on the other hosts,
   keyframes in a drawing, computed lists on its elements, external
   references, bounding-box content units, translucent masks, repeated
   gradients and focal points remain outside this subset.
@@ -345,6 +349,12 @@ than the beta still needs that reason answered.
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
   iOS providers that read or remove a file input’s temporary copy, including
   read-only access for the duration of one async operation.
+
+- **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
+  2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
+  Android app, with the camera, size, frame rate and length that an app
+  chooses. A preview, muting on Android, and the options on other hosts
+  remain outside this waiver.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
@@ -434,7 +444,7 @@ than the beta still needs that reason answered.
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
   The same waiver covers declared WebSocket streams on iOS and macOS.
-  Keep ordinary app output unchanged. General actor streaming, CRDTs and
+  Keep ordinary app output unchanged. Streaming source results, CRDTs and
   rich-text editing keep their prior milestones.
 
 
@@ -547,8 +557,9 @@ than the beta still needs that reason answered.
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
   so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
-  Android and a video of a standalone iOS or Mac app. A video of such an app or of an Android app can
-  float above other apps (picture in picture) (owner waiver 2026-12-23).
+  Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
+  can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

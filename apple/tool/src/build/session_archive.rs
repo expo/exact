@@ -112,7 +112,7 @@ impl SessionArchive {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: exact_origin_state::time::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
-            activities: exact_core_plan::host_facts::reads_push_start(plan),
+            activities: exact_core_plan::uses_activities(plan),
         };
         (archive != Self::default()).then_some(archive)
     }
