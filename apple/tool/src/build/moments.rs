@@ -28,6 +28,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "closeFoldHost(host)",
             "disposeVideoViews(host)",
             "disposeNativeViews(host)",
+            "closeReaders(host)",
             "closeMaterialHost(host)",
             "closeBoxShadowHost(host)",
             "closeTransformHost(host)",
@@ -69,6 +70,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         &[
             "retireVideo(host, view, keepingDisplay: departing)",
             "retireNativeView(host, view)",
+            "retireReader(host, view, keepingDisplay: departing || held)",
             "retireMaterial(host, id, view, keepingDisplay: departing || held)",
             "retireBoxShadowHook(host, id)",
             "retireTransformHook(host, id)",
@@ -81,6 +83,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         &[
             "resetRecycledVideo(host, view)",
             "resetRecycledNativeView(host, view)",
+            "resetRecycledReader(host, view)",
             "resetRecycledMaterial(host, id, view)",
             "resetRecycledBoxShadow(host, id)",
             "resetRecycledTransform(host, id, view)",

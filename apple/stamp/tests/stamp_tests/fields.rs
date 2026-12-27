@@ -51,9 +51,17 @@ fn seeded_unpresented_kinds_block_both_uikit_templates() {
             }),
             keeps_secrets: false,
         };
-        for (view, name) in [
-            (r#"iframe "data:text/html,Hello" sandbox="""#, "iframe"),
-            (r#"input type="checkbox" aria-label="Agree""#, "checkbox"),
+        for (view, kind, name) in [
+            (
+                r#"iframe "data:text/html,Hello" sandbox="""#,
+                "reader_unlinked",
+                "iframe",
+            ),
+            (
+                r#"input type="checkbox" aria-label="Agree""#,
+                "uikit_kind_unsupported",
+                "checkbox",
+            ),
             (
                 r#"column
       Panel(shown=false)
@@ -63,6 +71,7 @@ component Panel(shown: bool)
       input type="checkbox" aria-label="Agree"
     else:
       text "Ready""#,
+                "uikit_kind_unsupported",
                 "checkbox",
             ),
         ] {
@@ -77,7 +86,7 @@ component Panel(shown: bool)
                 result
                     .native_reasons
                     .iter()
-                    .any(|r| r.kind == "uikit_kind_unsupported" && r.detail.contains(name)),
+                    .any(|r| r.kind == kind && r.detail.contains(name)),
                 "{:?}",
                 result.native_reasons
             );

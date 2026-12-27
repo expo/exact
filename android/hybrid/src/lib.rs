@@ -180,6 +180,10 @@ pub const FLAG_REFRESH: u32 = exact_scene::flag::FIELDINPUT;
 /// On a scroller, its refresh indicator stays. Only a field sets this bit elsewhere.
 pub const FLAG_REFRESHING: u32 = exact_scene::flag::FIELDCHANGE;
 
+/// On a scroller, a person zooms its child, and its scroll row ends with the most that it grows.
+/// Only a field sets this bit elsewhere.
+pub const FLAG_SCROLL_ZOOM: u32 = exact_scene::flag::FIELDBLUR;
+
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
 pub const FLAG_FIELD_BARE: u32 = 1 << 17;

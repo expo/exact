@@ -2344,6 +2344,20 @@ and display a reply only if its ID matches the current visit.
 
 ### `@exact/webview`
 
+For a chapter that ships with the app, use the built-in `iframe` on macOS or in a
+standalone iOS build. It needs no package import. Put `chapter.html` beside
+`app.contract` and write `iframe "/chapter.html" sandbox="" height=300`. To
+supply HTML from app state, use `iframe src=chapter sandbox=""` where
+`chapter` is a `data:text/html` URL.
+
+With `sandbox=""`, page scripts stay off and the document cannot load network
+resources. A frame with a height scrolls on its own. Omit the height to let
+the page scroll the whole document. On iOS, set text sizes in the HTML.
+Dynamic Type does not resize the document. Use `load=` to hear when the
+document opens, including when iOS reclaims its process and the reader opens
+it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
+and leaves the chapter in place.
+
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The
 [two-page example](packages/webview/tests/panel/app.contract) uses a local

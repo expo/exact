@@ -945,14 +945,18 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "swift/GroupedLines",
         "image-pipeline/GroupedSymbol",
         "list-placement/GroupedTitle",
+        "list-placement/ReadableLines",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
     let tmp = tempfile::tempdir().unwrap();
     let harness = repo_root().join("apple/tool/tests/appearance/GroupedLineProbe.swift");
+    let geometry = fs::read_to_string(repo_root().join("apple/swift/ViewGeometry.swift")).unwrap();
+    let (guide, _) = geometry.split_once("// Use the same settled").unwrap();
     let source = source
         + "\n"
-        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap()
+        + guide;
     let file = tmp.path().join("Lines.swift");
     let sim = acquire_simulator();
     for (name, before, after) in [
@@ -984,6 +988,15 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ),
         ("top", "site.grouped_edges & 2 == 0", "true"),
         ("bottom", "site.grouped_edges & 4 == 0", "true"),
+        ("cell", "row.flags & SceneFlag.scrolls != 0", "false"),
+        ("readable", "site.grouped_edges & 8 == 0", "true"),
+        (
+            "window",
+            "readableGuideInsets(p.list)",
+            "readableGuideInsets(host)",
+        ),
+        ("section", "frame.origin.x += node.frame.minX", "_ = frame"),
+        ("guide", "lines.draw(host, scene, Set(cards))", "_ = cards"),
         ("site", "for site in sites { changed(site.node) }", ""),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
