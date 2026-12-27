@@ -6,6 +6,7 @@ import android.os.TransactionTooLargeException
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
+import exact.modules.exact_clipboard.writeClipboardText
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -72,7 +73,9 @@ fun main() {
 
     html(dirty).getOrThrow()
     check(clip.getItemAt(0).text == "Total 42") { "plain text is ${clip.getItemAt(0).text}" }
-    html("<i>key</i>", sensitive = true).getOrThrow()
+    val link = "<a href=\"https://example.org/invoice\">Invoice</a>"
+    html(link, text = "Open invoice", sensitive = true).getOrThrow()
+    check(clip.getItemAt(0).run { htmlText == link && text == "Open invoice" })
     check(hidden()) { "the preview shows the HTML" }
 
     text("314159", sensitive = true).getOrThrow()
@@ -88,12 +91,14 @@ fun main() {
         val refused = listOf(
             text("a".repeat(fits + 1)),
             text("é".repeat(LIMIT / 2 + 1)),
+            text("\u0000".repeat(1 shl 19)),
             html("a".repeat(fits / 2 + 1)),
             html("<b>a</b>", text = "a".repeat(fits)),
         )
         for (answer in refused) {
             check(answer.exceptionOrNull() is TransactionTooLargeException) { "Android $api: $answer" }
         }
+        check(!writeClipboardText(activity.clipboard, "a".repeat(1 shl 20)))
         check(clip.getItemAt(0).text == "kept") { "a refused write changed the clipboard" }
     }
 

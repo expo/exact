@@ -212,7 +212,13 @@ fn an_app_links_only_the_clipboard_calls_that_it_makes() {
     let press = r#""local/@exact/clipboard/readText" -> setOf<String>()"#;
     assert!(read("calls.kt").contains(press));
     assert!(!read("calls.kt").contains("writeText"));
-    for writes in ["Write.kt", "WriteClip.kt", "WriteHtml.kt", "Sanitizer.kt"] {
+    for writes in [
+        "Write.kt",
+        "WriteOptions.kt",
+        "WriteClip.kt",
+        "WriteHtml.kt",
+        "Sanitizer.kt",
+    ] {
         assert!(!out.join(writes).exists(), "{writes}");
     }
 

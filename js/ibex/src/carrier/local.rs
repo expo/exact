@@ -10,7 +10,7 @@ use crate::{
 };
 use exact_engine_api::{valid_call_failure_code, CallFailure, CallFailureKind};
 use exact_js_api::JsEngine;
-use exact_js_value::{options_from_json_text, to_json, PlanShapes, Shape};
+use exact_js_value::{from_json_text, to_json, PlanShapes, Shape};
 use exact_plan::{Plan, Value};
 use ibex_vm::inspect_hooks::{ProfilerSink, ResolvedFrame};
 use ibex_vm::object::get_prop_result;
@@ -96,7 +96,7 @@ impl TurnHost for Host {
             .ok_or_else(|| format!("undeclared operation {op}"))?;
         let (_, operation) = op.split_once('#').ok_or("invalid local operation")?;
         let args = match options {
-            Some(shape) => vec![options_from_json_text(text, shape)?],
+            Some(shape) => vec![from_json_text(text, shape)?],
             None if text == "{}" => Vec::new(),
             None => return Err(format!("{op} takes no arguments")),
         };
@@ -637,7 +637,6 @@ mod tests {
     use crate::CachedModule;
     use exact_js_api::EngineConfig;
     use exact_js_ibex_compile::compile_module;
-    use exact_js_value::from_json_text;
     use exact_plan::{builder::PlanBuilder, TypeKind, TypesId};
 
     /// A carrier for `source`, whose `run(id)` is the app call and whose plan declares one

@@ -48,6 +48,10 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     }
     if calls(WRITE_TEXT) || calls(WRITE_HTML) {
         sources.push(("Write.kt", include_str!("../android/Write.kt")));
+        sources.push((
+            "WriteOptions.kt",
+            include_str!("../android/WriteOptions.kt"),
+        ));
         // The host compiles this file too, for `copyText`. Kotlin names the class after the file,
         // so another name keeps the two apart in one app.
         sources.push(("WriteClip.kt", include_str!("../android/ClipboardText.kt")));

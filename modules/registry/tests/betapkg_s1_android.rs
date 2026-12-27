@@ -412,8 +412,8 @@ const ROBOLECTRIC: &[(&str, &[&str])] = &[
 ];
 
 /// The sources that the clipboard's adapter shares with the calls of an app.
-fn clipboard_shared() -> [PathBuf; 2] {
-    ["ClipboardText.kt", "Sanitizer.kt"]
+fn clipboard_shared() -> [PathBuf; 3] {
+    ["ClipboardText.kt", "Sanitizer.kt", "WriteOptions.kt"]
         .map(|name| modules_root().join("packages/clipboard/android").join(name))
 }
 

@@ -25,10 +25,9 @@ Where this page excludes `worlds`, leave out
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
   [`readText`](#exactclipboard). On iOS, the app must also omit Canvas
-  drawers and `worlds`. Those Android and Linux apps can also copy HTML with
-  `writeHtml`, and those Android apps can mark a copy as sensitive. Those
-  Linux apps can also copy addresses with `writeUrl`, and follow what the
-  clipboard holds with `clipboardKinds`.
+  drawers and `worlds`. The same Android and Linux apps can copy HTML
+  with `writeHtml`. Android can also mark a copy as sensitive. Linux can copy
+  addresses with `writeUrl` and report changes with `clipboardKinds`.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
@@ -587,8 +586,8 @@ browsers, also get it as one. The call fails with `INVALID_URL` for an
 address without a scheme, or with a space in it.
 
 On Linux, the calls of a press run in their order, so its last write stays on
-the clipboard. On Android and the web, write once in a press: after two writes,
-either can be the one that stays.
+the clipboard. On Android and the web, make one copy per press. If you
+make two, either can be the one that stays.
 
 ```contract
 use writeHtml, writeUrl from "@exact/clipboard"
@@ -605,24 +604,38 @@ component App:
       button "Copy the link" press=address
 ```
 
-#### Copy a secret or a large text
+In a standalone Android app without collections, pass `sensitive=true` to
+either write when a person copies a password or code. Android 13 and later
+[hide the content in the copy preview](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent).
+Other apps can still read it and a keyboard may keep it. Earlier versions
+have no system preview. The flag has no effect on Linux or the web. iOS
+and macOS refuse it. In an app for those hosts too, use
+[a platform condition](#call-a-package-on-some-platforms-only).
 
-Pass `sensitive=true` when a person copies a password or a code. From Android
-13 the system shows a preview of each copy, and [this
-mark](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent)
-keeps the content out of it. Other apps can still read the text. The option
-has no effect on Android 12 and earlier, on Linux or on the web. iOS and macOS
-refuse it in `exact check`. In an app for them too, pass it under
-`if page.platform == "android":`, and leave it out under `else:`.
+```contract
+use writeText from "@exact/clipboard"
+type Page = { platform: string }
 
-`expiresIn` is a number of milliseconds after which the system removes the
-copy. No host supports it yet, so `exact check` refuses it on each. Android
-has no such setting: from Android 13, the system clears the clipboard by
-itself after about an hour.
+component App:
+  resource page = exactPage() as shape Page
+  action copy:
+    if page.platform == "android":
+      writeText(text="314159", sensitive=true)
+    else:
+      writeText(text="314159")
+  view:
+    button "Copy the code" press=copy
+```
 
-On Android, one copy can hold about 1 MB of text and HTML together, and half
-as many characters on Android 10. A larger `writeHtml` fails with the code
-`TooLarge`, and a larger `writeText` leaves the clipboard unchanged.
+The `expiresIn` option specifies a lifetime in milliseconds. No host supports
+it yet. Android offers no way to set it. Starting with Android 13 the system
+clears the clipboard automatically after about an hour.
+
+Android limits the text and HTML together to 1,000,000 bytes per copy. On
+Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
+ASCII text. If the copy is too large, the previous clip stays in place.
+A failed `writeHtml` reports `TooLarge` through `failure(copied)?.code`.
+The `writeText` statement has no reply.
 
 #### Show Paste only when it can paste
 

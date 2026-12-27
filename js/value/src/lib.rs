@@ -389,23 +389,6 @@ pub fn from_json(j: &serde_json::Value, shape: &Shape) -> Result<Value, String> 
     decode_tree(j, shape, false)
 }
 
-/// The options of a module call from TypeScript. The generated call names every option of its
-/// package, with null for one that the app leaves out. The plan's record can lack an option that no
-/// Contract call passes.
-pub fn options_from_json_text(text: &str, shape: &Shape) -> Result<Value, String> {
-    from_json_text(text, shape).or_else(|error| {
-        let (Shape::Record(fields), Ok(serde_json::Value::Object(mut options))) =
-            (shape, serde_json::from_str(text))
-        else {
-            return Err(error);
-        };
-        options.retain(|name, value| {
-            !value.is_null() || fields.iter().any(|(field, _)| field == name)
-        });
-        from_json(&options.into(), shape)
-    })
-}
-
 /// A value read from a server's JSON into `shape` (LLP 1162.001 D2): a
 /// record reads the fields it declares and ignores the rest, and a field
 /// that is absent is `none` for an `option`; everything else as [`from_json`].

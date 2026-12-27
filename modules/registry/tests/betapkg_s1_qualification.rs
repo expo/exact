@@ -70,6 +70,7 @@ const SPECS: &[BetaPackageSpec] = &[
             "android/ExactClipboard.kt",
             "android/ClipboardText.kt",
             "android/Sanitizer.kt",
+            "android/WriteOptions.kt",
         ],
         web: &["web/clipboard.mjs"],
         targets: &[Target::Ios, Target::Android, Target::Web],

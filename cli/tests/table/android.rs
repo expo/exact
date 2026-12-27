@@ -1350,6 +1350,15 @@ component App:
     for host in ["android", "linux", "web"] {
         copies(&format!("exact check {host}"), &secret, &[]);
     }
+    for host in ["android", "linux", "web"] {
+        let invalid = secret.replace("sensitive=hide", "sensitive=123");
+        let files = [
+            ("app.json", COPY_CONFIG),
+            ("app.contract", invalid.as_bytes()),
+        ];
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        assert_ne!(out.exit_code, 0, "{host} accepted a number for sensitive");
+    }
     let sensitive = "Remove `sensitive` from `writeText`";
     for host in ["ios", "macos"] {
         copies(
@@ -1362,7 +1371,9 @@ component App:
       put(text="314159", sensitive=true)
     else:
       put(text="314159")"#;
-    let arms = text.replace(r#"    put(text="314159"OPTION)"#, marked);
+    let arms = text
+        .replace(r#"    put(text="314159"OPTION)"#, marked)
+        .replace("component App:", "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page");
     for host in ["android", "ios", "macos"] {
         copies(&format!("exact check {host}"), &arms, &[]);
     }

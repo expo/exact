@@ -24,8 +24,8 @@ struct Known<'a> {
     surfaces: Vec<String>,
     shapes: HashMap<String, ShapeDecl>,
     field_defaults: contract_syntax::FieldDefaults,
-    /// The clipboard writes whose record is the text alone.
-    textual: HashSet<String>,
+    /// Calls that type-check all options but send only text to the host.
+    text_only: HashSet<String>,
 }
 
 impl Known<'_> {
@@ -55,7 +55,7 @@ pub(crate) fn desugar(
     if file.modules.is_empty() {
         return Ok(());
     }
-    let modules: HashMap<String, ModuleDecl> = file
+    let mut modules: HashMap<String, ModuleDecl> = file
         .modules
         .iter()
         .map(|m| (m.name.clone(), m.clone()))
@@ -63,22 +63,33 @@ pub(crate) fn desugar(
     let mut errors = Vec::new();
     crate::shader::name_surfaces(file, &mut errors);
     declare(file, &modules, &mut errors);
-    // A host writes plain text itself, from a record of the text alone. The options go only to
-    // a provider: `module_targets::clipboard_option_refusals` admits the targets where they do
-    // nothing.
-    let mut textual = HashSet::new();
+    let mut text_only = HashSet::new();
     for m in &mut file.modules {
         let writes = (m.package.as_str(), m.declared.as_str())
             == (local::clipboard::PACKAGE_ID, local::clipboard::WRITE_TEXT);
-        let passes = |option| local::passes(&m.substitute, option);
-        if writes && !(provider && local::CLIPBOARD_OPTIONS.into_iter().any(passes)) {
-            m.options
-                .retain(|f| !local::CLIPBOARD_OPTIONS.contains(&f.name.as_str()));
-            m.substitute = local::without_clipboard_options(&m.substitute);
-            textual.insert(m.name.clone());
+        if writes {
+            let passed = local::CLIPBOARD_OPTIONS
+                .into_iter()
+                .any(|option| local::passes(&m.substitute, option));
+            if !provider || !passed {
+                // Keep the host command's one-field record. When the author supplied an option,
+                // type-check the full input before projecting its text, even on hosts that ignore it.
+                if passed {
+                    file.shapes.push(ShapeDecl {
+                        name: clipboard_input(m),
+                        fields: m.options.clone(),
+                        span: m.span,
+                    });
+                    text_only.insert(m.name.clone());
+                }
+                m.options
+                    .retain(|f| !local::CLIPBOARD_OPTIONS.contains(&f.name.as_str()));
+                m.substitute = local::without_clipboard_options(&m.substitute);
+                if !passed {
+                    modules.insert(m.name.clone(), m.clone());
+                }
+            }
         }
-    }
-    for m in &file.modules {
         file.shapes.extend(records(m));
     }
     let surfaces = Known {
@@ -94,7 +105,7 @@ pub(crate) fn desugar(
             .vnext()
             .map(|vn| vn.field_defaults.clone())
             .unwrap_or_default(),
-        textual,
+        text_only,
     };
     crate::shape_schema::tool_inputs(file, &surfaces.shapes, &surfaces.field_defaults);
     for c in &mut file.components {
@@ -322,6 +333,10 @@ fn takes_nothing(m: &ModuleDecl) -> bool {
     m.options.is_empty() && m.words.is_empty()
 }
 
+fn clipboard_input(m: &ModuleDecl) -> String {
+    format!("{}__input", m.name)
+}
+
 fn options_record(m: &ModuleDecl) -> String {
     format!("{}__options", m.name)
 }
@@ -484,11 +499,9 @@ fn call(
             None => Expr::None(span),
         }
     };
-    let textual = known.textual.contains(&m.name);
     let mut fields: Vec<Expr> = m
         .options
         .iter()
-        .filter(|f| !textual || !local::CLIPBOARD_OPTIONS.contains(&f.name.as_str()))
         .map(|f| {
             let optional = matches!(f.ty, TypeExpr::Option(..));
             Expr::NamedArg(
@@ -515,6 +528,11 @@ fn call(
             }
         };
         fields.push(Expr::NamedArg(w.platform.clone(), Box::new(value), span));
+    }
+    if known.text_only.contains(&m.name) {
+        let input = Expr::Call(clipboard_input(m), fields, span);
+        let text = Expr::Member(Box::new(input), "text".into(), span);
+        fields = vec![Expr::NamedArg("text".into(), Box::new(text), span)];
     }
     Ok(vec![Expr::Call(options_record(m), fields, span)])
 }

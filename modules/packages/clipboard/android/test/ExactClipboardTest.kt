@@ -27,8 +27,18 @@ class ExactClipboardTest {
             assertEquals(html, clip.getItemAt(0).htmlText)
             assertEquals("日本", clip.getItemAt(0).text.toString())
             assertEquals("日本", session.readText(call, ExactClipboard_ReadTextArgs).text)
-            session.writeHtml(call, ExactClipboard_WriteHtmlArgs(html, "Japan", null, null))
-            assertEquals("Japan", requireNotNull(manager.primaryClip).getItemAt(0).text)
+            session.writeHtml(call, ExactClipboard_WriteHtmlArgs(html, "Japan", true, null))
+            val marked = requireNotNull(manager.primaryClip)
+            assertEquals("Japan", marked.getItemAt(0).text)
+            val key = "android.content.extra.IS_SENSITIVE"
+            assertEquals(true, marked.description.extras?.getBoolean(key))
+            session.writeText(call, ExactClipboard_WriteTextArgs("314159", true, null))
+            assertEquals(true, manager.primaryClipDescription?.extras?.getBoolean(key))
+            val expired = runCatching {
+                session.writeText(call, ExactClipboard_WriteTextArgs("late", null, 60000.0))
+            }
+            assertEquals(true, expired.isFailure)
+            assertEquals("314159", session.readText(call, ExactClipboard_ReadTextArgs).text)
         }
     }
 }

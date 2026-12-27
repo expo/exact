@@ -88,7 +88,10 @@ class ExactClipboardSession(
     override suspend fun writeText(context: CallContext, args: ExactClipboard_WriteTextArgs) {
         admit("writeText", context, needsActivation = false)
         if (utf8Length(args.text) > MAX_CLIPBOARD_BYTES) throw tooLarge("clipboard text")
-        if (!writeClipboardText(requireManager(), args.text)) throw IllegalArgumentException("TooLarge")
+        val clip = ClipData.newPlainText("exact-clipboard", args.text)
+        if (!writeClip(requireManager(), clip, args.sensitive, args.expiresIn)) {
+            throw IllegalArgumentException("TooLarge")
+        }
     }
 
     override suspend fun writeHtml(context: CallContext, args: ExactClipboard_WriteHtmlArgs): String {
@@ -107,7 +110,9 @@ class ExactClipboardSession(
             throw IllegalArgumentException("SANITIZE_FAILED: ${refusal.message}")
         }
         val clip = ClipData.newHtmlText("exact-clipboard-html", plain, clean)
-        if (!writeClip(requireManager(), clip)) throw IllegalArgumentException("TooLarge")
+        if (!writeClip(requireManager(), clip, args.sensitive, args.expiresIn)) {
+            throw IllegalArgumentException("TooLarge")
+        }
         return clean
     }
 
