@@ -35,19 +35,6 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         void onRecord(String json);
     }
 
-    private static volatile boolean libraryLoaded = false;
-
-    private static void ensureLibrary() {
-        if (!libraryLoaded) {
-            synchronized (ExactWorldSurface.class) {
-                if (!libraryLoaded) {
-                    System.loadLibrary("exact_surface");
-                    libraryLoaded = true;
-                }
-            }
-        }
-    }
-
     private static native long nativeOpen(
             ExactWorldSurface host, String game, AssetManager assets, String filesDir);
     private static native int nativePostMessage(long handle, String text);
@@ -107,7 +94,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         this.activity = activity;
         this.listener = listener;
         inputs = activity.getSystemService(InputManager.class);
-        ensureLibrary();
+        System.loadLibrary("exact_surface");
     }
 
     final void open(String game) {
