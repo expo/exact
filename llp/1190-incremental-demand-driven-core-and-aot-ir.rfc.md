@@ -167,7 +167,7 @@ A box length can also come from a helper that interpolates constant arguments. F
 
 A product reads a computed length as a plain number of pixels, rem or percent. It also links each whole length that the source writes and that reader cannot take, such as `min(1rem, 17px)`, wherever the text reaches the property from its own code, a derive or state. A call in the condition does not matter (`a_size_the_source_writes_is_linked_whatever_chooses_it`). A calculation can interpolate one live number, in any unit or as a factor, on physical offsets, width, height, size limits, flex basis, padding, margins and font size (LLP 1263.000 D4). The number replaces the amount of its unit, so `calc(${n}% - 8px)` rounds as that calculation with the percentage written out. The linker follows the operands of the returned string through locals, match arms, component props, handler arguments and action props. If the plan writes every piece of a joined length, up to 32 whole texts are each linked with a reader of their own (`a_length_joined_from_pieces_links_every_text_it_can_have`). A text from elsewhere, such as saved state or the reply of a mutation, leaves the length open, and the build refuses a calculation around it. A numeric reader cannot accept a Boolean interpolation with the same delimiters. An Apple product gives a chosen theme length the value of its session’s column.
 
-iOS, Android and macOS refuse any other calculation at its source during checks and builds, because the turn that applies it would fail (`a_calculation_without_a_reader_is_refused_at_its_property`). That includes a second live number and an `em` length. A gap takes no calculation on any host. Readers serve every node, so the check accepts text that a reader of the same property takes, and a template that begins like another declaration's whole calculation. It checks lengths read directly from state. A guard on the property or its node can keep other text in that state out of the length (`a_text_kept_in_state_is_not_refused`). The synthetic arm that holds a component body or slot fill has no condition. A length read there directly from state must have a reader (`row_calculations_reach_nested_filters_and_shared_component_props`). It accepts a text that a derive chooses under a condition if the length also has a condition, because the two can exclude each other (`a_text_that_a_guarded_derive_chooses_is_not_refused`). The product links such a text if it is a whole length that the math table can hold. It accepts any open choice in an app that reads `exactPage().platform`, because such an app can keep a web calculation from the host. A product starts only if it links every literal and every value of a closed choice, so each of these that the math table cannot hold, such as a viewport segment with a fallback, is refused in every app (`a_calculation_that_the_math_table_cannot_hold_is_refused_at_its_property`). An accepted text that the product cannot read still fails when it is applied. A string operation on the finished calculation can hide it from the linker. Return the template directly.
+iOS, Android and macOS refuse any other calculation at its source during checks and builds, because the turn that applies it would fail (`a_calculation_without_a_reader_is_refused_at_its_property`). That includes a second live number and an `em` length. A gap stores a number, so its calculation must reduce to points before layout. It can choose between complete calculations but cannot interpolate a live number. Readers serve every node, so the check accepts text that a reader of the same property takes, and a template that begins like another declaration's whole calculation. It checks lengths read directly from state. A guard on the property or its node can keep other text in that state out of the length (`a_text_kept_in_state_is_not_refused`). The synthetic arm that holds a component body or slot fill has no condition. A length read there directly from state must have a reader (`row_calculations_reach_nested_filters_and_shared_component_props`). It accepts a text that a derive chooses under a condition if the length also has a condition, because the two can exclude each other (`a_text_that_a_guarded_derive_chooses_is_not_refused`). The product links such a text if it is a whole length that the math table can hold. It accepts any open choice in an app that reads `exactPage().platform`, because such an app can keep a web calculation from the host. A product starts only if it links every literal and every value of a closed choice, so each of these that the math table cannot hold, such as a viewport segment with a fallback, is refused in every app (`a_calculation_that_the_math_table_cannot_hold_is_refused_at_its_property`). An accepted text that the product cannot read still fails when it is applied. A string operation on the finished calculation can hide it from the linker. Return the template directly.
 
 A box length can name a size ramp directly or through a compiler-supplied metric. The generated product links the schema's length table and its interpolation function only when a literal or a selected column uses a ramp. The named text reader can still use the same interpolation for fonts. The plan carries the row index, checked on decode and against the linked table before boot. The winning declaration reads the session body size through the same interpolation and invalidation path as named text. A local font override affects `em` lengths independently. The checks are `grouped_symbols_track_the_session_body_and_row_font` and `mounted_rows_follow_an_authored_length_ramp`.
 
@@ -1474,12 +1474,21 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
-During a whole render, a keyed item with one container can keep that
-container's children independently. A direct row of plain leaves keeps
-just the row's subscriptions. An item and any chain of conditions
-leading to its container occupy one span in the parent. Evaluate the
-conditions and container again when the item needs work. Place changed
-children in the container's own collection.
+An edit inside a conditional can skip the list beside the edited label.
+Each child of the selected arm keeps its own reads and row count. The arm
+adds its rows at the depth of its neighbors, and a mounted node places its
+children one level deeper. When the arm changes, retire its handlers and
+reads together. Render a match again in full when its reads change, even if
+it selects the same arm, since its bound value may differ. An edit skips at
+least 20 nodes in either arm and after a remount
+(`editing_inside_an_arm_skips_its_unchanged_rows`).
+
+During a whole render, a keyed item keeps its children independently in the
+same way. The exception is an item made only of plain leaves, or of
+containers that hold only plain leaves. It keeps one set of reads for the
+whole item, because a record for each leaf costs more memory at mount than
+its reuse is worth. The forest settles this from the plan when it is built
+(`a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children`).
 
 When a route loop shares the region with an empty-state condition,
 extending a reply skips the loop over 500 earlier messages. Each press
@@ -1503,9 +1512,8 @@ A window beside the loop keeps its own charge and subscriptions. In a
 A page label change skips a header and three two-node rows, including
 after replacing an item or reopening the arm
 (`a_guard_that_stays_on_the_same_arm_keeps_its_rows`).
-A component call can keep children separately when its body has a
-single container as its root. The call must evaluate its arguments
-lazily or have neither arguments nor local slots. A guarded call
+A component call can keep the children of its body separately when it
+evaluates its arguments lazily or has neither arguments nor local slots. A guarded call
 skips eight labels until the enclosing item changes under the same key
 (`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
 A window that can affect tab selection still supplies its rows’
@@ -2142,6 +2150,15 @@ Check the payload before action delivery. Bind the fields in declaration
 order and retain the original input for replay. Link the UIKit touch
 reader in `apple/press` only when a press reads the record or the host
 accepts a replacement plan.
+
+A plan can also ask what a key or a press was meant for and what sent it:
+`target`, `defaultPrevented`, `MouseEvent.pointerType` and the lock keys.
+Android and Linux answer. The engine finds the `target` of a press in the
+shown scene and that of a key from the focus. The modifier byte of a press
+adds the pointer in bits 4 and 5 (0 mouse, 1 touch, 2 pen) and Caps Lock
+and Num Lock in bits 6 and 7. A key carries its lock keys before the chord.
+A product whose plan reads none of these fields links none of this code
+(`exact_event_facts`), and an older presenter refuses such a plan.
 
 The host applies a displayed dialog or popover invocation. If its button
 has no press handler, accept the activation with or without a count.

@@ -235,8 +235,9 @@ final class SessionView: UIView {
   }
   weak var outletMount: UIView?
   var placements: [UInt32: UIView] = [:]
+  var frames: [UInt32: CGRect] = [:]
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
-    (placements[id] ?? outletMount).map { ($0, $0.bounds) }
+    (placements[id] ?? outletMount).map { ($0, frames[id] ?? $0.bounds) }
   }
   var layers: [UInt32: CALayer] = [:]
   var mountedRoots: [UInt32] = []

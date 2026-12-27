@@ -207,7 +207,43 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Value {
         let [x, y] = release.client.map(f64::from);
         let offset = Self::release_offset(view, session, node, release);
-        exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
+        let record =
+            exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset);
+        Self::press_facts(view, session, node, release.modifiers, Some(offset), record)
+    }
+
+    /// Adds the fields that this app reads to the record of a press with a pointer. `at` is
+    /// its place in the padding box.
+    pub(super) fn press_facts(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+        flags: u8,
+        at: Option<[f64; 2]>,
+        record: Value,
+    ) -> Value {
+        if !exact_core_plan::EVENT_FACTS {
+            return record;
+        }
+        let scene = view.scene.snapshot();
+        let reader = session.reader();
+        let slot = |node| view.numbers.resolve(&reader, node);
+        let [left, top] = scene.padding_edge(node);
+        let travel =
+            |port| slot(port).map_or([0.; 2], |slot| Self::travel(session, &view.numbers, slot));
+        let hears = |child| {
+            let style = slot(child).and_then(|slot| reader.extended(slot));
+            style.and_then(|style| style.interactive) != Some(false)
+        };
+        let inner = at.map_or(node, |[x, y]| {
+            scene.innermost(node, [x + left, y + top], travel, hears)
+        });
+        match slot(inner) {
+            Some(inner) => {
+                exact_core_plan::with_facts(record, session.press_facts(inner, Some(flags)))
+            }
+            None => record,
+        }
     }
 
     /// The place of a pointer in the padding box of an element.

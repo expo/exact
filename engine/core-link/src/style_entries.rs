@@ -313,7 +313,12 @@ pub(super) fn style_entries<const EMIT: bool>(
                             format!("press_opacity_to({bits})")
                         }
                         (F::PressScale, V::Points(n)) => format!("press_scale({n})"),
-                        (F::PressBackgroundColor, V::Pair(p)) => {
+                        (F::PressBackgroundColor, V::RolePair(role, p))
+                            if host == AdmissionHost::Gtk =>
+                        {
+                            format!("press_background_role({role}, {p:?})")
+                        }
+                        (F::PressBackgroundColor, V::Pair(p) | V::RolePair(_, p)) => {
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),

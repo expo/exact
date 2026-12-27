@@ -178,6 +178,7 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
     for file in [
         "swift/FieldCommands.swift",
         "swift/ShareRequest.swift",
+        "clipboard/MountedPicture.swift",
         "swift/Share.swift",
         "excerpt/Excerpt.swift",
         "excerpt/Sheet.swift",
@@ -424,6 +425,8 @@ struct DialogPopoverAnchorMain {
       hero.isHidden = false
       host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
       check(child.shares.count == 2, "no partial request or stale delivery")
+      checkClipboardPicture(in: host, chart: hero, parent: child.view)
+      check(child.shares.count == 2, "copy without presenting a share sheet")
       checkExcerpt(in: host)
       host.views[77] = nil
       host.views[78] = nil

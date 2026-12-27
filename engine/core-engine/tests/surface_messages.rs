@@ -259,6 +259,13 @@ component Gauge(level: number, side: string):
             .map(|(name, kind, value)| (name.into(), kind.into(), value));
             assert_eq!(args(&engine, node), expected);
         }
+        let shown = engine.shown_surfaces().into_iter();
+        let shown = shown.map(|(node, generation, name, bytes)| {
+            assert_eq!(engine.surface_args(node, generation), Some(bytes));
+            (node, name)
+        });
+        let canvases = nodes.map(|node| (node, "meter".into()));
+        assert_eq!(shown.collect::<Vec<_>>(), canvases);
         tap(&mut engine, "raise");
     }
 }

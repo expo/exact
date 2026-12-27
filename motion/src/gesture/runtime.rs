@@ -126,6 +126,12 @@ impl GestureRuntime {
         })
     }
 
+    /// Whether `pid` is a swipe with `cancel-press=knee`.
+    pub(super) fn press_ends_at_knee(&self, pid: ProgramId) -> bool {
+        matches!(self.programs.get(&pid), Some(RegisteredProgram::Single { program, .. })
+            if program.press_ends_at_knee)
+    }
+
     /// Whether `pid` is a swipe with `cancel-press=knee` that commits if it is released at `x`.
     pub(super) fn knee_takes_press(&self, pid: ProgramId, x: f64) -> bool {
         matches!(self.programs.get(&pid), Some(RegisteredProgram::Single {

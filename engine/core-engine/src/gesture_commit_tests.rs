@@ -3,12 +3,13 @@ use exact_scene::NativeEvent;
 
 #[test]
 fn press_records_require_four_modifier_bits_and_a_positive_click_count() {
-    let mouse = |s: &str| super::mouse(s, [4., 6.]);
+    let mouse = |s: &str| super::mouse(s, [4., 6.]).map(|(record, ..)| record);
     for value in [
         "",
         "1,2,0",
         "1,2,3,4,5",
-        "1,2,16,1,0,0",
+        "1,2,48,1,0,0",
+        "1,2,256,1,0,0",
         "1,2,0,0,0,0",
         "1,2,0,1,1e80,0",
     ] {
@@ -63,7 +64,7 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
             buttons,
             0.,
             flags,
-            [None, character],
+            character,
         )
     };
     let character = Value::record(vec![Value::Number(2.), Value::Number(3.)]);
@@ -105,7 +106,7 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
             1.,
             0.,
             0,
-            [Some(Value::Bool(primary)), None],
+            [Value::Bool(primary)],
         );
         assert_eq!(
             parse_core_gesture_commit(kind, payload, [0.; 2], [true, false]),

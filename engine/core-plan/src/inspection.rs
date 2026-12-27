@@ -611,10 +611,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
-    let surfaces = cfg!(any(not(exact_core_product), exact_apple_world))
-        && (apple || host == AdmissionHost::Gtk);
+    let surfaces = SURFACES && (apple || matches!(host, AndroidCanvas | AdmissionHost::Gtk));
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
-    let no_images = reports && !apple && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
+    let no_images = host == AndroidCanvas
+        && (reports || surfaces)
+        && !IMAGE_NODES
+        && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
     let media = links
         .native
@@ -728,6 +730,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let plays =
                 host == UIKit || host == AndroidCanvas && native_tables::unmoved_audio(p, &n);
             if sound && !(plays && native_tables::foreground_audio(p, &n)) {
+                site(AdmissionSite::Node(node_id), "node.Audio");
                 a.count_str("node.Audio", 1, true);
             }
             // The linker checks player options before it emits a product.
@@ -872,6 +875,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.error-target")
                 }
+                event if reports && uikit && native_tables::buffer_event(event) => {
+                    (!native_tables::is_audio(p, &n)).then_some("handlers.audio-target")
+                }
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }
@@ -882,7 +888,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     (name != Some("Video")).then_some("handlers.picture-target")
                 }
-                // A player can bring this event to an app that has no images.
+                // On Android a player or surface can bring this event to an app without images.
                 E::Error if no_images && name == Some("Image") => {
                     *a.missing.entry("handlers.event.error".into()).or_default() += 1;
                     None
@@ -1067,7 +1073,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let refused = match b.style_id() {
                 Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) if apple => {
+                Some(StyleId::Fit) if apple || host == AdmissionHost::Gtk => {
                     let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
                     !sites::shrinks_lines(p, node_id, &b, runs)
                 }
@@ -1275,27 +1281,23 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // `PressClaim` decides about the press on iOS and macOS. The web's page takes the click and
-    // plays the cue itself. A portable engine presents no gesture.
+    // The web and Android play every cue. A portable engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     {
-        use presentation::{cancels_presses, swipe_cue, swipe_haptic, CANCEL_PRESS, SWIPE_HAPTIC};
-        use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
-        type Has = fn(&str) -> bool;
-        let press = matches!(host, Gtk | AndroidCanvas | AndroidHybrid)
-            .then_some((CANCEL_PRESS, cancels_presses as Has));
-        let haptic = match host {
-            UIKit => Some((SWIPE_HAPTIC, swipe_haptic as Has)),
+        use presentation::{swipe_cue, swipe_haptic, SWIPE_HAPTIC};
+        use AdmissionHost::{AppKit, Gtk, UIKit};
+        let refused: Option<fn(&str) -> bool> = match host {
+            UIKit => Some(swipe_haptic),
             // A swipe plays no cue here, which is what `haptic=none` asks for.
-            AppKit | Gtk => Some((SWIPE_HAPTIC, swipe_cue as Has)),
+            AppKit | Gtk => Some(swipe_cue),
             _ => None,
         };
-        for (key, has) in press.into_iter().chain(haptic) {
+        if let Some(has) = refused {
             presentation::gesture_option_sites(p, has, |at| {
                 if let Some(at) = at {
-                    site(at, key);
+                    site(at, SWIPE_HAPTIC);
                 }
-                a.count_str(key, 1, true);
+                a.count_str(SWIPE_HAPTIC, 1, true);
             });
         }
     }

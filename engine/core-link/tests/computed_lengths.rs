@@ -74,7 +74,7 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
         ("margin", ""),
         ("margin-top", ""),
         ("flex-basis", ""),
-        // A gap takes a number, so no host can read a calculation there.
+        // A gap can fold to points but cannot interpolate a live number.
         ("gap", "column-gap, row-gap"),
         ("line-height", "line-height"),
     ] {

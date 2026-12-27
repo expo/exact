@@ -794,8 +794,8 @@ Failing input:
     view:
       button("Go", onClick=tap)
   $ exact check app.contract
-exact build ios --release --plan
-exact release ios
+  $ exact build ios --release --plan
+  $ exact release ios
 
 Its record:
   error[check.finding] finding: Contract compiler check reported an error
@@ -816,8 +816,8 @@ Repaired, by its machine-applicable fix:
     view:
       button("Go", press=tap)
   $ exact check app.contract
-exact build ios --release --plan
-exact release ios
+  $ exact build ios --release --plan
+  $ exact release ios
 ```
 
 <a id="check.warning"></a>
@@ -837,7 +837,7 @@ Failing input:
     view:
       text("Title", aria-level=2)
   $ exact check --strict app.contract
-exact build ios --release --plan --strict
+  $ exact build ios --release --plan --strict
 
 Its record:
   warning[check.warning] finding: Contract compiler check reported a warning
@@ -1225,7 +1225,7 @@ Its record:
 
 Repaired, by its machine-applicable fix:
   $ exact help
-exact version
+  $ exact version
   --- records.json
   [
     {
@@ -1446,7 +1446,7 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-exact press nowhere
+  $ exact press nowhere
 
 Its record:
   error[session.no-target] finding: No node carries the test id
@@ -1474,7 +1474,7 @@ Failing input:
       column padding=12 testId="pad":
         text "Pane"
   $ exact open /
-exact set-style --property padding --value 16
+  $ exact set-style --property padding --value 16
 
 Its record:
   error[session.no-selection] finding: No selected node is mounted
@@ -1503,7 +1503,7 @@ Failing input:
       column padding=12 testId="pad":
         text "Pane"
   $ exact open /
-exact set-style pad --property padding --value 16 --expect 11
+  $ exact set-style pad --property padding --value 16 --expect 11
 
 Its record:
   error[session.expectation] finding: The edit differs from the expectation
@@ -1532,7 +1532,7 @@ Failing input:
       column padding=12 testId="pad":
         text "Pane"
   $ exact open /
-exact undo web
+  $ exact undo web
 
 Its record:
   error[session.nothing-to-undo] finding: The host has no accepted source edit to undo
@@ -1564,9 +1564,9 @@ Failing input:
     "app": { "id": "dev.exact.spacing", "name": "Spacing" }
   }
   $ exact open web /
-exact set-style web pad --property padding --value 16
-cp moved.contract app.contract
-exact undo web
+  $ exact set-style web pad --property padding --value 16
+  $ cp moved.contract app.contract
+  $ exact undo web
   --- moved.contract
   component App:
     view:
@@ -1663,9 +1663,9 @@ Failing input:
     view:
       text item.title testId="item"
   $ exact open /
-# After answer selects the capability, the fixture restores the checkpoint
-# before open, then opens / again to reissue ticket 1 before delivery.
-exact answer 1 --failed delayed
+  $ # After answer selects the capability, the fixture restores the checkpoint
+  $ # before open, then opens / again to reissue ticket 1 before delivery.
+  $ exact answer 1 --failed delayed
 
 Its record:
   error[session.stale-generation] finding: The restore abandoned this request's release
@@ -1773,7 +1773,7 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-exact wait list --shows Apples --within 10
+  $ exact wait list --shows Apples --within 10
 
 Its record:
   error[session.wait-missed] finding: The wait's condition did not hold within its bound
@@ -1819,7 +1819,7 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-exact reopen 7.0000000000000000
+  $ exact reopen 7.0000000000000000
 
 Its record:
   error[session.unknown-checkpoint] usage: The checkpoint is not on this session's journal
@@ -1888,8 +1888,8 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-cp app-later.contract app.contract
-exact reopen 1.28d22cfba3fbec81
+  $ cp app-later.contract app.contract
+  $ exact reopen 1.28d22cfba3fbec81
 
 Its record:
   error[session.not-reproduced] finding: Replaying the checkpoint gave other turn records
@@ -1937,7 +1937,7 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-exact why nothing-declares-this
+  $ exact why nothing-declares-this
 
 Its record:
   error[session.why-unanswered] finding: The record does not answer for the subject
@@ -2250,6 +2250,60 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="build.module-error"></a>
+### `build.module-error`
+
+An app module failed to compile. finding, error; emitted by cli.
+
+```text
+The platform compiler found an error in the app's Swift, Kotlin or Rust
+source or a local Rust dependency. Correct the code at the reported line
+and run the command again. For a missing method, check the receiver's type
+and the method name and arguments.
+
+Failing input:
+  --- app.contract
+  use normalize from "local/reader"
+  component Reader:
+    mutation code as shape string
+    action scan:
+      send code = normalize(value="text")
+    view:
+      button "Read" press=scan
+  --- app.json
+  {
+    "app": { "name": "Reader", "id": "dev.exact.reader" },
+    "packages": ["local/reader"]
+  }
+  $ exact build ios --sdk simulator
+  $ exact dev ios --once
+  --- compiler-output
+  modules/reader/ios/Reader.swift:7:16: error: value of type 'String' has no member 'missingMethod'
+  --- modules/reader/ios/Reader.swift
+  import ExactAppModules
+  
+  import struct ExactModules.CallContext
+  
+  final class ReaderModule: ExactModule {
+    func normalize(context: CallContext, args: LocalReader_NormalizeArgs) async throws -> String {
+      args.value.missingMethod()
+    }
+  }
+  --- modules/reader/module.contract
+  module:
+    async normalize(value: string) -> string
+
+Its record:
+  error[build.module-error] finding: An app module failed to compile
+    [build.module-error] value of type 'String' has no member 'missingMethod'
+    at        modules/reader/ios/Reader.swift:7:16 (bytes 216..216)
+    lost      The module did not compile.
+    fix       Correct the code at modules/reader/ios/Reader.swift:7 and try again: exact build ios --sdk simulator [a step to complete]
+    doc       diag/REFERENCE.md#build.module-error
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
 <a id="build.android-refused"></a>
 ### `build.android-refused`
 
@@ -2342,7 +2396,7 @@ Failing input:
   --- app.json
   {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}
   $ exact build android --release --profile play
-exact release ios --store-input absent --expect 0000000000000000000000000000000000000000000000000000000000000000
+  $ exact release ios --store-input absent --expect 0000000000000000000000000000000000000000000000000000000000000000
 
 Its record:
   error[build.producer-unavailable] finding: No package producer is installed
@@ -2364,7 +2418,7 @@ Use a new private directory for key generation. Sign the approved manifest with 
 
 Failing input:
   $ exact keys config.json --out private
-exact sign config.json --keys private --bootstrap config.json --sha256 bad --sequence 1 --commit test
+  $ exact sign config.json --keys private --bootstrap config.json --sha256 bad --sequence 1 --commit test
   --- config.json
   {"root_version":1}
 

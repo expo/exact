@@ -103,6 +103,47 @@ component Tokens:
     }
 }
 
+/// A page that draws atoms follows the colour scheme for a pair that a face can have. Words about a
+/// pair do not count, and a page without atoms keeps its own scheme.
+#[test]
+fn only_a_page_with_atoms_follows_the_scheme_of_their_colours() {
+    for (words, color, follows) in [
+        ("light-dark(a, b) is a function", "#123456", false),
+        ("Plain", " light-dark(#123456, #abcdef)", true),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+            "routes nav:
+  tab home \"/\" render=build:
+    detail \"/detail\" render=build
+  notfound render=build
+
+atom mention prefix=\"@\"
+component Tokens:
+  state draft = \"@ada\"
+  view:
+    column:
+      if top(nav).name == \"home\":
+        text \"{words}\"
+        textarea bind=draft atoms=\"mention\" atomFaces=[AtomFace(source=\"@ada\", label=\"\", icon=\"\", title=\"\", color=\"{color}\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")] aria-label=\"Draft\"
+      if top(nav).name == \"detail\":
+        text \"Detail\"
+"
+        ));
+        // The routes of a development build share one script, and with it one scheme.
+        request.development = false;
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        for (file, follows) in [("index.html", follows), ("detail/index.html", false)] {
+            let html = std::fs::read_to_string(request.out.join(file)).unwrap();
+            assert_eq!(
+                html.contains("color-scheme:light dark"),
+                follows,
+                "{file}: {html}"
+            );
+        }
+    }
+}
+
 /// Only Markdown draws the box of a task, so a field with atoms alone does not listen for a press on it.
 #[test]
 fn a_plain_atom_field_links_no_task_box() {
@@ -178,4 +219,34 @@ component App:
         ],
         "{js}"
     );
+}
+
+/// Only a text that reports its selection separates the cells of its tables.
+#[test]
+fn a_table_beside_another_selection_links_no_cell_separators() {
+    for (on_text, on_field, linked) in [
+        (" user-select=\"text\" selectionchange=quote", "", true),
+        ("", " selectionchange=note", false),
+    ] {
+        let (_temp, request) = crate::regressions_tests::fixture(&format!(
+            "component Notes:
+  state draft = \"\"
+  action quote(selection: Selection):
+    draft = selection.text
+  action note(event: InputEvent):
+    draft = event.value
+  view:
+    column:
+      text draft markup=\"markdown\" data-markdown-tables=\"true\"{on_text}
+      textarea aria-label=\"Draft\"{on_field}
+"
+        ));
+        let manifest = r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"data":["markdown-tables"],"web_live_markdown":true}"#;
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(page.contains("function attachSelection("));
+        assert_eq!(page.contains("cell.prepend("), linked);
+    }
 }

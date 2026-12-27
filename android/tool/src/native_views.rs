@@ -381,7 +381,7 @@ fn films(schema: &ModuleSchema) -> bool {
 
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
-    crate::world_table::check_world(app)?;
+    crate::world_table::check_world(app, plan)?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;
@@ -413,7 +413,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         if id == local::MAPS_PROVIDER {
             let config = crate::hybrid_verify::app_config(app)?;
             maps::style(&config, &root)?;
-            maps::points(plan, &config)?;
+            maps::points(plan, &config, &root)?;
             continue;
         }
         if !local::app_owned(id) {
@@ -461,7 +461,9 @@ pub(crate) fn stage_or_check(
 ) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
-    let min_sdk = crate::hybrid_verify::minimum_sdk(&config, world.is_some())?;
+    let surfaces = crate::world_table::surfaces::admit(&config, plan)?;
+    let draws = world.is_some() || !surfaces.is_empty();
+    let min_sdk = crate::hybrid_verify::minimum_sdk(&config, draws)?;
     let packages = local::native_packages(plan)?;
     let mut providers = String::new();
     let mut views = String::new();
@@ -473,6 +475,8 @@ pub(crate) fn stage_or_check(
     let routes = local::protocol_routes(app)?;
     let open_url = exact_core_link::android_open_url(plan, app, false)
         .map_err(|(key, message)| format!("{key}: {message}"))?;
+    let captures = crate::canvas_capture(plan, app)
+        .map_err(|refusal| format!("{}: {}", refusal.key, refusal.message))?;
     let orientation = crate::activity::orientation(app)?;
     let document = protocol::validate(plan, &routes)?;
     let has_local = packages.values().any(|id| id.starts_with("local/"));
@@ -484,8 +488,13 @@ pub(crate) fn stage_or_check(
     let plain_http = network::sends(module)?;
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
-    let needs_activity =
-        orientation.is_some() || open_url.is_some() || folds || plain_http || picture || rtl;
+    let needs_activity = orientation.is_some()
+        || open_url.is_some()
+        || captures.is_some()
+        || folds
+        || plain_http
+        || picture
+        || rtl;
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
@@ -854,6 +863,15 @@ pub(crate) fn stage_or_check(
         );
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
+    }
+    if let Some(folders) = captures {
+        let folders = kotlin_literals(&folders)?;
+        fs::create_dir(dir.join("capture")).map_err(|e| e.to_string())?;
+        write(
+            dir,
+            "capture/CaptureGrants.kt",
+            &format!("package exact.android\n\ninternal val captureGrants: List<String> = listOf({folders})\n"),
+        )?;
     }
     let mut manifest = protocol::stage(dir, manifest, &routes, document, pushes)?;
     if plain_http {

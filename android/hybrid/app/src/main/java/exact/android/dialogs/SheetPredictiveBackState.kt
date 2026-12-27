@@ -230,6 +230,7 @@ internal fun decodeDialogTail(
         } else {
             null
         }
+        val backdrop = if (DIALOG_BACKDROPS) readDialogBackdrop(buf) else null
         val title = readDialogUtf8(buf)
         val detents = readDialogUtf8(buf)
         if (detents.isNotEmpty()) {
@@ -273,6 +274,7 @@ internal fun decodeDialogTail(
             ).also {
                 it.reopened = commanded == 2
                 if (POPOVER_ANCHORS) it.place = place
+                if (DIALOG_BACKDROPS) it.backdrop = backdrop
                 if (ROUTE_SHEETS) {
                     it.stop = stop
                     it.request = request

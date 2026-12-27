@@ -269,17 +269,22 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     Ok(Some(cfg))
 }
 
-/// What an update with this plan needs of the installed iOS app: that the app takes
-/// [`exact_delivery::VECTORS`] from the release, that it can read each part of the drawings, and
-/// that it bundles this very font table. A plan names both a drawing and a font stack by
-/// number, so another file of either kind shows the wrong shape or font (LLP 1172.014 E2).
+/// An iOS update needs each widget intent it reads, the drawing code for its vectors and
+/// the installed font table. A plan names drawings and font stacks by number, so another
+/// file can show the wrong shape or font (LLP 1172.014 E2).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
     let vectors = exact_apple_stamp::vectors::needed(plan);
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
     let fonts = exact_apple_stamp::plist::serialize_custom_font_stacks(plan);
     let fonts = fonts.map(|table| format!("host.ios.v1.{}", font_table(&table)));
     let vectors = vectors.into_iter().chain(vector_parts(plan));
-    vectors.chain(fonts).collect()
+    let placed = plan
+        .resources
+        .iter()
+        .filter(|row| plan.str(row.source) == exact_plan::PLACED_WIDGETS)
+        .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
+        .map(|kind| format!("{PLACED_KIND}{kind}"));
+    vectors.chain(fonts).chain(placed).collect()
 }
 
 /// The parts of the drawing code that an app links only for its own drawings. Without one of them
@@ -311,6 +316,8 @@ fn vector_parts(plan: &exact_plan::Plan) -> impl Iterator<Item = String> {
 pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
+
+const PLACED_KIND: &str = "host.ios.v1.placed:";
 
 pub(super) fn record_ios_needs(
     bootstrap: Option<Vec<u8>>,
@@ -365,6 +372,9 @@ pub fn check_ios_update(
     };
     let mut missing = needs.difference(listed);
     match missing.find(|name| !kept(name)) {
+        Some(name) if name.starts_with(PLACED_KIND) => Err(format!(
+            "The update reads a widget without listing {name}. {COPY}"
+        )),
         Some(name) => Err(format!("The update lists no {name}, and the recovery release has other drawings or fonts under the same numbers. An installed app that keeps its own would show the wrong ones. {COPY}")),
         None => Ok(()),
     }
@@ -610,8 +620,22 @@ pub(super) fn archive_command(
             "-background-layers",
         ),
         (
+            account.is_some_and(|a| a.archive.root_settings),
+            "-settings",
+        ),
+        (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
+        (account.is_some_and(|a| a.archive.page), "-page"),
+        (
+            account.is_some_and(|a| a.origin.account_secrets),
+            "-secrets",
+        ),
+        (
             account.is_some_and(|a| a.archive.slider_limits),
             "-slider-limits",
+        ),
+        (
+            account.is_some_and(|a| a.archive.suggestions),
+            "-suggestions",
         ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (
@@ -663,9 +687,14 @@ pub(super) fn archive_command(
             (account.popover_anchor, "exact_popover_anchor"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
+            (account.archive.root_settings, "exact_root_settings"),
+            (account.archive.wall_clock, "exact_wall_clock"),
+            (account.archive.page, "exact_page"),
+            (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.slider_limits, "exact_slider_limits"),
+            (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (
                 !(account.archive.system_spacing || development),

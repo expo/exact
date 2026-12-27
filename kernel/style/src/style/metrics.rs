@@ -307,6 +307,14 @@ mod tests {
                     [m.web, m.neutral, m.material, m.terminal],
                     [Text("unset"); 4]
                 );
+            } else if m.name == "swipe-delete-color" {
+                // Android reads the web's column. Its red is pale in the dark, as Material's
+                // `error` is, and this is `onError`. The web itself draws no swipe.
+                assert_eq!([m.ios, m.macos], [Text("white"); 2]);
+                assert_eq!(
+                    [m.web, m.material],
+                    [Text("light-dark(#ffffff, #601410)"); 2]
+                );
             } else {
                 assert_eq!(m.web, m.ios, "{}", m.name);
             }
@@ -342,6 +350,7 @@ mod tests {
                 "header-padding-inline" => Number(16.0),
                 "header-position" => Text("sticky"),
                 "header-top" => Number(0.0),
+                "swipe-delete-color" => Text("white"),
                 _ => m.web,
             };
             assert_eq!(m.neutral, neutral, "{}", m.name);

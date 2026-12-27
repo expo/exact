@@ -169,7 +169,7 @@ fn seeded_text_takes_the_size_the_engine_measured() {
     let mut native = mount(home);
     let label = native.widget.clone().downcast::<gtk4::Label>().unwrap();
     for (w, h) in [(wide, tall), (wide / 2, tall + 20), (wide + 30, tall / 2)] {
-        (home.rect.w, home.rect.h) = (w, h);
+        (home.rect.w, home.rect.h, home.span) = (w, h, w as f32);
         native.apply(home, 0, &mut Default::default());
         assert_eq!(label.measure(Horizontal, -1).1, w);
         assert_eq!(label.measure(Vertical, w).1, h);
@@ -427,6 +427,8 @@ fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Empty));
     let font = text::Font {
         row: 22.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
@@ -448,6 +450,8 @@ fn seeded_opening_size_stops_at_the_first_non_resize() {
             start(
                 text::Font {
                     row: 22.,
+                    edges: 0.,
+                    slider: 0.,
                     round: true,
                     theme: Some(pango::FontDescription::from_string("Sans 11")),
                 },
@@ -1131,6 +1135,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         body: gtk4::ScrolledWindow::new(),
         card: Rc::new(native::DialogSlot::new(&root)),
         card_background: Default::default(),
+        veil: Default::default(),
         mounts: Default::default(),
         return_to: None,
         back: None,
@@ -1349,6 +1354,8 @@ fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
     ];
     let font = text::Font {
         row: 22.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: None,
     };

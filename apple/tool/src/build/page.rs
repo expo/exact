@@ -8,11 +8,21 @@ impl Selected {
         &self,
         selected: bool,
         worker: bool,
+        account: bool,
         header: &mut String,
         registry: &mut String,
     ) {
         return_if!(!selected && !self.config.uikit.page && !self.is_dynamic_core());
-        let owner = if worker { "worker" } else { "session" };
+        if account {
+            registry.push_str(include_str!("../../../page/AccountPage.swift"));
+        }
+        let owner = if account {
+            "account_view"
+        } else if worker {
+            "worker"
+        } else {
+            "session"
+        };
         let entry = format!("exact_{owner}_window_visibility");
         writeln!(header, "int32_t {entry}(void *, bool, bool);").unwrap();
         writeln!(registry, "let setSessionPage = {entry}").unwrap();
@@ -47,14 +57,19 @@ mod tests {
             assert_eq!(archive.is_some_and(|a| a.page), selected, "{source}");
             assert!(!archive.is_some_and(|a| a.wall_clock), "{source}");
             let own = registered_product(&plan, Own::Core, false, false);
-            for (worker, entry) in [
-                (false, "exact_session_window_visibility"),
-                (true, "exact_worker_window_visibility"),
+            for (worker, account, entry) in [
+                (false, true, "exact_account_view_window_visibility"),
+                (false, false, "exact_session_window_visibility"),
+                (true, false, "exact_worker_window_visibility"),
             ] {
                 let (mut header, mut registry) = (String::new(), String::new());
-                own.emit_page(false, worker, &mut header, &mut registry);
+                own.emit_page(false, worker, account, &mut header, &mut registry);
                 assert_eq!(header.contains(entry), selected, "{source}");
                 assert_eq!(registry.contains("func followPage("), selected);
+                assert_eq!(
+                    registry.contains("exact_account_scene_state"),
+                    selected && account
+                );
                 assert_eq!(header.is_empty() && registry.is_empty(), !selected);
             }
         }

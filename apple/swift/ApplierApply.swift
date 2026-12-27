@@ -10,6 +10,7 @@ extension SessionView {
     #endif
     applyingRevision = true
     defer { applyingRevision = false }
+    defer { refreshSuggestions(self) }
     #if NAVIGATION
       defer { finishPendingPops() }
     #endif
@@ -86,7 +87,7 @@ extension SessionView {
     #elseif STATUS_ANNOUNCEMENTS
       let inertRoots: [UInt32]? = nil
     #endif
-    #if SCROLL || NOTES
+    #if SCROLL || NOTES || CAPTURED_CLOCK
       var translated = Set<UInt32>()
     #endif
     var moving = false
@@ -111,11 +112,11 @@ extension SessionView {
       let start = Int(n.children_offset)
       let children = revision.children[start..<(start + Int(n.children_count))]
       let sameChildren = oldKids.elementsEqual(children)
-      #if SCROLL || NOTES
-        // A moving inset can translate direct rows without changing their content.
+      #if SCROLL || NOTES || CAPTURED_CLOCK
+        // A move changes neither the content of a scroller's direct row nor an empty box.
         if !whole, !shape, let old, old.x != n.x || old.y != n.y,
-          old.width == n.width, old.height == n.height,
-          sameChildren, let view = views[n.node], view.superview is UIScrollView,
+          old.width == n.width, old.height == n.height, sameChildren, let view = views[n.node],
+          emptyBox(n.node) || view.superview is UIScrollView,
           (oldKids.isEmpty && n.kind == SceneKind.text.rawValue && isScrollLabel(type(of: view)))
             || (n.kind == SceneKind.box.rawValue && type(of: view) == PlatformBox.self
               && (oldKids.isEmpty || !accessCustom.contains(n.node)))
@@ -356,8 +357,8 @@ extension SessionView {
     where r.table != SceneTable.node.rawValue && r.table != SceneTable.entry.rawValue {
       touched.insert(UInt32(truncatingIfNeeded: r.key))
     }
-    #if SCROLL || NOTES
-      let stableTree = !navChanged && !rootsChanged && movedChildren.isEmpty && removed.isEmpty
+    #if SCROLL || NOTES || CAPTURED_CLOCK
+      let stableTree = !navChanged && !rootsChanged && movedChildren.isEmpty
       translated.subtract(touched)
     #endif
     touched.formUnion(revision.nodes.map(\.node))
@@ -429,8 +430,11 @@ extension SessionView {
     #endif
     for id in touched {
       let gated = gates.contains(id)
-      #if SCROLL || NOTES
-        if stableTree && !gated && translated.contains(id) { continue }
+      #if SCROLL || NOTES || CAPTURED_CLOCK
+        // A removal can change the name of a row, but not an empty box.
+        if stableTree && !gated && translated.contains(id) && (removed.isEmpty || emptyBox(id)) {
+          continue
+        }
       #endif
       let prev = trackViews ? views[id] : nil
       let border = whole ? 0 : scrollBorder(views[id])
@@ -875,6 +879,12 @@ extension SessionView {
     refreshButtonMenus(self)
     return autofocus
   }
+
+  private func emptyBox(_ id: UInt32) -> Bool {
+    guard let view = views[id], type(of: view) == PlatformBox.self else { return false }
+    return snapshot?.children(id).isEmpty == true && !accessCustom.contains(id)
+  }
+
   private func collectAutofocus<T>(_ node: T, replacing old: T?, into ids: inout [UInt32]) {}
 }
 private func orderMaterialMounts(
@@ -951,3 +961,5 @@ private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 /// An app with `lang` links the concrete overload.
 private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
+
+@inline(__always) private func refreshSuggestions<T>(_: T) {}

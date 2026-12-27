@@ -20,6 +20,7 @@ async function readAlong(seed) {
   assert.deepEqual(await take(), idle);
   const tea = reader.speak({text: "🍵を飲む", lang: "ja-JP"});
   const first = current;
+  first.onstart();
   assert.equal(first.lang, "ja-JP");
   first.onboundary({charIndex: seed === "code point offset" ? 1 : 2, charLength: 1});
   const mark = await take();
@@ -30,6 +31,7 @@ async function readAlong(seed) {
   assert.deepEqual(await take(), {utterance: tea.id, charIndex: 4, charLength: 1});
 
   const next = reader.speak({text: "本を読む", lang: "ja-JP"});
+  current.onstart();
   assert.notEqual(next.id, tea.id);
   assert.deepEqual(await take(), {...idle, utterance: next.id});
   current.onboundary({charIndex: 0, charLength: 1});
@@ -47,6 +49,7 @@ async function readAlong(seed) {
   reader.cancelSpeech();
   assert.equal(cancels, 1);
   reader.speak({text: "🍵", lang: "ja-JP"});
+  current.onstart();
   current.onboundary({charIndex: 0, charLength: 1});
   assert.equal((await take()).charLength, 0);
   reader.cancelSpeech();
@@ -107,12 +110,14 @@ async function endEach(seed) {
   assert.equal((await end({id: String(Number(waiting.id) + 1)})).error, "synthesis-failed");
   for (const rate of [0, 0.09, 10.1, NaN]) assert.throws(() => say(rate), /0\.1 to 10/);
   assert.throws(() => reader.speechSynthesisEnd({utterance: "unknown"}), /last utterances/);
-  const last = say(10);
-  for (let i = 0; i < 32; i++) say(1);
-  assert.equal((await end(last)).error, "canceled");
-  say(1);
-  assert.throws(() => end(last), /last utterances/);
-  const open = end({id: String(Number(last.id) + 33)});
+
+  const [oldest, next] = Array.from({length: 32}, () => say(10));
+  const current = say(1);
+  assert.equal((await end(oldest)).error, "canceled");
+  current.u.onend();
+  assert.throws(() => end(oldest), /last utterances/);
+  assert.equal((await end(next)).error, "canceled");
+  const open = end(say(1));
   reader.destroy();
   assert.equal((await open).error, "canceled");
 }
@@ -121,4 +126,35 @@ test("each utterance answers once how it ended", async () => {
   await endEach();
   for (const seed of ["no start", "late end", "other error"])
     await assert.rejects(endEach(seed), {code: "ERR_ASSERTION"}, seed);
+});
+
+test("queued speech changes the mark only on start and ends independently", async () => {
+  const spoken = [];
+  const reader = implementation({}, {
+    SpeechSynthesisUtterance: class {},
+    speechSynthesis: {speak(u) { spoken.push(u); }, cancel() {}},
+  });
+  const say = queue => {
+    const {id} = reader.speak({text: "Tea", lang: "en", queue});
+    return {id, u: spoken.at(-1), end: reader.speechSynthesisEnd({utterance: id})};
+  };
+  const stream = reader.speechSynthesisState();
+  const current = async () => (await stream.next()).value.utterance;
+  const a = say();
+  assert.equal(await current(), "");
+  a.u.onstart();
+  const b = say(true);
+  assert.equal(await current(), a.id);
+  a.u.onend();
+  assert.equal((await a.end).error, null);
+  assert.equal((await reader.speechSynthesisState().next()).value.utterance, a.id);
+  b.u.onstart();
+  assert.equal(await current(), b.id);
+  const c = say(true);
+  say();
+  c.u.onstart();
+  assert.equal(await current(), "");
+  assert.equal((await b.end).error, "interrupted");
+  assert.equal((await c.end).error, "canceled");
+  reader.destroy();
 });

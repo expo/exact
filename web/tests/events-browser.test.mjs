@@ -1056,6 +1056,82 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
   ], {grants: ['clipboard.write']});
 }, 60000);
 
+test('a focused grid cuts once, and selected text and the fields inside it stay with the browser', async () => {
+  await published(`component App:
+  state cell = "42"
+  state draft = "draft"
+  state cuts = 0
+  action removed:
+    preventDefault()
+    copyText(cell)
+    cell = ""
+    cuts = cuts + 1
+  action edit(value: string):
+    draft = value
+  view:
+    column cut=removed:
+      column role="grid" tabindex=0 aria-label="Cells" cut=removed:
+        text cell testId="cell"
+        text "Inside words" testId="inside" user-select="text"
+        input value=draft input=edit aria-label="Cell"
+        input value="fixed" readonly=true aria-label="Fixed"
+      text cuts.toString() testId="cuts"
+`, async page => {
+    const saw = (cell, cuts) => page.waitForFunction(expected =>
+      ['cell', 'cuts'].map(id => document.querySelector(`[data-testid=${id}]`).textContent).join() === expected, `${cell},${cuts}`);
+    const plain = await page.context().newPage();
+    await plain.setContent('<textarea></textarea>');
+    // Reads the clipboard and leaves "none" on it.
+    const clipboard = async () => {
+      await plain.bringToFront();
+      const area = plain.locator('textarea');
+      await area.fill('');
+      await area.press('ControlOrMeta+v');
+      const value = await area.inputValue();
+      await area.fill('none');
+      await area.selectText();
+      await area.press('ControlOrMeta+c');
+      await page.bringToFront();
+      return value;
+    };
+    await clipboard();
+    const cut = () => page.keyboard.press('ControlOrMeta+x');
+    const cells = page.getByRole('grid', {name: 'Cells'}), field = page.getByLabel('Cell', {exact: true});
+    // A person's selection in the text of the grid is not the grid's to remove.
+    await cells.focus();
+    await page.getByTestId('inside').evaluate(node => getSelection().selectAllChildren(node));
+    await cut();
+    await saw('42', 0);
+    expect(await page.getByTestId('inside').textContent()).toBe('Inside words');
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await clipboard();
+    await field.focus();
+    await field.selectText();
+    await cut();
+    await page.waitForFunction(() => document.querySelector('[aria-label=Cell]').value === '');
+    expect(await clipboard()).toBe('draft');
+    await saw('42', 0);
+    // Safari sends the event only after this answer.
+    expect(await cells.evaluate(node => {
+      node.focus();
+      return !document.body.dispatchEvent(new Event('beforecut', {bubbles: true, cancelable: true}));
+    })).toBe(true);
+    await cut();
+    await saw('', 1);
+    expect(await clipboard()).toBe('42');
+    // A read-only field has nothing to cut, so the grid hears the event.
+    await page.getByLabel('Fixed').focus();
+    await page.getByLabel('Fixed').evaluate(node => node.setSelectionRange(1, 1));
+    await cut();
+    await saw('', 2);
+  }, undefined, [
+    ["if (type !== 'paste' && (", 'if (false && ('],
+    ["r._copying.clipboardData.setData('text/plain',text)", 'null'],
+    ["document.addEventListener('beforecut', clipboardReady);", ''],
+    ['if (n._clipboard?.[type]) return n;', 'if (n._clipboard?.[type]) n._clipboard[type](e);'],
+  ], {grants: ['clipboard.write']});
+}, 60000);
+
 test('a press is told to each element that hears it, and only a drag takes the pointer', async () => {
   await published(`component App:
   state log = ""
@@ -1313,5 +1389,111 @@ test('a page preview ends once, and a cancelled drag returns to the saved page',
     ["(e.type!=='pointerup'&&handlers.pointercancel)", 'handlers.pointercancel'],
     // A cancelled press for an element that hears no press.
     ["||type==='pointercancel')return handlers", ')return handlers'],
+  ]);
+}, 60000);
+
+test('a key, a press and a pointer say what they were meant for and what sent them', async () => {
+  await published(`component App:
+  state seen = ""
+  state prevents = true
+  action heard(key: string, e: KeyboardEvent):
+    seen = \`\${key} \${e.target}\${e.defaultPrevented ? " prevented" : ""}\${e.getModifierState("CapsLock") ? " caps" : ""}\${e.getModifierState("Shift") ? " shift" : ""}\`
+  action used(key: string, e: KeyboardEvent):
+    if e.target == "first" && key == "ArrowDown":
+      preventDefault()
+  action pressed(e: MouseEvent):
+    seen = \`press \${e.target}[\${e.pointerType}]\${e.defaultPrevented ? " prevented" : ""}\${e.getModifierState("NumLock") ? " num" : ""}\`
+  action down(e: PointerEvent):
+    seen = \`\${seen}|\${e.target} \${e.isPrimary ? "first" : "other"} \${e.width}x\${e.height}\${e.getModifierState("CapsLock") ? " caps" : ""}\`
+  action clear:
+    seen = ""
+  action moved(e: PointerEvent):
+    seen = \`\${e.movementX},\${e.movementY}\`
+  view:
+    column:
+      column keydown=heard:
+        column keydown=used:
+          input id="first" aria-label="First"
+          input id="second" aria-label="Second"
+          button "Unnamed"
+      button id="save" press=pressed:
+        text "Save" id="label"
+        text "now"
+      button "Clear" press=clear
+      box id="pad" aria-label="Pad" role="group" width=300 height=200 pointerdown=down
+      box aria-label="Track" role="group" width=300 height=100 pointermove=moved
+      text seen testId="seen"
+`, async page => {
+    const seen = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
+    const client = await page.context().newCDPSession(page);
+    const key = (type, name, modifiers = 0) => client.send('Input.dispatchKeyEvent', {type, key: name, code: name, modifiers});
+    await page.getByLabel('First').focus();
+    await page.keyboard.press('ArrowUp');
+    await seen('ArrowUp first');
+    await page.keyboard.press('ArrowDown');
+    await seen('ArrowDown first prevented');
+    await page.getByLabel('Second').focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await seen('ArrowDown second shift');
+    await page.getByRole('button', {name: 'Unnamed'}).focus();
+    await page.keyboard.press('ArrowDown');
+    await seen('ArrowDown ');
+    await page.getByRole('button', {name: 'Save now'}).focus();
+    await page.keyboard.press('Enter');
+    await seen('press save[]');
+    await page.getByText('Save', {exact: true}).click();
+    await seen('press label[mouse]');
+    await page.getByText('now', {exact: true}).click();
+    await seen('press save[mouse]');
+    const touch = (type, points) => client.send('Input.dispatchTouchEvent', {type, touchPoints: points});
+    const at = async label => {
+      const {x, y} = await page.getByLabel(label).boundingBox();
+      return [x, y];
+    };
+    const label = await page.getByText('Save', {exact: true}).boundingBox();
+    const [lx, ly] = [label.x + label.width / 2, label.y + label.height / 2];
+    await touch('touchStart', [{x: lx, y: ly}]);
+    await touch('touchEnd', []);
+    await seen('press label[touch]');
+    await page.getByRole('button', {name: 'Clear'}).click();
+    await seen('');
+    const [x, y] = await at('Pad');
+    const one = {x: x + 40, y: y + 40, id: 1, radiusX: 8, radiusY: 6}, two = {x: x + 160, y: y + 60, id: 2, radiusX: 5, radiusY: 5};
+    await touch('touchStart', [one]);
+    await touch('touchStart', [one, two]);
+    await touch('touchEnd', []);
+    await seen('|pad first 16x12|pad other 10x10');
+    const [tx, ty] = await at('Track');
+    await page.mouse.move(tx + 20, ty + 20);
+    await page.mouse.move(tx + 50, ty + 27);
+    await seen('30,7');
+    // The protocol cannot turn on a lock key.
+    await page.evaluate(() => {
+      const send = (id, event) => document.getElementById(id).dispatchEvent(event);
+      send('second', new KeyboardEvent('keydown', {key: 'a', bubbles: true, modifierCapsLock: true}));
+    });
+    await seen('a second caps');
+    // Other code of the page can answer a click first.
+    await page.evaluate(() => {
+      const save = document.getElementById('save');
+      save.addEventListener('click', e => e.preventDefault(), {capture: true, once: true});
+      save.dispatchEvent(new PointerEvent('click', {bubbles: true, cancelable: true, detail: 1, pointerType: 'pen', modifierNumLock: true}));
+    });
+    await seen('press save[pen] prevented num');
+    // Other code can also send a click to a text node, which has no `closest`.
+    await page.evaluate(() => {
+      const text = document.createTreeWalker(document.getElementById('label'), NodeFilter.SHOW_TEXT).nextNode();
+      text.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+    });
+    await seen('press []');
+  }, undefined, [
+    ['!!e.isPrimary', 'true'],
+    ['if(every&&!e.isPrimary', 'if(false'],
+    ["pointerType??(e.detail?'mouse':'')", "pointerType||'mouse'"],
+    ["closest?.('[id]')?.id??'',e.defaultPrevented", "id??'',e.defaultPrevented"],
+    ['e.width??1', '1'],
+    ['e.height??1', '1'],
+    [',e.movementX', ',0'],
+    [',e.movementY', ',0'],
   ]);
 }, 60000);

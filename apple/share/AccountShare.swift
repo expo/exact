@@ -1,7 +1,8 @@
 import UIKit
 
-/// The scene of an account app that takes shares. A change of login replaces the view and forgets
-/// what the app persisted, so a person who signs in from the page of a share gets that page again.
+/// The scene of an account app that takes shares. A change of login replaces the view and does
+/// not carry over what the app persisted, so a person who signs in from the page of a share gets
+/// that page again.
 @MainActor
 final class AccountShare: AccountOriginStartup {
   /// The page of the share, from the pump that commits the login until the login's view opens.

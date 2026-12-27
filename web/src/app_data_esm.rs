@@ -1038,7 +1038,8 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     let source_name = plan.str(row.source);
     let encoded_args = arguments(plan, row)?;
     let gates = crate::resource::sources::gates(plan, row)?;
-    let decode = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
+    let app = crate::resource::sources::app_reply(plan, row);
+    let decode = crate::resource::sources::decode_app(plan, row.ty, plan.str(row.name), app)?;
     // Use the same provider lookup as the dispatcher. Loading app.ts does
     // not make package operations exports of that module on a refresh.
     // A page can close this gate. Calls sharing its module also need to
@@ -1062,14 +1063,6 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
         gate,
         quote(source_name),
     ))
-}
-
-/// Whether this is an operation of a package whose calls wait for a person.
-fn waits(plan: &Plan, name: &str) -> bool {
-    plan.module_named(name).is_some_and(|row| {
-        let extension = crate::modules::row_name(plan, row);
-        plan.facts.modules.waits(extension)
-    })
 }
 
 /// Emit the lazy ESM dispatcher for app exports and typed package operations.
@@ -1096,13 +1089,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         if let Some(row) = plan.module_named(name) {
             let extension = quote(crate::modules::row_name(plan, row));
             let operation = quote(plan.str(row.declared));
-            let (takes, args) = if waits(plan, name) {
-                ("a,signal", "[a],signal")
-            } else {
-                ("...a", "a")
-            };
             providers.push(format!(
-                "[{}]:({takes})=>$modHost.call({extension},{operation},{args}).then(answer)",
+                "[{}]:(a,signal)=>$modHost.call({extension},{operation},a?[a]:[],signal).then(answer)",
                 quote(name)
             ));
         }
@@ -1238,9 +1226,12 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         }
     });
     let misfit = crate::resource::sources::misfit(plan);
+    let fields = optional(crate::resource::sources::app_records(plan), || {
+        crate::resource::sources::engine_words(plan, crate::resource::sources::APP_FIELDS.into())
+    });
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
-        "{stream}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
+        "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
          function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
          let $appMod=null,$appModP=null,{counter}$appPending=[];\
          {dispatch}{loader}\
@@ -1335,15 +1326,22 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
             }
         }
         let exports = &plan.facts.app_module.exports;
-        let waiting: Vec<_> = exports.iter().filter(|name| waits(plan, name)).collect();
-        if !waiting.is_empty() && runtime.contains("async function appMutationStart(") {
-            // A cancelled mutation ends the call, which closes the package's window.
+        let packages = exports.iter().any(|name| plan.module_named(name).is_some());
+        if packages && runtime.contains("async function appMutationStart(") {
+            // A cancelled mutation aborts its package call.
             runtime.patch(
                 "const call = module[appSource];",
-                &format!(
-                    "const run=module[appSource],\
-                     call={waiting:?}.includes(appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;"
-                ),
+                "const run=module[appSource],\
+                 call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;",
+            )?;
+        }
+        if crate::resource::sources::app_records(plan)
+            && runtime.contains("function appMutationReply(")
+        {
+            let app = choose(packages, "!Object.hasOwn($packageCalls,source)", "1");
+            runtime.patch(
+                ".decode(reply.value)",
+                &format!(".decode(reply.value,{app})"),
             )?;
         }
         if crate::resource::sources::keyed(plan) {

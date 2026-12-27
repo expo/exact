@@ -171,10 +171,19 @@ internal class ExactFieldHost(
             super.onFocusChanged(focused, direction, previous)
         }
 
+        /**
+         * Each Enter ends an `input`. TextView types a line break for one with a modifier, and before
+         * API 30 for the one of the number pad.
+         */
+        private fun inputKey(event: KeyEvent): KeyEvent = if (!isSingleLine || !event.isEnter) returnKey(event) else KeyEvent(
+            event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_ENTER, event.repeatCount, 0,
+            event.deviceId, event.scanCode, event.flags, event.source,
+        )
+
         // A keyboard can hold the press back while it edits, and let the release through.
         override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
             if (event.isEnter && event.repeatCount == 0) enterDown = true
-            val sent = returnKey(event)
+            val sent = inputKey(event)
             val handled = super.onKeyDown(sent.keyCode, sent)
             if (enterDown && event.downTime == earlyRelease) onKeyUp(keyCode, KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
             return handled
@@ -187,7 +196,7 @@ internal class ExactFieldHost(
             val moves = enterDown && binding?.acceptsSubmit != true
             enterDown = false
             if (!moves) return true
-            val sent = returnKey(event)
+            val sent = inputKey(event)
             return super.onKeyUp(sent.keyCode, sent)
         }
 
@@ -599,12 +608,24 @@ internal class ExactFieldHost(
     ) {
         if (!ExactPredictiveBack.ENABLED) return
         val hadActive = predictiveBackFrame != null
+        val wasOver = predictiveBackFrame?.over == true
         predictiveBackFrame = frame
         predictiveBackOutgoingRootId = if (frame != null) outgoingRootId else 0
         predictiveBackOutAbsXPx = if (frame != null) outgoingAbsXPx else 0f
         predictiveBackOutAbsYPx = if (frame != null) outgoingAbsYPx else 0f
         if (frame == null && !hadActive) return
+        if (wasOver || frame?.over == true) syncTransforms()
         refreshPredictiveBackTransforms()
+    }
+
+    /**
+     * How much an old page that goes away shows of this field. Fields are over the canvas and so over
+     * that page, except inside a scroller, where the canvas draws them.
+     */
+    private fun uncovered(id: Int): Float {
+        val frame = predictiveBackFrame
+        if (!ExactPredictiveBack.ENABLED || frame == null || !frame.over || placement.port != 0) return 1f
+        return if (ExactPredictiveBack.isDescendantOrSelf(scene, id, predictiveBackOutgoingRootId)) frame.incomingAlpha else 1f
     }
 
     fun clearPredictiveBackTransform() {
@@ -621,6 +642,7 @@ internal class ExactFieldHost(
             val edit = binding.view
             val bounds = binding.bounds
             if (frame != null &&
+                !frame.over &&
                 outId != 0 &&
                 bounds.height > 0 &&
                 ExactPredictiveBack.isDescendantOrSelf(scene, id, outId)
@@ -793,6 +815,8 @@ internal class ExactFieldHost(
         val id = binding.id
         val edit = binding.view
         edit.binding = binding
+        // An alert has no canvas of its own.
+        if (KEY_SURFACES) (canvasView ?: (context as? ExactActivity)?.canvasView)?.let { edit.hearKeys(it, id) }
         if (CANVAS_SCROLL && rootLayout is FieldScrollLayout && canvasView != null) {
             // The canvas draws editors inside scroll ports.
             edit.setOnScrollChangeListener { _, _, _, _, _ ->
@@ -943,7 +967,7 @@ internal class ExactFieldHost(
         val lPx = (placement.x * density).roundToInt()
         val tPx = (placement.y * density).roundToInt()
         val edit = binding.view
-        edit.alpha = placement.alpha
+        edit.alpha = placement.alpha * uncovered(node.id)
         if (rootLayout is FieldScrollLayout) {
             rootLayout.assignPort(edit, placement.port)
             if (placement.port != 0) {

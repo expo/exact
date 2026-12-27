@@ -5,7 +5,7 @@ use exact_module_schema::local::{self, media};
 use serde_json::{json, Value};
 use swift_link::SwiftLinkInputs;
 
-mod choices;
+pub(super) mod choices;
 pub(crate) mod declared;
 pub(crate) mod own;
 
@@ -46,6 +46,10 @@ fn intent(ctx: &SwiftLinkInputs<'_>) -> PathBuf {
     ctx.out.join("RecordingIntent.swift")
 }
 
+fn placed(ctx: &SwiftLinkInputs<'_>) -> PathBuf {
+    ctx.out.join("PlacedWidgets.swift")
+}
+
 /// What Xcode reads of App Intents in a Swift module.
 const INTENTS: &str = r#"["AnyResolverProviding", "AppEntity", "AppEnum", "AppIntent", "AppIntentsPackage", "AppShortcutProviding", "AppShortcutsProvider", "DynamicOptionsProvider", "EntityQuery", "IntentValueQuery", "Resolver", "TransientEntity"]"#;
 
@@ -68,6 +72,12 @@ pub(super) fn link(
     sources: &mut Vec<PathBuf>,
     args: &mut Vec<String>,
 ) -> Result<()> {
+    if let Some(swift) = &ctx.own.placed_widgets {
+        fs::write(placed(ctx), swift)?;
+        fs::write(ctx.out.join("protocols.json"), INTENTS)?;
+        collect(ctx, args, "app");
+        sources.push(placed(ctx));
+    }
     let_or_return!(Some(control) = ctx.manifest.json.pointer("/controls/0") => Ok(()));
     let title = control["title"].as_str().unwrap();
     let kind = control["kind"].as_str().unwrap();
@@ -189,6 +199,11 @@ pub(super) fn package(
     app: &exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     return_if!(own::package(ctx, opts, app)? => Ok(()));
+    if ctx.own.placed_widgets.is_some() {
+        let system = (ctx.minimum_os, ctx.triple);
+        let (module, files) = (&opts.module_name, [placed(ctx)]);
+        extract(ctx, system, ctx.bundle, module, "app", &files)?;
+    }
     return_if!(ctx.manifest.json.get("controls").is_none() => declared::package(ctx, opts, app));
     metadata(ctx, ctx.bundle, &opts.module_name, "app")?;
     opts.live_activities = true;

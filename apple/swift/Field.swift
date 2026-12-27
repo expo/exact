@@ -120,7 +120,6 @@ extension SessionView {
   }
   @inline(__always) func restoresText<T>(_ input: T) -> Bool { false }
   @inline(__always) func settleFieldLength<T>(_ input: T) {}
-  @inline(__always) func lengthLimit<T>(_ input: T) -> Int? { nil }
   @inline(__always) func syncFieldPaste<T>(_ input: T, _ flags: UInt32) {}
   @inline(__always) func forgetFieldLength<T>(_ input: T) {}
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
@@ -131,6 +130,9 @@ extension SessionView {
   ) {}
   @inline(__always) func clearTextInputChange<T>(_ id: T) {}
   @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
+  @inline(__always) func beginComposition<T>(
+    _ input: T, _ head: Int, _ tail: Int, _ events: UInt32
+  ) -> Bool { false }
   @inline(__always) func forgetMarkedRange<T>(_ input: T) {}
   @inline(__always) func retireDecorations<T>(_ input: T) {}
   @inline(__always) func observeMarkedRange<T>(_ input: T, beforeWrite: String? = nil) {}
@@ -169,6 +171,7 @@ extension SessionView: UITextFieldDelegate {
   }
   func installField(_ field: UITextField, inPrompt: Bool = false) {
     field.delegate = self
+    watchSuggestions(self, field)
     if !inPrompt {
       field.addTarget(self, action: #selector(finishPlainField(_:)), for: .editingDidEndOnExit)
     }
@@ -288,7 +291,10 @@ extension SessionView: UITextFieldDelegate {
   func retireField(_ id: UInt32, _ input: TextInputView) {
     forgetMarkedRange(input)
     retireDecorations(input)
-    if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
+    if let field = input as? UITextField {
+      retireSuggestions(self, field)
+      clearUnpostedFieldCapture(field)
+    }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
     fieldCompletion(input, .cancel)
     forgetFieldLength(input)
@@ -487,6 +493,10 @@ extension SessionView: UITextFieldDelegate {
   }
   // RangeCommits.swift supplies the TextInputView overload when the plan selects it.
   @inline(__always) private func editorChanged<T>(_: T) {}
+  func suggestionChanged(_ field: UITextField) {
+    editorChanged(field)
+    selectionObserver(field)?.observe(field)
+  }
   @objc func edit(_ field: UITextField) {
     textInputDidEdit(field)
   }
@@ -565,3 +575,7 @@ extension SessionView: UITextFieldDelegate {
     }
   #endif
 }
+
+@inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+
+@inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}

@@ -213,7 +213,7 @@ function makeStyledEditor(maxLength, value) {
   };
   // The page binds no `beforeinput`, so it links the other branch.
   const unbound = /\/\*beforeinput\{\*\/[^]*?\/\*\}else\{\*\/([^]*?)\/\*\}beforeinput\*\//g;
-  const sources = ['editor.js', 'styled_editor.js']
+  const sources = ['editor.js', 'replace-editor.js', 'styled_editor.js']
     .map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8').replace(unbound, '$1'));
   const Observer = class { observe() {} takeRecords() { return []; } };
   const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'MutationObserver', 'liveReader',
@@ -270,7 +270,7 @@ test('a toolbar command leaves a native field over its maxlength as it was', () 
     },
   };
   const window = { addEventListener: (_, run) => { heard = run; }, removeEventListener() {} };
-  const source = readFileSync(resolve(root, 'web/src/editor.js'), 'utf8');
+  const source = readFileSync(resolve(root, 'web/src/replace-editor.js'), 'utf8');
   const replaceEditor = new Function('document', 'window', 'r', `${source}\nreturn replaceEditor;`)(document, window, { addEventListener() {} });
   replaceEditor(field, 'x hello world', [2, 7], 2, 11);
   expect(field.value).toBe('x **hello** world');

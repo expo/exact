@@ -270,6 +270,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         // The windows that wait open here too: the primed read goes with the scope.
         let opened = store.backend().trying(|| {
             let mut door = W::launch(config, product, store, directories, wake)?;
+            #[cfg(all(target_vendor = "apple", exact_root_settings))]
+            door.set_account_settings(exact_apple_session::account_settings);
             W::opened(&mut door, &self.shown);
             Ok(door)
         });

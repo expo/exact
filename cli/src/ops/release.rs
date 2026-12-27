@@ -349,6 +349,13 @@ fn build_ios(
     }
 
     if !classification.stampable && !module_link {
+        // For what no iOS app can hold, the check gives the source line and the repair.
+        let mut target = request.clone();
+        target.host = Some("ios");
+        let (checked, _) = super::check::check_source(&target, "app.contract", false, None);
+        if Verdict::of(&checked.findings, request.flag("strict")) != Verdict::Pass {
+            return Outcome::refused(checked.findings);
+        }
         let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
         let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
         let lost = "No iOS development bundle was stamped.";
@@ -434,11 +441,16 @@ fn build_ios(
         }
         Ok(res) => res,
         Err(e) => {
+            if e.code == "stamp.module-link" {
+                if let Some(d) = crate::module_error(&request.cwd, &e.message, &request.argv) {
+                    return Outcome::refused(vec![d]);
+                }
+            }
             return refuse(
                 e.to_string(),
                 "Inspect host pack and app plan with --plan --json",
                 &plan,
-            )
+            );
         }
     };
 
@@ -553,8 +565,14 @@ fn build_admitted(request: &Request) -> Outcome {
                     }
                 }
             } else {
-                exact_apple_tool::build::actor::link(request)
-                    .unwrap_or_else(|err| err.outcome_of(request.argv.clone()))
+                exact_apple_tool::build::actor::link(request).unwrap_or_else(|err| {
+                    if let exact_apple_tool::Failure::Internal(log) = &err {
+                        if let Some(d) = crate::module_error(&request.cwd, log, &request.argv) {
+                            return Outcome::refused(vec![d]);
+                        }
+                    }
+                    err.outcome_of(request.argv.clone())
+                })
             };
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
@@ -819,6 +837,9 @@ fn build_mobile(
     outcome.findings = check.findings;
     if !plan && blockers.is_empty() {
         return build_android(request, root.as_deref(), outcome).unwrap_or_else(|message| {
+            if let Some(d) = crate::module_error(&request.cwd, &message, &request.argv) {
+                return Outcome::refused(vec![d]);
+            }
             Outcome::refused(vec![Diagnostic::new(ids::BUILD_ANDROID_REFUSED, message)
                 .lost("No new Android APK was published.")
                 .fix(Fix::command(
@@ -904,8 +925,18 @@ fn build_android(
         if !built.status.success() {
             let diagnostic = String::from_utf8_lossy(&built.stderr);
             // A single module refusal can span every archive in the app.
-            if let Some((_, report)) = diagnostic.split_once("exact-android-tool: ") {
+            if let Some((compiler, report)) = diagnostic.split_once("exact-android-tool: ") {
+                // The same pipe carries warnings from building the Android host.
+                for line in compiler
+                    .split_inclusive('\n')
+                    .skip_while(|line| !build_log::starts(line, "error"))
+                {
+                    eprint!("{line}");
+                }
                 return Err(report.trim_end().into());
+            }
+            if let Some(d) = crate::module_error(app, &diagnostic, &request.argv) {
+                return Ok(Outcome::refused(vec![d]));
             }
             return Err(format!(
                 "Android build failed ({}).\n{}",

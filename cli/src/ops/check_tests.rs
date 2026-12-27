@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn a_buffering_handler_gets_one_repair_on_each_unsupported_target() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    for (host, element, key) in [
+        ("ios", "video", "handlers.audio-target"),
+        ("android", "column", "handlers.event.waiting"),
+        ("macos", "video", "handlers.event.waiting"),
+        ("macos", "audio", "node.Audio"),
+    ] {
+        let source = format!(
+            "component App:\n  state busy = false\n  action wait:\n    busy = true\n  view:\n    {element} waiting=wait\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host} {element}: {:?}", out.findings)
+        };
+        assert_eq!(issue.actual.as_deref(), Some(key), "{issue:?}");
+        assert_eq!(issue.range.as_ref().unwrap().line, 6);
+        if key != "node.Audio" {
+            assert_eq!(issue.expected.as_deref(), Some(ios::AUDIO_BUFFER_HINT));
+        }
+    }
+}
+
+#[test]
 fn an_unattached_filter_does_not_borrow_a_valid_siblings_range() {
     let source = r#"component App:
   view:
@@ -291,6 +317,25 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
         let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
         crate::run(&args, app.path()).findings
     };
+    write(
+        "app.contract",
+        r#"type Placement = { family: string }
+type Placed = { readAt: number?, placements: Placement[] }
+component Gym:
+  resource placed = placedWidgets(kind="next") as shape Placed
+  view:
+    text "${placed.placements.length}"
+"#,
+    );
+    for host in ["android", "web", "macos", "linux", "windows"] {
+        let findings = run(&format!("check {host}"));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("`placedWidgets` is unavailable")),
+            "{host}: {findings:?}"
+        );
+    }
     let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
     let findings = run("check ios --strict");

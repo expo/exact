@@ -660,12 +660,13 @@ fn typecheck(links: &str) -> Result<(), String> {
     .map(|file| format!("#include \"{}\"\n", manifest().join(file).display()))
     .concat();
     let header = write("Bridge.h", &header);
+    let scene = include_str!("../../page/AccountPage.swift");
+    let hooks = read("Hooks.swift");
+    let registry = format!("import UIKit\n{auth}\n{hooks}{scene}{links}");
+    assert_eq!(registry.matches("import UIKit").count(), 1);
     let sources = [
         write("App.swift", APP),
-        write(
-            "Links.swift",
-            &format!("import UIKit\n{auth}\n{}{links}", read("Hooks.swift")),
-        ),
+        write("Links.swift", &registry),
         write("AccountOriginHost.swift", &read("AccountOriginHost.swift")),
         write(
             "AccountOriginStartup.swift",

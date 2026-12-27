@@ -72,6 +72,7 @@ struct RangeCommit {
   /// Nil if an end of the range is past `source` or inside a character. If the range is still
   /// selected, the caret goes behind the new text. Any other selection stays on its text.
   func edit(_ source: String, selected: NSRange, singleLine: Bool) -> TextReplacement? {
+    guard words[3] <= words[4] else { return nil }
     let edit = TextReplacement(
       node: node, range: range, text: replacement ?? "", mode: selected == range ? 3 : 5)
     guard edit.ranges(in: source, selected: selected)?.target == range else { return nil }

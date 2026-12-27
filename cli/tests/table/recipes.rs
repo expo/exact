@@ -1,7 +1,7 @@
 //! Compile the same examples as the guide tests through each named target's
 //! presenter or web publisher. A syntax check alone accepts a sequence clock.
 use super::examples::{self, Block};
-use super::Scratch;
+use super::{finding, run, Scratch};
 use std::fs;
 use std::path::Path;
 
@@ -474,5 +474,43 @@ fn the_guide_reads_an_amount_of_money_as_one_sum_or_refuses_it() {
         let args: Vec<_> = args.iter().map(|a| (*a).into()).collect();
         let out = exact_cli::run(&args, &app.0);
         assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn the_controls_guide_lists_the_set_roles_that_ios_refuses() {
+    let guide = include_str!("../../../docs/site/pages/controls.md");
+    let (_, table) = guide.split_once("| Roles | Refused on |\n").unwrap();
+    let (table, _) = table.split_once("\n\n").unwrap();
+    let refused: Vec<_> = table.lines().filter(|row| row.ends_with("iOS |")).collect();
+    let app = |item: &str| {
+        format!(
+            r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    column role="group" aria-label="Teas":
+      {item}
+"#
+        )
+    };
+    let button = |role| format!(r#"button "Assam" role="{role}" press=pick"#);
+    let row = |role| format!("row role=\"{role}\" press=pick:\n        text \"Assam\"");
+    let group = r#"row role="listbox" aria-label="Teas""#.to_owned();
+    for (role, listed, items) in [
+        ("option", false, vec![button("option"), row("option")]),
+        ("treeitem", true, vec![button("treeitem"), row("treeitem")]),
+        ("listbox", true, vec![group]),
+    ] {
+        let named = refused.iter().any(|row| row.contains(&format!("`{role}`")));
+        assert_eq!(named, listed, "{role}");
+        for item in items {
+            let source = app(&item);
+            let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+            let refusal = finding(&out, &format!("host.ios.unpresented-role.{role}"));
+            assert_eq!(refusal.is_some(), listed, "{item}: {:?}", out.findings);
+            assert_eq!(out.exit_code == 0, !listed, "{item}: {:?}", out.findings);
+        }
     }
 }
