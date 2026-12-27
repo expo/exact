@@ -268,7 +268,7 @@ Separate the steps with `;`.
 
 | Step | What it does |
 | --- | --- |
-| `press:<testId>` | Presses a mounted, enabled button or link once. |
+| `press:<testId>` | Presses a mounted, enabled button, link, checkbox or switch once. |
 | `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
 | `wait:<milliseconds>` | Waits for that long. |
 | `wait-for:<testId>:<milliseconds>` | Waits until the element is mounted, for 1 to 60000 milliseconds at most. |
