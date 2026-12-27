@@ -1448,18 +1448,11 @@ else
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro"
-        if [ "$has_ibc" = "1" ]; then
-            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-ibex.pro"
-        fi
-        if [ "$has_hrefs" = "1" ]; then
-            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
-        fi
-        if [ "$has_delivery" = 1 ]; then
-            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
-        fi
-        if [ "$has_widgets" = 1 ]; then
-            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-widgets.pro"
-        fi
+        for option in "$has_ibc:ibex" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
+            if [ "${option%%:*}" = 1 ]; then
+                set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
+            fi
+        done
         if [ -f "$nv_stage/src/consumer-marker" ]; then
             python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \
                 "$stage/app-modules.jar" "$kotlin_stdlib"

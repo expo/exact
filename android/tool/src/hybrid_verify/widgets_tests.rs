@@ -1,6 +1,7 @@
 use super::*;
 use crate::hybrid_verify::widgets::*;
 use crate::widgets::CLASS;
+use std::collections::HashSet;
 
 const TREE: &str = "      E: application (line=2)\n";
 

@@ -14,8 +14,8 @@ const ANDROID: &str = "xmlns:android=\"http://schemas.android.com/apk/res/androi
 /// `widget/WidgetText.kt` measures with the same choices.
 const LINE: &str = "android:id=\"@+id/exact_widget_view\" android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\" android:includeFontPadding=\"false\"";
 
-/// The name of the class, the plan and the resources of a kind. Android
-/// knows a placed widget by its class, so the name does not depend on the order of the entries.
+/// The part of a kind in the names of its class, its plan and its resources. Android knows a placed
+/// widget by its class, so the name does not depend on the order of the entries.
 pub(crate) fn slug(kind: &str) -> String {
     kind.bytes().fold(String::new(), |mut hex, byte| {
         let _ = write!(hex, "{byte:02x}");
@@ -30,16 +30,15 @@ pub(crate) fn class(kind: &str) -> String {
     format!("{CLASS}{}", slug(kind))
 }
 
-/// The cells of the smallest and of the largest family.
-fn cells(widget: &Widget) -> [(u32, u32); 2] {
+/// The cells of the smallest family.
+fn cells(widget: &Widget) -> (u32, u32) {
     let of = |family: &String| match family.as_str() {
         "systemSmall" => Some((2, 2)),
         "systemMedium" => Some((4, 2)),
         family => family.starts_with("system").then_some((4, 4)),
     };
-    let mut cells: Vec<_> = widget.families.iter().filter_map(of).collect();
-    cells.sort_unstable();
-    [cells[0], cells[cells.len() - 1]]
+    let cells = widget.families.iter().filter_map(of).min();
+    cells.expect("the check leaves out a widget without a family for the home screen")
 }
 
 fn escape(text: &str) -> String {
@@ -70,11 +69,14 @@ fn literal(text: &str) -> String {
 /// The file that tells Android the sizes of a widget. The size of `n` cells is `70n - 30`:
 /// https://developer.android.com/develop/ui/views/appwidgets/layouts
 fn provider(widget: &Widget, categories: &str) -> String {
-    let [first, _] = cells(widget);
+    let (across, down) = cells(widget);
     let (dp, slug) = (|cells: u32| 70 * cells - 30, slug(&widget.kind));
     format!(
         "<appwidget-provider {ANDROID}\n    android:minWidth=\"{0}dp\" android:minHeight=\"{1}dp\" android:targetCellWidth=\"{2}\" android:targetCellHeight=\"{3}\"\n    android:minResizeWidth=\"{0}dp\" android:minResizeHeight=\"{1}dp\" android:resizeMode=\"horizontal|vertical\"\n    android:widgetCategory=\"{categories}\" android:description=\"@string/exact_widget_{slug}_description\"\n    android:initialLayout=\"@layout/exact_widget_{slug}\" android:previewLayout=\"@layout/exact_widget_{slug}\" />\n",
-        dp(first.0), dp(first.1), first.0, first.1,
+        dp(across),
+        dp(down),
+        across,
+        down,
     )
 }
 
