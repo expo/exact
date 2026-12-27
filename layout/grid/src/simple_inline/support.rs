@@ -40,6 +40,8 @@ pub(super) struct PlacedGridItem {
     pub(super) nat_size: [LayoutUnit; 2],
     pub(super) nat: ItemNat,
     pub(super) obs_serial: u64,
+    /// What an automatic column read of the item, and the `enough` it asked with.
+    pub(super) widths: Option<(MinMaxSizes, LayoutUnit)>,
 }
 
 /// Releases any speculatively built child container fragments if the fast path bails out.
@@ -266,27 +268,28 @@ pub(super) fn accumulate_simple_col(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     cols: &mut [crate::tracks::Track],
-) -> Option<()> {
+) -> Option<Option<MinMaxSizes>> {
     use crate::tracks::Breadth;
     let calc = ctx.tree.calc_table();
     let touches_auto = cols.iter().any(|col| col.max == Breadth::Auto);
     let [col] = cols else {
-        return (!touches_auto).then_some(());
+        return (!touches_auto).then_some(None);
     };
     if !touches_auto && !matches!((col.min, col.max), (Breadth::Auto, Breadth::Flex(_))) {
-        return Some(());
+        return Some(None);
     }
     let m = signed_h_margin(cs, calc)?;
     let own_minimum = own_minimum(cs, calc)?;
-    let sizes = if touches_auto || own_minimum.is_none() {
+    let read = if touches_auto || own_minimum.is_none() {
         let enough = match enough {
             LayoutUnit::MIN | LayoutUnit::MAX => enough,
             _ => crate::unit(i64::from(enough.raw()) - i64::from(m.raw())),
         };
-        item_widths(ctx, ch, env, enough, cold, budget)?
+        Some(item_widths(ctx, ch, env, enough, cold, budget)?)
     } else {
-        MinMaxSizes::default()
+        None
     };
+    let sizes = read.unwrap_or_default();
     let min_contrib = match col.min {
         Breadth::Fixed(_) => LayoutUnit::ZERO,
         Breadth::MinContent => sizes.min_content + m,
@@ -302,7 +305,39 @@ pub(super) fn accumulate_simple_col(
             col.limit = Some(max_contrib);
         }
     }
-    Some(())
+    Some(read)
+}
+
+/// The content widths that an automatic column read of its item, for a record, and whether only
+/// the wider counted: an item of a given width has none. `None` if a record cannot hold them.
+pub(super) type WidthsRead = Option<(Option<MinMaxSizes>, bool)>;
+
+pub(super) fn widths_read(
+    read: Option<(MinMaxSizes, LayoutUnit)>,
+    style: &BoxStyle,
+    column: LayoutUnit,
+    calc: &CalcTable,
+) -> WidthsRead {
+    let (sizes, enough) = read?;
+    if resolve_length(style.size[0], None, calc).ok()?.is_some() {
+        return Some((None, false));
+    }
+    let margin = signed_h_margin(style, calc)?;
+    // A minimum over what was enough is exact, and the column may be as wide as it is.
+    if enough == LayoutUnit::MIN || enough != LayoutUnit::MAX && sizes.min_content + margin > enough
+    {
+        return Some((Some(sizes), false));
+    }
+    // With room for the wider, no minimum counted, and it may not be exact.
+    let widest = MinMaxSizes {
+        min_content: LayoutUnit::ZERO,
+        max_content: sizes.max_content,
+    };
+    let room = column - margin;
+    // A percentage, which the content widths leave out, takes some of the room.
+    let mut edges = style.padding.iter().chain(&style.margin);
+    let whole = !edges.any(|side| side.reads_basis(calc));
+    (whole && sizes.max_content <= room).then_some((Some(widest), true))
 }
 
 #[inline]
@@ -476,31 +511,98 @@ pub(super) fn positioned_item_offset(
 /// earlier turn stands if it covers this one.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record_grid_child_obs(
-    arena: &FragmentArena,
+    ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     (parent, parent_run): (NodeKey, u64),
-    (ch, display): (NodeKey, Display),
+    ch: NodeKey,
     cols: &[crate::tracks::Track],
     (c0, c1, row_auto): (usize, usize, bool),
     (cid, child_run): (FragmentId, u64),
     (fitted, kept): (bool, bool),
+    widths: WidthsRead,
 ) {
     use crate::tracks::Breadth;
-    let child = (ch, display.child_solver(), child_run);
+    let info = ctx.tree.node_info(ch);
+    let style = info.style;
+    let child = (ch, style.display.child_solver(), child_run);
     let obs = ColdObs::layout((parent, Solver::Grid, parent_run), child, cid);
     let col_auto = cols[c0..c1]
         .iter()
         .any(|c| c.min == Breadth::Auto || c.max == Breadth::Auto);
     // An automatic track took its size from the item's content, which a layout that reads
-    // the track's size does not show.
-    let [reads_width, reads_height] = arena.with_space(cid, |_, space| {
-        [0, 1].map(|axis| space.fixed[axis].is_some() || space.percent_basis[axis].is_some())
+    // the track's size does not show. The height is recorded beside it.
+    let [reads_width, reads_height] = ctx.arena.with_space(cid, |_, space| {
+        let by_row = space.percent_basis[1].is_some() && !row_basis_independent(info.deps);
+        [
+            space.fixed[0].is_some() || space.percent_basis[0].is_some(),
+            space.fixed[1].is_some() || by_row,
+        ]
     });
-    let ineligible = fitted || (col_auto && reads_width) || (row_auto && reads_height);
-    let obs = ColdObs { ineligible, ..obs };
+    let hides_height = row_auto && reads_height;
+    let measured = hides_height
+        && style.size[1].is_auto()
+        && !style.uses_ratio()
+        && !style.leaf_sizing.is_replaced();
+    let ineligible =
+        widths.is_none() && (fitted || (col_auto && reads_width)) || (hides_height && !measured);
+    let (_, max_content_only) = widths.unwrap_or_default();
+    let mut obs = ColdObs {
+        ineligible,
+        measure_unconstrained_block: measured && !ineligible,
+        intrinsic_sizes: widths.and_then(|(sizes, _)| sizes).filter(|_| !ineligible),
+        max_content_only,
+        ..obs
+    };
+    let has_kids = !info.children.is_empty();
+    if obs.measure_unconstrained_block && has_kids {
+        cold.note_content_height();
+    }
     if !kept || !cold.observed(&obs) {
+        if obs.measure_unconstrained_block && !has_kids {
+            match keep_content_layout(ctx, cold, (ch, &info), &obs) {
+                Some(kept) => obs.content_kept = kept,
+                None => obs.ineligible = true,
+            }
+        }
         cold.record_obs(obs);
     }
+}
+
+/// Keeps the layout of a text or an empty item at the height that its row read. `false` where the
+/// one in `obs` equals it. A row makes the height definite, and an edit compares that too.
+#[inline(never)]
+fn keep_content_layout(
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    (ch, info): (NodeKey, &NodeInfo<'_>),
+    obs: &ColdObs,
+) -> Option<bool> {
+    let (arena, calc) = (ctx.arena, ctx.tree.calc_table());
+    let mut space = obs.content_space(arena);
+    let solved = if info.has_leaf {
+        let memos = &mut *cold.leaf_memos;
+        solve_leaf_grid_item(ctx.tree, ch, info.style, &mut space, false, memos, calc)
+    } else {
+        solve_empty_grid_item(info.style, &space, calc)
+    };
+    let laid_out = arena.with(obs.fragment, |f| (f.size.height, f.proof));
+    let solved = solved?;
+    if (solved.1, solved.4) == laid_out {
+        return Some(false);
+    }
+    let (child, padding) = childless_summary(info, solved);
+    let id = arena.insert_childless(
+        (ch, info),
+        &space,
+        child.size,
+        padding,
+        child.baselines,
+        child.bfc_block_offset,
+        child.proof,
+    );
+    cold.keep_layout(ch, obs.child_solver, id);
+    arena.release(id);
+    Some(true)
 }
 
 pub(crate) type ChildlessSolved = (
@@ -606,8 +708,8 @@ fn simple_stretch_fixed(
         };
         p(s0)? + p(s1)? + border
     };
-    if (cs.min_size[axis] == LengthValue::Auto || cs.min_size[axis].is_zero_px())
-        && cs.max_size[axis] == LengthValue::Auto
+    if (cs.min_size[axis].is_auto() || cs.min_size[axis].is_zero_px())
+        && cs.max_size[axis].is_auto()
     {
         return Some(available_size.max(edges));
     }
@@ -655,7 +757,7 @@ pub(super) fn simple_item_geometry(
             space.fixed[0] = fixed;
         } else if matches!(align[axis], AlignSelf::Stretch | AlignSelf::Normal)
             && !margin[axis].contains(&None)
-            && cs.size[axis] == LengthValue::Auto
+            && cs.size[axis].is_auto()
         {
             space.fixed[axis] = Some((
                 simple_stretch_fixed(cs, axis, avail, &space, calc)?,
@@ -664,7 +766,7 @@ pub(super) fn simple_item_geometry(
         }
         space.available[axis] = Available::Definite(avail);
     }
-    let fit_inline = space.fixed[0].is_none() && cs.size[0] == LengthValue::Auto;
+    let fit_inline = space.fixed[0].is_none() && cs.size[0].is_auto();
     Some(ItemGeometry {
         align,
         safe: alignments.map(|(_, safe)| safe),
@@ -980,7 +1082,7 @@ fn solve_empty_grid_item(
             definite[0] = definite[1];
         }
         if size[0].is_none() && size[1].is_none() {
-            if !space.ignore_own_bounds[0] && cs.min_size[1] != LengthValue::Auto {
+            if !space.ignore_own_bounds[0] && !cs.min_size[1].is_auto() {
                 min[0] = min[0].max(transfer(min[1], 0).min(max[0]));
             }
             if !space.ignore_own_bounds[0] && max[1] != LayoutUnit::MAX {

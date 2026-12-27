@@ -16,7 +16,7 @@ For example, a sound produces this message.
 Linux alpha supports static controls without tools, embedded surfaces or sounds
 ```
 
-Linux also refuses `looks` declarations and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
+Linux also refuses [`:active` looks](../styles.md#states) and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
 
 ## Install the tools
 
@@ -41,6 +41,20 @@ An app with [translations](../contract.md#translated-text), `exactTime()` or a c
 ```sh
 cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
 ```
+
+An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,transfers,wayland-desktop --bins
+```
+
+An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,event-streams,wayland-desktop --bins
+```
+
+The feature enlarges every app you build. Leave it out if none of your apps declares a stream.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 
@@ -109,6 +123,10 @@ cargo install --locked --profile linux --path host/linux --features local,sends,
 For an app with a collection, add `origin` to the features, and for one with an account add `account`. An app with Rust packages needs no other presenter, because `exact build` compiles its window and links the item.
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
+
+## Start a command-line tool
+
+An app can run a program that is installed on the computer, such as `git`, and show its output line by line. Install the `process` module and [name the programs in `app.json`](../../../@main/modules/AUTHORING.md#run-a-command-line-tool).
 
 ## Show a page in an iframe
 

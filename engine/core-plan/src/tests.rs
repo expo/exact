@@ -744,14 +744,17 @@ component App:
                 assert_eq!(lookup(key), None, "{key}");
             }
             if cfg!(any(not(exact_core_product), exact_native)) {
-                for key in [
+                let scrolls = ["style.scroll_timeline_name", "style.scroll_timeline_axis"];
+                let follows = [
                     "style.animation_timeline",
                     "style.animation_range",
                     "style.timeline_scope",
-                    "style.scroll_timeline_name",
-                    "style.scroll_timeline_axis",
                     "style.drag_timeline",
-                ] {
+                ];
+                // The Android canvas follows a drag but no scroller.
+                let drags = host != AdmissionHost::AndroidCanvas;
+                for key in (scrolls.iter()).chain(follows.iter().filter(|_| drags)) {
+                    let key = *key;
                     assert!(expected.remove(key), "{key}");
                     assert_eq!(lookup(key), None, "{key}");
                 }
@@ -776,9 +779,15 @@ component App:
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
             assert!(expected.insert("prop.decorations".into()));
         }
+        if host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("prop.textAxis".into()));
+        }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
+        }
+        if apple && crate::support::WRITING_SUGGESTIONS {
+            assert!(expected.insert("prop.writingSuggestions".into()));
         }
         for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
             expected.remove(key);
@@ -812,10 +821,18 @@ component App:
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
+        if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) {
+            assert!(expected.insert("table.dials".into()));
+        }
         if host == AdmissionHost::Portable {
             for edge in ["top", "right", "bottom", "left"] {
                 assert!(expected.remove(&format!("style.scroll_margin_{edge}")));
                 assert!(expected.remove(&format!("style.scroll_padding_{edge}")));
+            }
+        }
+        for prop in catalog::PROPS {
+            if lookup(&format!("prop.{}", prop.1)) == Some(Lower::Metadata) {
+                a_note_needs_no_link(host, prop.0);
             }
         }
         assert_eq!(classified.used.len(), keys.len());
@@ -828,6 +845,36 @@ component App:
             host == AdmissionHost::Gtk
         );
     }
+}
+
+/// A product links no part for a property that the host only notes, so the smallest one admits it,
+/// also in a branch.
+fn a_note_needs_no_link(host: AdmissionHost, prop: u16) {
+    let mut plan = contract::compile(
+        r#"component App:
+  state open = true
+  view:
+    column:
+      input aria-label="First" testId="first"
+      if open:
+        input aria-label="Second" testId="second"
+"#,
+    )
+    .unwrap();
+    let mut links = DYNAMIC;
+    links.property_mask = 0;
+    links.columns = None;
+    let missing = |plan: &Plan| {
+        let admitted = links.admit_linked_on::<false, { STATEFUL | STYLED }>(host, plan, |_, _| {});
+        admitted.unwrap().missing
+    };
+    let before = missing(&plan);
+    for b in plan.bindings.to_mut() {
+        if b.is_prop(exact_schema::PropId::TestId) {
+            b.id = prop;
+        }
+    }
+    assert_eq!(missing(&plan), before, "property {prop}");
 }
 
 #[test]
@@ -847,6 +894,11 @@ fn image_errors_require_a_provider_and_an_image_target() {
     let mut driver = images;
     driver.property_mask |= IMAGE_ERRORS;
     let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
+    let file = source.replace(
+        "image \"https://example.com/photo.png\"",
+        "input type=\"file\" aria-label=\"Import\"",
+    );
+    let file = contract::compile(&file).unwrap();
     let canvas = source.replace("image \"", "canvas surface=meter() aria-label=\"");
     let canvas = contract::compile(&canvas).unwrap();
     for (host, links) in [
@@ -867,6 +919,9 @@ fn image_errors_require_a_provider_and_an_image_target() {
             Some(&1)
         );
         use AdmissionHost::{AppKit, Gtk, UIKit};
+        let refused = inspect(&file).missing;
+        assert_eq!(refused.contains_key("handlers.file-error"), host != Gtk);
+        assert!(!refused.contains_key("handlers.error-target"));
         let surfaces = matches!(host, UIKit | AppKit | Gtk);
         assert_eq!(
             inspect(&canvas)

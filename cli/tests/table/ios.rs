@@ -1,5 +1,7 @@
 use super::{finding, finding_sites, run, Files};
-use std::path::Path;
+
+#[path = "ios/events.rs"]
+mod events;
 
 #[test]
 fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
@@ -71,7 +73,7 @@ fn a_host_typesets_a_text_in_its_language_or_names_lang() {
     ];
     for host in ["web", "android", "linux", "ios", "macos", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
-        if matches!(host, "web" | "android" | "linux") {
+        if host != "windows" {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
             continue;
         }
@@ -448,7 +450,7 @@ fn percentage_choices_name_only_inexact_literals_and_offer_admitted_values() {
     assert_eq!(overflow.range.as_ref().unwrap().line, 6);
     assert_eq!(overflow.actual.as_deref(), Some(key));
     assert!(!overflow.message.contains("percent"));
-    assert!(overflow.expected.is_none());
+    assert!(overflow.message.contains("a computed `overflow-x`"));
 }
 
 #[test]
@@ -680,6 +682,40 @@ component App:
     let location = "apple.permissions.NSLocationWhenInUseUsageDescription";
     assert!(finding(&out, location).is_some());
     assert!(finding(&out, microphone).is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_app_that_no_prebuilt_host_runs_is_told_the_command_that_does() {
+    let source = br#"use allowed from "local/where"
+component App:
+  mutation answer as shape bool
+  action locate:
+    send answer = allowed()
+  view:
+    column wakelock="screen":
+      button "Locate" press=locate
+"#;
+    let files: super::Files = &[
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app": {"id": "com.example.map", "name": "Map"}, "packages": ["local/where"]}"#,
+        ),
+        (
+            "modules/where/module.contract",
+            b"module:\n  async allowed() -> bool\n",
+        ),
+        ("modules/where/ios/Where.swift", b""),
+    ];
+    let (out, _) = run("exact check ios", files);
+    let warning = finding(&out, "modules").unwrap();
+    assert!(warning.message.contains("Omit `wakelock`"), "{warning:?}");
+    let commands: Vec<_> = warning.fixes.iter().map(|fix| format!("{fix:?}")).collect();
+    let [fix] = &commands[..] else {
+        panic!("{commands:?}");
+    };
+    assert!(fix.contains(r#"["exact", "dev", "ios"]"#), "{fix}");
 }
 
 #[test]
@@ -1176,95 +1212,6 @@ test "{status}":
 }
 
 #[test]
-fn clipboard_reads_answer_on_supported_hosts() {
-    let entry = include_str!("../../../modules/packages/clipboard/tests/paste/app.contract");
-    let manifest = include_str!("../../../modules/packages/clipboard/tests/paste/app.json");
-    let tests = include_bytes!("../../../modules/packages/clipboard/tests/paste/app.test.contract");
-    let files = [
-        ("app.json", manifest.as_bytes()),
-        ("app.contract", entry.as_bytes()),
-        ("app.test.contract", &tests[..]),
-    ];
-    for op in [
-        "exact check android",
-        "exact check linux",
-        "exact check web",
-        "exact test",
-    ] {
-        let (out, _) = run(op, &files);
-        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
-    }
-    let renamed = entry
-        .replace("use readText,", "use readText as clip,")
-        .replace("= readText()", "= clip()");
-    for (host, instead) in [
-        ("ios", "`paste`"),
-        ("macos", "`paste`"),
-        ("windows", "paste into"),
-    ] {
-        for entry in [entry, &renamed] {
-            let (out, _) = run(
-                &format!("exact check {host}"),
-                &[files[0], ("app.contract", entry.as_bytes())],
-            );
-            let [refusal] = &out.findings[..] else {
-                panic!("{host}: {:?}", out.findings)
-            };
-            let text = format!("{refusal:?}");
-            for part in [
-                "contract-module-target-unsupported",
-                "`readText` from `@exact/clipboard`",
-                "Android, Linux and the web",
-                instead,
-            ] {
-                assert!(text.contains(part), "{host}: {text}");
-            }
-        }
-    }
-    // A saved plan is refused with the sentence of its source, whatever host it was built for.
-    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../modules/packages/clipboard/tests/paste/app.contract");
-    for built in ["android", "web"] {
-        let contract::PortCompiled::Ordinary(plan, _) =
-            contract::compile_path_ported_for_target(&app, built).unwrap()
-        else {
-            panic!()
-        };
-        for host in ["ios", "macos", "windows"] {
-            let errors = contract::check_plan_target(&plan, host, None, &app).unwrap_err();
-            let [error] = &errors[..] else {
-                panic!("{host}: {errors:?}")
-            };
-            let refusal =
-                format!("`readText` from `@exact/clipboard` is not available on `{host}`");
-            assert!(error.message.contains(&refusal), "{}", error.message);
-        }
-        for host in ["android", "linux"] {
-            assert!(contract::check_plan_target(&plan, host, None, &app).is_ok());
-        }
-    }
-    let ungranted = manifest.replace(r#""clipboard.read", "#, "");
-    // A host that refuses the call must not ask for its grant.
-    for host in ["ios", "macos", "windows"] {
-        let (out, _) = run(
-            &format!("exact check {host}"),
-            &[("app.json", ungranted.as_bytes()), files[1]],
-        );
-        let findings = format!("{:?}", out.findings);
-        assert_eq!(out.findings.len(), 1, "{host}: {findings}");
-        assert!(!findings.contains("manifest-grant-missing"), "{findings}");
-    }
-    for host in ["android", "linux", "web"] {
-        let (out, _) = run(
-            &format!("exact check {host}"),
-            &[("app.json", ungranted.as_bytes()), files[1]],
-        );
-        let refusal = format!("{:?}", out.findings);
-        assert!(refusal.contains("clipboard.read"), "{host}: {refusal}");
-    }
-}
-
-#[test]
 fn local_auth_answers_on_supported_hosts() {
     let entry = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.contract");
     let manifest = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.json");
@@ -1324,217 +1271,6 @@ fn local_auth_answers_on_supported_hosts() {
             finding(&out, &format!("[{code}]")).is_some(),
             "{host} {code}: {:?}",
             out.findings
-        );
-    }
-}
-
-#[test]
-fn compositionend_requires_an_editor_with_a_commit_signal() {
-    let app = include_bytes!("../../../apple/tool/tests/fields/composition.contract");
-    for host in ["ios", "macos", "android", "linux", "web"] {
-        let (report, _) = run(
-            &format!("exact check {host}"),
-            &[
-                ("app.contract", app),
-                ("app.json", include_bytes!("../../../apps/hello/app.json")),
-            ],
-        );
-        let admitted = matches!(host, "ios" | "macos" | "web" | "android");
-        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
-        if !admitted {
-            assert!(
-                report
-                    .findings
-                    .iter()
-                    .any(|d| d.message.contains("compositionend") && d.message.contains("submit")),
-                "{host} {report:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn compositionstart_needs_the_web_or_android() {
-    let app = include_str!("../../../apple/tool/tests/fields/composition.contract")
-        .replace("compositionend=", "compositionstart=");
-    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
-        let (report, _) = run(
-            &format!("exact check {host}"),
-            &[
-                ("app.contract", app.as_bytes()),
-                ("app.json", include_bytes!("../../../apps/hello/app.json")),
-            ],
-        );
-        let admitted = matches!(host, "web" | "android");
-        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
-        assert_eq!(
-            report
-                .findings
-                .iter()
-                .any(|d| d.message.contains("`compositionstart`") && d.message.contains("`input`")),
-            !admitted,
-            "{host} {report:?}"
-        );
-    }
-}
-
-#[test]
-fn writingsuggestions_needs_the_web() {
-    let app = br#"component App:
-  state answer = ""
-  action edit(value: string):
-    answer = value
-  view:
-    column:
-      textarea value=answer input=edit writingsuggestions=false placeholder="Answer" aria-label="Answer"
-"#;
-    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
-        let (report, _) = run(
-            &format!("exact check {host}"),
-            &[
-                ("app.contract", app),
-                ("app.json", include_bytes!("../../../apps/hello/app.json")),
-            ],
-        );
-        assert_eq!(
-            report.exit_code,
-            i32::from(host != "web"),
-            "{host} {report:?}"
-        );
-        assert_eq!(
-            report
-                .findings
-                .iter()
-                .any(|d| d.message.contains("`writingsuggestions`")
-                    && d.message.contains("`spellcheck`")),
-            host != "web",
-            "{host} {report:?}"
-        );
-    }
-}
-
-#[test]
-fn markdown_block_moves_need_a_web_or_apple_entry() {
-    let source = br#"component App:
-  state body = "top\n\nbottom"
-  action up:
-    format("draft", "moveBlockUp")
-  action down:
-    format("draft", "moveBlockDown")
-  view:
-    column:
-      textarea id="draft" aria-label="Draft" markup="markdown" bind=body
-      button "Up" press=up
-      button "Down" press=down
-"#;
-    let files = [("app.contract", &source[..])];
-    for host in ["ios", "macos", "android", "linux"] {
-        let (out, _) = run(&format!("exact check {host}"), &files);
-        let key = "command.format";
-        if matches!(host, "ios" | "macos") {
-            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
-            continue;
-        }
-        assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", 4), ("app.contract", 6)],
-            "{host} {:?}",
-            out.findings
-        );
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(hint.contains("web, iOS or macOS") && hint.contains("Remove"));
-    }
-}
-
-#[test]
-fn block_handles_need_a_host_that_offers_the_moves() {
-    let source = br#"component App:
-  state body = "top"
-  view:
-    textarea aria-label="Draft" markup="markdown" bind=body -exact-block-handles=true
-"#;
-    for host in ["ios", "macos", "android", "linux"] {
-        let (out, _) = run(
-            &format!("exact check {host}"),
-            &[("app.contract", &source[..])],
-        );
-        let refused = (out.findings.iter()).any(|f| f.message.contains("-exact-block-handles"));
-        assert_eq!(refused, !matches!(host, "ios" | "macos"), "{host}");
-        assert_eq!(
-            refused,
-            !out.findings.is_empty(),
-            "{host} {:?}",
-            out.findings
-        );
-    }
-}
-
-#[test]
-fn a_pan_that_starts_at_one_side_needs_the_web() {
-    let check = |host: &str, start: &str| {
-        let source = format!(
-            r#"component App:
-  state open = false
-  state x = 0
-  action drag(dx: number, dy: number):
-    open = dx > 0
-    x = x + dx
-  view:
-    column pan=drag -exact-pan-start={start}:
-      text x.toString()
-"#
-        );
-        let manifest = br#"{"app":{"id":"dev.exact.drawer","name":"Drawer"}}"#;
-        let files = [
-            ("app.contract", source.as_bytes()),
-            ("app.json", &manifest[..]),
-        ];
-        run(&format!("exact check {host}"), &files).0.findings
-    };
-    let side = r#""inline-start 20px""#;
-    let choice = r#"(open ? "auto" : "right 20.5px")"#;
-    for start in [side, choice, r#""auto""#] {
-        let findings = check("web", start);
-        assert!(findings.is_empty(), "{start} {findings:?}");
-    }
-    for host in ["ios", "macos", "android"] {
-        for start in [r#""auto""#, r#"(open ? "auto" : "auto")"#] {
-            assert!(check(host, start).is_empty(), "{host} {start}");
-        }
-        for start in [side, choice] {
-            let findings = check(host, start);
-            assert_eq!(findings.len(), 1, "{host} {findings:?}");
-            let message = &findings[0].message;
-            assert!(
-                message.contains("Remove `-exact-pan-start` and put `pan` on a narrow box"),
-                "{host} {message}"
-            );
-        }
-    }
-    let named = |host: &str| {
-        let findings = check(host, side);
-        findings.iter().any(|f| {
-            f.message
-                .contains("Remove `-exact-pan-start`, or target web")
-        })
-    };
-    assert!(named("linux") && named("windows"));
-    for wrong in [
-        "20",
-        r#""20px""#,
-        r#""start 20px""#,
-        r#""left 0px""#,
-        r#""left 20px 4px""#,
-        r#""left -1px""#,
-        r#"(open ? "auto" : x.toString())"#,
-    ] {
-        let findings = check("web", wrong);
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.message.contains("Set `-exact-pan-start` to `auto`")),
-            "{wrong} {findings:?}"
         );
     }
 }

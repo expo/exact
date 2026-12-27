@@ -101,7 +101,7 @@ struct Export {
     access: LinuxAccess,
     fields: Vec<String>,
     present: bool,
-    /// The window reads the clipboard. Nothing shows, so it holds no presentation's place.
+    /// The window reads and writes the clipboard. Nothing shows, so it holds no presentation's place.
     reads_clipboard: bool,
     result: Shape,
     stream: Option<StreamContract>,
@@ -125,21 +125,18 @@ fn arguments(names: &[String], args: &[Value]) -> Result<Fields, String> {
     names
         .iter()
         .zip(fields)
-        .map(|(key, v)| {
-            #[cfg(feature = "notifications")]
-            let v = match v {
-                Value::Option(None) => return Ok((key.clone(), Json::Null)),
-                Value::Option(Some(value)) => value,
-                value => value,
-            };
-            let value = match v {
-                Value::Bool(b) => Json::Bool(*b),
-                Value::Number(n) if n.is_finite() => Json::from(*n),
-                _ => Json::from(v.as_str().ok_or("expected a scalar module argument")?),
-            };
-            Ok((key.clone(), value))
-        })
+        .map(|(key, v)| Ok((key.clone(), argument(v)?)))
         .collect()
+}
+
+fn argument(value: &Value) -> Result<Json, String> {
+    Ok(match value {
+        Value::Bool(b) => Json::Bool(*b),
+        Value::Number(n) if n.is_finite() => Json::from(*n),
+        Value::Option(value) => value.as_deref().map_or(Ok(Json::Null), argument)?,
+        Value::List(items) => items.iter().map(argument).collect::<Result<_, _>>()?,
+        _ => Json::from(value.as_str().ok_or("unsupported module argument")?),
+    })
 }
 
 struct Job {
@@ -369,9 +366,17 @@ pub struct Presentation {
     pub key: u64,
     cancelled: Arc<AtomicBool>,
     pub retired: Arc<AtomicBool>,
+    #[cfg(feature = "clipboard-read")]
+    output: Option<Arc<Output>>,
 }
 
 impl Presentation {
+    /// Where the values of a stream go. The stream ends when the last sender is dropped.
+    #[cfg(feature = "clipboard-read")]
+    pub fn sender(&mut self) -> Option<Sender<Json>> {
+        self.output.take().map(|output| Sender::new(output))
+    }
+
     pub fn live(&self) -> bool {
         !self.cancelled.load(Ordering::Acquire) && !self.retired.load(Ordering::Acquire)
     }
@@ -403,6 +408,11 @@ impl Services {
     /// Whether a linked package answers `source`.
     pub fn answers(&self, source: &str) -> bool {
         self.exports.contains_key(source)
+    }
+
+    #[cfg(feature = "providers")]
+    pub(crate) fn commands_views(&self) -> bool {
+        !self.methods.is_empty()
     }
 
     /// Give the window what it presents. Without one, a presentation is refused.
@@ -464,7 +474,10 @@ impl Services {
                 let source = plan.str(result.name);
                 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
                 if let Some((view, name)) = plan.str(row.declared).split_once('.') {
-                    let method = Method::link(&schema, view, name, plan.str(row.substitute))?;
+                    let method =
+                        Method::link(&schema, view, name, plan.str(row.substitute), || {
+                            Shape::from_plan(plan, result.ty)
+                        })?;
                     if row.live || methods.insert(source.to_owned(), method).is_some() {
                         return Err(format!("invalid Linux view command {source}"));
                     }
@@ -576,6 +589,8 @@ impl Calls for Services {
             address,
             name: method.name.clone(),
             fields,
+            result: method.result.clone(),
+            answer: None,
         })
     }
 
@@ -604,6 +619,11 @@ impl Calls for Services {
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
+        // `view_command` found no view for it.
+        #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+        if self.methods.contains_key(source) {
+            return answer.complete(Err(target_gone()));
+        }
         #[cfg(all(feature = "script", feature = "notifications"))]
         if !self.exports.contains_key(source) {
             if let Some(worker) = &mut self.application {
@@ -666,6 +686,8 @@ impl Calls for Services {
                 key,
                 cancelled: job.context.cancelled,
                 retired: self.workers[&export.package].retired.clone(),
+                #[cfg(feature = "clipboard-read")]
+                output: job.context.output,
             };
             let notice = if export.reads_clipboard {
                 Notice::Read(request)

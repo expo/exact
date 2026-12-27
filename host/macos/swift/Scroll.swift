@@ -180,6 +180,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     }
   }
   var snapAxis: UInt32 = 0
+  var snapSwipe = MacSnapSwipe()
   var isLiveScrolling = false {
     didSet {
       if oldValue != isLiveScrolling, let session = host?.session {
@@ -482,8 +483,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       target.scrollWheel(with: event)
       return
     }
-    if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { lineWheel?.stop() }
     super.scrollWheel(with: event)
+    if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { lineWheel?.stop() }
     pull?.update(event)
   }
 
@@ -825,6 +826,13 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     reflectScrolledClipView(contentView)
   }
 
+  /// Moves the clip with its content. The reader did not scroll.
+  func followContent(to point: CGPoint) {
+    geometryDepth += 1
+    defer { geometryDepth -= 1 }
+    moveClip(to: point)
+  }
+
   // A discrete wheel starts the gesture directly. A trackpad can continue it.
   @objc private func handleWillStartLiveScroll(_ notification: Notification?) {
     guard host?.views[nodeId] === self else { return }
@@ -842,12 +850,17 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       notification == nil
       || !(holdsKnob || event?.type == .scrollWheel || event?.type == .leftMouseDragged)
     knob = holdsKnob && !endsByTimer ? KnobPosition(self, event: event) : nil
+    if notification != nil {
+      if macosHasSnap && snapAxis != 0 { snapSwipe = MacSnapSwipe(self) }
+      lineWheel?.stop()
+    }
     if endsByTimer, notification != nil { handleDidLiveScroll(nil) }
   }
 
   /// AppKit animates a page for about 0.2 seconds. A stalled frame must not end it.
   @objc private func handleDidLiveScroll(_ notification: Notification?) {
     if !isLiveScrolling { handleWillStartLiveScroll(nil) }
+    if macosHasSnap && snapAxis != 0 { snapSwipe.move(to: contentView.scrollPosition) }
     if endsByTimer { scheduleDeferredSettle(0.3) }
   }
 
@@ -1017,7 +1030,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let target = canRestoreKnob ? knob?.target(contentView) : nil
     knob = nil
     if let target { moveClip(to: target) }
+    if macosHasSnap, let time = glideToStop(self), time > 0 {
+      endsByTimer = true
+      return scheduleDeferredSettle(time + 0.07)
+    }
     finishScrollSettle(scripted: false)
+    snapSwipe = MacSnapSwipe()
   }
 
   /// A scripted settlement can request alignment even without a live gesture.
@@ -1360,6 +1378,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     )
     (lastClipOffset, lastReportedOffset, measuredPort, listRowCount) = (.zero, 0, .zero, 0)
     (nodeId, reportAxis, snapAxis, isLiveScrolling) = (newId, 0, 0, false)
+    snapSwipe = MacSnapSwipe()
     overscrollY = 0
     paneClamp = nil
     leftward = false

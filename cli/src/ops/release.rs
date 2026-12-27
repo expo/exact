@@ -242,6 +242,7 @@ fn build_ios(
             manifest,
             part_pin: pin.as_ref(),
         }),
+        keeps_secrets: exact_apple_tool::build::keeps_secrets(&request.cwd),
     }) {
         Ok(c) => c,
         Err(e) if e.code == "stamp.compile-failed" => {
@@ -492,7 +493,9 @@ fn build_admitted(request: &Request) -> Outcome {
     if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
         return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
     }
-    let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release);
+    // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
+    let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
+        || host_str == "ios" && !release && exact_apple_tool::build::keeps_secrets(&request.cwd);
     if standalone {
         let mut target = request.clone();
         target.host = Some(host_str);
@@ -840,23 +843,30 @@ fn build_android(
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let staged = tempfile::tempdir_in(&out).map_err(|e| e.to_string())?;
     let apk = staged.path().join("app.apk");
+    let development = cfg!(unix)
+        && !request.flag("release")
+        && request
+            .string("profile")
+            .is_none_or(|name| name == "direct");
     #[cfg(windows)]
     package(&apk)?;
     #[cfg(unix)]
     {
         let release = request.flag("release");
         let flavor = if release { "release" } else { "host-dev" };
-        let built = std::process::Command::new("sh")
+        let mut builder = std::process::Command::new("sh");
+        builder
             .current_dir(root.ok_or("Missing Android builder directory")?)
             .arg("android/hybrid/build.sh")
             .arg(app)
             .arg("--out")
             .arg(&apk)
             .args(["--profile", flavor, "--core", "--steps"])
+            .args(development.then_some("--all-features"))
             .envs(exact_android_tool::builder_java()?)
             // Show the steps as they start. Standard output carries only the result.
-            .stdout(std::io::stderr())
-            .output()
+            .stdout(std::io::stderr());
+        let built = exact_apple_tool::stage("building for Android", || builder.output())
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {
             let diagnostic = String::from_utf8_lossy(&built.stderr);
@@ -881,6 +891,9 @@ fn build_android(
     outcome.result["bundle"] = json!(path);
     outcome.result["signing"] = json!("local-test");
     outcome.text = format!("Android APK for local testing (test key): {path}");
+    if development {
+        outcome.text += "\nThis development build can carry features that the app does not use. For an APK to give to someone, run exact build android --profile app-drop.";
+    }
     outcome.artifacts.push(exact_op::Artifact {
         path,
         revision: exact_toolchain::digest(&bytes),
@@ -894,6 +907,7 @@ fn publish_web(options: &exact_static_web::Build, toolchain: &str) -> exact_op::
         toolchain,
         previous: None,
         app_source_maps: false,
+        surfaces: Some(crate::web_surfaces::compile),
     };
     // Compressing every file is slow, so only the largest page is measured.
     let mut envelope = exact_static_web::build_recorded_with_measure(
@@ -952,7 +966,17 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         return Outcome::refused(envelope.findings);
     }
     result["bundle"] = json!(options.out.display().to_string());
-    for key in ["route_loading", "largest_page"] {
+    // A server needs the policies, statuses and workers beside the artifacts.
+    for key in [
+        "route_loading",
+        "largest_page",
+        "statuses",
+        "regions",
+        "head_policies",
+        "reader_policies",
+        "reader_worker",
+        "local_workers",
+    ] {
         if let Some(value) = envelope.result.get(key) {
             result[key] = value.clone();
         }

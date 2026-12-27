@@ -158,6 +158,10 @@ struct AppShortcutInput {
       guard waiting(session) else { return false }
       queue(.key(event), host)
       return true
+    case .flagsChanged:
+      guard !events.isEmpty, waiting(session) else { return false }
+      queue(.key(event), host)
+      return true
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
       if macFocusEvents && focusPending { events.removeAll() } else { cancel() }
       host.heldKeys.queueMoved(host)
@@ -200,6 +204,7 @@ struct AppShortcutInput {
     while !blocked, let input = host.shortcutInput.events.popFirst() {
       guard !host.retired, keyWindow(host) === window else { return }
       switch input {
+      case .key(let event) where event.type == .flagsChanged: host.hearModifier(event)
       case .action(let event, let owner, let target, let key):
         // AppKit can share a single field editor between two controls.
         guard key == request, !prevented, host.editorData.delivered === event,
@@ -218,6 +223,7 @@ struct AppShortcutInput {
         sender.sendEvent(event)
       case .key(let event), .equivalent(let event):
         guard let sender = macKeyRecipient(host, window, event) else { return }
+        if sender !== host.window && dispatchAppChord(host, event) { continue }
         if replayMacEdit(host, window, event) { continue }
         if macFocusEvents, case .equivalent = input,
           window.performKeyEquivalent(with: event)

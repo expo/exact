@@ -723,7 +723,7 @@ pub struct ComputedStyle {
     pub mode: u8,
     /// The token `color` was read from, one-based, or zero for a colour no mode changes.
     #[cfg(exact_theme_modes)]
-    ink: u16,
+    pub(crate) ink: u16,
     pub font_size: i32,
     pub direction: Direction,
     pub display: Display,
@@ -931,6 +931,16 @@ impl ComputedStyle {
                 1 << (StylePropId::FONT_SIZE.0 - 1)
             } else {
                 0
+            }
+            | if cfg!(any(
+                target_os = "ios",
+                exact_host_appkit,
+                not(exact_core_product)
+            )) {
+                // A native button asks which of its title's styles writes them.
+                (1 << (StylePropId::WHITE_SPACE.0 - 1)) | (1 << (StylePropId::LINE_CLAMP.0 - 1))
+            } else {
+                0
             };
         (self.written & LAYOUT_WRITTEN) == (other.written & LAYOUT_WRITTEN)
             && self.limits == other.limits
@@ -966,6 +976,8 @@ impl ComputedStyle {
             && self.insets == other.insets
             && self.wrap == other.wrap
             && self.align == other.align
+            // The look of a field on AppKit decides whether its height holds the system's border.
+            && (!cfg!(exact_host_appkit) || self.appearance == other.appearance)
             && (self.tokens.0.as_ref().map(Arc::as_ptr) == other.tokens.0.as_ref().map(Arc::as_ptr)
                 || (self.extension(StylePropId::SAFE_AREA)
                     == other.extension(StylePropId::SAFE_AREA)

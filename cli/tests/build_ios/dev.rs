@@ -76,6 +76,11 @@ fn dev_ios_once_preserves_the_simulator_selection_hint() {
     let finding = &result["findings"][0];
     assert_eq!(finding["id"], "dev.refused");
     assert_eq!(finding["expected"], "--sim <udid|name>");
+    let message = finding["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("These are available:\n  - iPhone (iOS 18.0, probe)"),
+        "{message}"
+    );
     assert!(!dir.path().join(".exact/simulator").exists());
 }
 
@@ -197,7 +202,7 @@ component App:
         );
         let said = check
             .iter()
-            .find(|f| f["fixes"].to_string().contains("exact-apple-tool"));
+            .find(|f| f["fixes"].to_string().contains("links this app whole"));
         assert_eq!(said.is_some(), !keys.is_empty(), "{check:?}");
         let Some(said) = said else { continue };
         let dev = findings(dev_ios(app, "missing").arg("--once"));
@@ -245,23 +250,19 @@ fn dev_ios_links_an_app_whole_only_from_a_checkout() {
 }
 
 #[test]
-fn dev_ios_identifies_both_web_build_results() {
+fn dev_ios_builds_no_web_site() {
     let dir = dev_ios_fixture();
     let app = dir.path();
-    // The iOS host build ends the foreground command after the first web report.
-    let check = |report: &str| {
-        let output = dev_ios(app, "probe")
-            .args(["--port", "0"])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(output.status.code(), Some(3), "{stderr}");
-        assert!(
-            stderr.contains(&format!("exact dev (web): {report} (")),
-            "{stderr}"
-        );
-    };
-    check("build failed");
-    make_app_with_domains(app, &[]);
-    check("built");
+    let output = dev_ios(app, "probe")
+        .args(["--port", "0"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("building and launching"), "{stderr}");
+    assert!(
+        !stderr.contains("serving") && !stderr.contains("(web)"),
+        "{stderr}"
+    );
+    assert!(!app.join(".exact/dev-web").exists());
 }

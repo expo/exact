@@ -3,6 +3,12 @@ use super::*;
 use contract::SourceMap;
 use exact_plan::Plan;
 
+/// The command that a refusal names to build the app again.
+pub(super) fn build_fix(platform: &str) -> [&str; 7] {
+    let tool = "exact-apple-tool";
+    ["cargo", "run", "-p", tool, "--", "build", platform]
+}
+
 pub(super) struct Request<'a> {
     pub(super) source: &'a Path,
     pub(super) app_dir: &'a Path,
@@ -95,6 +101,8 @@ pub(super) fn admit(
             .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor();
+        own.config.event_streams = (manifest.native_streams(&compiled.0, standalone))
+            .map_err(|why| Failure::finding(why, &fix))?;
         let bytes = compiled.0.encode();
         if origin.as_ref().is_none_or(|o| o.account_sources) {
             app_bytecode = app_bytecode::resolve(
@@ -108,7 +116,7 @@ pub(super) fn admit(
         }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
-            publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
+            publication::check_extensions(app_dir, manifest, &compiled.0, standalone)?;
             share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }
@@ -124,6 +132,8 @@ pub(super) fn admit(
             standalone_drawers = selection::app_canvas(&compiled.0, app_dir, compile_only)?;
         }
         let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
+        // The archive with an app's drawers has another session (LLP 1126.000 D8).
+        own.config.uikit.widget_values &= !has_canvas;
         if let Some((_, message)) = button_metrics::target_error(&compiled.0, manifest) {
             return Err(Failure::finding(message, &fix));
         }

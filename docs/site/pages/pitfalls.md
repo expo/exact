@@ -138,7 +138,7 @@ component App:
     column:
       button "Go to row 80" press=jump
       button "Back to top" press=top
-      list id="rows" virtualized=true height=300 estimated-item-height=48:
+      list id="rows" virtualized=true height=300:
         for r in rows key=r:
           row height=48:
             text `Row ${r}`
@@ -232,11 +232,11 @@ component App:
 
 ### A press changes nothing
 
-When an action fails partway, Exact undoes every write it made and keeps the state from before the press. Two causes compile without an error. One is a number that isn't finite, such as the result of `0 / 0`. The other is more than 65,536 list steps in one action. Check a divisor before you divide, and give a list a maximum length, as in `state items: Item[256] = []`. [Evaluation limits](contract.md#evaluation-limits) explains the count.
+When an action fails partway, Exact undoes every write it made and keeps the state from before the press. Two causes compile without an error. One is a number that isn't finite, such as the result of `0 / 0`. The other is more than 65,536 list steps in one action, or in a derive that its writes change. Check a divisor before you divide, and give a list a maximum length, as in `state items: Item[256] = []`. [Evaluation limits](contract.md#evaluation-limits) explains the count.
 
 ### A list updates on the web and not on a phone or a Mac
 
-With many rows, a page that works on the web can keep its old rows on iOS, macOS, Android, Linux or Windows, or show the message meant for a failed request. One evaluation there may take at most 65,536 list steps, and a refused update also makes `failed(x)` true for the resource whose reply caused it. `exact check` names the place in a `lower-termination-bound` warning, and a development page on the web prints `IterationLimit` in the browser console. When a reply passes the limit, `exact test` warns once for each value, with its line. The iOS development host and Android log it with `IterationLimit` in the message: press `l` in `exact dev ios`, or run `adb logcat -s Exact:W`. [Evaluation limits](contract.md#evaluation-limits) shows how to write it with fewer steps.
+With many rows, a page that works on the web can keep its old rows on iOS, macOS, Android, Linux or Windows, or show the message meant for a failed request. One evaluation there may take at most 65,536 list steps, and a refused update also makes `failed(x)` true for the resource whose reply caused it. `exact check` names the place in a `lower-termination-bound` warning, and a development page on the web prints `IterationLimit` in the browser console. When a reply passes the limit, `exact test` warns once for each value, with its line. The iOS development host and Android log it with `IterationLimit` in the message: press `l` in `exact dev ios`, or run `adb logcat -s Exact:W`. `exact dev macos` prints it in the terminal. A released app says nothing to the person or to you. [Evaluation limits](contract.md#evaluation-limits) shows how to write it with fewer steps.
 
 ### A child component starts again when it comes back
 
@@ -380,7 +380,9 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ### `exact dev ios` refuses the Swift file
 
-`exact dev ios` reports `dev.refused` because the prebuilt development host can't load Swift files from `modules/apple/`. [Build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app) to include your hatch.
+The `exact dev ios` of an installed toolchain reports `dev.refused` because the prebuilt development host can't load Swift files from `modules/apple/`. Install the CLI from an Exact checkout, and `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch. You can also [build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app) yourself.
+
+Neither build accepts a hatch with Swift in `modules/apple/` in an app that uses a collection, draws a canvas or declares `surfaces` or `worlds`.
 
 ### A change to the view stays after the hatch ends
 

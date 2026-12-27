@@ -29,6 +29,8 @@ pub(crate) fn configured(
         || style.flex_direction != FlexDirection::Row
         || style.control_corner_style() != 0
         || has_custom_caption_style(style)
+        // UIKit measured the captions in the system's language.
+        || style.typography().language != Default::default()
         || [
             P::PADDING,
             P::PAD_TOP,

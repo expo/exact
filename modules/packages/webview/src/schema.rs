@@ -206,12 +206,14 @@ pub fn schema() -> ModuleSchema {
                 ViewCommandDecl {
                     name: "navigate".into(),
                     args: vec![field("url", 4096, "Destination URL.")],
+                    result: TypeRef::Unit,
                     replay: ViewReplayPolicy::CoalesceLatest,
                     doc: "Navigate WebView to a URL.".into(),
                 },
                 ViewCommandDecl {
                     name: "postMessage".into(),
                     args: vec![field("channel", 128, "Isolated-world message channel.")],
+                    result: TypeRef::Unit,
                     replay: ViewReplayPolicy::Once,
                     doc: "Send an isolated-world message to the guest frame.".into(),
                 },

@@ -52,7 +52,10 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
-    tray.into_iter().chain(reader).chain(surface).collect()
+    let streams = !app.streams.is_empty();
+    let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    parts.chain(streams).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -99,6 +102,7 @@ pub(super) fn collection(
         ));
     }
     let root = map.compiled_app_root();
+    contract::Manifest::read(root)?.native_streams(plan.plan(), false)?;
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
@@ -135,9 +139,9 @@ pub(super) fn collection(
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?
-        .auth()?
-        .ok_or("A Linux account partition needs an oauth2-pkce auth block in app.json")?;
+    let auth = contract::Manifest::read(root)?.auth()?.ok_or(
+        "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
+    )?;
     let kept = contract::kept_secret_names(root);
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
@@ -146,6 +150,10 @@ pub(super) fn collection(
         return Err("Use only the declared sign-in secret and omit auth.userInfoEndpoint and bundled bytecode in a Linux account collection.".into());
     }
     let config = api::account::AuthConfig {
+        grant: match auth.password {
+            true => api::account::Grant::Password,
+            false => api::account::Grant::Code,
+        },
         issuer: auth.issuer,
         authorization_endpoint: auth.authorization_endpoint,
         token_endpoint: auth.token_endpoint,
@@ -182,9 +190,72 @@ fn ordinary(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+    let manifest = contract::Manifest::read(map.compiled_app_root())?;
+    let streams = manifest.native_streams(plan, true)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
+    app.streams = streams;
+    app.drag_reads = drag_reads(map, plan, &app)?;
     live::pin(map.compiled_app_root(), &mut app)?;
     Ok((app, folded))
+}
+
+/// The `fs.read` lines that open the app files a link drags, or why a path in the source has none.
+fn drag_reads(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    app: &api::App,
+) -> Result<String, String> {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    use exact_grants::{Grant, GrantSet, Operation};
+    if !plan
+        .bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::TransferFiles))
+    {
+        return Ok(String::new());
+    }
+    let saves = app.provider(plan) == api::Provider::DataTransfer(api::DataWindow::ScriptHttp);
+    let lines = if saves {
+        let source = super::check_admit::read_entry(map.compiled_app_root());
+        let source = source.map_err(|e| format!("app.ts: {e}"))?;
+        let export = exact_js_ts_build::check_app_grants(&source).map_err(|e| e.message)?;
+        export.map_or(String::new(), |e| e.files.join("\n"))
+    } else {
+        String::new()
+    };
+    let grants = GrantSet::parse(&lines)?;
+    for path in map.drag_paths() {
+        let name = &path.text;
+        if !name.starts_with("app:") {
+            continue;
+        }
+        if !saves {
+            return Err(format!(
+                "Linux drags `{name}` only in an app whose app.ts uses `exact:http`, which can save a reply there."
+            ));
+        }
+        let granted = match path.whole {
+            true => grants.permits(&Operation::FsRead { path: name.clone() }),
+            // A line helps when it covers one of the paths below `app:/data/` that start so.
+            false => {
+                let data = "app:/data/";
+                let start = if data.starts_with(name) { data } else { name };
+                grants.iter().any(|grant| {
+                    let Grant::FsRead(prefix) = grant else {
+                        return false;
+                    };
+                    let folder = prefix.components().join("/") + "/";
+                    start.starts_with(&folder) || folder.starts_with(start)
+                })
+            }
+        };
+        if !granted {
+            return Err(format!(
+                "A link drags `{name}`, which app.ts does not let the app read. Add a line such as `fs.read app:/data` to its `grants`."
+            ));
+        }
+    }
+    Ok(lines)
 }
 
 fn described(
@@ -443,6 +514,7 @@ fn stamp(
         || app.surfaces.is_some()
         || needs_verification(provider, extended_origin)
         || api::field_groups(plan)
+        || plan.reads_focus_pairs()
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
@@ -820,8 +892,11 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         result["host"]["delivery"] = json!(identity);
     }
     let notice = if provider.base() == api::Provider::Account {
-        let requires = "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts.";
-        let callback = &api::account::get(&app)?.auth.callback_uri;
+        let auth = &api::account::get(&app)?.auth;
+        let (callback, requires) = match auth.grant {
+            api::account::Grant::Code => (Some(&auth.callback_uri), "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts."),
+            api::account::Grant::Password => (None, "The app asks for the user name and password. Development and portable builds keep separate accounts."),
+        };
         result["account"] = json!({"callback": callback, "requires": requires});
         Some(requires)
     } else if provider.has_activities() {

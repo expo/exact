@@ -91,6 +91,8 @@ component Search:
 
 The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
+The `column` around the `outlet` leaves room for the tab bar. In an app without tabs, put the `outlet` directly in `main` with `position="relative"` on `main`, as the example under [Grow a screen out of what was pressed](#grow-a-screen-out-of-what-was-pressed) does. `exact check` refuses a box between them (`lower-route-place`).
+
 This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Windows, remove `empty=NoMessage`.
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
@@ -251,7 +253,7 @@ An `option` with `disabled` stays visible and cannot be chosen, on macOS and in 
 
 From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
 
-In an iOS [sheet](#sheets), an `opaque` bar takes the solid `background-color` of the route's outer element.
+On iOS, a solid `background-color` on the route's outer element continues behind the bar and the home indicator when that element covers the screen. The bar's title, the clock and the battery turn light or dark where the system's colour would be hard to read on it. Your own `status-bar-style` comes first. In a [sheet](#sheets), an `opaque` bar takes that colour too.
 
 `clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
@@ -383,7 +385,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `aria-label` on a tab is what VoiceOver says in place of the visible text. The bar and the sidebar keep showing the text.
 - `inert` on a tab, or on the `tablist`, keeps it in the bar and in the sidebar, but VoiceOver and the keyboard pass it. The screens in the tab stay.
-- `rel="search"` marks one tab as the search tab on iOS 18 and later.
+- `rel="search"` marks one tab as the search tab on iOS 18 and later. Linux and Windows refuse `rel` on any tab. The web refuses it on a `button` tab and accepts it on a `link` tab. Leave it out in an app for a host that refuses it. On iOS, to let Cancel in the search field go back to the tab that the search was opened from, see [Return from a search tab](../../@main/contract/reference/docs/recipes/tabs.md#return-from-a-search-tab).
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS.
 - iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
@@ -421,7 +423,7 @@ For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=
 | macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
 | Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
-**On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also use `splitCollapsed`, `paneHidden`, `showPane` or `hidePane`, that host cannot report or change the split state. Then `exact dev ios` from an Exact checkout [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) and shows both columns, and an installed toolchain refuses to launch the app.
+**On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also use `splitCollapsed`, `paneHidden`, `showPane` or `hidePane`, that host cannot report or change the split state. Then `exact dev ios` with a CLI built from an Exact checkout [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) and shows both columns, and an installed toolchain refuses to launch the app.
 
 Below `minWidth`, the app shows one screen at a time, and the message opens on top of the list. An open message stays open when the window changes size. Without `minWidth`, an iPad also shows one screen while its window is compact, as in Slide Over.
 
@@ -473,7 +475,7 @@ component Article:
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
 - Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
-- On iOS, build [a standalone `core` app](platforms/ios.md#build-the-app). `exact dev ios` and stamped `exact build ios` builds refuse the three calls.
+- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
 ## Sheets
@@ -505,7 +507,15 @@ Otherwise it shows as a full page, so include a way back such as Cancel. For exa
 - An action uses `open` to show the modal route together with a parent page that was not on the screen.
 - A guard redirects to the modal route, and no page that was on the screen is left under it.
 
-On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android, Linux and Windows refuse it.
+In a stack that you write with `for e in stack(nav)`, a sheet can change its height while it is open on iOS and Android. Bind `navigationSelectedDetent` on the page's outer element, the one with `navigationKey`, to one of the route's `detents`. The sheet moves when the value changes, and a person can still drag it elsewhere. To ask for the same height again, also bind `navigationDetentRequest` to a number and raise it. `navigationGrabber="visible"` or `"hidden"` shows or hides the handle:
+
+```text
+column navigationKey=`${e.id}` navigationSelectedDetent=(editing ? "large" : "medium") navigationGrabber="hidden":
+```
+
+On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
+
+On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android, Linux and Windows refuse it.
 
 Three other route options change the presentation.
 
@@ -534,7 +544,7 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
 
 ### Return a choice from a sheet
 
-On iOS, macOS, Android, Linux and Windows, a screen can open a picker and get the person's choice back. Name the action that receives it in `push`, and pass the value to `back`:
+A screen can open a picker and get the person's choice back. Name the action that receives it in `push`, and pass the value to `back`:
 
 ```contract
 routes nav:
@@ -576,9 +586,9 @@ The compiler checks these rules:
 - A `push` or `back` with `result` is the only statement in its action.
 - A screen can call `back` with a `result` only if some `push` to it has one. The value has the type of the receiving action's parameter, and every such `push` uses the same type (`route-result`).
 
-`exact check web` refuses `result`. For an app that also runs on the web, put the choices in a [`dialog`](interactions.md#dialogs-menus-and-sheets) on the same screen. Each button there calls the action directly, as in `button "Travel" press=choose("Travel") commandfor="decks" command="close"`.
+Only the screen on top can open a picker or return a choice. In a split, the list's screen can open one while nothing is open beside it. Otherwise the press does nothing.
 
-If that leaves the app with a single route, add `render=build` to it, as in `card "/" Card render=build`. Without it, `exact check web` refuses the route (`web.static-required`).
+Leaving the picker in any other way cancels: swiping its sheet down, the system's Back, or the browser's Back button. On the web the picker has its own address. After the browser's Back, Forward shows the picker again, but a choice there only goes back. The same holds after a reload, which ends the wait for a choice, and in a second tab that opens the address.
 
 ### Close, Cancel and Done with the system's words
 

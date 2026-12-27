@@ -55,6 +55,13 @@ impl<
         Kind::of(self.snapshot.item(node)?.node.kind)
     }
 
+    /// Whether a control of the page starts at its right edge.
+    #[cfg(any(feature = "slider", feature = "toggles"))]
+    pub fn reads_leftward(&self, node: u32) -> bool {
+        let item = self.snapshot.item(node);
+        item.is_some_and(|i| i.node.flags & flag::LAYOUTRTL != 0)
+    }
+
     /// A button, or a box an author made pressable.
     pub(super) fn button(&self, node: u32) -> bool {
         matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))

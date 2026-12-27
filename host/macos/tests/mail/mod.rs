@@ -6,6 +6,7 @@ mod dialog;
 mod disclosure;
 mod double_click;
 mod file_drop;
+mod fonts;
 mod interrupted;
 mod kept;
 mod leaves;
@@ -110,89 +111,6 @@ fn ibex_mail_on_appkit() {
 }
 
 #[test]
-#[ignore = "checks native text dimensions and face selection on macOS"]
-fn list_fonts_on_appkit() {
-    exercise_list_fonts(true);
-}
-
-#[test]
-#[ignore = "checks native font layout with the worker disabled"]
-fn list_fonts_on_main() {
-    exercise_list_fonts(false);
-}
-
-fn exercise_list_fonts(worker: bool) {
-    let ws = workspace_root();
-    let app = tempfile::tempdir().unwrap();
-    let dir = app.path();
-    fs::create_dir_all(dir.join("assets/fonts")).unwrap();
-    fs::copy(
-        ws.join("layout/corpus/data/flow-square.ttf"),
-        dir.join("assets/fonts/square.ttf"),
-    )
-    .unwrap();
-    fs::write(
-        dir.join("app.contract"),
-        r#"font "Tiles" = "assets/fonts/square.ttf"
-component App
-  state rows = range(80)
-  view
-    column width="100%" height="100%"
-      row gap=4 align-items="start"
-        text "One\u{d}Two" testId="normal"
-        text "One\u{d}\nTwo" white-space="nowrap" testId="nowrap"
-        text "One Two" testId="space"
-        text "One \u{d}\n  Two" white-space="pre-line" testId="lines"
-        text "One\u{d}\nTwo" white-space="pre-wrap" testId="wrap"
-        text "One\nTwo" white-space="pre" testId="break"
-        text "One\u{b}Two" testId="vertical"
-        text "One\u{c}Two" testId="collapsed"
-        text "One\u{c}Two" white-space="pre-wrap" testId="page"
-        text "One\u{85}Two" testId="next"
-        text "One\u{2028}Two" testId="line"
-        text "One\u{2029}Two" testId="paragraph"
-      list virtualized=true width="100%" height=200 testId="rows"
-        for i in rows key=`r${i}`
-          row width="100%" height=40 gap=8
-            text "iiiii" font-family="Tiles" font-size=18 testId=`square-${i}`
-            text "iiiii" font-family="Missing Face, Georgia, serif" font-size=18 font-weight=700 font-style="italic" testId=`serif-${i}`
-            text "iiiii" font-family="Menlo" font-size=18 testId=`mono-${i}`
-            text "iiiii" font-family="Missing Face, ui-monospace" font-size=18 testId=`fixed-${i}`
-            text "Reminder" font-family="ui-rounded" font-size=18 font-weight=425 testId=`round-${i}`
-            text "Incoming mail" font-family="ui-serif" font-size=21 font-weight=500 font-style="italic" testId=`book-${i}`
-            text "1111111" font-family="Missing Face, system-ui" font-size=18 font-variant-numeric="tabular-nums" testId=`digits-${i}`
-            text "ii0" font-family="Tiles, Menlo" font-size=18 testId=`fallback-${i}`
-            text "Reminders" font-weight=425 font-size=13 testId=`system-${i}`
-            text "Primary" font-family="Missing Face, system-ui" font-weight=550 font-style="italic" font-size=13 testId=`stack-${i}`
-            text "\u{1f0}" font-family="Georgia" font-size=17 testId=`composed-${i}`
-            text "j\u{30c}" font-family="Georgia" font-size=17 testId=`decomposed-${i}`
-"#,
-    ).unwrap();
-    fs::write(
-        dir.join("app.json"),
-        serde_json::json!({
-            "app":{"name":"ListFonts","id":"org.example.listfonts"},
-            "host":{"macos":{"workerEngine":worker}}
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let out = if worker {
-        "target/macos-list-fonts"
-    } else {
-        "target/macos-list-fonts-direct"
-    };
-    let fixture = include_str!("FontsWindow.swift");
-    let _home = exercise_window(
-        dir,
-        &ws.join(out),
-        "ListFonts",
-        &format!("private let expectsWorker = {worker}\n{fixture}"),
-        false,
-    );
-}
-
-#[test]
 #[ignore = "exercises scroll callbacks and pagination on the AppKit worker"]
 fn scroll_actions_on_appkit() {
     exercise_scroll_actions(true);
@@ -221,6 +139,8 @@ fn exercise_scroll_actions(worker: bool) {
   state moves = 0
   state position = "-"
   state page = "-"
+  state pagerAt = 0
+  state pagerEnds = 0
   state selected = 50
   state stage = 0
   action advance
@@ -262,6 +182,10 @@ fn exercise_scroll_actions(worker: bool) {
     scrollBy("strip", 200, 0)
     scrollBy("inbox", 0, -16)
     scrollBy("strip", -48, 0)
+  action pagerMoved(x: number, y: number, e: ScrollEvent)
+    pagerAt = x
+  action pagerEnded
+    pagerEnds = pagerEnds + 1
   action paged(x: number, y: number, e: ScrollEvent)
     page = `${x}:${y}:${e.scrollLeft}:${e.scrollWidth}:${e.clientWidth}`
   view
@@ -313,6 +237,12 @@ fn exercise_scroll_actions(worker: bool) {
           else
             column width=200 height=40
           column width=200 height=40 scroll-snap-align="start"
+      column width=300 height=0 flex-shrink=0
+        scroll width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=pagerMoved scrollend=pagerEnded testId="pager"
+          row height=40
+            for page in range(4) key=page
+              column width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 scroll-snap-align="start"
+        text `${pagerAt}:${pagerEnds}` flex-shrink=0 testId="pager-reports"
       scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll-padding-left=(stage == 0 ? 0 : 5) scroll-padding-right=8 testId="other-pages"
         row width=800 height=40 flex-shrink=0
           column width=(stage == 0 ? 180 : 190) height=40
@@ -381,6 +311,30 @@ fn list_windows_on_main() {
         include_str!("windows.contract"),
         include_str!("WindowsWindow.swift"),
     );
+}
+
+#[test]
+#[ignore = "closes windows from a row, a dialog, an alert and a modal page, with direct and worker sessions"]
+fn an_action_closes_its_window() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Closing",
+            include_str!("closing.contract"),
+            include_str!("ClosingWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "presses the empty space and the controls of an AppKit window, with direct and worker sessions"]
+fn empty_space_in_a_region_moves_the_window() {
+    let page = include_str!("region.contract");
+    let labels = page.replace(r#" text-wrap="balance""#, "");
+    // One balanced text makes every text of the page glyphs, which select words by themselves.
+    for (worker, page) in [(false, labels.as_str()), (true, page)] {
+        exercise_list_fixture(worker, "Region", page, include_str!("RegionWindow.swift"));
+    }
 }
 
 #[test]
@@ -743,6 +697,12 @@ fn exercise_keys(worker: bool) {
         include_str!("release.contract"),
         include_str!("ReleaseWindow.swift"),
     );
+    exercise_list_fixture(
+        worker,
+        "Option",
+        include_str!("option.contract"),
+        include_str!("OptionWindow.swift"),
+    );
     // A key handler can remove the focused editor without requesting focus or blur.
     exercise_list_fixture(
         worker,
@@ -875,6 +835,19 @@ fn a_focused_list_answers_the_keys_of_a_table() {
 }
 
 #[test]
+#[ignore = "deletes the selected rows of a list by key and by menu in an offscreen AppKit window"]
+fn a_focused_list_answers_the_delete_command() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Delete",
+            include_str!("list-delete.contract"),
+            include_str!("ListDeleteWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "swipes cards in a scrolling page to their Delete in an offscreen AppKit window"]
 fn cards_swipe_to_delete_on_appkit() {
     exercise_list_fixture(
@@ -883,6 +856,19 @@ fn cards_swipe_to_delete_on_appkit() {
         include_str!("../../../../apple/tool/tests/gestures/card-delete/app.contract"),
         include_str!("CardsWindow.swift"),
     );
+}
+
+#[test]
+#[ignore = "opens and closes swipe actions in every way in an offscreen AppKit window"]
+fn swipe_actions_say_when_they_open_and_close_on_appkit() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SwipeState",
+            include_str!("../../../../apple/tool/tests/gestures/swipe-state/app.contract"),
+            include_str!("SwipeStateWindow.swift"),
+        );
+    }
 }
 
 fn exercise_headers(worker: bool) {
@@ -1005,7 +991,9 @@ pub(super) fn exercise_list_fixture(
     }
     if case.starts_with("Video") {
         fs::create_dir(dir.join("assets")).unwrap();
-        fs::write(dir.join("assets/clip.mp4"), include_bytes!("clip.mp4")).unwrap();
+        for name in ["clip.mp4", "clip.mov"] {
+            fs::write(dir.join("assets").join(name), include_bytes!("clip.mp4")).unwrap();
+        }
         fs::write(dir.join("assets/broken.mp4"), "no film").unwrap();
     }
     let mut manifest = serde_json::json!({
@@ -1036,7 +1024,7 @@ pub(super) fn exercise_list_fixture(
         // A background window draws its dialogs inside itself.
         matches!(
             case,
-            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments"
+            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments" | "Closing"
         ),
     )
 }

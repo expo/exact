@@ -22,6 +22,7 @@ pub struct Selection {
     pub dates: bool,
     pub route_results: bool,
     pub send_keys: bool,
+    pub dials: bool,
 }
 
 impl Selection {
@@ -48,6 +49,7 @@ impl Selection {
             dates: links.contains(code_links::DATE_STYLES),
             route_results: links.contains(code_links::ROUTE_RESULTS),
             send_keys: links.contains(code_links::SEND_KEYS),
+            dials: links.contains(code_links::DIALS),
         }
     }
 }
@@ -99,6 +101,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.send_keys {
         println!("cargo:rustc-cfg=exact_send_keys");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_dials)");
+    if selection.dials {
+        println!("cargo:rustc-cfg=exact_dials");
+    }
     selection
 }
 
@@ -122,6 +128,7 @@ fn readers(plan: &str) -> Selection {
         dates: code.dates,
         route_results: code.route_results,
         send_keys: code.send_keys,
+        dials: code.dials,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -177,7 +184,9 @@ fn readers(plan: &str) -> Selection {
             shared_derives: true,
             run_room: true,
             text_language: true,
+            accent_roles: true,
             theme_modes: true,
+            dials: general,
         };
         return whole(code, general);
     };

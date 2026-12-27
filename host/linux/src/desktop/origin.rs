@@ -283,6 +283,7 @@ pub(super) struct Display {
     #[cfg(feature = "tray")]
     pub(super) asks: std::collections::VecDeque<tray::Ask>,
     pub(super) fill: Option<bool>,
+    pub(super) closes: bool,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -322,6 +323,9 @@ impl Backend for Device {
     #[cfg(feature = "tray")]
     fn take_ask(&mut self) -> Option<tray::Ask> {
         self.view.asks.pop_front()
+    }
+    fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.view.closes)
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
@@ -546,10 +550,7 @@ impl Display {
                 _ => {}
             }
         }
-        #[cfg(feature = "tray")]
-        if engine.take_window_close() {
-            self.asks.push_back(tray::Ask::Close);
-        }
+        self.closes |= engine.take_window_close();
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]
             if engine.take_terminal_dialog_change() {
@@ -950,6 +951,10 @@ impl Display {
                 return self.shown_field(engine, t, FieldAction::Control(edit));
             }
             #[cfg(feature = "commands")]
+            Action::Contact(t, contact) => {
+                return self.shown_field(engine, t, FieldAction::Contact(contact));
+            }
+            #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {
                 return self.shown_field(engine, t, FieldAction::Choose(choice));
             }
@@ -957,7 +962,9 @@ impl Display {
             Action::Pick(t, _, text) => {
                 return self.shown(engine, t.generation, Event::Text { node: t.node, text });
             }
-            Action::Editor(t, n, true) if self.identity.is_some() && n > self.focus_serial => {
+            Action::Editor(t, n, true, other)
+                if self.identity.is_some() && n > self.focus_serial =>
+            {
                 self.focus_serial = n;
                 let initial = engine.engine().terminal_needs_commit(t.node).then(|| {
                     crate::paint::field_value(&self.scene, &self.companion, &self.typed, t.node)
@@ -968,15 +975,15 @@ impl Display {
                     initial,
                     changed: None,
                 });
-                return self.field(engine, t, FieldAction::Focus);
+                return self.field(engine, t, FieldAction::Focus(other));
             }
             Action::Change(t, value) => return self.field(engine, t, FieldAction::Change(value)),
-            Action::Editor(t, n, false)
+            Action::Editor(t, n, false, other)
                 if n == self.focus_serial
                     && self.editor.as_ref().is_some_and(|e| e.target == t) =>
             {
                 self.editor = None;
-                return self.field(engine, t, FieldAction::Blur);
+                return self.field(engine, t, FieldAction::Blur(other));
             }
             Action::Submit(t, n)
                 if n == self.focus_serial

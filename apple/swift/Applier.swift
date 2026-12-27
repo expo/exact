@@ -205,6 +205,10 @@ final class SessionView: UIView {
       {
         ground = fill
       }
+      // As in the stack, a page's own fill wins over the root's.
+      let page = stackGround(self)
+      if let page { ground = page }
+      syncClock(screen, self, over: page)
       if host.backgroundColor != ground { host.backgroundColor = ground }
     }
     var objectIDs: Set<UInt32> { Set(views.keys).union(layers.keys) }
@@ -947,6 +951,14 @@ final class SessionView: UIView {
       (interactiveDivergedNavs, interactiveChromeCoords) = ([:], [:])
     #endif
   }
+  /// A list, or another box or scroller whose role adds no stop. UIKit looks inside a view that is
+  /// no element, so VoiceOver would read the rows once in the view and once after it.
+  func isStructure(_ id: UInt32) -> Bool {
+    guard let view = views[id], !view.isAccessibilityElement, let node = snapshot?.node(id) else {
+      return false
+    }
+    return node.kind == SceneKind.box.rawValue || node.kind == SceneKind.scroll.rawValue
+  }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
     #if ACCESSIBILITY
       return accessibleTree(root, forAutomation: forAutomation)
@@ -1260,6 +1272,8 @@ private func attachTabBarControllerHook(_: some UIView, _: UIViewController) {}
 private func prepareCustomFontsHook(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
+private func stackGround(_: some UIView) -> UIColor? { nil }
+private func syncClock(_: some UIViewController, _: some UIView, over _: UIColor?) {}
 
 @MainActor private func updateScreenWindow(_: some UIView) {}
 private func refreshMountedOwners(_: some UIView) {}

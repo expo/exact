@@ -181,6 +181,8 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Control(Target, exact_core_engine::forms::ControlEdit),
     #[cfg(feature = "commands")]
+    Contact(Target, Box<exact_engine_api::Contact>),
+    #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
     /// Press a status item or a row of its menu: its node and generation.
     #[cfg(feature = "tray")]
@@ -196,7 +198,9 @@ pub(in crate::desktop) enum Action {
     FieldKey(Target, String),
     #[cfg(feature = "origin")]
     Change(Target, String),
-    Editor(Target, u64, bool),
+    /// A field gains or loses the focus. The last value is the node and generation of the
+    /// element that had the focus before or gets it now.
+    Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
     End,

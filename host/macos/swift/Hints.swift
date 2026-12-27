@@ -2,7 +2,7 @@ import AppKit
 
 /// The row holds a title, then a NUL and the text of `aria-description` if there is one.
 private func advice(_ snapshot: Snapshot, _ id: UInt32) -> [String?] {
-  snapshot.sideText(id, .advisorytitle)
+  macAdvice(snapshot, id)
     .split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
     .map { $0.isEmpty ? nil : String($0) }
 }
@@ -23,6 +23,7 @@ func macAdvisoryTitle(_ snapshot: Snapshot, _ id: UInt32) -> String? {
   setHelp(view, help)
   if control !== view { setHelp(control, help) }
   if let cell = (control as? NSControl)?.cell { setHelp(cell, help) }
+  applyMacInputLabels(control, snapshot, id)
 }
 
 @MainActor private func setHelp(_ element: any NSAccessibilityProtocol, _ help: String?) {

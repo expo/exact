@@ -7,43 +7,41 @@
 use super::*;
 use exact_plan::collection::CollectionPlan;
 
-/// Saved plans have no source map. Only a literal `virtualized=true` selects list reorder,
-/// and a grouped list reorders the rows of one section.
-pub fn has_mounted_reorder(plan: &Plan) -> bool {
-    use exact_kernel_style::PropId;
-    use exact_plan::{BindingKind, EventKind, Opcode};
-    plan.nodes.iter().any(|node| {
-        node.handlers
-            .iter()
-            .any(|id| plan.handler(id).event == EventKind::Reorderdrop)
-            && !exact_core_plan::lists::is_grouped(plan, &node)
-            && !node.bindings.iter().any(|id| {
-                let binding = plan.binding(id);
-                binding.kind == BindingKind::Prop
-                    && binding.id == PropId::Virtualized as u16
-                    && plan.code(binding.expr) == [Opcode::Bool as u8, 1, Opcode::Return as u8]
-            })
-    })
+pub use exact_core_plan::lists::uses_tile_reorder as has_mounted_reorder;
+
+/// The hosts that move a tile in both directions.
+pub(crate) fn drags_tiles(target: &str) -> bool {
+    matches!(target, "android" | "web")
 }
 
 pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerError {
+    let remedy = match target {
+        "windows" => "Use buttons to move tiles earlier or later",
+        "linux" => "Use a vertical `list virtualized=true` with a height and `box` handles",
+        _ => "Use a vertical `list virtualized=true` with a height and no grid or flex layout",
+    };
     contract_lower::LowerError {
-        id: "lower-reorder-collection", span,
-        message: format!("`{target}` cannot drag tiles with `reorderdrop`. Use a vertical `list virtualized=true` with a height and no grid or flex layout, or target web."),
+        id: "lower-reorder-collection",
+        span,
+        message: format!(
+            "`{target}` cannot drag tiles with `reorderdrop`. {remedy}, or target Android or web."
+        ),
     }
 }
 
-/// The preview takes every app but one that drags tiles on a mounted grid.
+/// The preview takes every app but one that drags tiles on a mounted grid or has
+/// a run-time dial.
 pub(crate) fn check_preview(app: PortCompiled) -> Result<PortCompiled, Vec<CompileError>> {
-    let map = match &app {
-        PortCompiled::Ordinary(_, map) => map,
-        PortCompiled::Collection(app) => &app.map,
+    let (plan, map) = match &app {
+        PortCompiled::Ordinary(plan, map) => (plan, map),
+        PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
     let (sites, _) = map.unpruned().map_or(map, |(_, full)| full).parts();
-    let errors: Vec<_> = sites
-        .grid_reorder
-        .iter()
-        .map(|&span| map.parts().1.resolve(grid_refusal("preview", span).into()))
+    let grids = sites.grid_reorder.iter();
+    let errors: Vec<_> = grids
+        .map(|&span| grid_refusal("preview", span).into())
+        .chain(crate::dials::refusals(plan, "preview", Some(map)))
+        .map(|error| map.parts().1.resolve(error))
         .collect();
     if errors.is_empty() {
         Ok(app)

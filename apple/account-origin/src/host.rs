@@ -46,7 +46,7 @@ use crate::windows::Shows;
 use exact_apple_auth::answer;
 use exact_auth_door::{AccountDoor, AccountEngine, Many, One, Phase};
 use exact_auth_door::{SharedStore, SignInStep, SignInTicket};
-use exact_auth_oauth::{AccountSnapshot, AccountState, AuthConfig};
+use exact_auth_oauth::{AccountSnapshot, AccountState, AuthConfig, AuthError};
 use exact_engine_api::{CallFailure, CallFailureKind, Reply, Verdict};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
@@ -408,6 +408,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                         }),
                     );
                 }
+                SignInStep::Password => {
+                    let refused = AuthError::InvalidConfig("Sign in through the browser.");
+                    door.authorized(&ticket, Err(refused));
+                }
                 SignInStep::Exchange { .. } => {
                     self.requests += 1;
                     let id = self.requests;
@@ -718,6 +722,28 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
             door.views_gone();
         }
         self.wake();
+    }
+
+    /// The window that asked for the sign-in now open, whose sheet opens over it; 0 without one.
+    pub fn signing_in(&self) -> u64 {
+        let door = self.door.as_ref();
+        door.and_then(|door| door.signing_in()).unwrap_or(0)
+    }
+
+    /// The app quits: close every window and wait, for `within` at most, until the admitted
+    /// edits are saved and the partition has closed.
+    pub fn finish(&mut self, within: std::time::Duration) {
+        for id in self.shown.ids() {
+            self.close_window(id);
+        }
+        let end = Instant::now() + within;
+        while matches!(self.phase(), Some(Phase::Inside | Phase::Closing)) && Instant::now() < end {
+            if self.leaving() {
+                self.views_gone();
+            }
+            self.pump();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 }
 

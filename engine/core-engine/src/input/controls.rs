@@ -342,6 +342,21 @@ fn read_bound(kind: Kind, row: &exact_scene::FormControl, id: PropId) -> Option<
     })
 }
 
+/// Whether `showModal(id)` can open the element.
+#[cfg(exact_dynamic_host)]
+pub(crate) fn is_dialog(props: &Properties) -> bool {
+    use exact_core::scene_delta::StringProperty::{RoleTokens, SemanticTag};
+    exact_core::DialogTarget::Modal.accepts(
+        props.string(SemanticTag).is_some_and(|v| v == "dialog"),
+        props
+            .string(RoleTokens)
+            .is_some_and(|v| v.with_str(exact_core_plan::native_tables::is_alertdialog_role)),
+        props
+            .carried()
+            .is_some_and(|set| set.get(PropId::Popover as u16).is_some()),
+    )
+}
+
 #[cfg(any(exact_native, not(exact_core_product), exact_date_input))]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -421,6 +436,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         action: &exact_engine_api::FieldAction,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        #[cfg(feature = "contact-input")]
+        if let exact_engine_api::FieldAction::Contact(contact) = action {
+            return match self.contact_event(node, contact) {
+                Some((id, kind, record)) => self.deliver_action_args(id, kind, &[record], writes),
+                None => Verdict::Dropped,
+            };
+        }
         let session = self.session.as_ref().expect("mounted target");
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {
@@ -432,7 +454,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         drop(reader);
         use exact_engine_api::FieldAction::*;
         match action {
-            Focus | Change(_) | Blur | Submit => {}
+            Focus(_) | Change(_) | Blur(_) | Submit => {}
             #[cfg(feature = "form-controls")]
             Hover(entered) => {
                 let kind = exact_plan::EventKind::Hover;
@@ -466,11 +488,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((Kind::Field, _)) = self.view.sites.site(session.core(), id) else {
             return Verdict::Dropped;
         };
-        if matches!(action, Focus | Blur) {
+        if let Focus(other) | Blur(other) = action {
             return self.dispatch_focus(
                 id,
-                matches!(action, Focus),
-                None,
+                matches!(action, Focus(_)),
+                self.focus_other(*other, matches!(action, Focus(_))),
                 writes,
                 Verdict::Dropped,
             );
@@ -492,20 +514,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         all(feature = "form-controls", exact_dynamic_host, not(exact_native))
     ))]
     pub(crate) fn dialog_target(&self, props: &Properties, dismissal: bool) -> bool {
-        use exact_core::scene_delta::StringProperty::{RoleTokens, SemanticTag};
+        use exact_core::scene_delta::StringProperty::SemanticTag;
         let dialog = props.string(SemanticTag).is_some_and(|v| v == "dialog");
-        if dialog || !dismissal || !self.authored_test() {
-            return dialog;
-        }
-        exact_core::DialogTarget::Modal.accepts(
-            dialog,
-            props
-                .string(RoleTokens)
-                .is_some_and(|v| v.with_str(exact_core_plan::native_tables::is_alertdialog_role)),
-            props
-                .carried()
-                .is_some_and(|set| set.get(PropId::Popover as u16).is_some()),
-        )
+        dialog || dismissal && self.authored_test() && is_dialog(props)
     }
 
     #[cfg(any(
@@ -773,13 +784,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         let mut picker = None;
-        let (value, commit) = match action {
+        let (value, kinds): (String, &[_]) = match action {
             Control(edit) => match self.control_edit(node, *edit) {
                 Some(value) => value,
                 None => return Verdict::Dropped,
             },
             Choose(choice) if self.choice_target(node, choice) == Ok(Some(target)) => {
-                (choice.value.clone(), true)
+                (choice.value.clone(), &crate::forms::COMMITTED)
             }
             Files(wire) => {
                 picker = self
@@ -788,11 +799,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if picker.is_none() {
                     return Verdict::Dropped;
                 }
-                (wire.clone(), true)
+                if wire.is_empty() {
+                    let kind = EventKind::Error;
+                    if self.session.as_ref().unwrap().handler(id, kind).is_none() {
+                        return Verdict::Dropped;
+                    }
+                    let reason = Value::str(crate::forms::COPY_FAILED);
+                    return self.deliver_action(id, kind, Some(reason), writes);
+                }
+                (wire.clone(), &crate::forms::COMMITTED)
             }
             _ => return Verdict::Dropped,
         };
-        let events = self.control_events(id, commit);
+        let mut events = self.control_events(id, kinds.contains(&EventKind::Change));
+        events.0 &= kinds.contains(&EventKind::Input);
         let Some((payload, record)) = self.control_value(id, &value) else {
             return Verdict::Dropped;
         };
@@ -892,7 +912,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             (0..order.len()).filter_map(move |i| order.get(i))
         };
         // An option has no child, so what a child holds is a group's options.
-        let options = children(id).flat_map(|child| std::iter::once(child).chain(children(child)));
+        let options = children(id).flat_map(|child| core::iter::once(child).chain(children(child)));
         let chosen = options.filter_map(|child| {
             let row = reader.get(child)?;
             if !(row.properties.string(StringProperty::SemanticTag)).is_some_and(|t| t == "option")

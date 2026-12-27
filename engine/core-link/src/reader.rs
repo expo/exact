@@ -227,6 +227,14 @@ fn frame<'a>(
                 event.name()
             )));
         }
+        if event == EventKind::Scroll {
+            let handler = plan.handler(id);
+            if plan.action(handler.action).params.len > handler.args.len + 2 {
+                return Err(refuse(
+                    "reports `scroll=` as two numbers. Take `left` and `top` without a `ScrollEvent`",
+                ));
+            }
+        }
         navigates |= event == Navigate;
         messages |= event == Message;
         closes |= event == Close;
@@ -240,6 +248,14 @@ fn frame<'a>(
         match PropId::from_wire(binding.id) {
             Some(PropId::Src) => src = Some(literal(binding.expr)),
             Some(PropId::Sandbox) => sandbox = literal(binding.expr),
+            Some(prop @ (PropId::ScrollLeft | PropId::ScrollTop))
+                if !handlers.contains(&EventKind::Scroll) =>
+            {
+                return Err(refuse(&format!(
+                    "always opens its document at the start. Remove `{}`",
+                    prop.name()
+                )));
+            }
             Some(prop)
                 if [
                     "partition",

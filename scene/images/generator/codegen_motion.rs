@@ -122,7 +122,13 @@ fn parse_spec(table: &Value) -> MotionSpec {
 
 pub(super) fn generate(table: &Value) -> (String, String) {
     let spec = parse_spec(table);
-    (generate_rust(&spec), generate_swift(&spec))
+    let mut rust = generate_rust(&spec);
+    rust += "\npub mod hover_flag {\n";
+    for (name, bits) in table["hover_flags"].as_object().unwrap() {
+        writeln!(rust, "    pub const {}: u32 = {bits};", name.to_uppercase()).unwrap();
+    }
+    rust += "}\n";
+    (rust, generate_swift(&spec))
 }
 
 fn generate_rust(s: &MotionSpec) -> String {
@@ -704,6 +710,12 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
         return Err("trailing bytes in motion wire");
     }}
     Ok(WireMotion {{ enter, exit, timeline }})
+}}
+
+/// Whether the row names a timeline, read from its header alone.
+pub fn names_timeline(wire: &str) -> bool {{
+    let header = wire.get(..8).and_then(|text| decode_base64(text).ok());
+    header.is_some_and(|bytes| bytes.get(4) == Some(&TIMELINE_VERSION))
 }}
 
 pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{

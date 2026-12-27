@@ -53,8 +53,10 @@ delivery_assets() {
         done 3< "$stage/plan-queries"
         # The build can add these to what the plan asked for.
         printf 'fonts=%s\ntier2-text=%s\n' "$has_fonts" "$has_tier2"
-        # The least API and the module count follow from the module sources.
-        grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' \
+        [ -z "${EXACT_EVENT_STREAMS-}" ] || printf 'event-streams=%s\n' "$(printf '%s' "$EXACT_EVENT_STREAMS" | tr '\n' ';')"
+        # The least API and the module count follow from the module sources. The general engine
+        # encodes the outlines of all plans.
+        grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' -e '^bound_outlines=' \
             -e '^viewport_scheme=' -e '^shared_streams=' "$stage/providers.meta"
     } > "$stage/delivery.facts"
     host_tool exact-android-tool stage-delivery "$app_dir" "$stage" \

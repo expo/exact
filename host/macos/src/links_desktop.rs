@@ -108,7 +108,7 @@ pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../../../apple/scene/SceneDetails.swift"),
         include_str!("../swift/AccessDetails.swift")
     ] else "struct MacAccessDetails { @inline(__always) func applied(_: SessionView, _: Revision) {} }\n");
-    if selected.speak_as {
+    if selected.spoken_ranges {
         use exact_scene::state::{HIDDEN, LITERALPUNCTUATION, SPEAKNORMAL, SPELLOUT};
         writeln!(
             swift,
@@ -121,11 +121,11 @@ pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
         )
         .unwrap();
     }
-    swift_sources!(swift; selected.speak_as => [
+    swift_sources!(swift; selected.spoken_ranges => [
         include_str!("../../../apple/scene/SceneSpeech.swift"),
         include_str!("../swift/SpokenText.swift")
-    ] else "struct MacSpokenText { @inline(__always) func applied(_: SessionView) {} }\n");
-    swift_sources!(swift; selected.speak_as && selected.text_selection && selected.native_hints => [
+    ] else "struct MacSpokenText { @inline(__always) func applied(_: SessionView, _: Revision) {} }\n");
+    swift_sources!(swift; selected.spoken_ranges && selected.text_selection && selected.native_hints => [
         include_str!("../swift/SpokenParagraph.swift")
     ]);
 }
@@ -257,6 +257,11 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     } else {
         swift.push_str("@inline(__always) func drainSounds(_: SessionView) {}\n@inline(__always) func closeSounds(_: SessionView) {}\n");
     }
+    if selected.archive_plan.event_streams.is_empty() {
+        swift.push_str("@inline(__always) func drainEventStreams(_: SessionView) {}\n@inline(__always) func closeEventStreams(_: SessionView) {}\n");
+    } else {
+        exact_apple_tool::build::streams::register(prefix, header, swift);
+    }
     if selected.haptic_commands {
         let prefix = if selected.account.is_some() {
             "exact_account_view_"
@@ -311,6 +316,18 @@ struct MacExportCommand {
     ]);
     swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
+"#);
+    if selected.archive_plan.text_language {
+        header.push_str(exact_apple_tool::build::text_language::HEADER);
+    }
+    swift_sources!(swift; selected.archive_plan.text_language => [
+        include_str!("../../../apple/fonts/TextLanguage.swift"),
+        include_str!("../swift/ButtonLanguage.swift")
+    ] else r#"let macosHasLanguages = false
+struct TextLanguage: Hashable {}
+@inline(__always) func textLanguage(_: Snapshot, _: UInt32) -> TextLanguage { TextLanguage() }
+@inline(__always) func withLanguages(_ nodes: [UInt32], _: Revision) -> [UInt32] { nodes }
+@inline(__always) func showLanguage(_: MacButtonFace, _: Snapshot, _: UInt32) {}
 "#);
     swift.push_str(optional(
         selected.run_symbol,
@@ -679,7 +696,8 @@ struct MacVideoSeek {{
   }
 }"#];
         @MainActor "forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool" => [r#"{
-  for v in host.views.values {
+  // Without the focus on one of several, the first that was added has the keys.
+  for (_, v) in host.views.filter({ $0.value is MacWorldView }).sorted(by: { $0.key < $1.key }) {
     if let wv = v as? MacWorldView, !wv.isHiddenOrHasHiddenAncestor, wv.sendKeyEvent(event, down: down) {
       return true
     }
@@ -875,6 +893,16 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   guard let menus = host.menuHostStorage as? MacMenuHost, let chord = MacKeyChord.parse(spec)
   else { return false }
   return menus.dispatchShortcut(chord)
+}"#], "false";
+    }
+
+    hooks! { swift, selected.shortcuts && selected.native_hints;
+        "dispatchAppChord(_ host: SessionView, _ event: NSEvent) -> Bool" => [r#"{
+  // Window delivery bypasses the menu bar. Queue a matched command by identity
+  // before a pending worker action can change which button owns the chord.
+  event.type == .keyDown
+    && !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+    && dispatchAppMenuKeyEquivalent(host, event)
 }"#], "false";
     }
 

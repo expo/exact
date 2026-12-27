@@ -73,6 +73,9 @@ pub struct Node {
     pub press: Option<(u8, [f32; 2], u32)>,
     /// The control whose press the row shows, or zero for the node itself.
     pub press_control: u32,
+    /// Flags, the elements whose hover shows the paint and the text colour, `[opacity, scale x,
+    /// scale y]`, and the background, the four border sides and the text colour in ARGB.
+    pub hover: Option<(u32, [u32; 2], [f32; 3], [u32; 6])>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -85,6 +88,8 @@ pub struct Node {
     pub font_size: f32,
     pub letter_spacing: f32,
     pub language: String,
+    /// How far a scroller draws past its edges, sideways and up and down.
+    pub clip_past: Option<[f32; 2]>,
     /// Whether a line that is too long keeps both of its ends.
     pub cuts_middle: bool,
     pub max_lines: u32,
@@ -131,6 +136,8 @@ pub struct Audio {
     pub volume: f32,
     pub rate: f32,
     pub src: String,
+    #[cfg(exact_audio_level)]
+    pub id: String,
 }
 
 /// What one delta carried, beside its effect on the table.
@@ -147,6 +154,7 @@ pub struct Applied {
     pub audio: Option<Vec<Audio>>,
     /// The players that `fastSeek` moved, with the milliseconds.
     pub seeks: Vec<(u32, u32)>,
+    pub still: bool,
 }
 
 /// The node table built from every delta applied in order.
@@ -158,6 +166,8 @@ pub struct Mirror {
     pub revision: u64,
     pub roots: Vec<u32>,
     pub nodes: HashMap<u32, Node>,
+    /// The elements that the last change took out and that play an exit, each with its keyframes.
+    pub leaving: Vec<(Node, String)>,
     pub entries: Vec<Entry>,
     pub reveals: Vec<[u32; 6]>,
     pub glyph_lines: HashMap<u32, String>,
@@ -264,6 +274,12 @@ impl Mirror {
         let revision = r.u64();
         let _generation = r.u32();
         let frame_kind = r.u8();
+        self.leaving = (0..if frame_kind == 3 { r.u32() } else { 0 })
+            .map(|_| {
+                let id = r.u32();
+                (self.nodes[&id].clone(), r.string())
+            })
+            .collect();
         if frame_kind == 2 {
             assert_eq!(r.u32(), exact_android::POSN_MAGIC, "POSN frame magic");
             let count = r.u32() as usize;
@@ -290,9 +306,10 @@ impl Mirror {
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
                 seeks: Vec::new(),
+                still: false,
             };
         }
-        let whole = frame_kind != 0;
+        let whole = frame_kind == 1;
         if whole {
             self.nodes.clear();
             self.glyph_lines.clear();
@@ -396,9 +413,10 @@ impl Mirror {
                 };
             }
             if mask & MASK_CLIP != 0 {
-                let on = r.u8() != 0;
+                let bits = r.u8();
                 let rect = [r.f32(), r.f32(), r.f32(), r.f32()];
-                node.clip = on.then_some(rect);
+                node.clip = (bits & 1 != 0).then_some(rect);
+                node.clip_past = (bits & 2 != 0).then(|| [r.f32(), r.f32()]);
             }
             if mask & MASK_SCROLL != 0 {
                 let (w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
@@ -465,6 +483,13 @@ impl Mirror {
                     let press = (flags, [r.f32(), r.f32()], r.u32());
                     has_hints = r.u8();
                     press
+                });
+                node.hover = (has_hints == 0x29).then(|| {
+                    let (flags, owners) = (r.u32(), [r.u32(), r.u32()]);
+                    let factors = [r.f32(), r.f32(), r.f32()];
+                    let look = (flags, owners, factors, std::array::from_fn(|_| r.u32()));
+                    has_hints = r.u8();
+                    look
                 });
                 node.actions = Vec::new();
                 if has_hints == 0x23 {
@@ -723,6 +748,8 @@ impl Mirror {
                         volume: r.f32(),
                         rate: r.f32(),
                         src: r.string(),
+                        #[cfg(exact_audio_level)]
+                        id: r.string(),
                     });
                 }
                 assert_eq!(r.at, end, "the EXAU list has the length it names");
@@ -753,10 +780,20 @@ impl Mirror {
                 let ovs = r.u32() as usize;
                 for _ in 0..ovs {
                     let _rel = r.u32();
-                    let _pflags = r.u8();
+                    let pflags = r.u8();
                     let _fill = r.u32();
                     let _stroke = r.u32();
                     let _pcur = r.u32();
+                    if pflags & 8 != 0 {
+                        let _scalars = [r.f32(), r.f32(), r.f32()];
+                        let _outline = r.string();
+                    }
+                    if pflags & 16 != 0 {
+                        let _offset = r.f32();
+                        for _ in 0..r.u32() {
+                            let _length = r.f32();
+                        }
+                    }
                 }
             }
         }
@@ -809,6 +846,10 @@ impl Mirror {
             self.dialogs = Some(tail);
             r.at += consumed;
         }
+        let still = bytes[r.at..].starts_with(b"TMXE");
+        if still {
+            r.u32();
+        }
         self.reveals.clear();
         if bytes[r.at..].starts_with(&0x4558_5256_u32.to_le_bytes()) {
             r.u32();
@@ -857,6 +898,7 @@ impl Mirror {
             #[cfg(all(exact_native, exact_audio))]
             audio,
             seeks,
+            still,
         }
     }
 

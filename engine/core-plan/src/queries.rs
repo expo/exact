@@ -16,6 +16,11 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "fastSeek")
 }
 
+/// Whether an action skips the transitions of its update with `motion(transition="none")`.
+pub fn uses_motion_transaction(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "motion")
+}
+
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
     crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
@@ -45,11 +50,19 @@ pub fn frame_command(name: &str, arity: usize) -> bool {
 /// Whether the name and argument count are those of a command to a document that the app holds.
 /// Lowering gives a post to an `iframe` a third argument.
 pub fn document_command(name: &str, arity: usize) -> bool {
-    matches!((name, arity), ("postMessage", 3) | ("reload", 2))
+    matches!(
+        (name, arity),
+        ("postMessage", 3) | ("reload", 2) | ("openFind", 1)
+    )
 }
 
 pub fn document_commands_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| document_command(name, n as usize))
+}
+
+/// Whether an action opens the system's Find bar over a document.
+pub fn opens_find(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "openFind")
 }
 
 pub fn uses_range_frame(plan: &Plan) -> bool {
@@ -185,6 +198,20 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
         })
 }
 
+/// Whether the plan has a dialog with `bind` (LLP 1259.003).
+pub fn binds_dialog(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
+}
+
+/// Whether the handler clears the item of a dialog with `bind` (LLP 1259.003).
+/// `contract_syntax::BOUND_DIALOG_CLOSE` names the action.
+pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    handler.event == EventKind::Close
+        && plan
+            .str(plan.action(handler.action).name)
+            .contains("@__dialog_close_")
+}
+
 /// Whether the text of a binding can pass `test`. A computed text can.
 fn may_be(plan: &Plan, b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool) -> bool {
     if let Some(word) = b.direct_text(plan) {
@@ -285,6 +312,22 @@ pub fn app_source_names(plan: &Plan) -> impl Iterator<Item = &str> {
 /// Owned list of [`app_source_names`].
 pub fn app_sources(plan: &Plan) -> Vec<String> {
     app_source_names(plan).map(String::from).collect()
+}
+
+/// Every name a `{secret:name}` header of the plan's requests uses. The account door keeps
+/// these, so `exact:secrets` cannot take them.
+pub fn secret_header_names(plan: &Plan) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for row in &plan.fetches {
+        for (_, value) in plan.fetch_parts(row.headers) {
+            for rest in value.split("{secret:").skip(1) {
+                if let Some((name, _)) = rest.split_once('}') {
+                    names.insert(name.into());
+                }
+            }
+        }
+    }
+    names
 }
 
 /// Whether `plan` declares any app source rows needing a call carrier.

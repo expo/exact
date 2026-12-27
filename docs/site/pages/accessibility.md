@@ -67,6 +67,28 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and text fields, including `textarea`. A `select` and a date, time or file input keep a description of their own, such as the current value.
 - Put help that everyone needs in visible text.
 
+### Give a button other names for Voice Control
+
+A person who uses Voice Control says "Tap" and the name of a button. A long name is hard to say, and a symbol has no visible name to read. On iOS and macOS, list the names that a person may say:
+
+```contract
+component App:
+  state playing = false
+  action toggle:
+    playing = !playing
+  view:
+    main:
+      button (playing ? "Stop" : "Play Japanese pronunciation") press=toggle -exact-input-labels=(playing ? ["Stop"] : ["Play Japanese pronunciation", "Listen", "Replay"])
+```
+
+- Put the best name first. Voice Control shows it when a person asks for the names on the screen, and accepts all of them.
+- Include the words on the button, because a person says what they see. A list replaces the name of the button for Voice Control.
+- VoiceOver still reads the button's own name.
+- Translate each name like any other text of your app. A name can hold any character.
+- An empty list gives Voice Control the button's own name again.
+- macOS reads the list from version 14.
+- The web, Android, Linux and Windows refuse the attribute. Give the button one short `aria-label` there.
+
 ## Read a title before the label above it
 
 A screen reader follows the order of the elements in the view, not where they are drawn. Write a row in the order it should be read, then use CSS `order` to move an element on screen:
@@ -119,11 +141,33 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | Yes | No | Refused |
 | `aria-roledescription` | Yes | No | No | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
 
-- Use `disabled`, not `aria-disabled`.
+- Use `disabled`, not `aria-disabled`, to turn a control off. [`aria-disabled` does not stop a press](#aria-disabled-does-not-stop-a-press).
 - For a section that opens, change the button's text too, such as "Show options" and "Hide options". Before iOS 18, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
+
+### `aria-disabled` does not stop a press
+
+`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, macOS and Android it does nothing to a button. Linux and Windows refuse it.
+
+On the web, Tab still stops at such a button, so a person can hear why it is unavailable. In a group with arrow keys, such as a `tablist` or a `toolbar`, the keys skip it. Check the state in the action, as `book` does here:
+
+```contract
+component App:
+  state seats = 0
+  state booked = false
+  action add:
+    seats = seats + 1
+  action book:
+    if seats > 0:
+      booked = true
+  view:
+    main:
+      button "Add a seat" press=add
+      button "Book" aria-disabled=(seats == 0) aria-describedby="why" press=book
+      text (seats == 0 ? "Add a seat first" : booked ? "Booked" : "Ready to book") id="why"
+```
 
 ### Describe your own list, tree or grid
 
@@ -281,6 +325,32 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
 - Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
 
+### Choose where VoiceOver's touch starts
+
+On iOS, a person can double-tap and hold with VoiceOver, then drag. The app gets an ordinary touch that starts in the middle of the element. In a recording's waveform, that would move the playhead to the middle. Let the touch start at the playhead instead. `press` gets the point where the finger lifts:
+
+```contract
+component App:
+  state progress = 80
+  state width = 0
+  action sized(w: number, h: number):
+    width = w
+  action seek(e: MouseEvent):
+    if e.detail > 0 && width > 0:
+      progress = max(0, min(100, e.offsetX * 100 / width))
+  view:
+    main:
+      button aria-label="Recording" height=80 resize=sized press=seek -exact-accessibility-activation-point=`${progress}% 50%`:
+        box width=`${progress}%` height="100%" background-color="AccentColor"
+```
+
+- The value is a point in the element, written as in `transform-origin`: a distance from the left edge, then one from the top edge. Use percentages, lengths in `px`, or words such as `right top`. The left edge is the left one in a right-to-left layout too.
+- Give a box a `role` and a name, so that VoiceOver can reach it. A `text` or a control needs neither.
+- The point follows the element as the page scrolls or the element changes its size.
+- A double tap without holding still runs `press`, without a pointer. `e.detail` is 0 then, so the playhead stays where it is.
+- iOS uses the point from version 17. Before that, and for a computed text that is no point, the touch starts in the middle.
+- Every other host refuses the attribute.
+
 ### Keep details behind a short name
 
 A row in a vocabulary list should say "猫, Cat" and move on. When you last saw the word is worth hearing only when you ask. Write such facts as a `dl` and name it with `aria-details`:
@@ -297,7 +367,7 @@ component App:
     list listStyle="none" gap=8:
       for w in words key=w.id:
         column role="group" a11y-merge=true aria-details="history":
-          text w.word lang="ja"
+          text w.word
           text w.meaning
           if w.seen > 0:
             dl id="history" margin=0 font-size=13:
@@ -315,6 +385,26 @@ VoiceOver on iOS and macOS says "猫, Cat" and that there is more content. The p
 - Put help that everyone needs in visible text. A short hint about what a control does is `aria-description`.
 - Add `aria-actions` to the same element for what the person can do there. Actions and details have separate places in VoiceOver.
 - Few browsers announce `aria-details`. On the web, set `"web_mounted_references": true` in `app.json` if the list is not always there. Android, Linux and Windows refuse the attribute, and `exact check` names the line to change.
+
+### Name the language of a word
+
+A voice for one language reads the words of another badly. Write [`lang`](contract-grammar.md#the-language-of-a-text) on the words:
+
+```contract
+component App:
+  view:
+    column gap=12:
+      text lang="en":
+        text "Read "
+        text "東京" lang="ja"
+        text " aloud."
+      button "東京" lang="ja"
+```
+
+- The sentence stays one stop. VoiceOver on iOS and macOS gets it whole, with `ja` on 東京 and `en` on the words around it, and changes its voice at each. The device needs a voice for the language.
+- The same holds for the name of a button, a link, a box with `a11y-merge=true` or an element with `aria-label`. When only `lang` changes, the next reading has the new language.
+- Words without a `lang` around them, or with `lang=""`, have the voice that the person chose. On macOS so does a heading.
+- On the web, `lang` is the HTML attribute, which browsers give to screen readers. On Android and Linux it chooses the shapes of the characters and leaves the voice as it is.
 
 ### Spell a word or read its punctuation
 

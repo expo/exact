@@ -206,7 +206,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         );
         swift_sources! { out;
             self.typography && self.middle_ellipsis => ["@inline(__always) func cutsMiddle(_ overflow: UInt32) -> Bool { overflow == SceneKernelTextOverflow.exactmiddle.rawValue }\n"];
-            self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\
+            // The tab host puts the shown stack in its place after the layout of the stacks.
+            self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) {\n  view.syncTabBarHost()\n",
+                super::swift(self.page_grounds, "  view.updateViewportGround()\n", ""), "}\n\
                  @MainActor @inline(__always) func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }\n\
                  @MainActor @inline(__always) func attachTabBarControllerHook(_ view: SessionView, _ owner: UIViewController) { view.attachTabBarController(to: owner) }\n\
                  @MainActor @inline(__always) func tabBarOwnsOutletHook(_ view: SessionView, _ outlet: UInt32) -> Bool { view.tabBarOwnsOutlet(outlet) }\n\
@@ -411,6 +413,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         if self.images {
             self.emit_image_loader(out);
         }
+        if self.captured_clock {
+            out.push_str(if self.frame_timers {
+                include_str!("../../../swift/FrameWake.swift")
+            } else {
+                "struct FrameWake {\n  @inline(__always) func present(_: SessionView, _: UnsafeMutableRawPointer) {}\n  @inline(__always) func wakes(_: SessionView, _: WakeArm, leeway: Double) -> Bool { false }\n}\n"
+            });
+        }
         if self.clock {
             out.push_str("extension Wake {\n");
             let capture = self.captured_clock && self.captured_input_acceptance;
@@ -486,6 +495,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::selected([
                 (self.accessibility, "resetRecycledPresentation(id, view)"),
                 (self.button_hints, "view.accessibilityHint = nil"),
+                (self.access_options, "clearAccessOptions(view)"),
                 (self.swipe_actions, "view.accessibilityCustomActions = nil"),
             ]),
         );

@@ -117,6 +117,7 @@ func inlineParagraph(
     if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
     if let control { attributes[inlineTarget] = NSNumber(value: control) }
+    markLanguage(&attributes, snapshot, child)
     markRoom(&attributes, snapshot, child)
     markHover(&attributes, snapshot, child, in: id)
     markSymbol(&attributes, symbol ? child : nil)
@@ -125,7 +126,7 @@ func inlineParagraph(
         host, child, text, label, height, direction, hyphenate, spacing, attributes)
         ?? NSAttributedString(string: text, attributes: attributes))
   }
-  directAtoms(content, label)
+  directAtoms(content)
   let final = paragraphText(content, white)
   if let owner = host.views[id], snapshot.role(id) != .none,
     exact_snapshot_row(snapshot.raw, SceneTable.label.rawValue, UInt64(id)) == nil
@@ -141,7 +142,7 @@ func inlineParagraph(
 let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
 
 // A text with inline atoms links the concrete overload.
-@inline(__always) private func directAtoms<T>(_: T, _: UIView?) {}
+@inline(__always) private func directAtoms<T>(_: T) {}
 
 // A paragraph with an element that hears the pointer links the concrete overloads.
 @inline(__always) private func markHover<T>(_: inout T, _: Snapshot, _: UInt32, in _: UInt32) {}
@@ -151,6 +152,9 @@ let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
 @inline(__always) private func isRunSymbol<T>(_: T) -> Bool { false }
 @inline(__always) private func markSymbol<T>(_: inout T, _: UInt32?) {}
 @inline(__always) private func symbolText<T>(_: T) -> String { "" }
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}
 
 // A paragraph with padding inside it links the concrete overloads.
 @inline(__always) private func markRoom<T>(_: inout T, _: Snapshot, _: UInt32) {}

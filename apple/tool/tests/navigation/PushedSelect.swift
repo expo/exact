@@ -13,6 +13,7 @@ final class Observe: XCTestCase {
     keepsTheForm()
     choosesOnce()
     choosesOnceWhileMoving()
+    groupsItsOptions()
     followsItsOptions()
     staysOutOfTheHistory()
     showsItsOwnBar()
@@ -136,6 +137,25 @@ final class Observe: XCTestCase {
     voice.tap(withNumberOfTaps: 4, numberOfTouches: 1)
     closes()
     shows("Voice 2, changes 1, asked 0")
+  }
+
+  /// The list shows the headings and second lines that the menu shows.
+  private func groupsItsOptions() {
+    start("Settings")
+    let place = app.buttons["place"]
+    place.tap()
+    let harbour = option("Harbour, By the water")
+    XCTAssertTrue(harbour.waitForExistence(timeout: 5))
+    XCTAssertTrue(option("Home").isSelected)
+    let heading = NSPredicate(format: "label ==[c] 'Abroad'")
+    XCTAssertTrue(app.tables.staticTexts.matching(heading).firstMatch.exists)
+    harbour.tap()
+    XCTAssertTrue(place.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    XCTAssertEqual(place.value as? String, "Harbour")
+    place.tap()
+    XCTAssertTrue(harbour.waitForExistence(timeout: 5))
+    XCTAssertTrue(harbour.isSelected)
+    XCTAssertFalse(option("Station").isSelected)
   }
 
   private func followsItsOptions() {

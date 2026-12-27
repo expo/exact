@@ -10,6 +10,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 private val ROADS = listOf(
@@ -80,6 +81,10 @@ private fun document(ports: List<Int>) = """
     document.body.append(form);
     form.firstChild.click();
     self.exactArtifactBridge?.postMessage(new ArrayBuffer(1));
+    setTimeout(() => {
+      for (let i = 0; i < 200; i += 1) self.exactArtifactBridge?.postMessage("burst");
+      setTimeout(() => self.exactArtifactBridge?.postMessage("end"), 1100);
+    }, 1100);
   </script>
 """
 
@@ -88,7 +93,7 @@ private fun document(ports: List<Int>) = """
  * knows. The same document in a plain web view reaches the server in each of them.
  */
 class ArtifactSheetTests : Activity() {
-    private val heard = Collections.synchronizedSet(HashSet<String>())
+    private val heard = Collections.synchronizedList(ArrayList<String>())
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -98,20 +103,42 @@ class ArtifactSheetTests : Activity() {
         ExactSduiBridge(1, 1, 800f)
             .openArtifactSheet(this, "network", document(closed.ports)) { heard += it }
         thread {
-            val ranInSheet = wait { "ran" in heard }
+            val ranInSheet = wait { "end" in heard } && "ran" in heard
             // The same document, later and without the sheet, reaches every port.
             runOnUiThread { openPlain(document(open.ports)) }
             val reachedAll = wait { open.arrived == ROADS }
             val failure = when {
                 !ranInSheet -> "the document did not run"
                 !reachedAll -> "only ${open.arrived}"
-                heard.size > 1 -> "heard by the app: $heard"
+                heard.distinct() != listOf("ran", "burst", "end") ->
+                    "heard by the app: ${heard.distinct()}"
+                // A slow machine can spread the 200 texts over two seconds, or hear "ran" in theirs.
+                heard.count { it == "burst" } !in 63..128 -> "heard ${heard.size} texts"
                 closed.arrived.isNotEmpty() -> "reached by ${closed.arrived}"
                 else -> null
             }
-            val result = failure?.let { "ARTIFACT_SHEET_FAILED $it" } ?: "ARTIFACT_SHEET_PASSED"
+            val result = (failure ?: closing())?.let { "ARTIFACT_SHEET_FAILED $it" } ?: "ARTIFACT_SHEET_PASSED"
             Log.i("ExactArtifactSheet", result)
         }
+    }
+
+    /** One sheet opens over another, and then the app closes it. */
+    private fun closing(): String? {
+        val bridge = ExactSduiBridge(1, 1, 800f)
+        val texts = AtomicInteger()
+        val html = "<script>setInterval(() => exactArtifactBridge.postMessage('x'), 50)</script>"
+        runOnUiThread {
+            bridge.openArtifactSheet(this, "older", html) {}
+            bridge.openArtifactSheet(this, "next", html) { texts.incrementAndGet() }
+        }
+        if (!wait { texts.get() > 20 }) return "a sheet over another is silent"
+        runOnUiThread(bridge::dismissArtifactSheet)
+        val silent = (1..10).any {
+            val before = texts.get()
+            Thread.sleep(2000)
+            texts.get() == before
+        }
+        return if (silent) null else "a closed sheet still speaks"
     }
 
     private fun openPlain(html: String) {

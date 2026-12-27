@@ -17,8 +17,12 @@
 //! and Notebook select none of it (P9).
 #[path = "account_origin/link.rs"]
 mod link;
-#[path = "account_simulator/one_scene.rs"]
-mod one_scene;
+#[path = "account_simulator/scenes.rs"]
+mod scenes;
+#[path = "account_simulator/scroller.rs"]
+mod scroller;
+#[path = "account_simulator/window_close.rs"]
+mod window_close;
 
 use exact_apple_tool::build::{self, account_origin};
 use exact_apple_tool::{root, simulator};
@@ -709,7 +713,7 @@ fn product(port: u16, options: build::Options) -> build::Product {
     product_of(port, options, str::to_owned)
 }
 
-fn product_of(port: u16, options: build::Options, edit: fn(&str) -> String) -> build::Product {
+fn product_of(port: u16, options: build::Options, edit: impl Fn(&str) -> String) -> build::Product {
     let live = format!("127.0.0.1:{port}");
     let app = notebook_auth(|text| edit(text).replace(AUTHORED, &live));
     let manifest = std::fs::read_to_string(app.path().join("app.json")).unwrap();

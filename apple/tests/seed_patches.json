@@ -37,6 +37,7 @@
     "clears-departing-image",
     "closed-dialog-reachable",
     "coasting-pager-keeps-touch",
+    "composes-in-read-only",
     "container-swallows",
     "css-alpha",
     "css-alpha-hit",
@@ -108,12 +109,14 @@
     "field-writes-own-echo",
     "flattens-corners",
     "forces-back-title",
+    "forgets-composed-draft",
     "head-drops-title",
     "head-mounts-view",
     "heading-weight-bold",
     "hidden-reachable",
     "hidden-rewalks-mounted",
     "hidden-visits-retained",
+    "hides-end-from-disabled",
     "hit-ignores-clip",
     "holds-dialog-ack",
     "href-lost",
@@ -148,6 +151,7 @@
     "keeps-dialog-stack-private",
     "keeps-failure",
     "keeps-first-action-button",
+    "keeps-first-language",
     "keeps-first-spoken",
     "keeps-inactive-dialog",
     "keeps-outgoing-backing",
@@ -193,6 +197,8 @@
     "reports-only-at-end",
     "reports-reset-offset",
     "resets-tab-stack",
+    "restarts-composition",
+    "reveal-ignores-progress",
     "root-paint-clears-nonfill",
     "root-paint-dropped",
     "root-paint-excess-work",
@@ -225,6 +231,7 @@
     "skips-native-sheet-focus",
     "skips-order",
     "skips-sibling-outlet-order",
+    "snap-forgets-stop",
     "snap-ignores-flick",
     "sorts-dialog-stack",
     "stack-in-own-entry",
@@ -345,8 +352,8 @@
         "progress-keeps-value"
       ],
       "infrastructure": false,
-      "find": "      if let bar = view as? UIProgressView {\n        bar.setProgress(accessValue(id), animated: false)\n      } else if let spinner = view as? UIActivityIndicatorView {\n",
-      "replace": "      if let bar = view as? UIProgressView {\n        if !(seeded(\"progress-keeps-value\") && bar.progress != 0) {\n          bar.setProgress(accessValue(id), animated: false)\n        }\n      } else if let spinner = view as? UIActivityIndicatorView {\n"
+      "find": "      if let bar = view as? UIProgressView {\n        bar.setProgress(accessValue(id), animated: false)\n",
+      "replace": "      if let bar = view as? UIProgressView {\n        if !(seeded(\"progress-keeps-value\") && bar.progress != 0) {\n          bar.setProgress(accessValue(id), animated: false)\n        }\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -956,8 +963,8 @@
         "button-ignores-colour"
       ],
       "infrastructure": false,
-      "find": "    if let ink {\n      config.baseForegroundColor = packedControlColour(ink.light, ink.dark)\n    }\n",
-      "replace": "    if let ink, !seeded(\"button-ignores-colour\") {\n      config.baseForegroundColor = packedControlColour(ink.light, ink.dark)\n    }\n"
+      "find": "    if let inkColour { config.baseForegroundColor = inkColour }\n",
+      "replace": "    if let inkColour, !seeded(\"button-ignores-colour\") {\n      config.baseForegroundColor = inkColour\n    }\n"
     },
     {
       "file": "Chrome.swift",
@@ -2329,6 +2336,15 @@
       "replace": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)\n    if view?.snapDragOrigin == nil, seeded(\"css-snap\") { target.pointee.x += 17 }\n"
     },
     {
+      "file": "SnapRests.swift",
+      "seeds": [
+        "snap-forgets-stop"
+      ],
+      "infrastructure": false,
+      "find": "    for (id, area) in areas {\n",
+      "replace": "    for (id, area) in areas where !host.seeded(\"snap-forgets-stop\") {\n"
+    },
+    {
       "file": "Snap.swift",
       "seeds": [
         "snap-ignores-flick"
@@ -2336,6 +2352,15 @@
       "infrastructure": false,
       "find": "    if let view, var from = origin {\n",
       "replace": "    if let view, var from = origin, !seeded(\"snap-ignores-flick\") {\n"
+    },
+    {
+      "file": "Reveal.swift",
+      "seeds": [
+        "reveal-ignores-progress"
+      ],
+      "infrastructure": false,
+      "find": "distance * edge / left",
+      "replace": "distance * (seeded(\"reveal-ignores-progress\") ? 1 : edge / left)"
     },
     {
       "file": "Style.swift",
@@ -2372,8 +2397,8 @@
         "moves-scroll-clip"
       ],
       "infrastructure": false,
-      "find": "        if border > 0 || full,\n",
-      "replace": "        if border > 0 || full, !seeded(\"moves-scroll-clip\"), !seeded(\"always-masks-paint\"),\n"
+      "find": "      if border > 0 || full,\n",
+      "replace": "      if border > 0 || full, !seeded(\"moves-scroll-clip\"), !seeded(\"always-masks-paint\"),\n"
     },
     {
       "file": "Style.swift",
@@ -2502,6 +2527,51 @@
       "replace": "      if !host.seeded(\"keeps-first-spoken\") { Self.clear(element) }\n"
     },
     {
+      "file": "CompositionEnd.swift",
+      "seeds": [
+        "restarts-composition"
+      ],
+      "infrastructure": false,
+      "find": "      if let previous, previous.observer != nil { return previous.update(input, range) }\n",
+      "replace": "      if let previous, previous.observer != nil {\n        previous.update(input, range)\n        if seeded(\"restarts-composition\") {\n          _ = beginComposition(input, previous.prefix, previous.suffix, 10)\n        }\n        return\n      }\n"
+    },
+    {
+      "file": "CompositionStart.swift",
+      "seeds": [
+        "forgets-composed-draft"
+      ],
+      "infrastructure": false,
+      "find": "    CompositionStart.of(input).draft = ComposedDraft(\n",
+      "replace": "    if seeded(\"forgets-composed-draft\") { return }\n    CompositionStart.of(input).draft = ComposedDraft(\n"
+    },
+    {
+      "file": "CompositionEnd.swift",
+      "seeds": [
+        "hides-end-from-disabled"
+      ],
+      "infrastructure": false,
+      "find": "        mark.heard || current.flags & SceneFlag.disabled == 0",
+      "replace": "        mark.heard && !self.seeded(\"hides-end-from-disabled\") || current.flags & SceneFlag.disabled == 0"
+    },
+    {
+      "file": "CompositionStart.swift",
+      "seeds": [
+        "composes-in-read-only"
+      ],
+      "infrastructure": false,
+      "find": "flags & (SceneFlag.disabled | SceneFlag.fieldReadonly) != 0",
+      "replace": "flags & (SceneFlag.disabled | (seeded(\"composes-in-read-only\") ? 0 : SceneFlag.fieldReadonly)) != 0"
+    },
+    {
+      "file": "LabelLanguage.swift",
+      "seeds": [
+        "keeps-first-language"
+      ],
+      "infrastructure": false,
+      "find": "  shownLanguage(label.attributedText) == host.language(id)\n",
+      "replace": "  host.seeded(\"keeps-first-language\")\n    || shownLanguage(label.attributedText) == host.language(id)\n"
+    },
+    {
       "file": "TextStyle.swift",
       "seeds": [
         "dropped-weight",
@@ -2554,8 +2624,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",

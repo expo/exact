@@ -1,5 +1,6 @@
 package exact.android;
 
+import java.util.Arrays;
 import java.util.HashMap;
 
 /** Stands in for the motion library. Each box is as far along as the test says. */
@@ -8,6 +9,7 @@ public final class LayoutNative {
         double[] from;
         double[] to;
         boolean moves;
+        double duration;
     }
 
     private static final HashMap<Integer, Way> WAYS = new HashMap<>();
@@ -24,9 +26,12 @@ public final class LayoutNative {
         Way way = WAYS.computeIfAbsent(id, key -> new Way());
         way.from = curve < 0 || way.to == null ? box : now(way);
         way.to = box;
-        way.moves = curve >= 0;
+        way.moves = curve >= 0 && !Arrays.equals(way.from, box);
+        way.duration = duration;
         return true;
     }
+
+    public static double duration(int id) { return WAYS.get(id).duration; }
 
     public static boolean sample(long handle, int id, double[] out) {
         Way way = WAYS.get(id);

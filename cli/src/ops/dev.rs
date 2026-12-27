@@ -76,7 +76,6 @@ pub fn run(request: &Request) -> Outcome {
         return run_once(&app, host, sim_arg);
     }
 
-    // Refuse an ambiguous Simulator before the web preview builds.
     let mut ios = IosRunner::new(app.clone());
     let mut ios_host = None;
     if host == Some("ios") {
@@ -100,12 +99,12 @@ pub fn run(request: &Request) -> Outcome {
     // A save during startup must still be visible to the first poll.
     let mut inputs = InputWatch::new(&app);
     inputs.opens(host);
+    // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
+    let native = matches!(host, Some("ios" | "macos"));
     let mut last_poll = Instant::now();
     let mut interval = poll_interval(host == Some("macos"), Duration::ZERO);
 
-    // `exact dev macos` runs strictly native without starting `DevServer` or invoking
-    // `exact-static-web` unless the user explicitly presses `w` (`LLP 1258.002` D1).
-    let mut server: Option<DevServer> = if host == Some("macos") {
+    let mut server: Option<DevServer> = if native {
         None
     } else {
         match start_web(&mut inputs) {
@@ -133,9 +132,11 @@ pub fn run(request: &Request) -> Outcome {
         open_browser(&s.url());
     }
     let launch = match host {
-        Some("ios") => ios
-            .stamp_and_launch(ios_host)
-            .map_err(|err| ios_refusals(&app, err)),
+        Some("ios") => {
+            observe_ios(&mut inputs, &app);
+            ios.stamp_and_launch(ios_host)
+                .map_err(|err| ios_refusals(&app, err))
+        }
         Some("macos") => macos
             .launch(&mut inputs)
             .map_err(|err| macos_refusals(&app, err)),
@@ -214,6 +215,11 @@ pub fn run(request: &Request) -> Outcome {
                 if let Some(s) = server.as_mut() {
                     let built = if manual { s.rebuild() } else { s.refresh() };
                     report_build(inputs, built);
+                } else if ios.active_sim.is_some() {
+                    observe_ios(inputs, &app);
+                }
+                if manual {
+                    (ios.running, macos.running) = (None, None);
                 }
                 if let Err(err) = ios.reload() {
                     report_ios_error(&app, err);
@@ -233,7 +239,7 @@ pub fn run(request: &Request) -> Outcome {
     let url = server.as_ref().map(DevServer::url);
     let rebuilds = server
         .as_ref()
-        .map_or(macos.generation, DevServer::rebuilds);
+        .map_or(macos.generation + ios.generation, DevServer::rebuilds);
     drop(server);
     let url_note = url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default();
     let text = format!("exact dev: stopped after {rebuilds} build(s){url_note}\n");
@@ -329,12 +335,14 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     }
 
     let out_dir = dev_cache(app, "dev-web").join(format!("once-{}", run_id()));
-    let envelope = exact_static_web::build_unmeasured(&exact_static_web::Build {
+    let request = exact_static_web::Build {
         app: app.to_path_buf(),
         out: out_dir.clone(),
         development: true,
         fragment: None,
-    });
+    };
+    let mut session = exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile);
+    let envelope = exact_static_web::build_dev(&request, &mut session);
     let _ = fs::remove_dir_all(&out_dir);
     if envelope.verdict != Verdict::Pass {
         if envelope.findings.is_empty() {
@@ -400,7 +408,8 @@ fn resolve_simulator(
             }
             Selection::Ambiguous(list) if term.is_some() => list,
             Selection::Ambiguous(list) => return Err(format_ambiguous(&list)),
-            Selection::NotFound(msg) => return Err(msg),
+            // The list is empty if no Simulator is available, and then the message says so.
+            Selection::NotFound(msg) => return Err(msg + &simulator_list(&candidates)),
         }
     };
     let chosen = pick_simulator_interactive(&choices, remembered, term.unwrap_or(&mut None))?;
@@ -414,6 +423,8 @@ struct IosRunner {
     current: Option<Publication>,
     modules: ios::Modules,
     current_dir: Option<PathBuf>,
+    /// What the running app was built into.
+    running: Option<String>,
     active_sim: Option<HumanSimulator>,
     warned_split: bool,
     /// Why the last build linked the whole app.
@@ -433,6 +444,7 @@ impl IosRunner {
             current: None,
             modules: ios::Modules::default(),
             current_dir: None,
+            running: None,
             active_sim: None,
             warned_split: false,
             whole: None,
@@ -512,27 +524,34 @@ impl IosRunner {
             sim.name,
             sim.os_label()
         );
-        let (identifier, publication, pid) = match host {
+        let (bundle, identifier, publication) = match host {
             InteractiveHost::Resident => {
                 let publication = Resident::launch_live(DEV_SESSION, &gen_dir, &self.app)?;
-                interactive::boot_and_raise(&sim)?;
-                let url = interactive::first_url(&self.app, &publication.bundle)?;
-                let pid = interactive::launch_interactive(&sim, &publication, &url)?;
-                (publication.identifier.clone(), Some(publication), pid)
+                let (bundle, id) = (publication.bundle.clone(), publication.identifier.clone());
+                (bundle, id, Some(publication))
             }
             linked => {
-                let (bundle, identifier) = self.modules.build(&linked, &self.app, &gen_dir)?;
-                interactive::boot_and_raise(&sim)?;
-                let url = interactive::first_url(&self.app, &bundle)?;
-                let pid = interactive::launch_bundle(&sim, &bundle, &identifier, &url)?;
-                (identifier, None, pid)
+                let (bundle, id) = self.modules.build(&linked, &self.app, &gen_dir)?;
+                (bundle, id, None)
             }
         };
+        let built = bundle_digest(&bundle);
+        let open = self.launched_pid.is_some_and(pid_alive);
+        if open && built.is_some() && built == self.running {
+            drop(publication);
+            let _ = fs::remove_dir_all(gen_dir);
+            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+            return Ok(());
+        }
+        interactive::boot_and_raise(&sim)?;
+        let url = interactive::first_url(&self.app, &bundle)?;
+        let pid = interactive::launch_bundle(&sim, &bundle, &identifier, &url)?;
 
         // Swap the live publication only after stamp, install, and launch succeed so the
         // previous generation stays locked until replaced and no directory deadlock occurs.
         let previous_dir = self.current_dir.replace(gen_dir);
         self.current = publication;
+        self.running = built;
         if let Some(old) = previous_dir {
             let _ = fs::remove_dir_all(old);
         }
@@ -580,6 +599,17 @@ impl IosRunner {
     }
 }
 
+/// A build that makes what is running came from an edit to a file the app does not use.
+fn bundle_digest(bundle: &Path) -> Option<String> {
+    let files = exact_engine_carrier::contents(bundle).into_iter();
+    let read = files.filter(|path| path.is_file()).map(|path| {
+        let name = path.strip_prefix(bundle).ok()?.to_owned();
+        Some((name, exact_toolchain::digest(&fs::read(path).ok()?)))
+    });
+    let read = read.collect::<Option<Vec<_>>>()?;
+    Some(exact_toolchain::digest(format!("{read:?}").as_bytes()))
+}
+
 /// The development host's bundle ID is not the one in `app.json`, and `simctl` needs it.
 fn running_ios(identifier: &str, sim: &HumanSimulator, pid: Option<u32>) -> String {
     let pid = pid.map_or_else(String::new, |p| format!(" [pid {p}]"));
@@ -598,6 +628,7 @@ struct MacosRunner {
     cache_dir: PathBuf,
     generation: u64,
     current_bundle: Option<PathBuf>,
+    running: Option<String>,
     child: Option<Child>,
     active: bool,
 }
@@ -610,6 +641,7 @@ impl MacosRunner {
             cache_dir,
             generation: 0,
             current_bundle: None,
+            running: None,
             child: None,
             active: false,
         }
@@ -637,6 +669,14 @@ impl MacosRunner {
         );
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
         let product = product?;
+        let built = bundle_digest(&product.bundle);
+        let child = self.child.as_mut();
+        let open = child.is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+        if open && built.is_some() && built == self.running {
+            Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+            eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
+            return Ok(());
+        }
         let child = match Command::new(&product.executable)
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -653,6 +693,7 @@ impl MacosRunner {
         let prev_child = self.child.replace(child);
         let prev_bundle = self.current_bundle.replace(product.bundle.clone());
         self.generation = next_gen;
+        self.running = built;
         if let Some(mut old) = prev_child {
             let _ = old.kill();
             let _ = old.wait();
@@ -930,11 +971,15 @@ fn simulator_label(sim: &HumanSimulator) -> String {
 }
 
 fn format_ambiguous(list: &[HumanSimulator]) -> String {
-    let choices: Vec<_> = list.iter().map(simulator_label).collect();
     format!(
-        "Multiple iOS Simulators match. Pass `--sim <udid|name>` or use `--pick` on a TTY.\n  - {}",
-        choices.join("\n  - ")
+        "Multiple iOS Simulators match. Pass `--sim <udid|name>` or use `--pick` on a TTY.{}",
+        simulator_list(list)
     )
+}
+
+fn simulator_list(list: &[HumanSimulator]) -> String {
+    let line = |sim| format!("\n  - {}", simulator_label(sim));
+    list.iter().map(line).collect()
 }
 
 fn prune_stale_runs(root: &Path) {
@@ -990,6 +1035,14 @@ fn open_browser(url: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+/// Watch the files outside the app's folder, which a web build reports when there is one.
+fn observe_ios(inputs: &mut InputWatch, app: &Path) {
+    let entry = app.join("app.contract");
+    let (built, paths) = contract::CompileSession::new()
+        .observe_source_paths(|session| session.compile_path_ported_for_target(&entry, "ios"));
+    inputs.observe(SourceTarget::Web, paths, built.is_ok());
 }
 
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {

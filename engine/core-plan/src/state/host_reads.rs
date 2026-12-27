@@ -33,9 +33,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             writeln!(out, "source {i} readers {:?}", r.iter().collect::<Vec<_>>()).unwrap();
         }
         if let Some(region) = &state.region {
-            match &region.rows {
-                Some((k, rows)) => (k.fns.describe)(rows.as_ref(), &mut out),
-                None => writeln!(out, "region reads {:?}", region.reads).unwrap(),
+            if let Some((k, rows)) = &region.rows {
+                (k.fns.describe)(rows.as_ref(), &mut out);
+            }
+            if region.has_sites() {
+                writeln!(out, "region reads {:?}", region.reads).unwrap();
             }
             if let Some(windows) = self.windows() {
                 windows.describe(&mut out);
@@ -62,7 +64,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// rendered whole; `None` without a region.
     #[doc(hidden)]
     pub fn keeps_rows(&self) -> Option<bool> {
-        Some(self.state.as_ref()?.region.as_ref()?.rows.is_some())
+        let region = self.state.as_ref()?.region.as_ref()?;
+        Some(
+            region.rows.as_ref().is_some_and(|(k, rows)| {
+                !k.fns.around || super::rows::beside::keeps(rows.as_ref())
+            }),
+        )
     }
     /// The fields the mounted region caches for a row, as its last render evaluated them.
     #[doc(hidden)]
@@ -121,12 +128,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None => None,
         }
     }
+    /// The instant of a `time`, in Unix milliseconds, and its format.
+    pub fn live_time(&self, id: SlotId) -> Option<(f64, &'static str)> {
+        let live = self.state.as_ref()?.live_times.as_deref()?;
+        live.shown(id)
+    }
     pub fn journal(&self) -> &[String] {
         &self.journal
     }
     /// Dialog IDs currently opened via `showModal(...)` commands.
     pub fn open_modals(&self) -> Option<&[String]> {
-        Some(&self.state.as_ref()?.open_modals)
+        Some(self.state.as_ref()?.modals.open())
     }
     /// Belongs to the last committed action, never to the host command queue.
     #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
@@ -271,11 +283,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
     /// Close an open modal dialog by `id` (for host-driven Escape / backdrop dismiss).
     pub fn close_modal(&mut self, id: &str) -> bool {
-        let Some(state) = self.state.as_mut() else {
-            return false;
-        };
-        let before = state.open_modals.len();
-        state.open_modals.retain(|m| m != id);
-        state.open_modals.len() != before
+        let state = self.state.as_mut();
+        state.is_some_and(|state| state.modals.close(id))
+    }
+    /// The open dialogs that actions closed since the last call, in order. None on a host that
+    /// takes dialog commands.
+    #[cfg(not(exact_core_product))]
+    pub fn take_closed_dialogs(&mut self) -> Vec<super::modals::ClosedDialog> {
+        let state = self.state.as_mut();
+        state.map_or_else(Vec::new, |state| state.modals.take_closed())
     }
 }

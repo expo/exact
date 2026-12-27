@@ -23,6 +23,9 @@ use std::process::Command;
 
 const RUNTIME: &str = include_str!("../../../modules/android-runtime/ExactModules.kt");
 const API: &str = "package exact.android.app\n\nimport exact.android.*\n\n";
+const MEDIA: &str = "exact.modules.exact_media";
+/// How the generated entry calls the bindings of a provider.
+const INVOKE: &str = "invokeExact(context, operation, arguments, command) { bytes, latest -> emitSample(context, bytes, latest) }";
 
 /// The Kotlin type, reader and writer for one wire value.
 fn codec(t: &TypeRef, value: &str, depth: usize) -> Result<(String, String, String)> {
@@ -119,11 +122,16 @@ fn bindings(
                 .join(", ");
             let operation = &cmd.name;
             let target = fields.len();
-            let call = format!("command(\"{tag}\", a{target}, \"{operation}\", mapOf({pairs}))");
+            let mut call =
+                format!("command(\"{tag}\", a{target}, \"{operation}\", mapOf({pairs}))");
+            call += &match cmd.answers() {
+                true => format!(" as {}", codec(&cmd.result, "", 0)?.0),
+                false => ".let {}".into(),
+            };
             let target = TypeRef::String { max_bytes: None };
             fields.push(("target", Cow::Owned(target)));
             let name = format!("{}.{}", view.name, cmd.name);
-            calls.insert(name, (fields, &TypeRef::Unit, Some(call)));
+            calls.insert(name, (fields, &cmd.result, Some(call)));
         }
     }
     if calls.is_empty() {
@@ -208,6 +216,15 @@ fn bindings(
         "        else -> error(\"Unknown local operation\")\n    }\n    return out.finish()\n}\n",
     );
     Ok(Some(src))
+}
+
+/// The part of a package that one slice declares.
+fn slice_of(schema: &ModuleSchema, name: &str) -> ModuleSchema {
+    let mut part = schema.clone();
+    part.slices.retain(|s| s.name == name);
+    part.operations.retain(|op| op.slice == name);
+    part.streams.retain(|s| s.slice == name);
+    part
 }
 
 fn output(cmd: &mut Command, label: &str) -> Result<Vec<u8>> {
@@ -298,7 +315,9 @@ fn granted(
     root: &Path,
 ) -> Result<(ModuleSchema, Option<String>)> {
     let mut schema = match local::provider_interface(id) {
-        clipboard::PACKAGE_ID => local::clipboard_provider(plan, id, clipboard::schema()),
+        clipboard::PACKAGE_ID => {
+            local::clipboard_provider(plan, id, clipboard::schema(), Target::Android)
+        }
         contacts::PACKAGE_ID => local::contacts_provider(plan, id, contacts::schema()),
         device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
         local_auth::PACKAGE_ID => local::local_auth_provider(plan, id, local_auth::schema()),
@@ -309,7 +328,10 @@ fn granted(
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
         scanner::ID => local::scanner::linked(plan),
-        _ => local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android),
+        _ => {
+            exact_core_plan::native_tables::reads_audio_level(plan, local::reads_level)?;
+            local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android)
+        }
     }?;
     let config = crate::hybrid_verify::app_config(root)?;
     let mut contributions = schema.slices.iter().flat_map(|slice| &slice.contributions);
@@ -370,6 +392,10 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
+            continue;
+        }
+        if id == local::MAPS_PROVIDER {
+            maps::style(&crate::hybrid_verify::app_config(app)?, &root)?;
             continue;
         }
         if !local::app_owned(id) {
@@ -465,7 +491,31 @@ pub fn stage_hybrid(
             continue;
         }
         if local::provider_interface(id) == local::media::PACKAGE_ID {
-            let (schema, permission) = permitted(plan, id, &root)?;
+            let (schema, permission) = granted(plan, id, &root)?;
+            let mut level = slice_of(&schema, local::media::PLAYBACK);
+            let schema = slice_of(&schema, local::media::AUDIO);
+            calls.push_str(&format!("        \"{id}\" -> "));
+            if !level.slices.is_empty() {
+                write(
+                    dir,
+                    "PlaybackLevel.kt",
+                    include_str!("../../../modules/packages/media/android/PlaybackLevel.kt"),
+                )?;
+                level.shapes.clear();
+                let bindings = bindings(&level, MEDIA, None)?.ok_or("Missing playback stream")?;
+                write(dir, "PlaybackBindings.kt", &bindings)?;
+                sources += 2;
+                if schema.slices.is_empty() {
+                    calls.push_str(&format!("{MEDIA}.{INVOKE}\n"));
+                    continue;
+                }
+                let name = local::media::PLAYBACK_LEVEL;
+                calls.push_str(&format!(
+                    "if (operation == \"{name}\") {MEDIA}.{INVOKE} else "
+                ));
+            }
+            calls.push_str(&format!("recorder.{INVOKE}\n"));
+            let permission = permission.ok_or("Missing recording permission")?;
             let interface =
                 exact_module_schema::codegen::generate_kotlin(&schema, local::media::AUDIO)?;
             write(dir, "MediaSlice.kt", &interface.content)?;
@@ -495,7 +545,7 @@ pub fn stage_hybrid(
                 "    private val recorder = exact.modules.exact_media.{class}()\n"
             ));
             closes.push("recorder.close()");
-            let provider = Some(("exact.modules.exact_media", class));
+            let provider = Some((MEDIA, class));
             let bindings = bindings(&schema, "exact.android.app", provider)?
                 .ok_or("Missing recording operations")?;
             write(dir, "MediaBindings.kt", &bindings)?;
@@ -505,7 +555,6 @@ pub fn stage_hybrid(
                 "        \"{id}/{start}\" -> setOf(\"{permission}\")\n"
             ));
             permissions.insert(permission);
-            calls.push_str(&format!("        \"{id}\" -> recorder.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
             continue;
         }
         if local::provider_interface(id) == device::PACKAGE_ID {
@@ -525,7 +574,7 @@ pub fn stage_hybrid(
                 .ok_or("Missing device operations")?;
             write(dir, "DeviceBindings.kt", &bindings)?;
             sources += 5;
-            calls.push_str(&format!("        \"{id}\" -> device.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
+            calls.push_str(&format!("        \"{id}\" -> device.{INVOKE}\n"));
             continue;
         }
         if local::provider_interface(id) == notifications::PACKAGE_ID {
@@ -591,8 +640,10 @@ pub fn stage_hybrid(
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == clipboard::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
-            write(dir, "ReadText.kt", clipboard::ANDROID_SOURCE)?;
-            sources += 1;
+            for (name, source) in clipboard::android_sources(&schema) {
+                write(dir, name, source)?;
+                sources += 1;
+            }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
@@ -637,6 +688,13 @@ pub fn stage_hybrid(
                 sources += 1;
             }
             (schema, scanner::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if id == local::MAPS_PROVIDER {
+            for (name, source) in maps::sources(plan, &config, &root)? {
+                write(dir, name, &*source)?;
+                sources += 1;
+            }
+            let schema = local::maps::projected(local::maps::has_layers(plan));
+            (schema, maps::KOTLIN_PACKAGE.into(), Vec::new())
         } else {
             if ext != id {
                 bail!("invalid local Android binding for {id}");
@@ -707,9 +765,7 @@ pub fn stage_hybrid(
         };
         if let Some(src) = source {
             write(dir, &format!("bindings_{idx}.kt"), &src)?;
-            calls.push_str(&format!(
-                "        \"{id}\" -> {pkg}.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"
-            ));
+            calls.push_str(&format!("        \"{id}\" -> {pkg}.{INVOKE}\n"));
         }
     }
     if pushes {
@@ -721,6 +777,9 @@ pub fn stage_hybrid(
     }
     if scanner::used(plan) {
         scanner::link(&mut libraries, dir, min_sdk)?;
+    }
+    if maps::used(plan) {
+        maps::link(&mut libraries, dir, min_sdk)?;
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
@@ -948,6 +1007,7 @@ mod channels;
 mod gradle;
 mod libraries;
 pub(crate) mod library;
+mod maps;
 pub(crate) mod network;
 pub(crate) mod protocol;
 pub(crate) mod push;

@@ -60,6 +60,10 @@ pub(super) trait Backend {
     fn take_ask(&mut self) -> Option<tray::Ask> {
         None
     }
+    /// Whether an action called `close()`. A game and a drawing admit no such action.
+    fn take_close(&mut self) -> bool {
+        false
+    }
     /// Whether the app asked for the full screen or for its window back. A game and a drawing
     /// admit neither command.
     fn take_screen(&mut self) -> Option<bool> {
@@ -200,15 +204,15 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     #[cfg(feature = "tray")]
     fn take_ask(&mut self) -> Option<tray::Ask> {
-        if self.take_close() {
-            return Some(tray::Ask::Close);
-        }
         let shows = self.take_window()?;
         Some(if shows {
             tray::Ask::Show
         } else {
             tray::Ask::Hide
         })
+    }
+    fn take_close(&mut self) -> bool {
+        self.take_close()
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.take_screen()
@@ -408,6 +412,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             #[cfg(feature = "commands")]
+            Action::Contact(t, contact) => {
+                self.engine.contact(t.node, &contact)?;
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
             Action::Pick(t, _, text) => {
                 use exact_engine_api::Engine;
                 self.engine
@@ -420,13 +429,14 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             Action::Submit(t, _) => self.submit(t.node),
-            Action::Editor(t, serial, entered) => self.editor_focus(
+            Action::Editor(t, serial, entered, other) => self.editor_focus(
                 crate::host::Editor {
                     node: t.node,
                     generation: t.generation,
                     serial,
                 },
                 entered,
+                other,
             ),
             Action::Edit(t, _, text) => self.enter(t.node, text),
             _ => unreachable!(),

@@ -26,15 +26,22 @@ pub(crate) use windows::WindowCommit;
 pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     use exact_engine_api::FieldAction::*;
     match action {
-        Focus => EventKind::Focus,
+        Focus(_) => EventKind::Focus,
         Hover(_) => EventKind::Hover,
+        #[cfg(feature = "contact-input")]
+        Contact(contact) => match contact.edge {
+            exact_engine_api::ContactEdge::Down => EventKind::Pointerdown,
+            exact_engine_api::ContactEdge::Up => EventKind::Pointerup,
+            exact_engine_api::ContactEdge::Cancel => EventKind::Pointercancel,
+        },
         #[cfg(feature = "context-input")]
         ContextMenu => EventKind::Contextmenu,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
+        Files(wire) if wire.is_empty() => EventKind::Error,
         Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
-        Blur => EventKind::Blur,
+        Blur(_) => EventKind::Blur,
         Submit => EventKind::Submit,
     }
 }
@@ -341,10 +348,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         target: Target,
         kind: exact_scene::NativeEvent,
     ) -> Option<SlotId> {
+        self.admitted(target, kind, false)
+    }
+
+    /// As `navigable`. `reached` says that the control took input when the event was posted, so
+    /// only the mount and the revision are judged.
+    #[cfg(exact_native)]
+    pub(super) fn admitted(
+        &self,
+        target: Target,
+        kind: exact_scene::NativeEvent,
+        reached: bool,
+    ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // Finishing a drag or hover needs the original mount, even under a modal.
+        // Finishing a drag, hover or scroll needs the original mount, even under a modal.
         let finish = match kind {
-            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd => native_kind(kind),
+            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
+                native_kind(kind)
+            }
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
@@ -375,6 +396,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if super::tab_bar::owns_image(scene, t.node, kind) {
                 return true;
             }
+            let refused = &self.receiver.refused;
+            (node.kind != Kind::NativeView as u32
+                || refused.binary_search(&target.revision).is_err())
+                && (reached || self.reachable(scene, t, kind))
+        })?;
+        if let Some(handler) = finish {
+            self.session.as_ref()?.handler(id, handler)?;
+        }
+        Some(id)
+    }
+
+    /// Whether the control takes the event: nothing disables it, covers it or makes it inert.
+    #[cfg(exact_native)]
+    pub(super) fn reachable(
+        &self,
+        scene: &Snapshot,
+        t: &Target,
+        kind: exact_scene::NativeEvent,
+    ) -> bool {
+        use exact_scene::NativeEvent as E;
+        scene.item(t.node).is_some_and(|item| {
+            let node = &item.node;
             let field_event = matches!(
                 kind,
                 E::Focus
@@ -390,14 +433,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let chrome = kind == E::Activate
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
-            let refused = &self.receiver.refused;
             // A view reports on its own, so another page over it does not stop the report.
             // A search can also close after its field was disabled.
             (node.flags & exact_scene::flag::DISABLED == 0
                 || kind == E::Toggle
-                || self.ends_composition(target, kind))
-                && (node.kind != Kind::NativeView as u32
-                    || refused.binary_search(&target.revision).is_err())
+                || self.ends_composition(*t, kind))
                 && (!scene.inert(t.node)
                     || chrome && scene.accepts_target(t)
                     || matches!(kind, E::Load | E::Message)
@@ -407,11 +447,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         && matches!(kind, E::ImageError | E::Message)
                         && node.kind == Kind::Canvas as u32
                         && !scene.authored_inert(t.node))
-        })?;
-        if let Some(handler) = finish {
-            self.session.as_ref()?.handler(id, handler)?;
-        }
-        Some(id)
+        })
     }
 
     pub(super) fn accepts_shown(&self, target: Target, input: &Event) -> bool {
@@ -426,11 +462,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Event::Field { action, .. } = input {
             // Receiving a crossing, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
+            // A press also ends on a range that the app disabled or covered since.
+            #[cfg(feature = "contact-input")]
+            let ends = matches!(action, FieldAction::Contact(c)
+                if c.edge != exact_engine_api::ContactEdge::Down);
+            #[cfg(not(feature = "contact-input"))]
+            let ends = false;
             let kind = match action {
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
                 FieldAction::Hover(_) => None,
-                FieldAction::Control(ControlEdit::Adjust { .. }) => Some(Kind::Range),
+                FieldAction::Control(ControlEdit::Adjust { .. } | ControlEdit::Commit(_)) => {
+                    Some(Kind::Range)
+                }
+                #[cfg(feature = "contact-input")]
+                FieldAction::Contact(_) => Some(Kind::Range),
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
                 _ => return self.displayed(target, accepts).is_some(),
             };
@@ -441,8 +487,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             let node = &item.node;
                             node.generation == t.generation
                                 && (kind.is_none() || Kind::of(node.kind) == kind)
-                                && node.flags & exact_scene::flag::DISABLED == 0
-                                && !self.scene_inert(scene, t.node)
+                                && (ends
+                                    || node.flags & exact_scene::flag::DISABLED == 0
+                                        && !self.scene_inert(scene, t.node))
                         })
                 })
                 .is_some();
@@ -809,6 +856,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         if kind == NativeEvent::RevealEnd {
+            #[cfg(exact_motion_results)]
+            if let Some(verdict) = self.finish_motion(target.revision, request, value, writes) {
+                return verdict;
+            }
             return self.finish_reveal(request, value, writes);
         }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
@@ -891,20 +942,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return verdict;
                     }
                 }
-                // Other hosts send no related control.
-                let related = if check || cfg!(all(exact_core_product, not(exact_host_appkit))) {
-                    None
-                } else {
-                    value.split_once(' ').and_then(|(node, generation)| {
-                        let next = Target::new(
-                            target.revision,
-                            node.parse().ok()?,
-                            generation.parse().ok()?,
-                        );
-                        self.live_native_slot(next, true)
-                            .filter(|other| *other != id)
-                    })
-                };
+                let related = self.focus_other(submit::focus_wire(value), check);
                 self.dispatch_focus(id, check, related, writes, Verdict::Accepted)
             }
             NativeEvent::LocalDrop
@@ -1029,9 +1067,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
             }
+            #[cfg(exact_reader_place)]
+            NativeEvent::DocumentScroll => {
+                let id = listener(event_kind).filter(|&id| {
+                    matches!(
+                        self.view.sites.site(session.core(), id),
+                        Some((Kind::WebView, _))
+                    )
+                });
+                let place = value.split_once(' ').and_then(|(left, top)| {
+                    let place = [left.parse::<f64>().ok()?, top.parse::<f64>().ok()?];
+                    place.iter().all(|v| v.is_finite()).then_some(place)
+                });
+                let (Some(id), Some(place)) = (id, place) else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action_args(id, event_kind, &place.map(Value::Number), writes)
+            }
             #[cfg(exact_scroll_drags)]
             NativeEvent::ScrollDragEnd => {
                 self.dispatch_scroll_drag_end(target, request, value, writes)
+            }
+            #[cfg(exact_snap_changes)]
+            NativeEvent::ScrollSnapChange => {
+                self.dispatch_snap_change(target, request, value, writes)
             }
             #[cfg(any(not(exact_core_product), exact_composition))]
             NativeEvent::MarkedInput
@@ -1243,6 +1302,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         #[cfg(not(exact_core_no_std))]
+        if event == EventKind::Close && self.retires_close(target.node) {
+            return Verdict::Dropped;
+        }
+        #[cfg(not(exact_core_no_std))]
         self.collect_before_cancel(event);
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
@@ -1358,6 +1421,8 @@ pub(crate) mod input_scroll;
 #[cfg(exact_native)]
 #[path = "gesture_commit.rs"]
 mod gesture_commit;
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(super) use gesture_commit::pan_off;
 
 #[cfg(any(
     exact_native,
@@ -1373,8 +1438,13 @@ mod back_guard;
 #[cfg(exact_selection_events)]
 mod selection;
 
+#[cfg(feature = "contact-input")]
+mod contact;
+
 #[cfg(any(
     exact_engine_development,
+    feature = "pointer-events",
+    feature = "contact-input",
     all(exact_native, any(exact_host_appkit, exact_context_events))
 ))]
 pub(super) fn pointer_record(

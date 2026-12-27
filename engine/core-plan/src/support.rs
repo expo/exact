@@ -88,15 +88,24 @@ const HOST_TOOL: bool = !cfg!(any(
 pub(crate) const URL_ROWS: bool = HOST_TOOL || crate::ANDROID_URL_BRIDGE;
 pub(crate) const SHARE_ROWS: bool = HOST_TOOL || crate::host_facts::NATIVE_SHARE;
 pub(crate) const FRAME_ROWS: bool = HOST_TOOL || cfg!(exact_android_frames);
+/// The dynamic host and an app with a command to its own document can open Find in it.
+pub(crate) const FIND_ROWS: bool = cfg!(any(not(exact_core_product), exact_mac_frames));
 pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
+pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
+/// No native host answers `motion("id", then=action)` yet, so no host tool admits it.
+pub(crate) const MOTION_RESULTS: bool = cfg!(exact_motion_results);
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
+pub(crate) const VERTICAL_INPUT: bool = HOST_TOOL || cfg!(exact_vertical_input);
 pub(crate) const INLINE_ATOMS: bool = HOST_TOOL || cfg!(exact_inline_atoms);
 pub(crate) const ATOM_PRESS: bool = HOST_TOOL || cfg!(exact_atom_press);
 pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
 pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
 pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
+/// Whether a field can turn off inline predictions and Writing Tools.
+pub(crate) const WRITING_SUGGESTIONS: bool =
+    cfg!(any(not(exact_core_product), exact_writing_suggestions));
 
 const SOUND_ROWS: bool = HOST_TOOL || cfg!(exact_sounds);
 
@@ -113,7 +122,7 @@ pub(crate) fn sound(key: &str) -> bool {
 pub(crate) fn screen(host: crate::AdmissionHost, key: &str, mask: u32) -> Option<Lower> {
     use crate::{vocab::PropId, AdmissionHost::*};
     let (bit, prop) = match (host, key) {
-        (UIKit | Portable, "prop.orientationlock") if ORIENTATION_ROWS => {
+        (UIKit | AndroidCanvas | Portable, "prop.orientationlock") if ORIENTATION_ROWS => {
             (crate::ORIENTATIONLOCK, PropId::Orientationlock)
         }
         (UIKit | AppKit | AndroidCanvas | Portable, "prop.wakelock") if WAKE_ROWS => {
@@ -135,9 +144,16 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
             || (ORIENTATION_ROWS && prop == crate::vocab::PropId::Orientationlock as u16)
             || (cfg!(any(not(exact_core_product), exact_mac_type_select))
                 && prop == crate::vocab::PropId::TypeSelect as u16)
+            || (WRITING_SUGGESTIONS && prop == crate::vocab::PropId::WritingSuggestions as u16)
             || (WHEEL_ROWS && prop == crate::vocab::PropId::NavigationHistory as u16))
             .then_some(K::Str)
     })
+}
+
+/// A property of a binding that a host reads from the plan itself. The core keeps nothing of it.
+pub(crate) fn noted(b: &exact_plan::BindingsRow) -> bool {
+    use crate::sites::BindingKey;
+    VERTICAL_INPUT && b.is_prop(crate::vocab::PropId::TextAxis)
 }
 
 /// The name of the property a field of a node's own is lowered from.
@@ -158,6 +174,10 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "prop.typeSelect" if appkit => {
             Some(Column(crate::vocab::PropId::TypeSelect as u16, K::Str))
         }
+        "prop.writingSuggestions" if WRITING_SUGGESTIONS && apple => Some(Column(
+            crate::vocab::PropId::WritingSuggestions as u16,
+            K::Str,
+        )),
         #[cfg(any(not(exact_core_product), exact_native))]
         "prop.audiovisualBackgroundPlaybackPolicy"
             if VIDEO_POLICY && (host == crate::AdmissionHost::UIKit || canvas) =>
@@ -179,6 +199,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "prop.atomFaces" if INLINE_ATOMS && apple_canvas => {
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
+        "prop.textAxis" if VERTICAL_INPUT && canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
@@ -222,13 +243,14 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
+        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        // The Android canvas follows a drag but no scroller.
+        #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"
         | "style.timeline_scope"
-        | "style.scroll_timeline_name"
-        | "style.scroll_timeline_axis"
         | "style.drag_timeline"
-            if !uikit =>
+            if !uikit && !canvas =>
         {
             None
         }
@@ -277,6 +299,9 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
         .split_once('\0')
         .map(|(name, _)| name)
 }
+
+/// The rows that show in a list, which a host answers from its own scroll reports.
+pub(crate) const VISIBLE_KEYS: &str = "resource.exactGeometry.visibleKeys";
 
 pub(crate) fn node(id: u8) -> Option<Lower> {
     SUPPORT

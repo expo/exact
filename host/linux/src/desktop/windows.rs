@@ -401,8 +401,10 @@ where
                 );
                 let mut options = Options {
                     #[cfg(feature = "transfers")]
-                    photos: app.images.photos.clone(),
+                    drag: drag::Store::new(&app),
                     settings: settings.clone(),
+                    #[cfg(feature = "event-streams")]
+                    streams: app.streams.clone(),
                     #[cfg(feature = "reader")]
                     pages: pages.clone(),
                     #[cfg(feature = "surfaces")]

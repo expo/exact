@@ -190,10 +190,12 @@ impl Recipe {
             (true, "exact_typography"),
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
+            (shared || app.access_options, "exact_access_options"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.background_layers, "exact_background_layers"),
+            (shared || app.text_language, "exact_text_language"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
@@ -217,7 +219,9 @@ impl Recipe {
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
+            (app.app_secrets, "exact_app_secrets"),
             (self.live, "exact_root_settings"),
+            (self.live, "exact_sounds"),
             (app.images, "exact_canvas_images"),
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
@@ -265,6 +269,7 @@ impl Recipe {
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
             (ordinary, "VECTOR_MOTION"),
+            (ordinary, "VECTOR_LOOPS"),
             (true, "ACCESSIBILITY"),
             (true, "TEST_IDENTIFIERS"),
             (ordinary, "ACCEPTANCE"),
@@ -614,7 +619,7 @@ pub(super) fn stamp_with<'a>(
     }
     resident::check_swift(app, &manifest, &plan, &map)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
-    let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
+    let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None, interactive)?;
     let output = output()?;
     let drawers = surfaces.drawers;
     let bytes = plan.encode();
@@ -715,7 +720,7 @@ pub(super) fn stamp_with<'a>(
     let mut opts = publication::plist_options(
         &identifier,
         &manifest.name,
-        false,
+        crate::selection::frame_timers(&plan),
         publication::supports_multiple_scenes(&plan),
         app_fonts,
         &manifest,
@@ -735,6 +740,7 @@ pub(super) fn stamp_with<'a>(
         )?;
     }
     fs::write(bundle.join("vectors.bin"), vector_data)?;
+    sounds::stage(&bundle, &plan, &manifest.json)?;
     if let Some(code) = app_code {
         fs::write(bundle.join("app.ibc"), code)?;
     }

@@ -121,8 +121,12 @@ pub(crate) fn node_styles(
             declaration(node.style, id, plan)
         };
         let mut declaration = match declaration {
-            Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
+            Ok(css) if id == StyleId::Display => {
+                let css = census.frame_sizing.display(site as usize, css);
+                crate::native_caption::place(plan, site as usize, id, css)
+            }
             Ok(css) => {
+                let css = crate::native_caption::place(plan, site as usize, id, css);
                 let gutter =
                     gutter_side(id) && plan.facts.replies.handle_sites.contains(&(site as usize));
                 element_spacing(tag, id, css, gutter)
@@ -531,7 +535,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
         S::ExitAnimation | S::LayoutTransition => RemovalOrLayout,
-        S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
+        S::DragTimeline => Print(Text),
+        S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
         S::HoverEffect | S::ScrollEdgeEffect | S::ScrollEdgeEffectHidden | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
@@ -602,6 +607,7 @@ const fn printed() -> usize {
 pub(crate) const fn css_name(id: StyleId) -> &'static str {
     match id {
         StyleId::PressHaptic => return "--exact-press-haptic",
+        StyleId::DragTimeline => return "--exact-drag",
         StyleId::PlaceholderColor => return "--exact-placeholder",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
@@ -722,6 +728,7 @@ pub(crate) fn own_declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     let mut css = format!("{}:{text};", css_name(id));
+    crate::motion::drags::declare(&plan.facts.motion.drags, style, id, &mut css);
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));
     }
@@ -878,6 +885,7 @@ pub(crate) fn value(
             v.css()
         }
         (Printer::Text, RowValue::AnimationRange(v)) => v.css(),
+        (Printer::Text, RowValue::DragTimeline(v)) => v.css(),
         (Printer::Text, RowValue::TimelineScope(v)) => v.css(),
         (Printer::Text, RowValue::TimelineName(v)) => v.css(),
         (Printer::Text, RowValue::ViewTimelineInset(v)) => v.css(),

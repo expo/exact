@@ -34,7 +34,7 @@ pub(super) struct Control {
     #[cfg(feature = "commands")]
     pub files: Option<exact_core_engine::forms::FileInput>,
     #[cfg(feature = "commands")]
-    pub form: Option<Box<exact_core_engine::forms::FormState>>,
+    pub form: Option<Box<forms::Form>>,
     #[cfg(feature = "commands")]
     pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,
     #[cfg(feature = "transfers")]
@@ -66,6 +66,7 @@ pub(super) struct Control {
     pub description: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
     pub motion: Option<Box<motion::Motion>>,
+    pub hover: Option<Box<native::hover::Hover>>,
     /// What moves inside can leave this box without being cut off.
     pub spills: bool,
     pub menu: Option<Box<layers::Command>>,
@@ -137,6 +138,8 @@ pub(super) struct Frame {
     /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
     pub asked: Option<tray::Ask>,
+    /// An action called `close()`. Such a frame carries nothing else.
+    pub closes: bool,
     /// The app asked for the full screen, or for its window back. Such a frame carries
     /// nothing else.
     pub fill: Option<bool>,
@@ -193,6 +196,8 @@ pub(super) struct Channels {
     /// The presenter draws every box, so the ground stays one colour.
     pub whole: bool,
     pub drain_on_close: bool,
+    #[cfg(feature = "event-streams")]
+    pub streams: String,
     pub settings: Option<settings::Store>,
     pub system: appearance::System,
     pub entry: LaunchUrl,
@@ -226,6 +231,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         scale: _,
         whole,
         drain_on_close,
+        #[cfg(feature = "event-streams")]
+            streams: _,
         settings,
         entry: _,
         mut system,
@@ -333,6 +340,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             while let asked @ Some(_) = host.take_ask() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     asked,
+                    ..Default::default()
+                }));
+            }
+            if host.take_close() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    closes: true,
                     ..Default::default()
                 }));
             }
@@ -594,6 +607,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     status,
                     #[cfg(feature = "tray")]
                     asked: None,
+                    closes: false,
                     fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
@@ -957,6 +971,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed |= !matches!(edit, Adjust { commit: false, .. });
                 }
                 #[cfg(feature = "commands")]
+                Action::Contact(t, contact)
+                    if shown(*t) == Some(Kind::Range)
+                        // A press also ends on a slider that is disabled or covered by now.
+                        || contact.edge != exact_engine_api::ContactEdge::Down
+                            && surface.view.snapshot.item(t.node).is_some_and(|i| {
+                                i.node.generation == t.generation
+                            }) => {}
+                #[cfg(feature = "commands")]
                 Action::Pick(t, picker, text) => {
                     changed = true;
                     if shown(*t) != Some(picker.kind)
@@ -978,10 +1000,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed = true;
                     continue;
                 }
-                Action::Editor(t, _, true) | Action::Submit(t, _)
+                Action::Editor(t, _, true, _) | Action::Submit(t, _)
                     if shown(*t) == Some(Kind::Field) => {}
                 #[cfg(feature = "origin")]
-                Action::Editor(t, n, false) if shown(*t) == Some(Kind::Field) => {
+                Action::Editor(t, n, false, _) if shown(*t) == Some(Kind::Field) => {
                     if let Some(value) = host.take_change(*t, *n) {
                         // A change can retire the field. Check the blur against its result.
                         host.input(Action::Change(*t, value))?;
@@ -989,7 +1011,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
-                Action::Editor(t, _, false) if live(*t) => {}
+                Action::Editor(t, _, false, _) if live(*t) => {}
                 Action::Edit(t, n, _) if t.visit == active || t.visit == visits.page => {
                     // A field may have become disabled or covered since GTK sent the edit.
                     edit = *n;

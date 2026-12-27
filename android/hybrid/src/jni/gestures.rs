@@ -6,13 +6,14 @@ use super::{
     JDoubleArray, JInt, JIntArray, JLong, JLongArray, JNIEnv, JObjectArray, JSize, JString,
     FN_GET_ARRAY_LENGTH, FN_SET_DOUBLE_ARRAY_REGION, FN_SET_LONG_ARRAY_REGION,
 };
-use crate::gestures::{HybridGestureSession, STYLE_PROPERTIES};
+use crate::gestures::{ClockRows, HybridGestureSession, STYLE_PROPERTIES};
 use std::ffi::c_void;
 use std::ptr;
 
 const FN_NEW_INT_ARRAY: usize = 179;
 const FN_NEW_DOUBLE_ARRAY: usize = 182;
 const FN_GET_LONG_ARRAY_REGION: usize = 204;
+const FN_GET_DOUBLE_ARRAY_REGION: usize = 206;
 const FN_SET_INT_ARRAY_REGION: usize = 211;
 
 #[no_mangle]
@@ -46,6 +47,16 @@ session_jni!(Java_exact_android_Native_gestureRegisterDsl(
     }
     let spec = read_jstring(env, dsl);
     session.register_dsl(node_id as u64, &spec) as JInt
+});
+
+session_jni!(Java_exact_android_Native_gestureRetune(
+    env, session: &mut HybridGestureSession,
+    node_id: JLong,
+    from: JString,
+    to: JString,
+) -> JBoolean, fallback(0) {
+    let (from, to) = (read_jstring(env, from), read_jstring(env, to));
+    u8::from(session.retune(node_id as u64, &from, &to))
 });
 
 #[no_mangle]
@@ -196,6 +207,39 @@ session_jni!(Java_exact_android_Native_gestureTakeCommits(
         flat.push(c.format_payload());
     }
     new_string_array(env, &flat)
+});
+
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_Native_gestureSetStill(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: JLong,
+    still: JBoolean,
+) {
+    if handle != 0 {
+        (*(handle as *mut HybridGestureSession)).set_still(still != 0);
+    }
+}
+
+session_jni!(Java_exact_android_Native_gestureSetClocks(
+    env, session: &mut HybridGestureSession,
+    node_id: JLong,
+    rows: JDoubleArray,
+    now_s: JDouble,
+) -> JBoolean, fallback(0) {
+    if rows.is_null() {
+        return u8::from(session.set_clocks(node_id as u64, None, now_s));
+    }
+    let mut values: ClockRows = [0.; _];
+    let len: extern "C" fn(JNIEnv, JArray) -> JSize =
+        std::mem::transmute(env_fn(env, FN_GET_ARRAY_LENGTH));
+    if len(env, rows) != values.len() as JSize {
+        return 0;
+    }
+    let get: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *mut JDouble) =
+        std::mem::transmute(env_fn(env, FN_GET_DOUBLE_ARRAY_REGION));
+    get(env, rows, 0, values.len() as JSize, values.as_mut_ptr());
+    u8::from(session.set_clocks(node_id as u64, Some(&values), now_s))
 });
 
 session_jni!(Java_exact_android_Native_gestureObserveStyle(
@@ -420,9 +464,10 @@ session_jni!(Java_exact_android_KeyframesNative_play(
     wire: JString,
     now: JDouble,
     still: JBoolean,
-) -> JBoolean, fallback(0) {
+) -> JInt, fallback(0) {
     let wire = read_jstring(env, wire);
-    session.play_keyframes(node as u64, &wire, now, still != 0) as JBoolean
+    let follows = session.play_keyframes(node as u64, &wire, now, still != 0);
+    follows.map_or(0, |follows| 1 + JInt::from(follows))
 });
 
 #[test]

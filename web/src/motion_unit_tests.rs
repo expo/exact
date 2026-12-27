@@ -32,12 +32,13 @@ fn a_recognizer_edit_gets_a_new_wasm_target() -> std::io::Result<()> {
 }
 
 #[test]
-fn a_page_measures_its_elements_or_ends_a_press_at_the_knee_only_when_it_says_so() {
-    for (gesture, measures, cancels) in [
-        ("swipe(both, knee=25%, commit=200)", true, false),
-        ("swipe(both, knee=64, commit=200)", false, false),
-        ("swipe(both, cancel-press=knee)", false, true),
-        ("pan(x)", false, false),
+fn a_page_measures_its_elements_or_keeps_the_rules_of_a_swipe_only_when_it_says_so() {
+    for (gesture, measures, cancels, cues) in [
+        ("swipe(both, knee=25%, commit=200)", true, false, false),
+        ("swipe(both, knee=64, commit=200)", false, false, false),
+        ("swipe(both, cancel-press=knee)", false, true, false),
+        ("swipe(both, haptic=none)", false, false, true),
+        ("pan(x)", false, false, false),
     ] {
         let source =
             format!("component App:\n  view:\n    box gesture=\"{gesture}\" width=\"50%\"\n");
@@ -46,6 +47,74 @@ fn a_page_measures_its_elements_or_ends_a_press_at_the_knee_only_when_it_says_so
         assert!(motion.surface);
         assert_eq!(motion.percent_knee, measures, "{gesture}");
         assert_eq!(motion.cancel_press, cancels, "{gesture}");
+        assert_eq!(motion.swipe_haptic, cues, "{gesture}");
+    }
+}
+
+#[test]
+fn only_a_page_with_a_drag_timeline_pays_for_one() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    column timeline-scope="--grade":
+      box gesture="swipe(right)"@drag:
+        text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let publish = |drag: &str| {
+        let source = source.replace("@drag", drag);
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let files = crate::prepare(&request).unwrap().files.into_values();
+        files
+            .map(|file| String::from_utf8_lossy(&file).into_owned())
+            .collect::<String>()
+    };
+    let named = publish(r#" -exact-drag-timeline="--grade x""#);
+    let plain = publish("");
+    for part in [
+        "--exact-at",
+        "--exact-progress",
+        "--exact-scope",
+        "resolveDrags",
+        "exact-scope",
+    ] {
+        assert!(named.contains(part), "{part}");
+        assert!(!plain.contains(part), "{part}");
+    }
+    assert!(plain.contains("animation-timeline:--grade"));
+}
+
+#[test]
+fn a_drag_timeline_on_the_web_needs_a_drag_and_a_range_in_pixels() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x":
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    let check = |from: &str, to: &str| {
+        assert!(source.contains(from));
+        crate::check_source(&request.app.join("app.contract"), &source.replace(from, to))
+    };
+    assert!(check("", "").is_empty(), "{:?}", check("", ""));
+    for same in ["--grade inline", "--grade X", "NONE"] {
+        let found = check("--grade x", same);
+        assert!(found.is_empty(), "{same}: {found:?}");
+    }
+    for (from, to, message) in [
+        ("swipe(right)", "tap(taps=2)", "would stand still"),
+        ("--grade x", "--grade y", "would stand still"),
+        ("0px 64px", "0% 50%", "two lengths"),
+        ("box gesture", "box animation=\"fade 1s\" animation-timeline=\"--grade\" animation-range=\"0px 9px\" gesture", "on its own drag"),
+    ] {
+        let found = check(from, to);
+        let said = found.iter().any(|d| d.message.contains(message));
+        assert!(said && found[0].range.is_some(), "{to}: {found:?}");
     }
 }
 

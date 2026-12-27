@@ -90,7 +90,8 @@ object Native {
     @JvmStatic external fun invalidateTier2Env(handle: Long): Long
     @JvmStatic external fun setSurfaceRecord(handle: Long, name: String, json: String): Boolean
     @JvmStatic external fun takeSurfaceMessage(handle: Long): Array<String>?
-    @JvmStatic external fun nextDeadline(handle: Long, out2: DoubleArray): Long
+    @JvmStatic external fun nextDeadline(handle: Long, out3: DoubleArray): Long
+    @JvmStatic external fun presentFrames(handle: Long, intervalMs: Double)
     @JvmStatic external fun wakeDeadline(handle: Long, token: Long, loaderNowMs: Long): Int
     @JvmStatic external fun setClockPaused(handle: Long, paused: Boolean)
     @JvmStatic external fun lastError(handle: Long): String
@@ -99,6 +100,7 @@ object Native {
     @JvmStatic external fun gestureCreate(scaledTouchSlopDp: Double): Long
     @JvmStatic external fun gestureDestroy(handle: Long)
     @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String, heightHandle: Boolean): Int
+    @JvmStatic external fun gestureRetune(handle: Long, nodeId: Long, from: String, to: String): Boolean
     @JvmStatic external fun gestureMeasure(handle: Long, nodeId: Long, width: Double)
     @JvmStatic external fun gestureSetBoxStyle(
         handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, z: Double, w: Double,
@@ -125,6 +127,8 @@ object Native {
     @JvmStatic external fun gestureHandoffBounds(handle: Long, nodeId: Long, out2: DoubleArray): Boolean
     @JvmStatic external fun gestureTakeHaptics(handle: Long): IntArray?
     @JvmStatic external fun gestureTakeCommits(handle: Long): Array<String>?
+    @JvmStatic external fun gestureSetStill(handle: Long, still: Boolean)
+    @JvmStatic external fun gestureSetClocks(handle: Long, nodeId: Long, rows: DoubleArray?, nowS: Double): Boolean
     @JvmStatic external fun gestureObserveStyle(handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, nowS: Double): Boolean
     @JvmStatic external fun gestureSyncReorder(handle: Long, data: ByteArray, nowS: Double): Boolean
     @JvmStatic external fun gestureReorderStepPointer(

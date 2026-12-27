@@ -290,6 +290,9 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     return nil
   }
 
+  /// The windows went back to `/`, so none shows what it was opened for.
+  func forgetRequests() { requests = [:] }
+
   @MainActor func protocolCandidates(epoch: UInt64) -> [SessionView] {
     // AppKit leaves hidden windows out of its ordering. Keep those sessions
     // eligible after visible matches, in their creation order.
@@ -331,6 +334,22 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       let target = requests[host.sessionId]?.target
     else { return }
     window.saveFrame(target)
+  }
+
+  /// Opens or shows the window that the page of `host` asked for, at the size of that page.
+  @MainActor func openWindow(
+    askedBy host: SessionView, planData: Data = Data(), url: String, target: String, reuse: Bool,
+    epoch: UInt64
+  ) {
+    _ = openAuxiliaryWindow(
+      planData: planData, url: url, title: host.window?.title ?? "Exact",
+      size: host.frame.width > 100
+        // A sidebar takes its width from the page, not from the window.
+        ? NSSize(
+          width: host.window?.contentLayoutRect.width ?? host.frame.width, height: host.frame.height
+        )
+        : NSSize(width: 680, height: 500),
+      targetId: target.isEmpty ? nil : target, reuse: reuse, epoch: epoch)
   }
 
   @MainActor func openAuxiliaryWindow(
@@ -377,10 +396,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       }
     }
     if named {
-      // setFrame bypasses AppKit's minimum for an inherited or restored frame.
-      let minimum = win.minSize
-      frame.size.width = max(frame.width, minimum.width)
-      frame.size.height = max(frame.height, minimum.height)
+      frame.size = frame.size.atLeast(win.minSize)
       if frame != win.frame { win.setFrame(frame, display: false) }
     }
     let view = SessionView(

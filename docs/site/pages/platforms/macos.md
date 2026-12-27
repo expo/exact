@@ -30,7 +30,7 @@ exact dev macos
 
 The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps, and a first `app.ts`, `copyText` or sound compiles nothing. An app that needs more than that host has, such as its own Swift, `store.rs`, `wakelock` or `overflow-wrap="anywhere"`, takes a few minutes once to compile another host, and the command names what the shared one lacks. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
-The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
+The app opens in its own window and relaunches after each saved change to the app. Saving a file that the app is not built from, such as a script in its folder, leaves it running. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
 The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
 
@@ -42,7 +42,7 @@ Buttons in a page's `header` go in the window's toolbar. If the first of them ap
 
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
 
-Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host.
+Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host. A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs neither setting.
 
 ```json
 {
@@ -277,13 +277,14 @@ Separate the steps with `;`.
 | `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
 | `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
 | `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
-| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window. |
+| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window, without modifiers. For a chord, write `shortcut:Meta+Z` in place of `key:cmd+z`. |
 | `tab` | Moves the focus to the next control. |
 | `back` | Goes back a page, as the toolbar’s Back button and ⌘[ do. |
 | `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
+| `drag:<testId>:<dx>,<dy>` | Presses the middle of the element, moves by that many points, right and down for positive numbers, and lets go. The pointer on the screen stays where it is. A slider follows the drag from its middle. The step is missed if the page is the same afterwards. It does not drag a link or a file, select text or open a menu. |
 | `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
 | `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
-| `resize:<width>:<height>` | Sets the size of the window's content in points. |
+| `resize:<width>:<height>` | Sets the size of the window's content in points. The window stops at `minWidth` and `minHeight`, as for a person, and the step is then missed. |
 | `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
 
 ## Capture and measure a hidden window
@@ -308,7 +309,7 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 | Command | Result |
 | --- | --- |
 | `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet in front. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
-| `{"op":"resize","width":800,"height":600}` | Sets the size of the content and returns it. |
+| `{"op":"resize","width":800,"height":600}` | Sets the size of the content, no smaller than `minWidth` by `minHeight`, and returns it. |
 | `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window or sheet. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
 | `{"op":"metrics"}` | Returns the counts and timings that `--exact-probe` writes. |
@@ -321,7 +322,7 @@ A trace writes two files. `frames.gray` holds one picture after another, one byt
 
 Open the database once per login. Let the application delegate retain it, and give each window’s [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) its own observation. Closing a window ends just that observation. Signing out ends all observations before releasing the database.
 
-This example simulates a login in an ordinary Mac app. Exact’s [built-in account collection](../sign-in.md#try-sign-in-on-macos) supports one window. No `app.ts` is needed.
+This example simulates a login in an ordinary Mac app. For records that Exact keeps itself, [share an account between windows](../windows.md#share-an-account-between-windows) instead. No `app.ts` is needed.
 
 ### Open one database
 
@@ -975,7 +976,7 @@ component App:
 
 Use a single filename ending in `.txt`, `.md`, `.tsv` or `.json` and up to 64 KiB of UTF-8 text without nulls. The first save in a foreground press opens a save sheet. Choose a new file with the same extension. Existing files stay intact.
 
-Cancelling leaves the folder unchanged. A failed write shows an alert. The action receives no path or completion event, so keep the draft available for another attempt.
+Cancelling leaves the folder unchanged. A failed write shows an alert. The action receives no path or completion event, so keep the draft available for another attempt. To write a whole selection from one press, [export several files](#export-several-files).
 
 ## Export a prepared file
 
@@ -986,6 +987,120 @@ Use `self.context.present` to [show an `NSSavePanel` as a sheet](https://develop
 A response of `.OK` confirms only the destination. Copy the ZIP to `panel.url` off the main thread and wait for the write to finish before returning `true` and releasing the prepared file.
 
 Return `false` on `.cancel`. If the destination is missing or the write fails, throw an error so Contract sees `failed(copied)`. Keep the prepared ZIP in both cases so the user can retry.
+
+## Export several files
+
+A module can ask for one folder and write several files into it. It returns an outcome for each file, so a name that is taken stops only that file.
+
+```json app.json
+{
+  "app": { "id": "org.example.decks", "name": "Decks" },
+  "packages": ["local/export"]
+}
+```
+
+```text modules/export/module.contract
+type Output = { name: string, text: string }
+type ExportResult = { cancelled: bool, outcomes: string[] }
+
+module:
+  present exportFiles(files: Output[]) -> ExportResult
+```
+
+The outcomes are in the order of `files`. Each is `written`, `exists` or `failed`. Here the decks that were written leave the selection, and the others stay for another try in another folder. Cancelling keeps the whole selection.
+
+```contract app.contract
+use ExportResult, Output, exportFiles from "local/export"
+
+type Deck = { id: string, text: string, note: string }
+
+component App:
+  state decks: Deck[] = [
+    Deck(id="Spanish", text="hola\thello\n", note=""),
+    Deck(id="Japanese", text="猫\tcat\n", note=""),
+    Deck(id="Welsh", text="bore da\tgood morning\n", note=""),
+  ]
+  state selected: string[] = []
+  state sent: string[] = []
+  mutation result as shape ExportResult then finish
+  action choose(id: string, checked: bool):
+    selected = checked ? selected.append(id) : selected.filter(one => one != id)
+  action save:
+    let chosen = decks.filter(deck => selected.includes(deck.id))
+    sent = chosen.map(deck => deck.id)
+    send result = exportFiles(files=chosen.map(deck => Output(name=`${deck.id}.tsv`, text=deck.text)))
+  action finish(done: ExportResult):
+    if !done.cancelled:
+      let outcomes = done.outcomes
+      decks = decks.map(deck => sent.includes(deck.id) ? deck with { note: outcomes.at(sent.indexOf(deck.id)) ?? "" } : deck)
+      selected = sent.filter(id => outcomes.at(sent.indexOf(id)) != some("written"))
+  view:
+    column padding=24 gap=12:
+      for deck in decks key=deck.id:
+        row gap=8:
+          input type="checkbox" checked=selected.includes(deck.id) change=choose(deck.id) disabled=pending(result) aria-label=deck.id testId=deck.id
+          text deck.id
+          text deck.note testId=`${deck.id} note`
+      button "Export" press=save disabled=(selected.isEmpty() || pending(result)) testId="export"
+      if failed(result):
+        text "Export failed. Try again." role="alert"
+```
+
+An empty new file claims the name, so a file that is already there stays as it is, also when another app adds it at that moment. The text then replaces the empty file in one step.
+
+```swift modules/export/macos/Export.swift
+import AppKit
+import ExactAppModules
+import ExactModules
+
+final class ExportModule: ExactModule {
+  func exportFiles(
+    context: CallContext, args: LocalExport_ExportFilesArgs
+  ) async throws -> ExportResult {
+    let files = args.files
+    let names = files.map(\.name)
+    guard !files.isEmpty,
+      names.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") })
+    else {
+      throw ModuleCallError.invalidArgument(field: "files", detail: "Pass plain file names.")
+    }
+    let folder: URL? = try await self.context.present(context) { window, reply in
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.canCreateDirectories = true
+      panel.message = "Choose a folder for \(files.count) files."
+      panel.prompt = "Export"
+      panel.beginSheetModal(for: window) { response in
+        _ = reply.send(response == .OK ? panel.url : nil)
+      }
+      return { panel.cancel(nil) }
+    }
+    guard let folder else { return ExportResult(cancelled: true, outcomes: []) }
+    let outcomes = await Task.detached {
+      files.map { Self.write($0.text, to: folder.appending(path: $0.name)) }
+    }.value
+    return ExportResult(cancelled: false, outcomes: outcomes)
+  }
+
+  private nonisolated static func write(_ text: String, to file: URL) -> String {
+    do {
+      try Data().write(to: file, options: .withoutOverwriting)
+    } catch CocoaError.fileWriteFileExists {
+      return "exists"
+    } catch {
+      return "failed"
+    }
+    do {
+      try Data(text.utf8).write(to: file, options: .atomic)
+      return "written"
+    } catch {
+      try? FileManager.default.removeItem(at: file)
+      return "failed"
+    }
+  }
+}
+```
 
 ## Save a package from a Swift document writer
 

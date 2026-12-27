@@ -41,6 +41,21 @@ pub(super) fn encode_motion(
             keys.insert(id);
         }
     }
+    #[cfg(any(test, exact_android_drag_timelines))]
+    let followers = {
+        let moved = super::timelines::may_change(patch);
+        let found = if moved || super::timelines::any_follows(snapshot, &keys) {
+            super::timelines::followers(snapshot)
+        } else {
+            Default::default()
+        };
+        if KEYFRAMES && moved {
+            keys.extend(found.keys());
+        }
+        found
+    };
+    #[cfg(not(any(test, exact_android_drag_timelines)))]
+    let followers = std::collections::BTreeMap::<u32, String>::new();
     keys.retain(|id| snapshot.item(*id).is_some());
     if keys.is_empty() {
         return;
@@ -88,6 +103,8 @@ pub(super) fn encode_motion(
         let opacity = style(2);
         let translate = style(4);
         let rotate = style(128);
+        // It disables every timing at once. Keyframes also mark values as untimed, without this bit.
+        let none = style(1 | 2 | 4 | 128).filter(|t| t.scale_timing.curve == u32::MAX);
         // Untimed observations keep the starting values for the next timed change.
         let flag = |curve, bit| if curve == u32::MAX { bit << 2 } else { bit };
         let flags = u32::from(scale.is_some())
@@ -95,7 +112,8 @@ pub(super) fn encode_motion(
             | opacity.map_or(0, |t| flag(t.opacity_timing.curve, 4))
             | translate.map_or(0, |t| flag(t.translate_timing.curve, 8))
             | rotate.map_or(0, |t| flag(t.rotate_timing.curve, 64))
-            | keyframes.map_or(0, |_| 128);
+            | keyframes.map_or(0, |_| 128)
+            | none.map_or(0, |_| 512);
         push_u32(buf, flags);
         encode_timing(buf, scale.map(|t| t.scale_timing).unwrap_or_default());
         if let Some(t) = layout {
@@ -118,7 +136,7 @@ pub(super) fn encode_motion(
             push_floats(buf, [if t.axis_z < 0. { -t.angle } else { t.angle }]);
         }
         if let Some((_, wire)) = keyframes {
-            push_str(buf, wire);
+            push_str(buf, followers.get(&id).unwrap_or(wire));
         }
     }
 }

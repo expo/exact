@@ -7,6 +7,7 @@ routes nav:
 component App:
   state voice = "Voice 2"
   state tone = "Warm"
+  state place = "home"
   state changes = 0
   state voices = ["Voice 1", "Voice 2", "Voice 3", "Voice 4", "Voice 5", "Voice 6", "Voice 7", "Voice 8", "Voice 9", "Voice 10", "Voice 11", "Voice 12", "Voice 13", "Voice 14", "Voice 15", "Voice 16", "Voice 17", "Voice 18", "Voice 19", "Voice 20", "Voice 21", "Voice 22", "Voice 23", "Voice 24", "Voice 25", "Voice 26", "Voice 27", "Voice 28", "Voice 29", "Voice 30"]
   state later: string[] = []
@@ -88,6 +89,15 @@ component App:
                     select bind=tone testId="tone":
                       option "Warm" value="Warm"
                       option "Bright" value="Bright"
+                  label:
+                    text "Place"
+                    select bind=place navigationPresentation="push" testId="place":
+                      option "Home" value="home"
+                      optgroup label="Abroad":
+                        option value="harbour":
+                          text "Harbour"
+                          text "By the water"
+                        option "Station" value="station"
                   label:
                     text "Later"
                     select value="" navigationPresentation="push" testId="later":

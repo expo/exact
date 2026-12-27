@@ -536,6 +536,8 @@ pub(crate) fn check_component_expanded(
                 .enumerate()
                 .map(|(j, (arg, before))| match before {
                     Ty::Unknown => Ty::Unknown,
+                    // A `threshold` is a literal.
+                    before if j > 0 && r.source == "exactGeometry" => before.clone(),
                     _ => {
                         // A write since may have given its branches two types.
                         let t = sink.keep(infer(arg, arguments, shapes));
@@ -750,11 +752,15 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
                 .iter()
                 .find_map(|e| in_expr(e, name))
                 .or_else(|| {
-                    attrs.iter().find_map(|a| match &a.value {
-                        Expr::Call(n, args, _) if n == name && handler_attr(&a.name) => {
-                            args.iter().find_map(|e| in_expr(e, name))
-                        }
-                        value => in_expr(value, name),
+                    attrs.iter().find_map(|a| {
+                        let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
+                        let condition = switch.and_then(|s| in_expr(s.condition, name));
+                        condition.or_else(|| match action {
+                            Expr::Call(n, args, _) if n == name && handler_attr(&a.name) => {
+                                args.iter().find_map(|e| in_expr(e, name))
+                            }
+                            value => in_expr(value, name),
+                        })
                     })
                 }),
             n => n.exprs().find_map(|e| in_expr(e, name)),
@@ -939,7 +945,8 @@ fn refine_element_handlers(
             );
         }
         if shapes.is_host_handler(tag, a) {
-            let (name, args): (&str, &[Expr]) = match &a.value {
+            let action = contract_syntax::switched_handler(&a.name, &a.value).0;
+            let (name, args): (&str, &[Expr]) = match action {
                 Expr::Ident(n, _) => (n, &[]),
                 Expr::Call(n, args, _) => (n, args),
                 _ => continue,

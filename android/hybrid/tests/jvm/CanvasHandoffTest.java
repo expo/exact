@@ -858,7 +858,7 @@ final class CanvasHandoffTest {
                 "the hidden list must settle once before the next frame " + sent);
         var rest = sent.get(sent.size() - 1);
         expect(rest.getResting() && list.getScrollY() == 40, "correction before the owner reply");
-        scene.getPlacements$main().delivered(scene, rest);
+        scene.getPlacements$main().delivered(scene, rest, null);
         var answers = sent.stream().filter(r -> Integer.valueOf(7).equals(r.getSequence())).toList();
         expect(answers.size() == 1 && !answers.get(0).getCancelled() && answers.get(0).getRun() == 11
                 && answers.get(0).getApplied() == 12f && answers.get(0).getOffset() == 52f
@@ -872,6 +872,31 @@ final class CanvasHandoffTest {
         expect(sent.equals(settled) && reports.isEmpty() && list.getScrollY() == 52f
                 && moves.equals(List.of(40f)) && canvas.frameForTest == null, "late frame moved the list " + sent);
         freshTap();
+    }
+
+    /** A finger that turns back while a scene is on its way must not pass in silence. */
+    private void turnWhileSceneWaits() {
+        var sent = new ArrayList<ListReport>();
+        mountList(sent);
+        var placement = scene.getPlacements$main();
+        placement.begin(scene, 3, new Object());
+        list.setQuietLo(20);
+        list.setQuietHi(60);
+        list.setScrollY(61);
+        placement.move(scene, list, false);
+        var report = sent.get(sent.size() - 1);
+        expect(report.getLive() && report.getOffset() == 61, "the first move " + sent);
+        Native.quiet = null;
+        list.setScrollY(21);
+        placement.delivered(scene, report, report.quiet(1L, DrainOutcome.WITHHELD));
+        report = sent.get(sent.size() - 1);
+        expect(report.getLive() && report.getOffset() == 21, "the turn " + sent);
+
+        Native.quiet = new float[]{15, 55};
+        expect(report.quiet(1L, DrainOutcome.DELTA) == null, "a scene brings its own interval");
+        placement.delivered(scene, report, report.quiet(1L, DrainOutcome.IDLE));
+        expect(list.getQuietLo() == 15 && list.getQuietHi() == 55, "the interval without a scene");
+        Native.quiet = null;
     }
 
     private void flingAfterLift() {
@@ -1323,23 +1348,39 @@ final class CanvasHandoffTest {
         }));
     }
 
+    private static SelectionDesk desk(SceneState scene) {
+        var context = new ScrollContext();
+        context.getResources().getDisplayMetrics().density = 1f;
+        context.getAccessibilityManagerForTest().setEnabledForTest(true);
+        var board = new android.content.ClipboardManager();
+        context.services.put(android.content.ClipboardManager.class, board);
+        var presses = new ArrayList<Integer>();
+        var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
+                (r, i, g, kind, value) -> {
+                    presses.add(i);
+                    return Unit.INSTANCE;
+                }, () -> Unit.INSTANCE);
+        view.setSizeForTest(400, 700);
+        view.setAttachedToWindowForTest(true);
+        var events = new ArrayList<android.view.accessibility.AccessibilityEvent>();
+        new android.widget.FrameLayout(context) {
+            @Override public boolean onRequestSendAccessibilityEvent(android.view.View child, android.view.accessibility.AccessibilityEvent event) {
+                return events.add(event);
+            }
+        }.addView(view);
+        return new SelectionDesk(view, () -> board.copied, presses, events);
+    }
+
     private static void selections() {
-        SdkLevel.at(30, () -> TextSelectionTestKt.testTextSelection(scene -> {
-            var context = new ScrollContext();
-            context.getResources().getDisplayMetrics().density = 1f;
-            var board = new android.content.ClipboardManager();
-            context.services.put(android.content.ClipboardManager.class, board);
-            var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
-                    new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                    (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
-                    (r, i, g, kind, value) -> Unit.INSTANCE, () -> Unit.INSTANCE);
-            view.setSizeForTest(400, 700);
-            view.setAttachedToWindowForTest(true);
-            return new kotlin.Pair<>(view, () -> board.copied);
-        }, values -> {
+        SdkLevel.at(30, () -> TextSelectionTestKt.testTextSelection(CanvasHandoffTest::desk, values -> {
             Native.style = values;
             return Unit.INSTANCE;
         }));
+        for (int level : new int[]{30, 31}) {
+            SdkLevel.at(level, () -> TextSelectionTestKt.testShapedSelection(CanvasHandoffTest::desk, level > 30));
+        }
     }
 
     static void run() {
@@ -1354,10 +1395,12 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().detachBreaksClickCount();
         MovingPanelTest.rippleHostReportsItsFrames();
         new MovingPanelTest(new CanvasHandoffTest(false)).rippleWhileItsPanelMoves();
+        for (var end : MovingPanelTest.End.values()) new MovingPanelTest(new CanvasHandoffTest(false)).releasedRipple(end);
         new MovingPanelTest(new CanvasHandoffTest(false)).boundsInsideAMovingPanel();
         ScaledField.run();
         new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, true);
         new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, false);
+        new FadedHolesTest(new CanvasHandoffTest(false)).stackedVideo();
         FadedHolesTest.stretchedList();
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);
         for (boolean cancel : new boolean[]{false, true}) {
@@ -1421,6 +1464,7 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().flingAfterLift();
         new CanvasHandoffTest().hiddenPlacementFling(true);
         new CanvasHandoffTest().hiddenPlacementFling(false);
+        new CanvasHandoffTest().turnWhileSceneWaits();
         for (var wheel : List.of(false, true)) {
             new CanvasHandoffTest(false).fastScrollStopsAtFirstRow(80, wheel, false);
             new CanvasHandoffTest(false).fastScrollStopsAtFirstRow(-160, wheel, false);

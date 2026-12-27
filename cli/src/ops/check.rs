@@ -16,8 +16,7 @@ pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
-const IOS_CANCEL_PRESS: &str =
-    "Omit `cancel-press`. On iOS a swipe cancels the press when it runs its handler.";
+const IOS_SWIPE_HAPTIC: &str = "Omit `haptic`. On iOS a swipe plays one cue as it passes its knee.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
@@ -36,19 +35,10 @@ fn check_standalone(
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
-    // A check that names no host pack also serves the store build of a sign-in app.
+    // A check that names no host pack also serves the store build of such an app.
     let linked = request.verb == "build" || arg("host-pack").is_some();
-    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
-        m.json.get("controls").is_some()
-            || !m.data_actor().is_empty()
-            || m.frame_health_core()
-            || m.json.get("share_target").is_some()
-            || (host == "ios"
-                && (m.json.get("watch").is_some()
-                    || (linked && (m.json.get("auth").is_some() || m.runs_at_launch()))))
-    }) else {
-        return Ok(None);
-    };
+    let widgets = |m: &contract::Manifest| m.json["widgets"].get(0).is_some();
+    let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = matches!(host, "ios" | "macos" | "preview")
         && arg("host-pack").is_none()
@@ -58,6 +48,32 @@ fn check_standalone(
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();
+    let prebuilt = |name| {
+        format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
+    };
+    let root = map.compiled_app_root();
+    let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
+    if keeps {
+        let named = map.admitted_manifest().map(|(manifest, _)| manifest);
+        exact_apple_tool::build::check_secret_owner(named.unwrap_or(&Default::default()))?;
+    }
+    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
+        m.json.get("controls").is_some()
+            || !m.data_actor().is_empty()
+            || m.frame_health_core()
+            || m.json.get("share_target").is_some()
+            || keeps
+            || (host == "ios"
+                && (m.json.get("watch").is_some()
+                    || (linked
+                        && (m.json.get("auth").is_some()
+                            || m.json.get("event_streams").is_some()
+                            || m.runs_at_launch()
+                            || widgets(m)
+                            || bundle(m)))))
+    }) else {
+        return Ok(None);
+    };
     if manifest.json.get("controls").is_some()
         && host != "preview"
         && (host != "ios" || !source_ios || release)
@@ -67,13 +83,20 @@ fn check_standalone(
     if host == "ios" && !release && !source_ios {
         // The prebuilt hosts link none of these features.
         let mut features = [
+            ("exact:secrets", keeps),
             ("auth", manifest.json.get("auth").is_some()),
+            (
+                "event_streams",
+                manifest.json.get("event_streams").is_some(),
+            ),
             ("share_target", manifest.json.get("share_target").is_some()),
+            ("widgets", widgets(manifest)),
+            ("host.ios.widgetBundle", bundle(manifest)),
             (LAUNCH, manifest.runs_at_launch()),
         ]
         .into_iter();
         if let Some((name, _)) = features.find(|(_, used)| *used) {
-            return Err(format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately."));
+            return Err(prebuilt(name));
         }
     }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
@@ -102,12 +125,17 @@ fn check_standalone(
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(host == "ios" && source_ios)?;
-    if host == "ios" && !release {
+    if host == "ios" {
         let windows_build = cfg!(windows) && request.verb == "build";
-        if !windows_build {
+        if !windows_build && !release {
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
-        if !manifest.data_actor().is_empty() && (!windows_build || flag("plan")) {
+        let actor = !release && !manifest.data_actor().is_empty();
+        // `app_module` compiles `app.ts` for a check, and the link does for a build.
+        let kept = keeps
+            && (!root.join("app.ts").is_file()
+                || flag("plan") && exact_js_ts_build::Tools::resolve().is_ok());
+        if kept || actor && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
                     return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));
@@ -266,17 +294,26 @@ pub(super) fn for_hosts(
 ) -> Outcome {
     let mut out = run(None);
     let common = out.findings.len();
+    let mut found: Vec<(Diagnostic, Vec<&str>)> = Vec::new();
     for &host in hosts {
-        for mut d in run(Some(host)).findings {
-            if !out.findings[..common].contains(&d) {
-                d.message = format!("[{host}] {}", d.message);
-                out.findings.push(d);
+        for d in run(Some(host)).findings {
+            if out.findings.contains(&d) {
+                continue;
+            }
+            match found.iter_mut().find(|(other, _)| *other == d) {
+                Some((_, named)) if named.contains(&host) => {}
+                Some((_, named)) => named.push(host),
+                None => found.push((d, vec![host])),
             }
         }
     }
-    if out.findings.len() > common {
+    if !found.is_empty() {
+        let own = found.into_iter().map(|(mut d, named)| {
+            d.message = format!("[{}] {}", named.join(", "), d.message);
+            d
+        });
+        let own: Vec<_> = own.collect();
         // The refusal of one host stands for the warning that the others give about the same element.
-        let own = out.findings.split_off(common);
         let refused = |d: &Diagnostic| {
             let error = exact_diag::Severity::Error;
             own.iter()
@@ -426,6 +463,44 @@ pub(super) fn check_source(
     check_report(request, target, path, session, &mut report)
 }
 
+/// The build that has the app's widgets, for a host that has none.
+fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
+    manifest["widgets"]
+        .get(0)
+        .filter(|_| !matches!(host, "ios" | "preview"))?;
+    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
+    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
+}
+
+/// The refusals of the iPhone's widgets, or a warning for each that gets no values.
+fn widgets(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+    collection: bool,
+) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
+    let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
+    let timelines = contract::snapshot::timelines(&entries, plan)?;
+    let product = if collection {
+        Some("a collection")
+    } else {
+        exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
+            .then_some("canvas drawers")
+    };
+    let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
+    let missing = entries.keys().filter(|kind| !valued(kind));
+    Ok(missing
+        .map(|kind| {
+            let reason = match product {
+                Some(product) => format!("An app with {product} gives its widgets no values yet."),
+                None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
+            };
+            let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
+            Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets")
+        })
+        .collect())
+}
+
 fn check_report(
     request: &Request,
     target: &str,
@@ -473,6 +548,8 @@ fn check_report(
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
             target_findings = exact_static_web::check_session(&path, session);
+            let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
+            target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
             // The web refuses what the compile for no host only warns about.
             (report.diagnostics).retain(|d| contract_lower::undescribed(&d.error.id).is_none());
             if !report.ok && target_findings.iter().any(is_error) {
@@ -713,6 +790,7 @@ fn check_report(
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }
+        findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
         let instead = match host {
             "web" | "android" => None,
             "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
@@ -725,12 +803,22 @@ fn check_report(
                 format!("`multiTouchWorlds` in app.json is not supported on {host}. {instead}");
             findings.push(Diagnostic::new(ids::CHECK_FINDING, message).actual("multiTouchWorlds"));
         }
-        let watch = map
-            .admitted_manifest()
-            .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
+        // The other views of the app that the iPhone build carries.
+        let ios = map.admitted_manifest().filter(|_| host == "ios");
+        let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
+        let mut refused = match widgets.unwrap_or_else(|| Ok(Vec::new())) {
+            Ok(warnings) => {
+                findings.extend(warnings);
+                Vec::new()
+            }
+            Err(refused) => refused,
+        };
+        let watch = ios
+            .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let refused = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
-        for err in refused.and_then(Result::err).unwrap_or_default() {
+        let watch = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
+        refused.extend(watch.and_then(Result::err).unwrap_or_default());
+        for err in refused {
             let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
             let source = err.file.as_deref();
             let source = source.and_then(|file| Some((file, std::fs::read_to_string(file).ok()?)));
@@ -844,8 +932,8 @@ fn check_report(
                     (_, "ios", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)
                     }
-                    (_, "ios", exact_core_plan::presentation::CANCEL_PRESS) => {
-                        Some(IOS_CANCEL_PRESS.into())
+                    (_, "ios", exact_core_plan::presentation::SWIPE_HAPTIC) => {
+                        Some(IOS_SWIPE_HAPTIC.into())
                     }
                     (_, "android", "command.openURL.reply") => {
                         android_url.as_ref().map(|(_, message)| message.clone())
@@ -949,7 +1037,19 @@ fn check_report(
                     Default::default(),
                 );
             }
-            if request.args.get("host-pack").is_some_and(Option::is_some) {
+            let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            let streams = (map.admitted_manifest())
+                .map_or(Ok(String::new()), |(m, _)| m.native_streams(&plan, !pack));
+            let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+            let streams = streams.and_then(|rows| match rows.is_empty() || !installed {
+                true => Ok(()),
+                false => Err("An installed toolchain has no Android host that reads event_streams. Build this app from an Exact checkout on macOS or Linux.".into()),
+            });
+            if let Err(message) = streams {
+                let key = Some("event_streams".into());
+                refuse(message, key, None, Default::default());
+            }
+            if pack {
                 let mut unsupported = |feature: &str| {
                     refuse(
                         format!("Android host packs do not support {feature}."),
@@ -1059,12 +1159,11 @@ fn check_report(
             let modules = host == "ios" && plan.package_extensions().values().any(own);
             let refusal = modules.then(|| super::dev::module_refusal(app_dir, false));
             if let Some(Err((message, setting))) = refusal {
-                let entry = app_dir.join("app.contract").display().to_string();
-                let build = "cargo run --locked -p exact-apple-tool -- build simulator core --app";
+                // Built from a checkout, `exact dev ios` links the whole app instead.
                 let fix = Fix::command(
-                    "Build a standalone app from the root of an Exact checkout",
+                    "On a Mac, a CLI built from an Exact checkout links this app whole and opens it",
                     Applicability::None,
-                    build.split(' ').chain([entry.as_str()]),
+                    ["exact", "dev", "ios"],
                 );
                 let finding = Diagnostic::new(ids::CHECK_WARNING, message);
                 findings.push(finding.actual(setting.unwrap_or("modules".into())).fix(fix));
@@ -1073,13 +1172,6 @@ fn check_report(
             if host == "ios" && !is_origin {
                 warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
-            }
-            let account = (host == "ios" && is_origin)
-                .then(|| exact_apple_tool::build::one_account_window(&plan));
-            if let Some(message) = account.flatten() {
-                let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                warning.range = exact_apple_tool::build::collection_declaration_range(map);
-                findings.push(warning);
             }
             let warned = contract::by_message(warned).into_iter();
             for (sites, message) in warned.chain(sources.map(|why| ([].into(), why))) {

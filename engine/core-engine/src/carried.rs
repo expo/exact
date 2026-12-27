@@ -70,7 +70,7 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     exact_native,
     feature = "form-controls"
 ))]
-fn number(set: &dyn Set, key: PropId) -> Option<f64> {
+pub(super) fn number(set: &dyn Set, key: PropId) -> Option<f64> {
     match set.get(key as u16)? {
         Value::Int(n) => Some(*n as f64),
         Value::Float(bits) => Some(f64::from_bits(*bits)).filter(|n| n.is_finite()),
@@ -323,6 +323,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
     let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
+    let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
@@ -331,6 +332,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(enabled(PropId::Controls)) << 5)
         | (u32::from(continues) << 6)
         | (u32::from(stays) << 8)
+        | (u32::from(stacked) << 9)
 }
 
 #[cfg(test)]
@@ -506,15 +508,8 @@ pub(super) fn button_face_row(
             _ => 0,
         };
     }
-    if let Some(s) = styles().find(|s| s.written(P::LINE_CLAMP) || s.written(P::WHITE_SPACE)) {
-        let clamp = s.written(P::LINE_CLAMP) && s.typography().clamp == 1;
-        let ws = s.written(P::WHITE_SPACE);
-        if clamp || (ws && s.white_space() == 2) {
-            face.line_break = 1;
-        } else if ws && matches!(s.white_space(), 0 | 1 | 3) {
-            face.line_break = 2;
-        }
-    }
+    face.line_break =
+        exact_core::style_ir::ComputedStyle::title_line_break(caption_style, computed_style);
     if let Some(r) = paint
         .filter(|p| p.corners_written)
         .map(|p| p.corners[0][0])
@@ -826,9 +821,10 @@ pub(super) fn transform_row(
         // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
         tx += x * (1. - scale);
         ty += y * (1. - scale_y);
-        // Recomputing the pivot on resize is not a translate transition.
+        // Recomputing the pivot on resize is not a translate transition. The pivot follows the
+        // clock of the scale or of the height.
         policy.transitions &= !4;
-        if policy.transitions & 1 != 0 {
+        if policy.transitions & 9 != 0 {
             policy.transitions |= 32;
         }
     }
@@ -1383,6 +1379,40 @@ pub(super) fn advisory(
     }
     let hint = hint.try_string()?;
     Ok((!hint.is_empty()).then_some(hint))
+}
+
+#[cfg(all(exact_access_options, not(exact_host_appkit)))]
+pub(super) fn places_touch(set: &dyn Set) -> bool {
+    column_text(set, PropId::AccessibilityActivationPoint).is_some()
+}
+
+/// What the accessibility of Apple's platforms reads beside the advice, which it follows:
+/// the names for Voice Control, then where a touch of VoiceOver starts. The point is a share
+/// of the width and an offset, then the same of the height. U+0001 stands before each part.
+#[cfg(exact_access_options)]
+pub(super) fn access_options(
+    advice: Option<String>,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    let text = |id| {
+        let text = set.and_then(|s| column_text(s, id));
+        Ok::<_, exact_core::CoreFault>(
+            text.map(|t| t.try_string())
+                .transpose()?
+                .unwrap_or_default(),
+        )
+    };
+    let labels = text(PropId::AccessibilityInputLabels)?;
+    let point = text(PropId::AccessibilityActivationPoint)?;
+    let point = exact_schema::activation_point::parse(&point);
+    if labels.is_empty() && point.is_none() {
+        return Ok(advice);
+    }
+    let mut row = advice.unwrap_or_default() + "\u{1}" + &labels;
+    if let Some([x, y]) = point {
+        row += &format!("\u{1}{} {} {} {}", x.0, x.1, y.0, y.1);
+    }
+    Ok(Some(row))
 }
 
 pub(super) fn display_fields(

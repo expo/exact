@@ -277,6 +277,7 @@ fn seeded_account_origin_and_hello_request_only_their_own_groups() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         })
         .unwrap();
         let xml = classified.entitlements;
@@ -322,6 +323,7 @@ component App:
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .unwrap()
 }
@@ -485,6 +487,20 @@ fn seeded_app_groups_reach_the_app_and_its_extensions() {
         let widget = grants.widget_extension(&source);
         assert_eq!(widget.application_groups, [shared, inbox.as_str()]);
         assert!(grants.watch_app(&source).application_groups.is_empty());
+
+        // The widgets and the app share the saved values, and no other extension reads them.
+        let values = format!("group.{id}.widgets");
+        source.json["widgets"] = json!([{}]);
+        source.json["host"]["ios"]["appGroups"] = json!([shared]);
+        let grants = Entitlements::new(&source, id, sdk, true, false, false);
+        assert_eq!(
+            grants.application_groups,
+            [inbox.as_str(), values.as_str(), shared]
+        );
+        let widget = grants.widget_extension(&source);
+        assert_eq!(widget.application_groups, [values.as_str(), shared]);
+        let share = grants.share_extension(&source);
+        assert_eq!(share.application_groups, [inbox.as_str(), shared]);
     }
 }
 

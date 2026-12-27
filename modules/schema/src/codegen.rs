@@ -47,6 +47,7 @@ fn view_types(view: &crate::ViewDecl) -> impl Iterator<Item = &TypeRef> {
         .iter()
         .chain(view.commands.iter().flat_map(|c| &c.args))
         .map(|f| &f.ty)
+        .chain(view.commands.iter().map(|c| &c.result))
         .chain(view.events.iter().map(|e| &e.payload))
 }
 
@@ -996,22 +997,26 @@ mod service;
 /// Emit the worker and GTK bindings of a Linux package (LLP 1231.000 D29).
 pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let id = &schema.package_id;
-    let stream = schema.streams.first().map(|s| ("stream", &s.name));
-    let value = schema.published_values.first().map(|v| ("value", &v.name));
-    if let Some((kind, name)) = stream.or(value) {
+    if let Some(value) = schema.published_values.first() {
         return Err(format!(
-            "Linux has no streams or published values, so it refuses `{kind} {name}` of {id}. Declare a `read`, and refresh its resource for a new value"
+            "Linux has no published values, so it refuses `value {}` of {id}. Declare it as a `latest-value` stream",
+            value.name
         ));
     }
+    let (schema, streams) = &split_streams(schema);
     if schema.operations.is_empty() && schema.views.is_empty() {
         return Err(format!("{id} needs an operation or view on Linux"));
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
+    if !streams.is_empty() {
+        refuse_sender(schema)?;
+        out.push_str("pub use exact_linux::providers::Sender;\n");
+    }
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
     service::results(linux::HOST, schema, &mut out)?;
     linux::emit(schema, &mut out)?;
-    linux::operations(schema, &mut out)?;
+    linux::operations(schema, streams, &mut out)?;
     Ok(out)
 }
 
@@ -1028,11 +1033,25 @@ fn refuse_sender(schema: &ModuleSchema) -> Result<(), String> {
     Ok(())
 }
 
+fn refuse_windows_grants(schema: &ModuleSchema) -> Result<(), String> {
+    for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
+        if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
+        {
+            return Err(format!(
+                "Windows gives a module only `clipboard.write` and `device` grants. {} requires {grant:?}",
+                schema.package_id
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Emit the bindings of a Windows package (LLP 1271.008).
 pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     const HOST: service::Host = service::Host {
         name: "Windows",
         bytes: false,
+        nested: true,
     };
     let id = &schema.package_id;
     if let Some(value) = schema.published_values.first() {
@@ -1043,14 +1062,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     }
     let (schema, streams) = &split_streams(schema);
     let operations = worker_operations(HOST, schema)?;
-    for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
-        if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
-        {
-            return Err(format!(
-                "Windows gives a module only `clipboard.write` and `device` grants. {id} requires {grant:?}"
-            ));
-        }
-    }
+    refuse_windows_grants(schema)?;
     refuse_sender(schema)?;
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str(
@@ -1076,10 +1088,11 @@ fn split_streams(schema: &ModuleSchema) -> (ModuleSchema, Vec<StreamDecl>) {
 /// The build puts it beside the provider and the `module` that runs it.
 pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<String, String> {
     let (id, system) = (&schema.package_id, target.as_str());
+    let sends = matches!(target, Target::Android | Target::Linux | Target::Windows);
     if let Some(value) = schema.published_values.first() {
-        let remedy = match target {
-            Target::Android => ". Declare it as a `latest-value` stream",
-            _ => "",
+        let remedy = match sends {
+            true => ". Declare it as a `latest-value` stream",
+            false => "",
         };
         return Err(format!(
             "A provider in Rust has no published values yet, so {system} refuses `value {}` of {id}{remedy}",
@@ -1087,20 +1100,23 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
         ));
     }
     let (schema, streams) = &split_streams(schema);
-    let refused = streams.first().filter(|_| target != Target::Android);
-    if let Some(stream) = refused {
+    if let Some(stream) = streams.first().filter(|_| !sends) {
         return Err(format!(
-            "A provider in Rust sends streams on Android alone, so {system} refuses `stream {}` of {id}",
+            "A provider in Rust sends streams on Android, Linux and Windows alone, so {system} refuses `stream {}` of {id}",
             stream.name
         ));
     }
     let host = service::Host {
         name: "Rust",
         bytes: target == Target::Android,
+        nested: matches!(target, Target::Linux | Target::Windows),
     };
     let operations = worker_operations(host, schema)?;
     if operations.is_empty() {
         return Err(format!("{id} needs an operation in Rust"));
+    }
+    if target == Target::Windows {
+        refuse_windows_grants(schema)?;
     }
     if !streams.is_empty() {
         refuse_sender(schema)?;
@@ -1123,7 +1139,7 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     Ok(out)
 }
 
-/// A worker thread answers `async` and `read` operations. It has no view and no way to publish.
+/// A worker thread answers `async` and `read` operations. It has no view.
 fn worker_operations<'a>(
     host: service::Host,
     schema: &'a ModuleSchema,

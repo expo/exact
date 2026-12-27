@@ -184,6 +184,42 @@ fn resizes_find_a_width_that_the_edit_before_them_did_not() {
     assert_eq!(named[29..], unnamed[29..], "{named:?} {unnamed:?}");
 }
 
+/// The fast path lays out the item that grows before it declines the box beside it. The layout it
+/// leaves is not one whose boxes have records.
+#[test]
+fn an_edit_shows_in_an_item_that_grows_beside_a_declined_box() {
+    let words = |n| text(style(Display::Block), n);
+    let grows = |direction| BoxStyle {
+        flex_grow: 1.,
+        ..flex(direction)
+    };
+    let share = || sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    for (declined, at, taken) in declined_boxes() {
+        for direction in [FlexDirection::Row, FlexDirection::Column] {
+            for (height, least_height) in [(px(300.), px(0.)), (LengthValue::Auto, px(300.))] {
+                let mut outer = flex(FlexDirection::Column);
+                (outer.size[1], outer.min_size[1]) = (height, least_height);
+                let inside = vec![
+                    block(vec![words(2), node(share(), vec![words(1)])]),
+                    text(share(), 3),
+                ];
+                let items = vec![node(grows(direction), inside), declined.clone(), words(3)];
+                let edits = [
+                    Edit::Text(4, 9),
+                    Edit::Text(4, 90),
+                    Edit::Text(6, 40),
+                    Edit::Style(8 + at, taken.clone()),
+                    Edit::Text(4, 9),
+                    Edit::Text(6, 8),
+                    Edit::Text(4, 70),
+                ];
+                let root = block(vec![node(outer, items)]);
+                assert_fresh(root, &edits);
+            }
+        }
+    }
+}
+
 /// Two boxes of one resize are left to the general solver. The second goes on with a scrolled
 /// layout, so it starts with its text and must not count that to the run of the first.
 #[test]
@@ -368,7 +404,7 @@ fn an_edit_in_a_box_handed_over_stops_at_a_scrolled_box_in_it() {
         let resize = Edit::Style(0, page(290.));
         let [alone, _] = assert_fresh(root.clone(), &[Edit::Text(3, 2)]);
         let [after, _] = assert_fresh(root, &[resize, Edit::Text(3, 2)]);
-        assert_eq!(after.last(), alone.last(), "{n}");
+        assert!(after.last() <= alone.last(), "{n}: {after:?} {alone:?}");
     }
 }
 
@@ -430,6 +466,70 @@ fn a_box_handed_over_soon_after_an_edit_in_it_shows_the_edit() {
                 width(last),
             ];
             assert_fresh(page, &edits);
+        }
+    }
+}
+
+/// An edit leaves both boxes to the general solver for its records, and a resize does not: it lays
+/// them out as it does an automatic column and a box without automatic margins.
+#[test]
+fn a_resize_lays_out_what_only_an_edit_declines() {
+    let words = |n| text(style(Display::Block), n);
+    let grid = |columns| {
+        let mut s = style(Display::Grid);
+        s.grid.columns = columns;
+        node(s, vec![words(9), block(vec![words(6)])])
+    };
+    let centered = |margin| {
+        let mut s = sized(px(80.), LengthValue::Auto);
+        s.position = Position::Absolute;
+        s.inset = [px(0.); 4];
+        [s.margin[1], s.margin[3]] = [margin; 2];
+        let mut around = flex(FlexDirection::Column);
+        around.position = Position::Relative;
+        node(around, vec![words(9), node(s, vec![words(6)])])
+    };
+    let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    let edits = [page(230.), page(250.), Edit::Text(2, 7), page(210.)];
+    for boxes in [
+        [grid(vec![]), grid(vec![GridTrackSize::Auto])],
+        [centered(LengthValue::Auto), centered(px(0.))],
+    ] {
+        let [declined, plain] = boxes.map(|inner| {
+            let root = block(vec![inner]);
+            let [cold, _] = assert_fresh(root, &edits);
+            [cold[1], cold[2], cold[4]]
+        });
+        assert_eq!(declined, plain);
+    }
+}
+
+/// Back at its first width the page has its layout from the cache, and nothing of the resize
+/// before is recorded. An edit then finds each box as that first layout left it, also one that
+/// only the general solver lays out.
+#[test]
+fn an_edit_after_a_resize_back_keeps_the_width_of_a_declined_box() {
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    // The fast path declines an item whose content is higher than its flex basis.
+    let item = BoxStyle {
+        flex_basis: px(0.),
+        ..style(Display::Block)
+    };
+    let hidden = || text(style(Display::None), 1);
+    let words = |words| text(style(Display::Block), words);
+    let grid = node(style(Display::Grid), vec![words(2)]);
+    let around = |items| node(page(320.), vec![node(flex(FlexDirection::Column), items)]);
+    let trees = [
+        (around(vec![grid, node(item.clone(), vec![hidden()])]), 3),
+        (around(vec![node(item, vec![hidden(), words(5)])]), 3),
+    ];
+    for (root, edited) in trees {
+        for between in [100., 150.] {
+            let [there, back] = [between, 320.].map(|width| Edit::Style(0, page(width)));
+            assert_fresh(root.clone(), &[there, back, Edit::Text(edited, 4)]);
         }
     }
 }

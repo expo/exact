@@ -11,6 +11,7 @@ mod names;
 mod rust;
 #[cfg(unix)]
 mod rust_build;
+mod window_capture;
 
 struct App(PathBuf);
 impl App {
@@ -496,7 +497,7 @@ fn seeded_a_refused_operation_says_what_would_work() {
 }
 
 #[test]
-fn seeded_streams_take_arguments_except_on_linux_and_tvos() {
+fn seeded_streams_take_arguments_except_on_tvos() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/board"]}"#);
     app.file("modules/board/windows/lib.rs", "");
@@ -509,15 +510,20 @@ fn seeded_streams_take_arguments_except_on_linux_and_tvos() {
     let api = crate::codegen::generate_windows(&board).unwrap();
     let opens = "fn presses(&mut self, context: &Context, args: PressesArgs, sender: Sender<f64>) -> Result<(), String>;";
     assert!(api.contains(opens), "{api}");
-    let error = crate::codegen::generate_linux(&board).unwrap_err();
-    assert!(error.contains("refuses `stream presses` of local/board"));
-    let error = crate::codegen::generate_windows(&declare("  value ready: bool\n").unwrap());
-    assert!(error.unwrap_err().contains("`latest-value` stream"));
+    let linux = crate::codegen::generate_linux(&board).unwrap();
+    assert!(linux.contains(opens) && linux.contains("providers::Sender;"));
+    let value = declare("  value ready: bool\n").unwrap();
+    for api in [
+        crate::codegen::generate_windows(&value),
+        crate::codegen::generate_linux(&value),
+    ] {
+        assert!(api.unwrap_err().contains("`latest-value` stream"));
+    }
     let error =
         crate::codegen::generate_windows(&declare("  stream rows: bytes latest-value\n").unwrap());
     assert!(error.unwrap_err().contains("Return a scalar"));
 
-    // The adapters of Linux and tvOS read no arguments. The build says so.
+    // The adapter of tvOS reads no arguments. The build says so.
     declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
     for target in [
         Target::Android,
@@ -530,7 +536,7 @@ fn seeded_streams_take_arguments_except_on_linux_and_tvos() {
         let (path, reads) = match target {
             Target::Web => ("web/index.js", true),
             Target::Android => ("android/Board.kt", true),
-            Target::Linux => ("linux/lib.rs", false),
+            Target::Linux => ("linux/lib.rs", true),
             Target::Tvos => ("tvos/Board.swift", false),
             _ => ("apple/Board.swift", true),
         };
@@ -541,6 +547,101 @@ fn seeded_streams_take_arguments_except_on_linux_and_tvos() {
             Err(error) => assert!(!reads && error.contains(&refusal), "{error}"),
         }
     }
+}
+
+#[test]
+fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/ink"]}"#);
+    for path in [
+        "web/index.js",
+        "android/Ink.kt",
+        "linux/lib.rs",
+        "apple/Ink.swift",
+        "tvos/Ink.swift",
+    ] {
+        app.file(&format!("modules/ink/{path}"), "");
+    }
+    let declare = |command: &str| {
+        let text = format!(
+            "type UndoResult = {{ changed: boolean, remaining: number }}\nmodule:\n  view ink-canvas:\n    {command}\n"
+        );
+        app.file("modules/ink/module.contract", &text);
+    };
+    let slice = |schema: &ModuleSchema| {
+        crate::digest::target_schema_digest(schema, "default", "core", Target::Web).unwrap()
+    };
+    declare("command undo() once");
+    let unit = load(&app.0, "local/ink", Target::Web).unwrap();
+    // An answer adds nothing to the declaration of a command without one.
+    let exported = serde_json::to_value(&unit.views[0].commands[0]).unwrap();
+    assert_eq!(
+        exported,
+        serde_json::json!({"name":"undo","args":[],"replay":"once","doc":""})
+    );
+    load(&app.0, "local/ink", Target::Ios).unwrap();
+
+    declare("command undo() -> UndoResult once");
+    let ink = load(&app.0, "local/ink", Target::Web).unwrap();
+    assert_eq!(
+        ink.views[0].commands[0].result,
+        TypeRef::Named {
+            name: "UndoResult".into()
+        }
+    );
+    assert_ne!(slice(&unit), slice(&ink));
+    let types = crate::codegen::reachable_types(&ink, &["core"]);
+    assert_eq!(types.shapes[0].name, "UndoResult");
+    for target in [Target::Web, Target::Android, Target::Linux] {
+        load(&app.0, "local/ink", target).unwrap();
+    }
+    for target in [Target::Ios, Target::Macos, Target::Tvos] {
+        let error = load(&app.0, "local/ink", target).unwrap_err();
+        let refusal = format!(
+            "`ink-canvas.undo` cannot answer its caller on {}",
+            target.as_str()
+        );
+        assert!(error.contains(&refusal), "{error}");
+    }
+
+    for (wrong, message) in [
+        ("command undo() -> UndoResult replay-safe", "runs once"),
+        ("command undo() -> UndoResult", "runs once"),
+        ("command undo() -> unit once", "omit `-> unit`"),
+        ("command undo() -> unit  once", "omit `-> unit`"),
+        ("command undo() -> Missing once", "Missing"),
+    ] {
+        declare(wrong);
+        let error = load(&app.0, "local/ink", Target::Web).unwrap_err();
+        assert!(error.contains(message), "{wrong}: {error}");
+    }
+    // A package that states its schema in Rust meets the same rule.
+    let mut replayed = ink;
+    replayed.views[0].commands[0].replay = ViewReplayPolicy::ReplaySafe;
+    let errors = replayed.validate().unwrap_err();
+    assert_eq!(errors[0].code, "module.schema.view-command-answer");
+}
+
+#[test]
+fn seeded_the_answer_of_a_view_command_reserves_names_as_a_result_does() {
+    let refusal = |name: &str, answer: &str| {
+        meter_schema(&format!(
+            "type {name} = {{ text: string }}\nmodule:\n  view ink-canvas:\n    command undo() -> {answer} once\n"
+        ))
+        .validate()
+        .err()
+        .map(|errors| errors[0].path.clone())
+    };
+    for (name, answer) in [
+        ("Option", "Option?"),
+        ("Vec", "Vec[]"),
+        ("Default", "Default"),
+    ] {
+        assert_eq!(refusal(name, answer), Some(format!("shapes.{name}")));
+    }
+    // The generated code does not name these types here.
+    assert_eq!(refusal("Option", "Option"), None);
+    assert_eq!(refusal("Vec", "Vec"), None);
 }
 
 fn meter_schema(source: &str) -> ModuleSchema {
@@ -557,6 +658,7 @@ fn installed_web_players_follow_the_active_take_or_utterance() {
             "./src/local/install/speech-synthesis/range.test.mjs",
             "./src/local/install/audio/transport.test.mjs",
             "./src/local/install/midi/input.test.mjs",
+            "./src/local/install/microphone/tap.test.mjs",
         ])
         .output()
         .unwrap();

@@ -9,6 +9,8 @@ pub(super) struct LeafExtras {
     pub(super) native_baseline: Option<LayoutUnit>,
     pub(super) button_chrome: Option<ButtonChrome>,
     pub(super) authored_ratio: Option<f64>,
+    #[cfg(exact_host_appkit)]
+    pub(super) field_padding: [i32; 2],
     pub(super) subtitle: Option<super::subtitle::Subtitle>,
 }
 
@@ -24,6 +26,23 @@ pub(crate) fn auto_ratio(kind: LayoutKind, style: &ComputedStyle) -> Option<[f32
     })
 }
 
+/// The author's padding above and below an AppKit field, in 1/64 px. A length that is only known later
+/// counts as none: the field is then taller than it has to be, and never cuts its text.
+pub(crate) fn field_padding(kind: LayoutKind, style: &ComputedStyle) -> [i32; 2] {
+    if !matches!(kind, LayoutKind::Field | LayoutKind::TextArea) {
+        return [0; 2];
+    }
+    [style.padding[0], style.padding[2]].map(|side| match side {
+        exact_core::style_ir::StyleValue::Length(units) => units,
+        exact_core::style_ir::StyleValue::Points(bits) => {
+            // Rounds up without `ceil`, which only `std` has.
+            let units = f32::from_bits(bits) * 64.;
+            units as i32 + i32::from(units > units as i32 as f32)
+        }
+        _ => 0,
+    })
+}
+
 impl CoreLeaf {
     #[inline(always)]
     pub(super) fn reservation(&self) -> Option<&str> {
@@ -33,6 +52,17 @@ impl CoreLeaf {
     pub(super) fn natural(&self) -> Option<(f32, f32)> {
         self.extras.as_deref()?.natural
     }
+
+    /// The `rows` of a text area, unless they are the two of its sample.
+    pub(super) fn rows(&self) -> Option<f32> {
+        let (rows, _) = self.natural()?;
+        (self.kind == LayoutKind::TextArea
+            && rows.is_finite()
+            && rows >= 1.0
+            && (rows - 2.0).abs() > f32::EPSILON)
+            .then_some(rows)
+    }
+
     #[inline(always)]
     pub(super) fn button_chrome(&self) -> Option<ButtonChrome> {
         self.extras.as_deref()?.button_chrome
@@ -59,17 +89,31 @@ impl CoreLeaf {
         titles(self.reservation().unwrap_or(""))
     }
 
+    /// A text of a native button on one line, or in lines that fit in `room`.
+    pub(super) fn title_text(
+        measurer: &TextSource,
+        text: &str,
+        font: MeasureFont<'_>,
+        room: Option<i32>,
+    ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
+        match room {
+            None => measurer.unwrapped(text, font, i32::MAX),
+            Some(room) => measurer.receipt(text, font, exact_scene::text::line_offer(room)),
+        }
+    }
+
     /// Grow a native button's title to the largest one it can show.
     pub(super) fn fit_sizing_titles(
         &self,
         measurer: &TextSource,
         font: MeasureFont<'_>,
+        room: Option<i32>,
         [width, height]: [&mut i32; 2],
     ) {
         let points =
             |p: f32| LayoutUnit::from_f64(f64::from(p), Rounding::Ceil).map_or(0, |u| u.raw());
         for title in self.sizing_titles() {
-            if let Ok((measured, exact)) = measurer.unwrapped(title, font, i32::MAX) {
+            if let Ok((measured, exact)) = Self::title_text(measurer, title, font, room) {
                 let [w, h] = exact.map_or([0; 2], |[w, h, _]| [w, h].map(points));
                 *width = measured.width.max(w).max(*width);
                 *height = measured.height.max(h).max(*height);

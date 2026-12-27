@@ -8,6 +8,8 @@ final class NavigationPicker: UITableViewController {
   fileprivate private(set) weak var page: UIViewController?
   fileprivate var hidesPageBar: Bool
   private var options: [SelectOption] = []
+  /// The options under each heading, and those that stand without one.
+  private var sections: [(heading: String?, rows: Range<Int>)] = []
   private var chosen: Int?
   private var placed = false
   private var decided = false
@@ -42,16 +44,32 @@ final class NavigationPicker: UITableViewController {
   fileprivate func show(_ next: [SelectOption], _ index: Int?) {
     guard let host else { return retire() }
     title = host.snapshot?.name(owner.node)
-    let sameRows = next.count == options.count
+    var parts: [(heading: String?, rows: Range<Int>)] = []
+    for (row, option) in next.enumerated() {
+      if row > 0, next[row - 1].group == option.group {
+        parts[parts.count - 1].rows = parts[parts.count - 1].rows.lowerBound..<row + 1
+      } else {
+        parts.append((option.group.flatMap { host.snapshot?.name($0) }, row..<row + 1))
+      }
+    }
+    let sameRows = parts.count == sections.count && zip(parts, sections).allSatisfy { $0 == $1 }
     let same = sameRows && index == chosen && zip(next, options).allSatisfy { $0 == $1 }
-    (options, chosen) = (next, index)
+    (options, chosen, sections) = (next, index, parts)
     guard !same, isViewLoaded else { return }
     if sameRows {
-      tableView.reconfigureRows(at: next.indices.map { IndexPath(row: $0, section: 0) })
+      tableView.reconfigureRows(at: next.indices.compactMap(path))
     } else {
       tableView.reloadData()
     }
   }
+
+  private func path(_ index: Int) -> IndexPath? {
+    sections.firstIndex { $0.rows.contains(index) }.map {
+      IndexPath(row: index - sections[$0].rows.lowerBound, section: $0)
+    }
+  }
+
+  private func index(_ path: IndexPath) -> Int { sections[path.section].rows.lowerBound + path.row }
 
   /// Closes the list once the revision or the transition has ended, if a choice was made or
   /// its control can no longer change.
@@ -75,10 +93,9 @@ final class NavigationPicker: UITableViewController {
 
   override func viewIsAppearing(_ animated: Bool) {
     super.viewIsAppearing(animated)
-    guard !placed, let chosen else { return }
+    guard !placed, let path = chosen.flatMap(path) else { return }
     placed = true
     tableView.layoutIfNeeded()
-    let path = IndexPath(row: chosen, section: 0)
     if tableView.indexPathsForVisibleRows?.contains(path) != true {
       tableView.scrollToRow(at: path, at: .middle, animated: false)
     }
@@ -97,35 +114,50 @@ final class NavigationPicker: UITableViewController {
     }
   }
 
-  override func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int { options.count }
+  override func numberOfSections(in _: UITableView) -> Int { sections.count }
+
+  override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
+    sections[section].rows.count
+  }
+
+  override func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
+    sections[section].heading
+  }
 
   override func tableView(_ table: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
     let cell = table.dequeueReusableCell(withIdentifier: "option", for: path)
-    let option = options[path.row]
+    let (row, option) = (index(path), options[index(path)])
     var content = cell.defaultContentConfiguration()
     content.text = option.label
-    if option.disabled { content.textProperties.color = .tertiaryLabel }
+    content.secondaryText = option.line
+    content.secondaryTextProperties.color = .secondaryLabel
+    if option.disabled {
+      content.textProperties.color = .tertiaryLabel
+      content.secondaryTextProperties.color = .tertiaryLabel
+    }
     cell.contentConfiguration = content
-    cell.accessoryType = path.row == chosen ? .checkmark : .none
-    cell.accessibilityLabel = option.name ?? option.label
-    var traits: UIAccessibilityTraits = path.row == chosen ? [.button, .selected] : .button
+    cell.accessoryType = row == chosen ? .checkmark : .none
+    cell.accessibilityLabel = [option.name ?? option.label, option.line].compactMap { $0 }
+      .joined(separator: ", ")
+    var traits: UIAccessibilityTraits = row == chosen ? [.button, .selected] : .button
     if option.disabled { traits.insert(.notEnabled) }
     cell.accessibilityTraits = traits
     return cell
   }
 
   override func tableView(_: UITableView, shouldHighlightRowAt path: IndexPath) -> Bool {
-    !options[path.row].disabled
+    !options[index(path)].disabled
   }
 
   override func tableView(_ table: UITableView, didSelectRowAt path: IndexPath) {
     table.deselectRow(at: path, animated: true)
     // The page can still be moving, and it closes only when the movement ends.
-    guard !decided, navigationController?.topViewController === self,
-      !options[path.row].disabled
-    else { return }
+    let option = options[index(path)]
+    guard !decided, navigationController?.topViewController === self, !option.disabled else {
+      return
+    }
     decided = true
-    if path.row != chosen { host?.deliverSelectValue(owner.node, options[path.row].value) }
+    if index(path) != chosen { host?.deliverSelectValue(owner.node, option.value) }
     close()
   }
 }

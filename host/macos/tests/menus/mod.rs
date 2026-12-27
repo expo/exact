@@ -38,6 +38,46 @@ fn status_items_follow_the_primary_window() {
     );
 }
 
+/// Presses the alert's own buttons on a window.
+#[test]
+#[ignore = "opens alerts with and without a picture on an AppKit window"]
+fn an_alert_shows_its_picture_and_the_next_one_the_app_icon() {
+    let ws = workspace_root();
+    for (name, worker) in [("Icons", true), ("IconsDirect", false)] {
+        let app = tempfile::tempdir().unwrap();
+        let assets = app.path().join("assets");
+        std::fs::create_dir(&assets).unwrap();
+        std::fs::write(
+            app.path().join("app.contract"),
+            include_str!("alert-icon.contract"),
+        )
+        .unwrap();
+        let picture = ws.join("apple/tool/tests/list/measurement/card.png");
+        std::fs::copy(picture, assets.join("cover.png")).unwrap();
+        let back = ws.join("apple/tool/tests/list/row_recycle/assets/alternate.png");
+        std::fs::copy(back, assets.join("back.png")).unwrap();
+        std::fs::write(
+            app.path().join("app.json"),
+            serde_json::json!({
+                "app": {"name": name, "id": format!("org.example.{}", name.to_lowercase())},
+                "host": {"macos": {"workerEngine": worker}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        exercise_window(
+            app.path(),
+            &ws.join(format!("target/macos-{}", name.to_lowercase())),
+            name,
+            &format!(
+                "private let expectsWorker = {worker}\n{}",
+                include_str!("AlertIconWindow.swift")
+            ),
+            false,
+        );
+    }
+}
+
 #[test]
 #[ignore = "launches an accessory with its first window kept by an off-main status menu"]
 fn accessory_status_window_on_worker() {
@@ -167,6 +207,52 @@ fn a_controller_button_presses_the_button_that_names_it() {
         "Pads",
         include_str!("PadWindow.swift"),
         false,
+    );
+}
+
+/// Opens real sheets, popovers and alerts over an offscreen window and sends keys to them.
+fn dialog_keys_window(name: &str, worker: bool, contract: &str, exercise: &str) {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), contract).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        serde_json::json!({
+            "app":{"name":name,"id":"org.example.keys"},
+            "host":{"macos":{"workerEngine":worker}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(format!("target/macos-{name}-{worker}")),
+        name,
+        &format!("{}\n{exercise}", include_str!("DialogKeys.swift")),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "sends keys to AppKit sheets, popovers and alerts"]
+fn a_key_reaches_only_the_dialog_in_front() {
+    for worker in [false, true] {
+        dialog_keys_window(
+            "DialogKeys",
+            worker,
+            include_str!("dialog_keys.contract"),
+            include_str!("DialogKeysWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "sends keys to a page, its inspector and its sheets"]
+fn a_key_reaches_only_the_page_in_front() {
+    dialog_keys_window(
+        "RouteKeys",
+        false,
+        include_str!("route_keys.contract"),
+        include_str!("RouteKeysWindow.swift"),
     );
 }
 

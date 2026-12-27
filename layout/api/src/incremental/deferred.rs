@@ -18,8 +18,31 @@ pub(crate) struct Deferred {
     pub(crate) collecting: Option<NodeKey>,
     /// A root is being laid out where nothing below it changed, also once its pass records.
     pub(crate) resizes: bool,
+    pub(crate) edits: Edits,
+    /// The root that settles: its pass takes nothing from the layout it replaces.
+    pub(crate) settling: Option<NodeKey>,
     /// Resizes not recorded yet: one a root, and one more that the open turn made.
     pub(crate) waiting: Vec<Resize>,
+}
+
+/// The turns with an edit since the last resize, and those between that resize and one before.
+/// They choose between two ways to the same boxes, so a rollback leaves them.
+#[derive(Default)]
+pub(crate) struct Edits([u8; 2]);
+impl Edits {
+    pub(crate) fn count(&mut self, resize: bool) {
+        let [since, before] = &mut self.0;
+        if !resize {
+            *since = since.saturating_add(1);
+        } else if *since > 0 {
+            (*before, *since) = (*since, 0);
+        }
+    }
+    /// Whether edits and resizes take turns. The next resize then replaces what this edit records,
+    /// before another edit can use it.
+    pub(crate) fn alternate(&self) -> bool {
+        self.0 == [1, 1]
+    }
 }
 
 /// What the last layout of a root at a new size asked of each box.
@@ -42,7 +65,7 @@ impl Resize {
         self.below.iter().chain(&self.records)
     }
 
-    fn release(&self, arena: &FragmentArena) {
+    pub(super) fn release(&self, arena: &FragmentArena) {
         arena.release(self.layout);
         for rec in self.records().filter(|rec| rec.held) {
             arena.release(rec.fragment);
@@ -171,6 +194,8 @@ impl JobState {
                         != Some(rec.fragment),
                     "a layout of a waiting pass is recorded"
                 );
+                // Without this the box counts as laid out by an unknown run, and an edit inside
+                // it does not stop there.
                 reuse.child_run = Some(run);
                 runs.insert(run.get());
             }
@@ -279,7 +304,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     }
 
     /// Records the resizes that wait. Those of earlier turns are not the open turn's to
-    /// undo: it has recorded nothing yet below a root.
+    /// undo, unless its frames have recorded already: a rollback then takes both back.
     pub(crate) fn apply_waiting(&mut self) {
         if self.state.deferred.waiting.is_empty() {
             return;
@@ -287,11 +312,17 @@ impl<T: LayoutTree> Asking<'_, T> {
         let mut waiting = core::mem::take(&mut self.state.deferred.waiting);
         waiting.sort_by_key(|resize| resize.of_turn);
         let active = self.state.txn.active;
+        let framed = active && self.state.txn.framed;
         for resize in waiting {
-            self.state.txn.active = active && resize.of_turn;
-            self.apply_records(&resize.below, Shared(0, &[]));
-            self.apply_records(&resize.records, Shared(0, &[]));
-            resize.release(&self.state.arena);
+            self.state.txn.active = active && resize.of_turn || framed;
+            self.apply_records(&resize.below, Shared(0, &[], &Default::default()));
+            self.apply_records(&resize.records, Shared(0, &[], &Default::default()));
+            if framed && !resize.of_turn {
+                let undo = TxnUndo::Recorded(Box::new(resize));
+                self.state.txn.undo.push(undo);
+            } else {
+                resize.release(&self.state.arena);
+            }
         }
         self.state.txn.active = active;
     }
@@ -335,6 +366,7 @@ impl LayoutJob {
             let kind = QuestionKind::Layout(self.state.arena.space(space_id));
             let slices = LayoutCheckpoints::default();
             let mut counts = RevalidationResult::default();
+            self.state.deferred.settling = Some(node);
             let answer = {
                 let mut task = core::pin::pin!(self.run_isolated(
                     node,
@@ -346,7 +378,7 @@ impl LayoutJob {
                 ));
                 loop {
                     let mut budget = Budget::new(u32::MAX);
-                    match slices.poll(task.as_mut(), &mut budget) {
+                    match slices.poll_whole(task.as_mut(), &mut budget) {
                         core::task::Poll::Ready(answer) => break Some(answer),
                         // Waiting on the host, as for a shaping reply: the next turn
                         // lays the root out whole instead.
@@ -355,6 +387,7 @@ impl LayoutJob {
                     }
                 }
             };
+            self.state.deferred.settling = None;
             let Some(Ok(FrameAnswer::Layout(new_frag))) = answer else {
                 self.cancel();
                 continue;
