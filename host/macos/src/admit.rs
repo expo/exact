@@ -18,6 +18,13 @@ pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
     map.select_native_scroll_views(plan, "macos", inspect);
 }
 
+/// The warning for an app whose `persist` states macOS neither saves nor reads.
+pub fn unsaved(plan: &Plan) -> Option<&'static str> {
+    (plan.app_id.is_empty() && plan.root_settings_required()).then_some(
+        "macOS saves a `persist` state only for an app with an `app.id`. This app has none, so each launch starts from the declared value, and the app is not told. Give it one in app.json, as in `{ \"app\": { \"id\": \"com.example.notes\", \"name\": \"Notes\" } }`.",
+    )
+}
+
 /// One structured macOS target admission refusal with actionable guidance.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MacosAdmissionRefusal {

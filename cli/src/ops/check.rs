@@ -788,6 +788,11 @@ fn check_report(
             }
         }
         findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
+        if let Some(message) =
+            exact_macos::admit::unsaved(&plan).filter(|_| host == "macos" && !is_origin)
+        {
+            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("app.id"));
+        }
         let instead = match host {
             "web" | "android" => None,
             "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
