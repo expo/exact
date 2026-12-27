@@ -826,16 +826,7 @@ impl Packages {
     ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
         let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
-        let standard = root().join("modules/packages");
-        // A standard package comes with Exact, so its files go by the package's name.
-        let place = |path: &Path| {
-            let own = path.strip_prefix(app).map(Path::to_owned);
-            let kept = |_| {
-                path.strip_prefix(&standard)
-                    .map(|p| Path::new("@exact").join(p))
-            };
-            own.or_else(kept)
-        };
+        let place = |path: &Path| super::reuse::place(app, path);
         // A reused link restores nothing that a module itself adds to the app.
         if self.providers.is_empty() {
             return Ok(Err("the app has no Swift module".into()));
