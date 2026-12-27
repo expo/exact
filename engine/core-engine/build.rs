@@ -48,6 +48,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
+    println!("cargo:rustc-check-cfg=cfg(exact_canvas_capture)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");

@@ -93,6 +93,9 @@ pub enum HostCommand<Id = u32, Target = u32> {
     /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
     SeekMedia(Id, u64),
+    /// The `id` of a canvas whose pixels become a file.
+    #[cfg(exact_canvas_capture)]
+    CaptureCanvas(Id, Box<crate::CanvasCapture>),
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
     FloatVideo(Option<Id>),
@@ -254,6 +257,11 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
             Some(SeekMedia(id, second.to_bits()))
         }
+        #[cfg(exact_canvas_capture)]
+        ("captureScreenshot", args) => Some(CaptureCanvas(
+            id,
+            Box::new(crate::CanvasCapture::new(args)?),
+        )),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
         ("requestPictureInPicture", []) => Some(FloatVideo(Some(id))),
         ("scrollBy", [Value::Number(x), Value::Number(y)]) => {
@@ -457,6 +465,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_field_commands,
         exact_android_frames,
         exact_media_seek,
+        exact_canvas_capture,
         exact_motion_transaction,
         exact_video_picture
     ))]
@@ -470,6 +479,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     SeekMedia(..) => true,
                     #[cfg(exact_video_picture)]
                     FloatVideo(..) => true,
+                    #[cfg(exact_canvas_capture)]
+                    CaptureCanvas(..) => true,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
@@ -523,6 +534,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
+            #[cfg(exact_canvas_capture)]
+            "captureScreenshot" => !authored && n == 3,
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             "requestPictureInPicture" | "exitPictureInPicture" => {
                 (apple || cfg!(exact_video_picture))
@@ -932,6 +945,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
+                #[cfg(exact_canvas_capture)]
+                CaptureCanvas(id, mut capture) => target(&id).and_then(|t| {
+                    capture.surface = self.canvas_surface(t.slot)?;
+                    Some(CaptureCanvas(t.node, capture))
+                }),
                 #[cfg(any(not(exact_core_product), exact_video_picture))]
                 FloatVideo(None) => Some(FloatVideo(None)),
                 #[cfg(any(not(exact_core_product), exact_video_picture))]

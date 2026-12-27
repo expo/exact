@@ -73,8 +73,9 @@ pub fn needs_gestures(plan: &Plan) -> bool {
 /// Whether the app has a field or a canvas that can raise the software keyboard.
 pub fn uses_ime(plan: &Plan) -> bool {
     use exact_core_plan::vocab::NodeType::TextInput;
+    use exact_plan::EventKind::{Key, Keyup};
     plan.nodes.iter().any(|n| n.node_type == TextInput as u8)
-        || exact_core_plan::canvas_keyboard(plan, &[exact_plan::EventKind::Key])
+        || exact_core_plan::canvas_keyboard(plan, &[Key, Keyup])
 }
 
 pub fn reads_viewport_scheme(plan: &Plan) -> bool {
@@ -157,6 +158,24 @@ mod tests {
             );
             let plan = contract::compile(&src).unwrap();
             assert_eq!(needs_gestures(&plan), expected, "{root}");
+        }
+    }
+
+    #[test]
+    fn a_canvas_that_hears_only_a_release_can_open_the_keyboard() {
+        for (heard, expected) in [
+            ("keydown=hear", true),
+            ("keyup=hear", true),
+            ("focus=seen", false),
+        ] {
+            let src = format!(
+                "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n  action seen:\n    last = \"\"\n  view:\n    canvas tabindex=0 inputmode=\"text\" {heard} aria-label=\"Terminal\"\n"
+            );
+            assert_eq!(
+                uses_ime(&contract::compile(&src).unwrap()),
+                expected,
+                "{heard}"
+            );
         }
     }
 

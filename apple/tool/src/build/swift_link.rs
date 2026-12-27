@@ -34,7 +34,7 @@ struct StoryPlayback {
             self.now_playing() && self.artwork => [include_str!("../../../video/NowPlayingArtwork.swift")];
             self.now_playing() && !self.artwork => ["import MediaPlayer
 struct NowPlayingArtwork {
-  func at(_ address: String, loaded: () -> Void) -> MPMediaItemArtwork? { nil }
+  func at(_ address: String, retry: Bool = false, loaded: () -> Void) -> MPMediaItemArtwork? { nil }
 }
 "];
         }
