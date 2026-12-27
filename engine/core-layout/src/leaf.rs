@@ -661,14 +661,18 @@ impl super::CoreLayoutDriver {
         let reservation = self.option_labels(id, kind).or(reservation);
         let label = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText);
         let transform = style.text_transform();
-        let text = if label && transform != 0 {
+        // The Markdown reader transforms the words it shows, never the source.
+        let text = if label && transform != 0 && !markdown {
             DriverText::from_owned(
                 exact_core::style_ir::apply_text_transform(text, transform).into_owned(),
             )
         } else {
             text.clone()
         };
-        let font = font_size(kind, style).with_markdown(markdown);
+        let mut font = font_size(kind, style);
+        if markdown {
+            font = font.with_markdown(transform);
+        }
         // Android reports no size for a symbol, whose natural size is one em square.
         let natural = natural.or_else(|| {
             let em = font.units as f32 / 64.0;

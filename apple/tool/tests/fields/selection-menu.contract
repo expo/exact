@@ -13,6 +13,7 @@ component App:
   state quoted = 0
   state quoteStart = 0
   state quoteEnd = 0
+  state defined = 0
   state locked = false
   state closed = false
   state other = "生と生"
@@ -45,6 +46,8 @@ component App:
     quoteEnd = e.selectionEnd
   action quote:
     quoted = quoted + 1
+  action define:
+    defined = defined + 1
   action lock:
     locked = !locked
   action close:
@@ -58,6 +61,7 @@ component App:
       button "Edit Reading" aria-controls="word" -exact-menu="selection" disabled=locked press=ask testId="ask"
       textarea id="note" bind=note markup="markdown" selectionchange=selectNote aria-label="Note" testId="note" disabled=closed width=240 height=60
       button "Quote" aria-controls="note" -exact-menu="selection only" aria-keyshortcuts="Meta+Shift+Y" press=quote testId="quote"
+      button "Define" aria-controls="note" -exact-menu="selection only" aria-keyshortcuts="Meta+Shift+D" display=(quoteEnd <= 3 ? "flex" : "none") press=define testId="define"
       button "Hidden" aria-controls="note" -exact-menu="selection" display="none" press=quote testId="hidden"
       input id="other" value=other change=commit aria-label="Other" testId="other" width=240 height=40
       button "Look Up" aria-controls="other" -exact-menu="selection only" press=quote testId="lookup"
@@ -70,3 +74,4 @@ component App:
       text `asked ${asked} ${start}:${end}` testId="asked"
       text `reading ${reading} ${saved}` testId="reading"
       text `quoted ${quoted} ${quoteStart}:${quoteEnd}` testId="quoted"
+      text `defined ${defined}` testId="defined"

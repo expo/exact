@@ -28,6 +28,7 @@ pub(crate) mod first_page;
 mod fixed_beside;
 mod geometry;
 mod header_bar;
+mod idle_button;
 mod launch;
 pub(crate) mod line_height;
 mod lowest_param;
@@ -204,6 +205,7 @@ pub(crate) fn with_text_styles(
     }
     crate::symbols::in_data(cx, checked.file, &mut platform, &mut symbols, &mut out);
     (checked.file.styles.iter()).for_each(|s| line_height::multiplier(&s.attrs, &mut out));
+    idle_button::check(&root.view, &mut BTreeSet::new(), &mut out);
     out.extend(screens::screen_by_state(checked));
     // A `replace` the router refuses on a root route's screen, a `select` after a push.
     out.extend(root_replace::router(checked));
