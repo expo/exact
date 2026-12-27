@@ -2,11 +2,12 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
-fn only_a_collection_on_the_device_gets_the_preference_store() {
+fn only_a_persisted_state_selects_the_preference_store() {
     for (root_settings, piece, kept) in [
         (true, "origin", true),
         (false, "origin", false),
-        (true, "account-origin", false),
+        (true, "account-origin", true),
+        (false, "account-origin", false),
     ] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
             root_settings,
@@ -96,6 +97,7 @@ fn origin_archive_matches_the_swift_readers() {
             code: Default::default(),
             localized: false,
             bundle_version: false,
+            root_settings: false,
             system_spacing: false,
             text_language: false,
         };

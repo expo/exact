@@ -1424,3 +1424,60 @@ fn app_source_globals_are_local_to_the_login() {
     assert_eq!(host.account().1, ACCOUNTS[1]);
     check(&mut host);
 }
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+#[test]
+fn a_preference_follows_its_account_across_restarts() {
+    use exact_plan::Value;
+    let world = World::local().with(
+        true,
+        &[
+            ("  state draftText", "  state theme = \"auto\" persist\n"),
+            (
+                "  action home:",
+                "  action choose:\n    theme = draftText\n",
+            ),
+            (
+                "        button \"Sign out\"",
+                "        button \"Choose\" press=choose testId=\"choose\"\n",
+            ),
+        ],
+    );
+    struct Clear(String);
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            use core_foundation::{base::TCFType, string::CFString};
+            use core_foundation_sys::preferences::*;
+            let key = CFString::new(&format!("exact.account.{}.state.theme", self.0));
+            // SAFETY: Only remove this fixture's preference, keyed by its loopback issuer.
+            unsafe {
+                CFPreferencesSetAppValue(
+                    key.as_concrete_TypeRef(),
+                    std::ptr::null(),
+                    kCFPreferencesCurrentApplication,
+                );
+            }
+        }
+    }
+    let mut keys = Vec::new();
+    let mut host = signed_out_cold(&world);
+    let check = |host: &mut Host, expected: &str| {
+        assert_eq!(host.engine().slot("theme"), Some(&Value::str(expected)));
+    };
+    for (account, chosen) in [("acct-a", "dark"), ("acct-b", "light")] {
+        host.sign_in(account);
+        keys.push(Clear(host.origin.partition().unwrap()));
+        check(&mut host, "auto");
+        host.type_draft(chosen);
+        host.press("choose");
+        check(&mut host, chosen);
+        drop(host);
+        world.let_go();
+        host = world.launch(Startup::Active);
+        check(&mut host, chosen);
+        host.press("sign-out");
+        check(&mut host, "auto");
+    }
+    host.sign_in("acct-a");
+    check(&mut host, "dark");
+}

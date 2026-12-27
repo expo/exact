@@ -24,6 +24,7 @@ pub(crate) struct OriginArchive {
     pub collection: OriginCollection,
     pub code: exact_plan::code_links::Archive,
     pub localized: bool,
+    pub root_settings: bool,
     pub bundle_version: bool,
     pub system_spacing: bool,
     pub text_language: bool,
@@ -34,6 +35,7 @@ impl OriginArchive {
         let opened = open_collection(envelope)?;
         Ok(Self {
             localized: exact_origin_state::time::reads_region(opened.plan()),
+            root_settings: opened.plan().root_settings_required(),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(opened.plan()),
             system_spacing: exact_core_plan::needs_system_spacing(opened.plan()),
             text_language: exact_core_plan::text_language(opened.plan()),
