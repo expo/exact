@@ -13,6 +13,7 @@
 import BackgroundTasks
 import ExactModules
 import Foundation
+import ObjectiveC
 
 /// Single app-owned background scheduling coordinator (`LLP 1266.003`).
 /// Never owned by a UI scene; zero process-wide mutable state (`P12`).
@@ -472,7 +473,11 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
   @discardableResult
   public func unregisterSync(taskId: String) throws -> Bool {
     var revokeHandlers: [@Sendable (ExactBackgroundCancelReason) -> Void] = []
+    var needsRetry = false
     defer {
+      if needsRetry {
+        scheduleBoundedReconcileRetryIfNeeded()
+      }
       for handler in revokeHandlers {
         handler(.revoked)
       }
@@ -490,10 +495,16 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
       let now = clockMs()
       let effectiveSlot =
         catalog.effectiveRegistration(existing)?.slotIdentifier ?? existing.slotIdentifier
-      try submitSlotLocked(slotIdentifier: effectiveSlot, nowMs: now)
-      if existing.slotIdentifier != effectiveSlot {
-        try? submitSlotLocked(slotIdentifier: existing.slotIdentifier, nowMs: now)
+      do {
+        try submitSlotLocked(slotIdentifier: effectiveSlot, nowMs: now)
+      } catch {
+        // The removal is durable. The remaining tasks still need their shared request.
+        markSlotPendingLocked(effectiveSlot)
+        needsRetry = true
+        throw error
       }
+      resubmitOldSlotIfChangedLocked(
+        oldSlot: existing.slotIdentifier, newSlot: effectiveSlot, nowMs: now)
       reconcilePendingIfNeededLocked(nowMs: now)
       return true
     }
@@ -1308,6 +1319,21 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
     if !hadBlocked {
       lock.withLock { _ = pendingSlotSubmissions.remove(slotIdentifier) }
     }
+  }
+}
+
+/// The app's delegate keeps the coordinator, so that every page of the app reaches the same one.
+@MainActor
+extension ExactBackgroundCoordinator {
+  private static let key = unsafeBitCast(
+    ExactBackgroundCoordinator.self, to: UnsafeRawPointer.self)
+
+  public static func serving(_ delegate: AnyObject?) -> ExactBackgroundCoordinator? {
+    delegate.flatMap { objc_getAssociatedObject($0, key) as? ExactBackgroundCoordinator }
+  }
+
+  public func serve(_ delegate: AnyObject) {
+    objc_setAssociatedObject(delegate, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 }
 

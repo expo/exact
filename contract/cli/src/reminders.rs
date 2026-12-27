@@ -9,7 +9,7 @@ const DEFAULT: &str = "default";
 
 pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec<CompileError>> {
     let mut errors = Vec::new();
-    calls(file, &mut |name, args| {
+    calls(file, &mut |name, args, _| {
         let reminds = file
             .modules
             .iter()
