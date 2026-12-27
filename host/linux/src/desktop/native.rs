@@ -631,7 +631,7 @@ impl Native {
                 widget
             }
             #[cfg(feature = "commands")]
-            Kind::Date | Kind::Time | Kind::File => {
+            Kind::Date | Kind::Time | Kind::File | Kind::Color => {
                 picker.as_ref().unwrap().button.clone().upcast()
             }
             #[cfg(feature = "commands")]
