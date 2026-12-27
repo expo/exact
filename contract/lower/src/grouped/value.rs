@@ -3,8 +3,8 @@
 //! are labels in an Exact row. UIKit does not mount a cell of its own.
 //! A box around the pair wraps. The title grows from its words' width. The
 //! iOS accessibility gap forces the break. The Mac never breaks.
-//! The title's sizing and margins move to the box so a leading symbol and
-//! trailing accessory stay centred. A trailing labelled button reserves
+//! The title's sizing and margins move to the box so a trailing accessory
+//! stays centred. A trailing labelled button reserves
 //! space for the title before wrapping. A symbol button stays an accessory.
 
 use super::cell::text_lines;
@@ -99,7 +99,7 @@ pub(super) fn boxed(
         Node::Element { instance, .. } => *instance,
         _ => 0,
     };
-    let mut attrs = box_rows(grow, span);
+    let mut attrs = box_rows(grow, span, text && !button && end == value, class);
     if lines && !moved.iter().any(|a| a.name.starts_with("margin")) {
         attrs.extend([
             m("margin-top", "lines-padding-block", span),
@@ -122,15 +122,100 @@ pub(super) fn boxed(
     parts
 }
 
+fn uikit(class: ClassRows<'_>) -> bool {
+    class
+        .cx
+        .is_some_and(|cx| cx.ios_target || cx.named_host.is_none() && !cx.web_target)
+}
+
+/// In a UIKit value cell the symbol belongs to the label. Only the
+/// accessory stands beside both lines. A portable plan can run on UIKit.
+pub(super) fn label(parts: &mut Vec<Node>, class: ClassRows<'_>, span: Span) {
+    if !uikit(class) {
+        return;
+    }
+    let mut shown = parts.iter().enumerate().filter(|(_, n)| !hidden(n));
+    let Some((icon, first)) = shown.next() else {
+        return;
+    };
+    if !super::actions::leading(class.cx, first) {
+        return;
+    }
+    let Some((at, pair)) = shown.next() else {
+        return;
+    };
+    let Node::Element {
+        tag,
+        children,
+        span: here,
+        ..
+    } = pair
+    else {
+        return;
+    };
+    if !super::pair::marked(pair)
+        && !(tag == "row" && *here == span && matches!(text_lines(children), Some((_, 2))))
+    {
+        return;
+    }
+    let symbol = parts.remove(icon);
+    let Node::Element {
+        children, instance, ..
+    } = &mut parts[at - 1]
+    else {
+        unreachable!()
+    };
+    let title = children.remove(0);
+    let mut attrs = vec![
+        s("display", "flex", span),
+        s("flex-direction", "row", span),
+        s("align-items", "flex-start", span),
+        m("gap", "row-gap", span),
+        n("flex-grow", 1., span),
+        n("min-width", 0., span),
+    ];
+    // A clamped definition yields space to the whole label.
+    let mut title = super::title::starts_line(&title);
+    if let Node::Element { attrs: rows, .. } = &mut title {
+        rows.retain(|a| {
+            if matches!(a.name.strip_prefix(MARK), Some("flex-shrink" | "max-width")) {
+                attrs.push(a.clone());
+                false
+            } else {
+                true
+            }
+        });
+    }
+    children.insert(
+        0,
+        Node::Element {
+            tag: "row".into(),
+            positional: Vec::new(),
+            attrs,
+            children: vec![symbol, title],
+            span,
+            instance: *instance,
+        },
+    );
+    if let Some(value) = children.iter_mut().skip(1).find(|n| !hidden(n)) {
+        *value = super::title::starts_line(value);
+    }
+}
+
 /// The box around a title and its value.
-pub(super) fn box_rows(grow: Expr, span: Span) -> Vec<Attr> {
+pub(super) fn box_rows(grow: Expr, span: Span, pair: bool, class: ClassRows<'_>) -> Vec<Attr> {
     vec![
         s("display", "flex", span),
         s("flex-direction", "row", span),
         m("flex-wrap", "value-wrap", span),
         s("align-items", "center", span),
         m("column-gap", "value-gap", span),
-        m("row-gap", "stack-gap", span),
+        if pair && uikit(class) {
+            // UIListContentConfiguration.valueCell() separates its text guides by four points.
+            n("row-gap", 4., span)
+        } else {
+            m("row-gap", "stack-gap", span)
+        },
         attr("flex-grow", grow, span),
         n("flex-shrink", 1.0, span),
         n("min-width", 0.0, span),

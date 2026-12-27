@@ -259,7 +259,7 @@ fn a_grouped_value_moves_below_its_title_as_in_a_value_cell() {
                     value.1 >= title.1 + title.3,
                     "below at {font}: {parts} {title:?} {value:?}"
                 );
-                assert_eq!(value.0, title.0, "{parts}");
+                assert_eq!(value.0, 0., "{parts}");
             }
             if let Some(width) = lead {
                 let lead = node_frame(&mut engine, &scene, "lead");
