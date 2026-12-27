@@ -450,11 +450,16 @@ component App:
 
         with patch.object(dev, "run", local):
             background = HEALTH + ".background-delivery"
-            required = {**REQUIRED, HEALTH: True, background: True}
+            capabilities = {HEALTH: True, background: True,
+                            "com.apple.developer.kernel.extended-virtual-addressing": True,
+                            "com.apple.developer.kernel.increased-memory-limit": True,
+                            dev.SERVICES: ["CloudKit"], dev.CONTAINERS: ["iCloud." + ID],
+                            dev.ENVIRONMENT: "Development"}
+            required = {**REQUIRED, **capabilities}
             for refused, allowed in ((HEALTH, None), (HEALTH, False), (HEALTH, 1), (background, None),
                                      (background, 1), (None, True)):
                 profile = self.root / "health.mobileprovision"
-                permits = {HEALTH: True, background: True}
+                permits = capabilities.copy()
                 if refused:
                     permits[refused] = allowed
                 permits = {key: value for key, value in permits.items() if value is not None}
