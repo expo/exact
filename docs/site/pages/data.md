@@ -268,6 +268,8 @@ A `for` placed directly in a `list virtualized=true` reads the collection, in th
 
 That loop is the only way to read a collection. Reading it anywhere else, such as `books.length`, a `derive` over it or a second loop, is refused with `type-collection-window`, and an `if` around a row is refused with `lower-collection-template`. A collection has no lookup by key, filter or count.
 
+The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
+
 `pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open.
 
 ### Check which hosts run it

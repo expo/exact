@@ -98,6 +98,14 @@ impl Window {
         rows.into_iter().map(|(_, title)| title).collect()
     }
 
+    fn list(&self) -> u32 {
+        let nodes = &self.mirror.nodes;
+        let mut reachable = self.mirror.reachable().into_iter();
+        reachable
+            .find(|id| nodes[id].flags & wire::SCROLLS != 0)
+            .expect("the list")
+    }
+
     fn shows(&self, text: &str) -> bool {
         self.mirror.nodes.values().any(|node| node.text == text)
     }
@@ -241,6 +249,28 @@ component Shelves:
             text b.title aria-label=`Remove ${b.title}`
 "#;
 
+#[test]
+fn the_first_frame_reads_one_window_of_a_thousand_records() {
+    let files = tempfile::tempdir().unwrap();
+    let mut window = open(&app(SHELVES, files.path()), 1).unwrap();
+    for shelf in 1..=125 {
+        window.press("Fill");
+        while !window.shows(&format!("{shelf} shelves")) {
+            window.answer();
+            window.press("Fill");
+        }
+    }
+    drop(window);
+
+    let window = open(&app(SHELVES, files.path()), 2).unwrap();
+    let first = window.titles();
+    assert_eq!(first[..2], ["100000 a", "100000 b"]);
+    assert!((8..100).contains(&first.len()), "{} rows", first.len());
+    // The rows that the list has a place for are the records that it read.
+    let read = window.mirror.nodes[&window.list()].content_height / 48.0;
+    assert!((8.0..=256.0).contains(&read), "{read} records");
+}
+
 /// The process that the next test ends in the middle of a write.
 #[test]
 #[ignore = "a_change_is_there_whole_or_not_at_all_after_a_kill runs it"]
@@ -282,4 +312,25 @@ fn a_change_is_there_whole_or_not_at_all_after_a_kill() {
         assert!(kept == 0 || kept == 8, "{kept} records after {delay} µs");
     }
     assert_eq!(killed("kept", 0), 8, "the store acknowledged the change");
+}
+
+/// The host answers a placement by moving its offset, so the rows in view stay where they are.
+#[cfg(all(exact_native, exact_android_placement))]
+#[test]
+fn a_record_added_above_moves_the_offset_by_its_row() {
+    let files = tempfile::tempdir().unwrap();
+    let mut window = open(&app(&reading_list(), files.path()), 1).unwrap();
+    for book in 0..40 {
+        window.add(&format!("Book {book}"));
+    }
+    let list = window.list();
+    assert!(window.session.scroll(list, 480.0, 0));
+    window.draw();
+    assert!(!window.mirror.placements.contains_key(&list));
+    let height = window.mirror.nodes[&list].content_height;
+    window.add("Emma");
+    let grown = window.mirror.nodes[&list].content_height - height;
+    let total = window.mirror.placements[&list][4];
+    assert!(grown > 0.0);
+    assert_eq!(f32::from_bits(total), grown);
 }
