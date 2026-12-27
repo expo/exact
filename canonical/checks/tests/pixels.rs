@@ -33,11 +33,17 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 8] = [
+const OWN: [Own; 13] = [
     Own {
         name: "text",
         page: "text",
         size: [200, 176],
+        moved: &[],
+    },
+    Own {
+        name: "underline",
+        page: "underline",
+        size: [200, 142],
         moved: &[],
     },
     Own {
@@ -57,7 +63,27 @@ const OWN: [Own; 8] = [
     scroll("scroll-end", &[[0, -103], [-60, -53]]),
     picture("picture", &[]),
     picture("picture-end", &[[0, -91]]),
+    cut("cut", &[]),
+    cut("cut-end", &[[0; 2], [0; 2], [0; 2], [0; 2], [0, -48]]),
+    fade("fade", &[]),
+    fade("fade-end", &[[0; 2], [0, -41]]),
 ];
+const fn fade(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "fade",
+        size: [180, 205],
+        moved,
+    }
+}
+const fn cut(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "cut",
+        size: [180, 196],
+        moved,
+    }
+}
 const fn picture(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
     Own {
         name,
@@ -76,6 +102,9 @@ const fn scroll(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
 }
 /// How far a channel may be from the exact covered area.
 const AREA: u8 = 3;
+/// How far Core Animation's own round corners, of a box that scrolls, may be from the page's.
+#[cfg(target_os = "macos")]
+const CORNER: u8 = 32;
 
 type Image = (u32, u32, Vec<u8>);
 
@@ -295,14 +324,7 @@ fn pixels_away_from_an_edge_are_exact2s() {
         let edges = seen.edges([width, height]);
         let stray = differing(&drawn, &expected, width, 0)
             .into_iter()
-            .find(|((x, y), _)| {
-                // The scene states no radii for a clip, so a rounded scroller's content is
-                // square there (`painted/tests/pixels.rs`, AWAITED).
-                let (px, py) = (*x as f32 / scale as f32, *y as f32 / scale as f32);
-                let awaited =
-                    name == "round-clip" && (12. ..52.).contains(&px) && (12. ..40.).contains(&py);
-                !awaited && !edges[(y * width + x) as usize]
-            });
+            .find(|((x, y), _)| !edges[(y * width + x) as usize]);
         stray.map_or(Ok(()), |stray| {
             Err(format!("differs from exact2 at {stray:?}"))
         })
@@ -392,11 +414,15 @@ fn every_device_covers_the_same_part_of_each_pixel() {
             }
         }
         for items in frames {
-            let groups = page.groups.clone();
+            let (groups, fades) = (page.groups.clone(), vec![]);
             let drawn = screen.draw(
                 size,
                 [0; 3],
-                &Page { items, groups },
+                &Page {
+                    items,
+                    groups,
+                    fades,
+                },
                 &pictures(),
                 &scrolled,
             );
@@ -428,7 +454,9 @@ fn tiles_put_together_are_the_page() {
         for (step, moved) in [still, &there, still].into_iter().enumerate() {
             let whole = screen.draw(size, PAGE, &page, &pictures(), moved);
             let tiled = window.look(size, PAGE, &pictures(), moved);
-            let wrong = differing(&tiled, &whole, size[0], 1);
+            // The corners of a rounded scroller are the window system's.
+            let within = if own.page == "cut" { AREA } else { 1 };
+            let wrong = differing(&tiled, &whole, size[0], within);
             assert!(
                 wrong.is_empty(),
                 "{} at {scale}x, step {step}: {} pixels, first {:?}",
@@ -463,7 +491,8 @@ fn layers_of_tiles_show_the_page() {
         for (step, moved) in [still, &there, still].into_iter().enumerate() {
             let whole = screen.draw(size, PAGE, &page, &pictures(), moved);
             let shown = layers.look(&pictures(), moved);
-            let wrong = differing(&shown, &whole, size[0], 1);
+            let within = if own.page == "cut" { CORNER } else { 1 };
+            let wrong = differing(&shown, &whole, size[0], within);
             let exact = differing(&shown, &whole, size[0], 0).len();
             eprintln!(
                 "{} at {scale}x, step {step}: {exact} pixels a step off",
@@ -538,6 +567,22 @@ fn seeded_clip_against_the_scrollers_own_box_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_scroller_that_stays_when_the_one_around_it_moves_is_refused() {
     refused("scroll-within", |_| (), |page| page.groups[2].within = 0);
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_square_clip_is_refused() {
+    for group in [1, 2, 3, 4, 5] {
+        let square = |page: &mut Page| page.groups[group].corners = Corners::default();
+        refused("cut", |_| (), square);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_opacity_is_refused() {
+    refused("fade", |_| (), |page| page.fades[0].opacity += 9);
+    refused("fade", |_| (), |page| page.fades.clear());
 }
 
 #[test]

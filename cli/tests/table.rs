@@ -91,6 +91,93 @@ fn android_check_accepts_image_error_handlers() {
 }
 
 #[test]
+fn migration_updates_fit_and_record_copies_together() {
+    let source = br#"shape Row
+  id: string
+  label: string
+
+fn relabel(r: Row) -> Row = Row(r, label="next")
+
+component App
+  state item = Row(id="1", label="hello")
+  view
+    text item.label -exact-fit="shrink"
+"#;
+    let (out, dir) = run(
+        "exact migrate app.contract --write",
+        &[("app.contract", source)],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let after = std::fs::read_to_string(dir.0.join("app.contract")).unwrap();
+    assert!(after.contains(r#"text-fit="shrink 50%""#), "{after}");
+    assert!(after.contains(r#"r with { label: "next" }"#), "{after}");
+    let checked = exact_cli::run(&["check".into(), "app.contract".into()], &dir.0);
+    assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
+}
+
+#[test]
+fn migration_refuses_a_computed_fit_without_writing() {
+    let source =
+        b"component App\n  state fit = \"shrink\"\n  view\n    text \"Title\" -exact-fit=fit\n";
+    let (out, dir) = run(
+        "exact migrate app.contract --write",
+        &[("app.contract", source)],
+    );
+    assert_eq!(out.exit_code, 1);
+    assert!(out.findings[0].message.contains("[syntax-migrate-fit]"));
+    assert_eq!(std::fs::read(dir.0.join("app.contract")).unwrap(), source);
+}
+
+#[test]
+fn typescript_press_refusal_locates_the_import_that_reads_the_operation() {
+    let import = b"// clipboard\n\n  import { readText } from '@exact/clipboard';\n";
+    for (file, entry) in [
+        ("app.ts", import.as_slice()),
+        (
+            "clip.ts",
+            b"import { writeText } from '@exact/clipboard';\nimport './clip';\n",
+        ),
+    ] {
+        let (out, _) = run("exact check app.contract", &[
+            ("app.json", br#"{"app":{"id":"example.clip","name":"Clip"},"packages":["@exact/clipboard"],"grants":["clipboard.read","clipboard.write"]}"#),
+            ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
+            ("app.ts", entry),
+            ("clip.ts", import),
+        ]);
+        let error = out
+            .findings
+            .iter()
+            .find(|f| f.message.contains("contract-ts-press"))
+            .unwrap_or_else(|| panic!("{:?}", out.findings));
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(
+            (range.file.as_str(), range.line, range.column),
+            (file, 3, 3)
+        );
+    }
+}
+
+#[test]
+fn host_refusal_locates_the_typescript_that_asks_through_a_reexport() {
+    let (out, _) = run("exact check ios app.contract", &[
+        ("app.json", br#"{"app":{"id":"example.clip","name":"Clip"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#),
+        ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
+        ("app.ts", b"// app\nimport { writeText } from './paste';\n"),
+        ("paste.ts", b"// export\n\n  export * from '@exact/clipboard';\n"),
+    ]);
+    let error = &out.findings[0];
+    assert!(
+        error.message.contains("contract-module-target-unsupported"),
+        "{error:?}"
+    );
+    let range = error.range.as_ref().unwrap();
+    assert_eq!(
+        (range.file.as_str(), range.line, range.column),
+        ("app.ts", 2, 1)
+    );
+}
+
+#[test]
 fn migration_checklist_inspects_the_named_project_without_writing() {
     let old = b"shape Entry\n  id: string\n\ncomponent App\n  view\n    text \"Hello\"\n";
     let copy = b"type Entry = { id: string }\ncomponent App:\n  state entry = Entry(id=\"a\")\n  derive next = Entry(entry, id=\"b\")\n  view:\n    text next.id\n";
@@ -119,6 +206,7 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
                 "port/current.contract",
                 b"component App:\n  view:\n    text \"Hi\"\n",
             ),
+            ("port/views/.vendor/sub/module.contract", b"module:\n"),
             ("port/node_modules/old.contract", old),
             ("outside.contract", old),
         ],
@@ -140,6 +228,7 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
     ] {
         assert!(steps.contains(keyword), "{keyword}: {steps}");
     }
+    assert!(!steps.contains(".vendor"), "{steps}");
     let manifest_steps: Vec<_> = steps
         .lines()
         .filter(|s| s.starts_with("app.json"))

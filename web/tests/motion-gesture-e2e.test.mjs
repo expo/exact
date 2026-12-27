@@ -306,6 +306,58 @@ test('reduced motion skips swipe returns without changing tracking, commits or a
   }
 });
 
+test('a swipe drags from the authored place and returns to it', async () => {
+  const saved = globalThis.__files;
+  globalThis.__files = () => wasmBytes;
+  let now = 0;
+  try {
+    for (const origin of [40, -40, 0]) for (const knee of ['64', '25%']) {
+      const el = makeFakeElement(1), defaultView = makeFakeElement(0), commits = [];
+      Object.assign(el, {offsetWidth: 256, setPointerCapture() {}, ownerDocument: {defaultView}, $swipe: () => commits.push('right'), $swipeleft: () => commits.push('left')});
+      const mo = await engine({
+        views: new Map([[1, el]]), viewId: () => 1, wall: () => now,
+        controller: {animate() {}},
+      });
+      mo.observe(1, [`${origin}px 0px`, 1, 0, 1, null]);
+      const swipe = more => mo.gesture(el, `swipe(both, resistance=1, knee=${knee}, cancel-press=knee${more})`);
+      swipe('');
+      const drag = (to, press, from = origin, rest = origin) => {
+        const send = (type, x) => {
+          const event = {type, clientX: 200 + x, clientY: 20, timeStamp: now += 200, pointerId: 1, isTrusted: true};
+          for (const currentTarget of [defaultView, el]) currentTarget.dispatch({...event, currentTarget});
+        };
+        el.$press = null;
+        send('pointerdown', -12 * Math.sign(to));
+        el.$press = {pointer: 1};
+        send('pointermove', 0);
+        send('pointermove', to);
+        expect(parseFloat(el.style.translate)).toBe(from + to);
+        expect(el.$press === null).toBe(press);
+        send('pointerup', to);
+        expect(parseFloat(el.style.translate)).toBe(rest);
+        now += 5000;
+        mo.flush();
+      };
+      drag(40, false);
+      drag(-40, false);
+      expect(commits).toEqual([]);
+      drag(100, true);
+      drag(-100, true);
+      expect(commits).toEqual(['right', 'left']);
+      // A card that `commit=` has left aside returns, also at another width or with another gesture.
+      for (const change of [() => el.offsetWidth += 40, () => swipe(', commit=120')]) {
+        swipe(', commit=110');
+        drag(100, true, origin, origin + 110);
+        change();
+        drag(-90, true, origin + 110);
+      }
+      mo.close();
+    }
+  } finally {
+    globalThis.__files = saved;
+  }
+});
+
 test('a percent knee takes the layout width that each contact begins with', async () => {
   const saved = globalThis.__files;
   globalThis.__files = () => wasmBytes;
@@ -373,9 +425,9 @@ test('a page plays the cues of a swipe as the motion crate does', async () => {
   const pulses = [];
   navigator.vibrate = pattern => pulses.push(pattern);
   try {
-    for (const [knee, line] of table.flatMap(line => {
+    for (const [knee, origin, line] of table.flatMap(line => {
       const own = line.match(/^knee=(\S+) (.*)/);
-      return own ? [own.slice(1)] : [['64', line], ['25%', line]];
+      return own ? [[own[1], 0, own[2]]] : [['64', 0, line], ['25%', 0, line], ['64', 40, line], ['25%', -40, line]];
     })) {
       const [side, first, ...steps] = line.split(' ');
       const swipe = choice => `swipe(${side}, haptic=${choice}, knee=${knee})`;
@@ -384,7 +436,7 @@ test('a page plays the cues of a swipe as the motion crate does', async () => {
       el.$swipe = () => shown.push('right');
       el.$swipeleft = () => shown.push('left');
       const mo = await engine({views: new Map([[1, el]]), viewId: () => 1, wall: () => now, controller: {animate() {}}});
-      mo.observe(1, ['0px 0px', 1, 0, 1, null]);
+      mo.observe(1, [`${origin}px 0px`, 1, 0, 1, null]);
       mo.gesture(el, swipe(first), {onHaptic: ({kind}) => { shown[shown.length - 1] += {'impact-light': '!', commit: '*'}[kind]; }});
       const send = (type, x) => el.dispatch({type, clientX: 105 + x, clientY: 20, timeStamp: now += 100});
       let x = 0;
@@ -403,7 +455,7 @@ test('a page plays the cues of a swipe as the motion crate does', async () => {
       const sent = shown.length;
       send('pointerup', x);
       if (shown.length === sent) shown.push('none');
-      expect(shown.join(' '), knee).toBe(line);
+      expect(shown.join(' '), `${knee} from ${origin}`).toBe(line);
       const cues = line.match(/[!*]/g) ?? [];
       expect(pulses.splice(0)).toEqual(cues.map(cue => cue === '!' ? 12 : [12, 60, 12]));
       for (const other of [`swipe(${side}, knee=65)`, `swipe(${side}, haptic=loud, knee=${knee})`, null]) {

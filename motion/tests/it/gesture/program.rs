@@ -1205,3 +1205,100 @@ fn clipped_photo_holds_its_pair_until_the_last_finger_lifts() {
         assert_eq!(engine.value(42, Property::Rotate).unwrap().x, 0.0);
     }
 }
+
+#[test]
+fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
+    let settle = |eng: &mut Engine| {
+        let end = eng.now() + 3.0;
+        eng.advance(end).unwrap();
+        let _ = eng.frame();
+        eng.value(41, Property::Translate).unwrap()
+    };
+    // The runtime counts from the first sample past its slop.
+    let hold = |rt: &mut GestureRuntime, eng: &mut Engine, by: f64| {
+        let start = eng.now();
+        let sample = |phase, x, time| PointerSample::new(1, phase, x, 0.0, start + time);
+        rt.step_down(sample(PointerPhase::Down, 0.0, 0.0), &[41], eng)
+            .unwrap();
+        for (x, time) in [(by.signum() * 12.0, 0.1), (by.signum() * 12.0 + by, 0.5)] {
+            rt.step(sample(PointerPhase::Move, x, time), eng).unwrap();
+        }
+        eng.value(41, Property::Translate).unwrap()
+    };
+    let release = |rt: &mut GestureRuntime, eng: &mut Engine, x: f64| {
+        let up = PointerSample::new(1, PointerPhase::Up, x, 0.0, eng.now() + 1.0);
+        let events = rt.step(up, eng).unwrap();
+        (events.iter()).any(|event| matches!(event, GestureProgramEvent::Commit(_)))
+    };
+    for origin in [40.0, -40.0, 0.0] {
+        // The percentages belong to the authored place too.
+        let authored = |x| Value::four(x, 7.0, 10.0, 0.0);
+        let session = |swipe: &str| {
+            let mut eng = Engine::new();
+            let mut rt = GestureRuntime::new();
+            rt.register_host(&mut eng, 41, swipe).unwrap();
+            observe_val(&mut eng, 41, Property::Translate, authored(origin), 0.0);
+            (rt, eng)
+        };
+        for (swipe, by, shown, commits) in [
+            ("swipe(both, knee=64, resistance=1)", 100.0, 100.0, true),
+            ("swipe(both, knee=64)", 100.0, 71.2, true),
+            ("swipe(both, knee=64)", -100.0, -71.2, true),
+            ("swipe(both, knee=64)", 40.0, 40.0, false),
+            ("swipe(both, knee=64)", -40.0, -40.0, false),
+        ] {
+            let (mut rt, mut eng) = session(swipe);
+            let held = hold(&mut rt, &mut eng, by);
+            assert!((held.x - origin - shown).abs() < 1e-9, "{swipe}: {held:?}");
+            assert_eq!(release(&mut rt, &mut eng, by), commits, "{swipe} by {by}");
+            assert_eq!(settle(&mut eng), authored(origin), "{swipe} by {by}");
+        }
+
+        // The app moves the element while a finger holds it.
+        let (mut rt, mut eng) = session("swipe(both, knee=64)");
+        let held = hold(&mut rt, &mut eng, 40.0);
+        let now = eng.now();
+        let moved = authored(origin + 200.0);
+        observe_val(&mut eng, 41, Property::Translate, moved, now);
+        assert_eq!(eng.value(41, Property::Translate), Some(held));
+        assert!(!release(&mut rt, &mut eng, 52.0));
+        assert_eq!(settle(&mut eng), moved);
+
+        // `commit=` leaves the element that far from the authored place, which it keeps.
+        let swipe = "swipe(both, knee=64, commit=110)";
+        let (mut rt, mut eng) = session(swipe);
+        hold(&mut rt, &mut eng, 100.0);
+        assert!(release(&mut rt, &mut eng, 112.0));
+        assert_eq!(settle(&mut eng), authored(origin + 110.0));
+        // Committing without a new offset closes a card left open by the old swipe.
+        rt.unregister_node(41, &mut eng);
+        rt.register_dsl(41, "swipe(both, knee=64)").unwrap();
+        hold(&mut rt, &mut eng, 20.0);
+        assert!(release(&mut rt, &mut eng, 32.0));
+        assert_eq!(settle(&mut eng), authored(origin));
+        // The old offset can now be the app's own new place.
+        let now = eng.now();
+        observe_val(
+            &mut eng,
+            41,
+            Property::Translate,
+            authored(origin + 110.0),
+            now,
+        );
+        settle(&mut eng);
+        hold(&mut rt, &mut eng, 20.0);
+        assert!(!release(&mut rt, &mut eng, 32.0));
+        assert_eq!(settle(&mut eng), authored(origin + 110.0));
+
+        // The web registers a knee in percent again before each contact.
+        let (mut rt, mut eng) = session(swipe);
+        hold(&mut rt, &mut eng, 100.0);
+        assert!(release(&mut rt, &mut eng, 112.0));
+        settle(&mut eng);
+        rt.unregister_node(41, &mut eng);
+        rt.register_dsl(41, swipe).unwrap();
+        hold(&mut rt, &mut eng, -90.0);
+        assert!(!release(&mut rt, &mut eng, -102.0));
+        assert_eq!(settle(&mut eng), authored(origin));
+    }
+}

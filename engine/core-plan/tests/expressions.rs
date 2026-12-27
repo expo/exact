@@ -98,8 +98,9 @@ fn appkit_and_android_rotation_keep_their_planar_boundaries() {
         (r#"view rotate="y 45deg""#, false, false),
         (r#"view rotate=(on ? "x 45deg" : "none")"#, false, false),
         (full_turn, true, true),
+        ("column rotate=\"30deg\":\n      text \"Child\"", true, true),
         (
-            "column rotate=\"30deg\":\n      text \"Child\"",
+            "column rotate=\"30deg\":\n      input aria-label=\"Name\"",
             true,
             false,
         ),
@@ -938,3 +939,37 @@ fn division_is_ieee_and_a_non_finite_quotient_refuses_the_turn() {
 mod keyed;
 #[path = "expressions/rotation.rs"]
 mod rotation;
+
+#[test]
+fn a_dialog_whose_dataset_cannot_be_read_keeps_the_backdrop_of_its_plan() {
+    use exact_core_plan::backdrops::has_backdrops;
+    use exact_plan::{builder::PlanBuilder, BindingKind};
+    for (rows, declared) in [
+        ("", false),
+        (
+            "      ::backdrop:\n        background-color=\"red\"\n",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state raw = \"payload\"\n  view:\n    dialog aria-label=\"Edit\" data-note=raw:\n{rows}      text \"Draft\"\n"
+        ))
+        .unwrap();
+        assert_eq!(has_backdrops(&plan), declared);
+        let mut builder = PlanBuilder::from_plan(plan);
+        let mut asm = exact_plan::asm::Asm::new();
+        asm.load_slot(SlotsId(0));
+        let opaque = builder.code(asm);
+        let mut plan = builder.finish().unwrap();
+        plan.bindings
+            .to_mut()
+            .iter_mut()
+            .find(|b| b.kind == BindingKind::Prop && b.id == exact_schema::PropId::Dataset as u16)
+            .unwrap()
+            .expr = opaque;
+        assert_eq!(
+            has_backdrops(&Plan::decode(&plan.encode()).unwrap()),
+            declared
+        );
+    }
+}

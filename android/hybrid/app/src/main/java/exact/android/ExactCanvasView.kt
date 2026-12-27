@@ -576,7 +576,7 @@ class ExactCanvasView(
             scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
         ) postInvalidateOnAnimation()
         if (TOGGLES && scene.turnToggles(SystemClock.uptimeMillis(), android.animation.ValueAnimator.areAnimatorsEnabled())) postInvalidateOnAnimation()
-        if (EXIT_MOTION && scene.exits.step(scene)) postInvalidateOnAnimation()
+        if (EXIT_MOTION && scene.exits.step(scene, this)) postInvalidateOnAnimation()
         if (SLIDERS) scene.keepThumbs(this)
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
@@ -612,6 +612,7 @@ class ExactCanvasView(
                 }
                 if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
             }
+            if (EXIT_MOTION && canvas.isHardwareAccelerated) scene.exits.paint(this)
             gestures.drawReorderOverlay(canvas) { rec, row ->
                 drawNodeBody(rec, row, row.width * density, row.height * density, childrenCanCache = false, childCacheDepth = 1)
             }
@@ -731,6 +732,12 @@ class ExactCanvasView(
                 if (effHeightDp == node.shownHeight) hPx = pixelsAcross(gridY, hPx)
             }
             if (colClipWPx > 0f) colClipWPx = pixelsAcross(gridX, colClipWPx)
+        }
+        if (EXACT_HOLES_ENABLED && isOverlayLeaf) mediaPlace(node)?.let {
+            xPx += it.dx
+            yPx += it.dy
+            wPx = it.boxWidth.toFloat()
+            hPx = it.boxHeight.toFloat()
         }
         if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
@@ -1046,7 +1053,7 @@ class ExactCanvasView(
                 ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
                     (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))
             ) continue
-            val invCull = NODE_TRANSFORMS && cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
+            val invCull = cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
             drawNode(
                 canvas, child, canCache = canCache, cacheDepth = cacheDepth,
                 clipLeftDp = if (cullX && !invCull) clipLeftDp - (child.shownX + cdx) else Float.NEGATIVE_INFINITY,
@@ -1064,7 +1071,7 @@ class ExactCanvasView(
         if (!EXACT_HOLES_ENABLED || punch == null) return
         punch(
             canvas, node, wPx, hPx, density, height.toFloat(), gestures.hiddenReorderRowId, ::gestureTransform,
-            edges.holes(scene, activeScrollId, ::punchVideoShape),
+            edges.holes(scene, activeScrollId, ::punchAhead),
         )
     }
 

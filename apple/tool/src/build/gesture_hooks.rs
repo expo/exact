@@ -24,6 +24,7 @@ uint32_t exact_gesture_advance(void *, double);\n\
 double exact_gesture_next_deadline(void *);\n\
 void exact_gesture_measure(void *, uint64_t, double);\n\
 void exact_gesture_detach_node(void *, uint64_t);\n\
+void exact_gesture_unregister_node(void *, uint64_t);\n\
 size_t exact_gesture_take_haptics(void *, uint32_t *, size_t);\n\
 size_t exact_gesture_take_commits(void *, void *, ExactGestureCommitEmit);\n\
 bool exact_gesture_set_transitions(void *, uint64_t, const ExactSceneTransform *);\n\

@@ -677,7 +677,7 @@ component App:
         if granted {
             std::fs::write(
                 app.0.join("app.ts"),
-                "export const grants = 'secret.keep app.session';\n",
+                "export const grants = `secret.keep app.session\nclock\ncrypto.random`\n",
             )
             .unwrap();
             assert_eq!(contract::kept_secret_names(&app.0), ["app.session"]);
@@ -841,6 +841,7 @@ fn explicit_secret_grant_must_come_from_data_grants() {
         "'# secret.keep other.token'",
         "'\\u0023 secret.keep other.token'",
         "'secret.keep other.token\\ninvalid.grant'",
+        "'secret.keep other.token\\ntimers'",
         "'secret.keep other.token'.replace('other.token', 'auth.access_token')",
     ] {
         std::fs::write(&typescript, format!("export const grants = {spec};\n")).unwrap();
@@ -851,6 +852,13 @@ fn explicit_secret_grant_must_come_from_data_grants() {
     std::fs::write(
         &typescript,
         "export const grants = '# comment\\nsecret.keep other.token';\n",
+    )
+    .unwrap();
+    compile_path_collection_mapped(&app.source()).unwrap();
+
+    std::fs::write(
+        &typescript,
+        "export const grants = `\n  clock\n  secret.keep other.token\n  crypto.random\n`;\n",
     )
     .unwrap();
     compile_path_collection_mapped(&app.source()).unwrap();
@@ -881,6 +889,8 @@ fn explicit_secret_grant_must_come_from_data_grants() {
         format!("#\u{200F}!\u{200E}/* note */\u{200F}[\u{200E}cfg\u{200F}(test)]\n{grants}"),
         format!("#[cfg(not(not(test)))]\n{grants}"),
         format!("#[cfg(not(not(\u{200E}test)))]\n{grants}"),
+        // Only app.ts takes `clock`.
+        mutate(grants, "other.token", "other.token\\nclock"),
     ] {
         std::fs::write(app.0.join("data/src/lib.rs"), &inactive).unwrap();
         let refused = compile_path_collection_mapped(&app.source()).err().unwrap();

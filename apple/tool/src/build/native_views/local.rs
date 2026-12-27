@@ -322,6 +322,7 @@ fn resolve_packages(
             exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
+            exact_pkg_background::schema,
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
@@ -396,8 +397,13 @@ fn resolve_packages(
             library.swift(&module)
         } else {
             let mut bindings = String::new();
-            if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
-                bindings.push_str("typealias MapSurface = MapCamera\n");
+            if id == local::MAPS_PROVIDER {
+                let level = local::maps::Level::of(plan);
+                if level == local::maps::Level::Camera {
+                    bindings.push_str("typealias MapSurface = MapCamera\n");
+                } else if !level.has_points() {
+                    bindings.push_str("typealias MapSurface = MapLayers\n");
+                }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
             for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
@@ -774,7 +780,7 @@ impl Packages {
             return Ok(Err("the app has no Swift module".into()));
         }
         if !self.can_register() {
-            let uses = "app.launch, temporary files or the playback level";
+            let uses = "app.launch, background tasks, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -874,7 +880,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without temporary files or app.launch");
+            "the installed host supports only local providers without background tasks, temporary files or app.launch");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -1062,6 +1068,8 @@ impl Packages {
     fn can_register(&self) -> bool {
         !self.temporary_files
             && !self.playback_level
+            // The app links the coordinator that this module reaches.
+            && !self.has_module("ExactBackground")
             && self.launch.is_empty()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()

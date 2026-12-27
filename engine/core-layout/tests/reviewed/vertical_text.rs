@@ -23,6 +23,7 @@ fn css(declarations: &str) -> StyleSite {
                 "height" => StylePropId::HEIGHT,
                 "max-height" => StylePropId::MAX_HEIGHT,
                 "max-width" => StylePropId::MAX_WIDTH,
+                "min-width" => StylePropId::MIN_WIDTH,
                 "width" => StylePropId::WIDTH,
                 "writing-mode" => StylePropId::WRITING_MODE,
                 name => panic!("{name}"),
@@ -90,6 +91,59 @@ fn an_edit_below_vertical_text_in_a_grid_keeps_its_row() {
         boxes(&s, &ids),
         [&[in_px(0, 0, 320, 88)], &rows[..]].concat()
     );
+}
+
+/// CSS Grid 2 §12.1: columns are sized as if a row had its fixed maximum. The lines of vertical
+/// text are no longer than that, and the column is as wide as they are. A percentage of its width
+/// changes nothing, nor does an edit that adds it or takes it away: Chromium's boxes. In Firefox no
+/// row counts, and all columns are 156px wide.
+#[test]
+fn a_column_is_as_wide_as_vertical_text_in_its_row() {
+    use exact_core_layout::templates::{install, Breadth::*, Track::*};
+    let vertical = "writing-mode: vertical-rl";
+    let narrow = ["max-width: 50%", "width: 50%", "min-width: 10%"]
+        .map(|size| format!("{vertical}; {size}").leak() as &str);
+    for (row, width, height) in [
+        (Size(Auto), 156, 152),
+        (Size(Percent(5000)), 156, 76),
+        (Size(Percent(15000)), 156, 228),
+        (Size(FitPx(100.)), 156, 152),
+        (Size(Px(100.)), 164, 100),
+        (MinMax(Px(40.), Px(100.)), 164, 100),
+        (MinMax(Auto, Px(100.)), 164, 100),
+    ] {
+        let edits = narrow.iter().flat_map(|&n| [(vertical, n), (n, vertical)]);
+        for (before, after) in edits {
+            let mut s = CoreSession::new(1);
+            let tracks = [(1, vec![Size(Auto); 2]), (2, vec![row])];
+            let driver = install(driver_all_without_inline(), tracks.into()).unwrap();
+            s.set_layout_driver(Some(driver));
+            let ids = s
+                .turn(|t| {
+                    let grid = site(&[
+                        (StylePropId::DISPLAY, StyleValue::Display(Display::Grid)),
+                        (StylePropId::GRID_COLUMNS, StyleValue::GridTracks(1)),
+                        (StylePropId::GRID_ROWS, StyleValue::GridTracks(2)),
+                    ]);
+                    let (all, text) = (LayoutKind::Container, LayoutKind::Text);
+                    let window = Constraints::new(320 * 64, 600 * 64);
+                    let page = t.layout_node("", None, all, window, css(""))?;
+                    let grid = t.layout_node("", Some(page), all, NONE, grid)?;
+                    let cell = t.layout_node("", Some(grid), all, NONE, css(""))?;
+                    let tall = t.layout_node(WORDS, Some(cell), text, NONE, css(before))?;
+                    let beside = t.layout_node("one", Some(grid), text, NONE, css(""))?;
+                    Ok([cell, tall, beside])
+                })
+                .unwrap();
+            let cells = [
+                in_px(0, 0, width, height),
+                in_px(width, 0, 320 - width, height),
+            ];
+            assert_eq!([rect(&s, ids[0]), rect(&s, ids[2])], cells, "{before}");
+            s.turn(|t| t.set_layout_style(ids[1], css(after))).unwrap();
+            assert_eq!([rect(&s, ids[0]), rect(&s, ids[2])], cells, "{after}");
+        }
+    }
 }
 
 /// The first line of a list, which vertical text is not, gives the baseline for the text beside it,

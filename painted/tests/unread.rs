@@ -57,7 +57,6 @@ fn a_drawing_names_the_kinds_it_cannot_hold() {
 #[test]
 fn a_drawing_names_the_effects_it_cannot_hold() {
     for (style, what) in [
-        ("opacity=0.5", "an opacity"),
         ("box-shadow=\"0 1px 2px #000000\"", "a shadow"),
         ("translate=\"4px 0\"", "a transform"),
     ] {
@@ -66,7 +65,24 @@ fn a_drawing_names_the_effects_it_cannot_hold() {
             [what]
         );
     }
-    assert_eq!(unread("column width=20 height=20 opacity=1"), [""; 0]);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_drawing_knows_the_translucent_boxes_around_it() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      column opacity=0.5:\n        text \"One\"\n        column opacity=0.25 overflow=\"hidden\":\n          text \"Two\"\n      text \"Three\" opacity=1\n",
+    );
+    let read = read(page.snapshot()).unwrap();
+    let opacities = |text: &str| {
+        let mut drawings = read.display.iter();
+        let drawing = drawings.find(|d| d.text.as_deref() == Some(text)).unwrap();
+        let around = std::iter::successors(drawing.faded.as_deref(), |it| it.around.as_deref());
+        around.map(|it| it.opacity).collect::<Vec<_>>()
+    };
+    assert_eq!(opacities("One"), [0.5]);
+    assert_eq!(opacities("Two"), [0.25, 0.5]);
+    assert_eq!(opacities("Three"), [0.; 0]);
 }
 
 /// An alert that a button opens. `style` can give the page an order of its own to paint in.

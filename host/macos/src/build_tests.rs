@@ -137,6 +137,8 @@ fn video_controls_require_a_dedicated_development_host() {
 
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
+    let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
+    let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
@@ -157,6 +159,8 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&words.replace(reading, ""), &config, true, false),
         (&no_action, &config, false, true),
         (words, &config, true, true),
+        (backdrop, &hello, false, false),
+        (modal, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
     ] {
@@ -178,6 +182,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
         for (flag, enabled) in [
+            ("exact_apple_backdrop", source == backdrop),
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel || source == named),
         ] {
@@ -185,8 +190,22 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
+        for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
+            assert_eq!(read("Links.swift").contains(code), source == backdrop);
+        }
+        let links = read("Links.swift");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_popovers")),
+            source == modal
+        );
+        for symbol in [
+            "exact_snapshot_dialog_can_open",
+            "exact_snapshot_set_modal_panel",
+        ] {
+            assert_eq!(links.contains(symbol), source == modal, "{symbol}");
+        }
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
-        let linked = read("Links.swift").contains("private func macBox(");
+        let linked = links.contains("private func macBox(");
         assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
@@ -1445,4 +1464,33 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
         assert_eq!(caches.exists(), shares_caches);
     }
     assert!(out.path().join("work/.mac-build.lock").exists());
+}
+
+#[test]
+fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() {
+    let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
+    let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
+    for (source, canonical) in [(text, false), (text, true), (&picture, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut config = super::MacosAppConfig::defaults_for("Drawn");
+        config.canonical = canonical;
+        let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
+        let (header, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(header.contains("#include \"Canonical.h\""), canonical);
+        let line = links.lines().find(|line| line.contains("macosIsCanonical"));
+        assert!(line.unwrap().ends_with(&canonical.to_string()), "{line:?}");
+        assert_eq!(links.contains("MacCanonical.of(host)?.show()"), canonical);
+        let args = args.join(" ");
+        for flag in [
+            "canonical-text",
+            "exact_tier2_text",
+            "exact_typography",
+            "exact_vectors",
+        ] {
+            assert_eq!(args.contains(flag), canonical, "{flag}: {args}");
+        }
+        // Only an app that shows pictures has their rows, with either renderer.
+        assert_eq!(args.contains("exact_canvas_images"), source == picture);
+        assert!(!(canonical && selected.worker_engine));
+    }
 }

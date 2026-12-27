@@ -183,20 +183,17 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
     let generated_frame_view = exact_apple_tool::build::TRANSFORM_FRAME_VIEW_HOOK;
     let header_search_src =
         fs::read_to_string(repo_root().join("apple/search/HeaderSearch.swift")).unwrap();
-    let gate_anchor = "@MainActor\nfunc applySearchGate(";
-    let gate_start = header_search_src
-        .find(gate_anchor)
-        .expect("applySearchGate in HeaderSearch.swift");
-    let gate_end = header_search_src[gate_start..]
-        .find("\n}\n")
-        .expect("end of applySearchGate in HeaderSearch.swift")
-        + gate_start
-        + 3;
-    let gate_fn = &header_search_src[gate_start..gate_end];
-    let restore_anchor = "@MainActor\nfunc restoreSearchEditorAfterHatchEnd(";
-    let restore_fn = &header_search_src[header_search_src
-        .find(restore_anchor)
-        .expect("restoreSearchEditorAfterHatchEnd in HeaderSearch.swift")..];
+    let search_fn = |name: &str| {
+        let start = header_search_src
+            .find(&format!("@MainActor\nfunc {name}("))
+            .unwrap_or_else(|| panic!("{name} in HeaderSearch.swift"));
+        let end = header_search_src[start..]
+            .find("\n}\n")
+            .unwrap_or_else(|| panic!("end of {name} in HeaderSearch.swift"));
+        &header_search_src[start..start + end + 3]
+    };
+    let gate_fn = search_fn("applySearchGate");
+    let restore_fn = search_fn("restoreSearchEditorAfterHatchEnd");
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let sched_anchor = "    func scheduleAppearanceRefresh() {\n";
     let sched_start = applier_src
