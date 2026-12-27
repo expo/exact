@@ -362,6 +362,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   override func viewDidHide() {
     super.viewDidHide()
+    MacScrollDrag.discard(self)
     lineWheel?.stop()
     pull?.cancel()
     rowImages = nil
@@ -425,6 +426,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if swipe.wheel(self, event) { return }
     let phase = event.phase
     let momentum = event.momentumPhase
+    if phase == .began { MacScrollDrag.interrupt(self) }
     if !momentum.isEmpty || phase == .began { pull?.cancel() }
     if phase.isEmpty && momentum.isEmpty {
       // A mouse wheel has no gesture lifetime and can interleave with a trackpad.
@@ -658,7 +660,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
     if window == nil {
-      MacScrollDrag.finish(self, cancelled: true)
+      MacScrollDrag.discard(self)
       pull?.cancel()
       swipe.close(self)
       if isLiveScrolling { isLiveScrolling = false }
@@ -855,7 +857,6 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     settleTimer = nil
     if !endsByTimer { beginScrollGesture() }
     let event = NSApp.currentEvent
-    if notification != nil && event?.type != .scrollWheel { MacScrollDrag.arm(self) }
     let holdsKnob = event?.type == .leftMouseDown && !pagesFromScrollbar
     endsByTimer =
       notification == nil
@@ -864,6 +865,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if notification != nil {
       if macosHasSnap && snapAxis != 0 { snapSwipe = MacSnapSwipe(self) }
       lineWheel?.stop()
+      MacScrollDrag.live(self, event)
       if endsByTimer { handleDidLiveScroll(nil) }
     }
   }
@@ -1030,10 +1032,15 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   @objc private func handleDidEndLiveScroll(_ notification: Notification?) {
+    settleLiveScroll()
+  }
+
+  func settleLiveScroll() {
     guard isLiveScrolling else { return }
     let ownsView = host?.views[nodeId] === self
     if !ownsView || (movedGeneration != nil && movedGeneration != nodeGeneration) {
       movedGeneration = nil
+      MacScrollDrag.discard(self)
       if ownsView { host?.clearMacScrollReports(for: nodeId) }
       isLiveScrolling = false
       return
@@ -1042,8 +1049,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let target = canRestoreKnob ? knob?.target(contentView) : nil
     knob = nil
     if let target { moveClip(to: target) }
-    MacScrollDrag.finish(self)
     if macosHasSnap, let time = glideToStop(self), time > 0 {
+      MacScrollDrag.finish(self, gliding: true)
       endsByTimer = true
       return scheduleDeferredSettle(time + 0.07)
     }
@@ -1090,6 +1097,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         host.enqueueMacScroll(self, allowQuiet: false, interactive: true)
       }
     }
+    MacScrollDrag.finish(self)
     isLiveScrolling = false
     host?.flushMacScrollSettled(self)
   }
@@ -1377,6 +1385,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
+    MacScrollDrag.discard(self)
     swipe.reset(self)
     pull?.remove()
     pull = nil
