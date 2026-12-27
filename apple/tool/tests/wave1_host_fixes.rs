@@ -1342,6 +1342,7 @@ fn video_reports_what_its_player_does() {
     let policy = exact_apple_tool::admit::Playback {
         video_reports: true,
         video_ticks: true,
+        video_seeked: true,
         ..Default::default()
     }
     .swift();

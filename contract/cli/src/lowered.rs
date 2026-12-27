@@ -454,6 +454,13 @@ fn compile_loaded_once(
         .manifest
         .as_ref()
         .expect("compiler holds its manifest");
+    if host == Some("ios") {
+        crate::modules::background_tasks(&file, &manifest.json).map_err(|all| {
+            all.into_iter()
+                .map(|e| sources.resolve(e))
+                .collect::<Vec<_>>()
+        })?;
+    }
     if sources.allow_web_options {
         manifest::admit_external_paths(&mut file, &manifest.json)
             .map_err(|message| invalid_manifest(message, &app_root.join("app.json")))?;

@@ -157,7 +157,7 @@ protocol ExactBackgroundRegistrationStore: Sendable {
   func loadAccountEpoch(accountId: String) throws -> UInt64
   func load(taskId: String) throws -> ExactBackgroundRegistration?
 }
-typealias ExactBackgroundInvoke =
+typealias ExactBackgroundRunHandler =
   @Sendable (String, ExactBackgroundWakeContext) -> ExactBackgroundHandlerOutcome
 
 func fail(_ why: String) -> Never { print(why); exit(1) }

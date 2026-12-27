@@ -239,7 +239,8 @@ fn a_baked_catalogue_gives_each_site_its_own_drawing() {
     for ((site, drawing), lowered) in read.iter().zip(&lowered) {
         assert_eq!(*site, lowered.site);
         assert_eq!(drawing.rows(), lowered.record.rows);
-        assert_eq!(*drawing.now(|_| None), *Drawing::read(&lowered.encode().unwrap()).unwrap().now(|_| None));
+        let alone = Drawing::read(&lowered.encode().unwrap()).unwrap();
+        assert_eq!(drawing.now(&[]).record, alone.now(&[]).record);
     }
     for cut in 0..bytes.len() {
         assert!(Drawing::read_catalogue(&bytes[..cut]).is_err(), "{cut} bytes");

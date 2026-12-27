@@ -93,7 +93,7 @@ Check each package's entry for browser requirements.
 | Package | Declared purpose | On the web |
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
-| [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
+| [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
@@ -337,10 +337,29 @@ One window is open at a time, and other calls of the page go on meanwhile.
 
 ### `@exact/background`
 
-All six targets refuse these Contract calls. Separately, a standalone
-iOS build can register [background tasks](../contract/reference/APP-JSON.md#system-integration)
-from `background_tasks` in `app.json`. Registration does not make
-`registerSync` or `requestSync` callable.
+A standalone iOS app schedules the tasks that it declares in
+[`background_tasks`](../contract/reference/APP-JSON.md#background-tasks-on-ios).
+The other targets refuse these calls by name. The recipe
+[work that runs while the app is unseen](../contract/reference/docs/recipes/background-work.md)
+has a switch that turns a refresh on and off.
+
+- `queryAvailability()` describes what the host supports. On iOS it returns
+  `{ supported: true, lifetime: "system-relaunch" }` even in the Simulator or
+  with Background App Refresh off. Check the result of the scheduling call
+  to learn whether iOS accepted the request.
+- `registerSync` runs the task again and again, at least `minIntervalMs` apart. iOS
+  chooses the time, and the first run is no sooner than one interval from the call.
+  A repeated call with the same interval keeps the date, also after a new launch.
+- `requestSync` runs the task once, no sooner than `minDelayMs` from the call.
+- `unregisterSync` withdraws both. It answers `false` when nothing was scheduled.
+- `taskId` is the `id` of a task of kind `refresh` or `processing`. `exact check ios`
+  refuses any other id written in the call. One computed at run time fails with
+  `invalidArgument`.
+- A schedule belongs to the app, so it outlives the page that made it.
+- `registerSync` and `requestSync` fail with `PermissionDenied` when iOS schedules no
+  background work for the app: the person turned
+  [Background App Refresh](https://developer.apple.com/documentation/uikit/uiapplication/backgroundrefreshstatus)
+  off, or the app runs in the Simulator.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|

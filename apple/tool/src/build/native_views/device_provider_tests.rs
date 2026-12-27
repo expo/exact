@@ -219,6 +219,20 @@ fn builds_device_providers_for_both_apple_hosts() {
     installed(compile);
 }
 
+/// The provider reaches the coordinator that the app links, which an installed host lacks.
+#[test]
+fn an_app_with_background_calls_is_linked_whole() {
+    let app = root().join("modules/packages/background/tests/feeds");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "ios").unwrap()
+    else {
+        panic!()
+    };
+    let packages = ios(&plan, &app).unwrap();
+    assert!(packages.has_module("ExactBackground"));
+    assert!(!packages.can_reuse_host());
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "hourly: compiles the Swift passkey provider"]
