@@ -55,7 +55,7 @@ fn exercise_reader(worker: bool) {
     postMessage("four", "talk")
   action said(data: string):
     talk = `${talk}${data}|`
-  state body = "data:text/html,<style>body{margin:0;height:90px}</style>Hello <a href='https://example.com/'>a link</a>"
+  state body = "data:text/html,<style>body{margin:0;height:90px}@media(max-width:500px){body{height:480px}}</style>Hello <a href='https://example.com/'>a link</a>"
   state last = ""
   action went(e: FrameNavigation):
     last = `${e.url}|${e.destination}|${e.navigationId}`
@@ -83,7 +83,7 @@ fn exercise_reader(worker: bool) {
         text "Reset"
       text `${loads}` testId="loads"
       text last testId="last"
-      iframe src=body sandbox="" width="100%" testId="inline" load=reveal navigate=went
+      iframe src=body sandbox="" width="100%" frame-sizing="content-height" max-height=240 testId="inline" load=reveal navigate=went
       if showing:
         iframe "/message.html" sandbox="" width="100%" testId="message"
       button press=start testId="start":
@@ -154,6 +154,58 @@ body { margin: 0 } p { margin: 0; height: 312px }
         &include_str!("../ReaderWindow.swift").replace("expectWorker", &worker.to_string()),
         false,
     );
+}
+
+#[test]
+#[ignore = "builds two AppKit readers, turns their chapters and opens Find"]
+fn a_reader_returns_to_the_place_in_each_chapter() {
+    let source = r#"component App
+  state chapter = "one"
+  state one = 640
+  state two = 0
+  derive place = chapter == "one" ? one : two
+  derive page = chapter == "one" ? "data:text/html,<h1>One</h1><p style='height:4000px'>The harbour</p>" : "data:text/html,<h1>Two</h1><p style='height:4000px'>The sea</p>"
+  action moved(left: number, top: number)
+    if chapter == "one"
+      one = top
+    else
+      two = top
+  action turn
+    chapter = chapter == "one" ? "two" : "one"
+  action search
+    openFind("page")
+  action jump
+    two = two + 1
+  view
+    column width="100%"
+      button "Turn" press=turn testId="turn"
+      button "Find" press=search testId="search"
+      button "Jump" press=jump aria-keyshortcuts="Meta+G"
+      text `${one} ${two}` testId="places"
+      iframe id="page" src=page sandbox="" width="100%" height=300 scrollTop=place scroll=moved testId="chapter"
+"#;
+    let rows = r#"      list virtualized=true width="100%" height=100
+        for i in range(200) key=`${i}`
+          row height=32
+            text `Chapter ${i}`
+"#;
+    for worker in [false, true] {
+        let app = tempfile::tempdir().unwrap();
+        fs::write(
+            app.path().join("app.json"),
+            r#"{"app":{"name":"Chapters","id":"org.example.chapters"}}"#,
+        )
+        .unwrap();
+        let source = [source, if worker { rows } else { "" }].concat();
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        exercise_window(
+            app.path(),
+            &workspace_root().join(format!("target/macos-chapters-{worker}")),
+            "Chapters",
+            &include_str!("ChapterWindow.swift").replace("expectWorker", &worker.to_string()),
+            false,
+        );
+    }
 }
 
 #[test]

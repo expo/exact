@@ -61,6 +61,10 @@ fn select_checks_the_child_in_an_inactive_arm() {
             .unwrap();
         assert_eq!(admission.missing.get("select.child"), Some(&1));
         assert_eq!(sites, [AdmissionSite::Node(NodesId(outside as u32))]);
+        let flat = DYNAMIC
+            .admit_linked_on::<true, { !exact_core_plan::COMPONENTS }>(host, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(flat.missing, admission.missing);
     }
 }
 
@@ -131,7 +135,7 @@ component Panel:
 }
 
 #[test]
-fn native_hosts_refuse_a_heading_by_name() {
+fn every_host_takes_headings_and_second_lines() {
     use exact_core_plan::AdmissionHost::Portable;
     let plan = compile(
         r#"component App:
@@ -141,34 +145,36 @@ fn native_hosts_refuse_a_heading_by_name() {
       option "None" value=""
       optgroup label="Installed":
         for name in names key=name:
-          option name value=name
+          option value=name:
+            text name
+            text `A plain ${name}`
 "#,
     );
     let refused = |host| {
         let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
         report.missing.keys().cloned().collect::<Vec<_>>()
     };
-    assert!(refused(Portable).is_empty());
+    assert!(refused(Portable).is_empty(), "{:?}", refused(Portable));
     if FIXED_ONLY {
         return;
     }
-    for host in [AndroidCanvas, Gtk, UIKit, AppKit] {
-        assert_eq!(refused(host), ["select.optgroup"]);
+    for host in [UIKit, AppKit, AndroidCanvas] {
+        assert!(refused(host).is_empty(), "{:?}", refused(host));
     }
-    // The iOS and Android builds admit their plans here, and refuse a group of fixed options too.
+    assert_eq!(refused(Gtk), ["select.options"]);
+    // The iOS and Android builds admit their plans here.
     let fixed = compile(
         r#"component App:
   view:
     select aria-label="Type":
       optgroup label="Installed":
-        option "Basic" value="basic"
+        option value="basic":
+          text "Basic"
+          text "Two sides"
 "#,
     );
-    for error in [
-        exact_core_link::admit_ios(&fixed, false).map(drop),
-        exact_core_link::emit_android(&fixed).map(drop),
-    ] {
-        let error = error.unwrap_err();
-        assert!(error.contains("select.optgroup"), "{error}");
-    }
+    exact_core_link::admit_ios(&fixed, false).unwrap();
+    exact_core_link::emit_android(&fixed).unwrap();
+    let report = DYNAMIC.admit_on(Gtk, &fixed, |_, _| {}).unwrap();
+    assert!(report.missing.is_empty(), "{:?}", report.missing);
 }

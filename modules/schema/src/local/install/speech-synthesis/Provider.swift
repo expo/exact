@@ -9,7 +9,13 @@ final class SpeechSynthesisModule: ExactModule {
   func speak(
     context: CallContext, args: LocalSpeechSynthesis_SpeakArgs
   ) async throws -> SpeechUtteranceInfo {
-    try await reader.speak(args.text, lang: args.lang)
+    try await reader.speak(args.text, lang: args.lang, rate: args.rate, queue: args.queue == true)
+  }
+
+  func speechSynthesisEnd(
+    context: CallContext, args: LocalSpeechSynthesis_SpeechSynthesisEndArgs
+  ) async throws -> SpeechSynthesisEnd {
+    try await reader.end(of: args.utterance)
   }
 
   func cancelSpeech(context: CallContext, args: LocalSpeechSynthesis_CancelSpeechArgs) async throws
@@ -29,9 +35,25 @@ final class SpeechSynthesisModule: ExactModule {
 @MainActor
 final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   private let voice = AVSpeechSynthesizer()
-  private var pending: CheckedContinuation<SpeechUtteranceInfo, Error>?
-  private var active: AVSpeechUtterance?
-  private var text: NSString = ""
+  private final class Request {
+    let id = UUID().uuidString
+    let words: AVSpeechUtterance
+    var selected: AVSpeechSynthesisVoice?
+    var began = false
+    var cancellation: String { began ? "interrupted" : "canceled" }
+    var waiting = [CheckedContinuation<SpeechSynthesisEnd, Never>]()
+
+    init(_ text: String, rate: Double?) {
+      words = AVSpeechUtterance(string: text)
+      if let rate { words.rate = appleRate(rate) }
+    }
+  }
+
+  private typealias Reply = CheckedContinuation<SpeechUtteranceInfo, Error>
+  private var loading: [(request: Request, reply: Reply)] = []
+  private var submitted = [Request]()
+  /// How the last utterances ended, for a caller that asks later.
+  private var ends = [SpeechSynthesisEnd]()
   private var readers = [UUID: AsyncStream<SpeechSynthesisState>.Continuation]()
   private var state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0) {
     didSet {
@@ -51,59 +73,84 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     }
   }
 
-  func speak(_ text: String, lang: String) async throws -> SpeechUtteranceInfo {
+  func speak(_ text: String, lang: String, rate: Double? = nil, queue: Bool = false) async throws
+    -> SpeechUtteranceInfo
+  {
     guard !text.isEmpty, !lang.isEmpty else {
       throw ModuleCallError.declaredRefusal(reason: "Supply text and an installed voice language.")
     }
+    guard (0.1...10).contains(rate ?? 1) else {
+      throw ModuleCallError.declaredRefusal(reason: "Choose a rate from 0.1 to 10.")
+    }
     try Task.checkCancellation()
-    stop()
-    let id = UUID().uuidString
-    state = SpeechSynthesisState(utterance: id, charIndex: 0, charLength: 0)
+    if !queue { stop() }
+    let request = Request(text, rate: rate)
+    let id = request.id
     // A stalled voice lookup must leave Stop and the next lookup free to run.
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { reply in
-        pending = reply
+        loading.append((request, reply))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
           let selected = AVSpeechSynthesisVoice(language: lang)
           DispatchQueue.main.async { [weak self] in
-            self?.begin(text, id: id, voice: selected)
+            self?.resolved(id, selected)
           }
         }
       }
     } onCancel: {
       Task { @MainActor [weak self] in
-        if self?.state.utterance == id { self?.stop() }
+        self?.discard(id, error: CancellationError())
       }
     }
   }
 
-  private func begin(_ text: String, id: String, voice selected: AVSpeechSynthesisVoice?) {
-    guard state.utterance == id, let pending else { return }
-    self.pending = nil
+  private func resolved(_ id: String, _ selected: AVSpeechSynthesisVoice?) {
     guard let selected else {
-      finish()
-      pending.resume(
-        throwing: ModuleCallError.declaredRefusal(reason: "Install a voice for this language."))
+      discard(
+        id, error: ModuleCallError.declaredRefusal(reason: "Install a voice for this language."))
       return
     }
-    let next = AVSpeechUtterance(string: text)
-    next.voice = selected
-    active = next
-    self.text = text as NSString
-    voice.delegate = self
-    voice.speak(next)
-    pending.resume(returning: SpeechUtteranceInfo(id: id))
+    guard let item = loading.first(where: { $0.request.id == id }) else { return }
+    item.request.selected = selected
+    submitReady()
+  }
+
+  private func discard(_ id: String, error: Error) {
+    guard let index = loading.firstIndex(where: { $0.request.id == id }) else { return }
+    loading.remove(at: index).reply.resume(throwing: error)
+    submitReady()
+  }
+
+  // Voice lookups may finish out of order. Give the synthesizer the original order.
+  private func submitReady() {
+    while let (request, reply) = loading.first, let selected = request.selected {
+      request.words.voice = selected
+      loading.removeFirst()
+      submitted.append(request)
+      voice.delegate = self
+      voice.speak(request.words)
+      reply.resume(returning: SpeechUtteranceInfo(id: request.id))
+    }
+    clearIfIdle()
+  }
+
+  func end(of id: String) async throws -> SpeechSynthesisEnd {
+    if let end = ends.first(where: { $0.utterance == id }) { return end }
+    guard let request = submitted.first(where: { $0.id == id }) else {
+      throw ModuleCallError.declaredRefusal(reason: "Pass the ID of one of the last utterances.")
+    }
+    return await withCheckedContinuation { request.waiting.append($0) }
   }
 
   func stop() {
-    if let pending {
-      self.pending = nil
-      finish()
-      pending.resume(throwing: CancellationError())
+    for item in loading { item.reply.resume(throwing: CancellationError()) }
+    loading.removeAll()
+    if !submitted.isEmpty {
+      for request in submitted { settle(request, request.cancellation) }
+      submitted.removeAll()
+      voice.stopSpeaking(at: .immediate)
     }
-    guard active != nil else { return }
-    finish()
-    voice.stopSpeaking(at: .immediate)
+    clearIfIdle()
   }
 
   func close() {
@@ -113,10 +160,36 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     readers.removeAll()
   }
 
-  private func finish() {
-    active = nil
-    text = ""
-    state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0)
+  private func clearIfIdle() {
+    if submitted.isEmpty && loading.isEmpty {
+      state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0)
+    }
+  }
+
+  private func finish(_ request: Request, _ error: String? = nil) {
+    submitted.removeAll { $0 === request }
+    settle(request, error)
+    clearIfIdle()
+  }
+
+  private func settle(_ request: Request, _ error: String?) {
+    let end = SpeechSynthesisEnd(utterance: request.id, error: error)
+    ends = ends.suffix(31) + [end]
+    for caller in request.waiting { caller.resume(returning: end) }
+  }
+
+  private func mark(_ range: NSRange, _ request: Request) {
+    guard state.utterance == request.id else { return }
+    let text = request.words.speechString as NSString
+    guard range.location >= 0, range.length > 0, range.location <= text.length,
+      range.length <= text.length - range.location,
+      !UTF16.isTrailSurrogate(text.character(at: range.location)),
+      NSMaxRange(range) == text.length
+        || !UTF16.isTrailSurrogate(text.character(at: NSMaxRange(range)))
+    else { return }
+    state = SpeechSynthesisState(
+      utterance: state.utterance, charIndex: Double(range.location),
+      charLength: Double(range.length))
   }
 
   // Compare identity only. Retain the object until delivery so its address cannot be reused.
@@ -124,37 +197,59 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     let utterance: AVSpeechUtterance
   }
 
-  private nonisolated func deliver(_ word: AVSpeechUtterance, _ range: NSRange? = nil) {
+  private nonisolated func deliver(
+    _ word: AVSpeechUtterance,
+    _ change: @escaping @MainActor @Sendable (SpeechReader, Request) -> Void
+  ) {
     let key = Identity(utterance: word)
     DispatchQueue.main.async { [weak self] in
-      guard let self, key.utterance === active else { return }
-      guard let range else { return finish() }
-      guard range.location >= 0, range.length > 0, range.location <= text.length,
-        range.length <= text.length - range.location,
-        !UTF16.isTrailSurrogate(text.character(at: range.location)),
-        NSMaxRange(range) == text.length
-          || !UTF16.isTrailSurrogate(text.character(at: NSMaxRange(range)))
-      else { return }
-      state = SpeechSynthesisState(
-        utterance: state.utterance, charIndex: Double(range.location),
-        charLength: Double(range.length))
+      guard let self, let request = submitted.first(where: { $0.words === key.utterance }) else {
+        return
+      }
+      change(self, request)
+    }
+  }
+
+  nonisolated func speechSynthesizer(
+    _ sender: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance
+  ) {
+    deliver(utterance) { reader, request in
+      guard !request.began else { return }
+      request.began = true
+      reader.state = SpeechSynthesisState(utterance: request.id, charIndex: 0, charLength: 0)
     }
   }
 
   nonisolated func speechSynthesizer(
     _ sender: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange,
     utterance: AVSpeechUtterance
-  ) { deliver(utterance, range) }
+  ) {
+    deliver(utterance) { $0.mark(range, $1) }
+  }
 
   nonisolated func speechSynthesizer(
     _ sender: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance
   ) {
-    deliver(utterance)
+    deliver(utterance) { $0.finish($1) }
   }
 
   nonisolated func speechSynthesizer(
     _ sender: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance
   ) {
-    deliver(utterance)
+    deliver(utterance) { $0.finish($1, $1.cancellation) }
   }
+}
+
+/// `AVSpeechUtterance.rate` for a multiple of the voice's normal speed. Measured with the standard
+/// Japanese and English voices: 0 is a little over half the normal speed, 0.5 the normal speed and
+/// 1 four times that.
+func appleRate(_ rate: Double) -> Float {
+  let scale = [
+    (0.56, 0), (0.67, 0.1), (0.77, 0.25), (0.91, 0.42), (1, 0.5), (1.29, 0.55), (1.6, 0.6),
+    (2.11, 0.7), (2.8, 0.8), (4, 1),
+  ]
+  guard let next = scale.firstIndex(where: { rate <= $0.0 }) else { return 1 }
+  guard next > 0 else { return 0 }
+  let (low, high) = (scale[next - 1], scale[next])
+  return Float(low.1 + (rate - low.0) / (high.0 - low.0) * (high.1 - low.1))
 }

@@ -52,7 +52,13 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
-    tray.into_iter().chain(reader).chain(surface).collect()
+    let streams = !app.streams.is_empty();
+    let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
+    let sockets = api::sockets(&app.streams);
+    let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
+    let clock = api::clock(app, plan).then_some((api::CLOCK, api::CLOCK_REPAIR));
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    parts.chain(streams).chain(sockets).chain(clock).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -99,6 +105,11 @@ pub(super) fn collection(
         ));
     }
     let root = map.compiled_app_root();
+    let manifest = contract::Manifest::read(root)?;
+    let streams = match plan.account_partition() {
+        Some(_) => manifest.stream_rows(plan.plan(), dev)?,
+        None => manifest.native_streams(plan.plan(), false, false)?,
+    };
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
@@ -135,9 +146,9 @@ pub(super) fn collection(
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?
-        .auth()?
-        .ok_or("A Linux account partition needs an oauth2-pkce auth block in app.json")?;
+    let auth = manifest.auth()?.ok_or(
+        "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
+    )?;
     let kept = contract::kept_secret_names(root);
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
@@ -146,6 +157,10 @@ pub(super) fn collection(
         return Err("Use only the declared sign-in secret and omit auth.userInfoEndpoint and bundled bytecode in a Linux account collection.".into());
     }
     let config = api::account::AuthConfig {
+        grant: match auth.password {
+            true => api::account::Grant::Password,
+            false => api::account::Grant::Code,
+        },
         issuer: auth.issuer,
         authorization_endpoint: auth.authorization_endpoint,
         token_endpoint: auth.token_endpoint,
@@ -157,7 +172,7 @@ pub(super) fn collection(
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
-    api::account::prepare(root, bytes, config, dev, module)
+    api::account::prepare(root, bytes, config, dev, module, &streams)
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -182,9 +197,72 @@ fn ordinary(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+    let manifest = contract::Manifest::read(map.compiled_app_root())?;
+    let streams = manifest.native_streams(plan, true, dev)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
+    app.streams = streams;
+    app.drag_reads = drag_reads(map, plan, &app)?;
     live::pin(map.compiled_app_root(), &mut app)?;
     Ok((app, folded))
+}
+
+/// The `fs.read` lines that open the app files a link drags, or why a path in the source has none.
+fn drag_reads(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    app: &api::App,
+) -> Result<String, String> {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    use exact_grants::{Grant, GrantSet, Operation};
+    if !plan
+        .bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::TransferFiles))
+    {
+        return Ok(String::new());
+    }
+    let saves = app.provider(plan) == api::Provider::DataTransfer(api::DataWindow::ScriptHttp);
+    let lines = if saves {
+        let source = super::check_admit::read_entry(map.compiled_app_root());
+        let source = source.map_err(|e| format!("app.ts: {e}"))?;
+        let export = exact_js_ts_build::check_app_grants(&source).map_err(|e| e.message)?;
+        export.map_or(String::new(), |e| e.files.join("\n"))
+    } else {
+        String::new()
+    };
+    let grants = GrantSet::parse(&lines)?;
+    for path in map.drag_paths() {
+        let name = &path.text;
+        if !name.starts_with("app:") {
+            continue;
+        }
+        if !saves {
+            return Err(format!(
+                "Linux drags `{name}` only in an app whose app.ts uses `exact:http`, which can save a reply there."
+            ));
+        }
+        let granted = match path.whole {
+            true => grants.permits(&Operation::FsRead { path: name.clone() }),
+            // A line helps when it covers one of the paths below `app:/data/` that start so.
+            false => {
+                let data = "app:/data/";
+                let start = if data.starts_with(name) { data } else { name };
+                grants.iter().any(|grant| {
+                    let Grant::FsRead(prefix) = grant else {
+                        return false;
+                    };
+                    let folder = prefix.components().join("/") + "/";
+                    start.starts_with(&folder) || folder.starts_with(start)
+                })
+            }
+        };
+        if !granted {
+            return Err(format!(
+                "A link drags `{name}`, which app.ts does not let the app read. Add a line such as `fs.read app:/data` to its `grants`."
+            ));
+        }
+    }
+    Ok(lines)
 }
 
 fn described(
@@ -231,7 +309,8 @@ fn described(
         if package.is_some() {
             return Err("Linux module calls cannot be combined with a Rust query worker".into());
         }
-        return Ok((providers::describe(root, plan, dev)?, None));
+        let app = providers::describe(map, plan, dev, release.is_some())?;
+        return Ok((app, None));
     }
     if let Some(package) = package {
         if root.join("logic").exists() {
@@ -345,7 +424,7 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
     use api::Provider::*;
     can_prelaunch(provider)
         || matches!(provider.base(), Account | Providers | Documents)
-        || matches!(provider, OriginCommands | OriginScript)
+        || matches!(provider, OriginCommands | OriginScript | OriginScriptHttp)
         || (provider == Origin && extended_origin)
 }
 
@@ -381,6 +460,15 @@ fn stamp(
     let dir = (|| -> std::io::Result<_> {
         fs::create_dir_all(output)?;
         let dir = tempfile::Builder::new().prefix("app-").tempdir_in(output)?;
+        let mut drawn;
+        let app = if let Some(surfaces) = surfaces {
+            drawn = app.clone();
+            let sources = surfaces.build(root, dir.path(), &mut drawn);
+            read.extend(sources.map_err(std::io::Error::other)?);
+            &drawn
+        } else {
+            app
+        };
         let Some(host) = host else {
             if drawing {
                 let signed = updates
@@ -420,12 +508,6 @@ fn stamp(
             bound = app.clone();
             api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
             &bound
-        } else if let Some(surfaces) = surfaces {
-            bound = app.clone();
-            read = surfaces
-                .build(root, dir.path(), &mut bound)
-                .map_err(std::io::Error::other)?;
-            &bound
         } else {
             app
         };
@@ -434,6 +516,7 @@ fn stamp(
         Ok(dir)
     })()
     .map_err(|e| format!("{}: {e}", output.display()))?;
+    copy_fonts(root, plan, dir.path()).map_err(|e| format!("bundled font: {e}"))?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = plan.root_settings_required();
@@ -443,6 +526,8 @@ fn stamp(
         || app.surfaces.is_some()
         || needs_verification(provider, extended_origin)
         || api::field_groups(plan)
+        || plan.reads_focus_pairs()
+        || plan.reads_event_facts()
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
@@ -468,6 +553,17 @@ fn stamp(
     })
 }
 
+/// Copies the files of the plan's fonts below another folder.
+fn copy_fonts(from: &Path, plan: &exact_plan::Plan, to: &Path) -> std::io::Result<()> {
+    for face in &plan.faces {
+        let source = Path::new(plan.str(face.source));
+        let file = to.join(source);
+        fs::create_dir_all(file.parent().unwrap_or(to))?;
+        fs::write(&file, fs::read(from.join(source))?)?;
+    }
+    Ok(())
+}
+
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
@@ -485,7 +581,11 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         ]);
     }
     let world = app.world;
-    if app.provider(plan).app_http() {
+    let secure_source = plan.fetches.iter().any(|request| {
+        let origin = plan.str(request.origin);
+        origin.starts_with("https://") || origin.starts_with("wss://")
+    });
+    if app.provider(plan).app_http() || secure_source {
         packages.push("ca-certificates");
     }
     if app.provider(plan).base() == api::Provider::Account {
@@ -515,13 +615,22 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     packages.join(", ")
 }
 
-/// A photo's place stays empty without a decoder, so the app can go without one.
-fn recommends(images: &api::Images) -> &'static str {
+/// What the app can go without: a photo's place stays empty without a decoder, and a search of
+/// the network is `unavailable` without Avahi.
+fn recommends(images: &api::Images, plan: &exact_plan::Plan) -> String {
+    use exact_module_schema::local::{local_network, provider_interface};
+    let mut packages = Vec::new();
     if images.photos() {
-        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
-    } else {
-        ""
+        packages.extend(["heif-gdk-pixbuf", "libheif-plugin-libde265"]);
     }
+    let mut modules = plan.modules.iter();
+    if modules.any(|m| provider_interface(plan.str(m.package)) == local_network::PACKAGE_ID) {
+        packages.push("avahi-daemon");
+    }
+    if packages.is_empty() {
+        return String::new();
+    }
+    format!("Recommends: {}\n", packages.join(", "))
 }
 
 fn debian(
@@ -550,12 +659,11 @@ fn debian(
     for file in ["app", "app.exact"].iter().chain(resources) {
         fs::copy(dir.join(file), lib.join(file))?;
     }
-    let mut modules = Vec::new();
+    copy_fonts(dir, plan, &lib)?;
     for file in fs::read_dir(dir)? {
         let name = file?.file_name();
         if name.to_string_lossy().starts_with(MODULE) {
             fs::copy(dir.join(&name), lib.join(&name))?;
-            modules.push((lib.join(name), 0o644));
         }
     }
     if dir.join("evolution.json").is_file() {
@@ -565,9 +673,7 @@ fn debian(
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
     }
     if app.surfaces.is_some() {
-        let file = lib.join(api::surfaces::FILE);
-        fs::copy(dir.join(api::surfaces::FILE), &file)?;
-        modules.push((file, 0o644));
+        fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
     }
     let (details, comment) = if let Some(profile) = app.regions {
         fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
@@ -576,21 +682,15 @@ fn debian(
     } else {
         Default::default()
     };
-    let recommended = recommends(&app.images);
+    let recommended = recommends(&app.images, plan);
     fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;
-        let service = services.join(format!("{id}.service"));
         fs::write(
-            &service,
+            services.join(format!("{id}.service")),
             format!("[D-BUS Service]\nName={id}\nExec=/usr/lib/{id}/app --dbus\n"),
         )?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(service, fs::Permissions::from_mode(0o644))?;
-        }
         "\nDBusActivatable=true".into()
     } else if matches!(app.payload, Some(api::Payload::Account(_))) {
         format!(" %u\nMimeType=x-scheme-handler/{id};")
@@ -598,24 +698,11 @@ fn debian(
         String::new()
     };
     fs::write(menu.join(format!("{id}.desktop")),format!("[Desktop Entry]\nType=Application\nName={name}\n{comment}Exec=/usr/lib/{id}/app{handler}\nTerminal=false\nCategories={category};\n"))?;
-    #[cfg(unix)]
-    if !handler.is_empty() {
-        use std::os::unix::fs::PermissionsExt;
-        for (item, mode) in [
-            (lib.clone(), 0o755),
-            (lib.join("app"), 0o755),
-            (lib.join("app.exact"), 0o644),
-            (menu.join(format!("{id}.desktop")), 0o644),
-        ]
-        .into_iter()
-        .chain(modules)
-        {
-            fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
-        }
-    }
     if api::iframe(plan) {
         app_armor(root, id)?;
     }
+    #[cfg(unix)]
+    share(root, &[lib.join("app"), control.join("postinst")])?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
@@ -628,6 +715,22 @@ fn debian(
         ));
     }
     Ok(dest)
+}
+
+/// Lets every user read a package that was built under a strict umask.
+#[cfg(unix)]
+fn share(path: &Path, programs: &[PathBuf]) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = path.is_dir();
+    let runs = folder || programs.iter().any(|p| p == path);
+    let mode = if runs { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    if folder {
+        for item in fs::read_dir(path)? {
+            share(&item?.path(), programs)?;
+        }
+    }
+    Ok(())
 }
 
 /// Let the app start the sandbox of WebKitGTK where AppArmor keeps user namespaces from programs
@@ -646,23 +749,18 @@ fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
     let script = format!(
         "#!/bin/sh\nset -e\nif [ \"$1\" = configure ] && aa-enabled --quiet 2>/dev/null; then\n  apparmor_parser -r -T -W /etc/apparmor.d/{id} || true\nfi\n"
     );
-    fs::write(&load, script)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(folder.join(id), fs::Permissions::from_mode(0o644))?;
-        fs::set_permissions(load, fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
+    fs::write(&load, script)
 }
 
 pub(super) fn build(request: &Request) -> Outcome {
     match build_inner(request) {
         Ok(out) => out,
-        Err(error) => Outcome::refused(vec![Diagnostic::new(
-            ids::CHECK_FINDING,
-            format!("Linux build: {error}"),
-        )]),
+        Err(error) => Outcome::refused(vec![crate::module_error(
+            &request.cwd,
+            &error,
+            &request.argv,
+        )
+        .unwrap_or_else(|| Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {error}")))]),
     }
 }
 
@@ -781,7 +879,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
-    if updates.is_some() {
+    if updates.is_some() && !depends.contains("ca-certificates") {
         depends.push_str(", ca-certificates");
     }
     let mut result = json!({
@@ -820,8 +918,11 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         result["host"]["delivery"] = json!(identity);
     }
     let notice = if provider.base() == api::Provider::Account {
-        let requires = "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts.";
-        let callback = &api::account::get(&app)?.auth.callback_uri;
+        let auth = &api::account::get(&app)?.auth;
+        let (callback, requires) = match auth.grant {
+            api::account::Grant::Code => (Some(&auth.callback_uri), "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts."),
+            api::account::Grant::Password => (None, "The app asks for the user name and password. Development and portable builds keep separate accounts."),
+        };
         result["account"] = json!({"callback": callback, "requires": requires});
         Some(requires)
     } else if provider.has_activities() {
@@ -909,7 +1010,8 @@ pub(super) fn dev(r: &Request) -> Outcome {
                 |p| format!("Run {}", p.display()),
             ),
         ),
-        Err(e) => Outcome::refused(vec![Diagnostic::new(ids::DEV_REFUSED, e)]),
+        Err(e) => Outcome::refused(vec![crate::module_error(&r.cwd, &e, &r.argv)
+            .unwrap_or_else(|| Diagnostic::new(ids::DEV_REFUSED, e))]),
     }
 }
 

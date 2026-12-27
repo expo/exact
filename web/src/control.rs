@@ -5,6 +5,7 @@ pub(crate) mod admission;
 mod bootstrap;
 #[path = "control/facts.rs"]
 mod facts;
+mod inert;
 pub(crate) use facts::unconditional;
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
@@ -19,7 +20,8 @@ mod adopt;
 #[path = "control/doors.rs"]
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
-pub(crate) use facts::Inert;
+pub(crate) use facts::holds_dialog;
+pub(crate) use inert::Inert;
 #[path = "control/ordinary.rs"]
 mod ordinary;
 #[path = "control/submit.rs"]
@@ -106,6 +108,13 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
     })
 }
 
+/// The choices that a large document outside admission keeps for its script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Picks {
+    /// The start leaves each control the place in the source that it has in the document.
+    pub still: bool,
+}
+
 /// What a document's recorder and drain carry. The default cuts nothing: the three facts
 /// `cut` takes are each false where the part is shipped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -117,6 +126,17 @@ pub(crate) struct ColdControls {
     pub pressed: bool,
     /// That document is large, so it keeps those presses for its script (`large_presses`).
     pub queued: bool,
+    /// One of those buttons is a `label` around a control.
+    pub labelled: bool,
+    /// A visit that the history restores can show another page, or other state of its pages,
+    /// than that document.
+    pub reopens: bool,
+    /// The script of that document can plan its start for a later task.
+    pub late: bool,
+    /// A document outside admission shows a choice that an action reads.
+    pub picked: Option<Picks>,
+    /// That document is large, so it keeps the choices made before its script.
+    pub picks: Option<Picks>,
     pub control_press: bool,
     pub press_point: bool,
     pub reader: bool,
@@ -253,10 +273,13 @@ impl ColdControls {
 
     /// The page script's part that delivers what the recorder kept.
     pub fn replay(self, plan: &Plan) -> String {
-        if self.queued {
-            return large_presses::drain(plan, self);
-        }
-        self.activation()
+        let choices = self.picks.map(|picks| large_presses::deliver(picks, self));
+        let presses = if self.queued {
+            large_presses::drain(plan, self)
+        } else {
+            self.activation()
+        };
+        choices.unwrap_or_default() + &presses
     }
 
     pub fn activation(self) -> String {
@@ -370,6 +393,8 @@ pub(crate) struct Hooks {
     pub(crate) cold_ime: bool,
     pub(crate) continuation: bool,
     pub(crate) presses: bool,
+    /// The document keeps early choices, which a text field's early edit takes its turn among.
+    pub(crate) picks: bool,
     pub(crate) text_node: Option<u32>,
     textarea: bool,
     managed_textarea: bool,
@@ -647,20 +672,19 @@ impl Hooks {
 
     pub(crate) fn finish_adoption(&self, js: &mut String, presses: bool, refused: &str) {
         if self.ordinary {
-            if self.activates_early() && presses && refused != "true" {
-                // An early edit has a turn of its own, whose verdict says nothing on the presses.
-                js.push_str(&format!(
-                    "{{const refused={refused};controlActivate();drain(refused);}}"
-                ));
+            if (self.activates_early() || self.picks) && refused != "true" {
+                // An early edit or choice has a turn of its own, whose verdict says nothing on the
+                // presses.
+                js.push_if(presses, &format!("{{const refused={refused};"));
+                js.push_if(self.activates_early(), "controlActivate();");
+                // The presses take their turns among the edits and choices.
+                js.push_if(self.picks && !presses, "deliverPicks();");
+                js.push_if(presses, "drain(refused);}");
                 return;
             }
             if self.activates_early() {
-                if refused == "true" {
-                    js.push_if(self.persisted_text, "r._draftEdits?.();");
-                    js.push_str(COLD_MODELS);
-                } else {
-                    js.push_str("controlActivate();");
-                }
+                js.push_if(self.persisted_text, "r._draftEdits?.();");
+                js.push_str(COLD_MODELS);
             }
             // Outside admission only a large page has presses to deliver.
             js.push_if(presses, &format!("drain({refused});"));
@@ -855,10 +879,16 @@ impl Hooks {
         } else {
             "controlRepair(n,true);".to_owned()
         };
+        // Writing under a held thumb cancels WebKit's change on release. The
+        // recorder runs before listeners are installed on range-only pages.
+        let drag = pick(
+            self.picks && self.range,
+            "if(n.type==='range'){const p=r._picks?.held.get(n);if(p?.input&&p.at===p.site(n._k??n.dataset.k??n.dataset.x))return;}",
+        );
         let [typing, outside] = self.typing();
         let writer = format!(
             "function controlRepair(n,write=false){{{replay}{postpone}{click}{typing}{select}{checked}{paint}}}\
-             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{outside}{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
+             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{drag}{outside}{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
         );
         let offer = pick(self.change, "function controlOffer(n,p){n._offer=p;if(p)controlOffers.add(n);else controlOffers.delete(n);}function controlRetire(n){if(n._offer){n._ended=n._edit;controlOffer(n,null);}}");
         let retire = pick(self.change, "controlRetire(n);");
@@ -920,7 +950,12 @@ impl Hooks {
                     // `disabled` is the option's own state, without its group's.
                     (true, true) => "if(!o.matches(':disabled')&&!c.has())c.set(undefined,i);",
                 }),
-                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
+                // Without a value the choice is the person's while the list has it. The reader's
+                // comparisons find it under `undefined` too.
+                ("picked", pick(self.select_default, "const p=n._picked;if(p!==undefined)if(n._choices.has(p))n._choices.set(undefined,n._choices.get(p));else n._picked=undefined;")),
+                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined&&n._picked===undefined?0:")),
+                // Capture runs before the select's own reader, whose action can take the option away.
+                ("listen", pick(self.select_default, "if(!n._listens){n._listens=true;n.addEventListener('input',()=>{n._picked=n.value},true);}")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();
         let observed = pick(
@@ -1338,6 +1373,8 @@ fn compact_parts(template: &str, parts_: &[(&str, &str)]) -> Result<String, Stri
         .collect())
 }
 
+#[cfg(test)]
+mod inert_tests;
 #[cfg(test)]
 #[path = "control_hooks_tests.rs"]
 mod tests;

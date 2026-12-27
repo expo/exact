@@ -38,6 +38,11 @@ pub struct CompileSession {
     target: Option<String>,
     /// What the last call selected, if it was a language check for a target.
     checked: Option<CheckedSelection>,
+    /// Whether an admission gives what its target refuses in the program without the arms of other
+    /// platforms, even if the target takes the whole program.
+    pub refuse_whole: bool,
+    /// Whether an admission since this was cleared took the whole program instead.
+    pub took_whole: bool,
     target_warnings: Vec<CompileError>,
     /// The program runs without a host.
     hostless: bool,
@@ -215,6 +220,8 @@ impl CompileSession {
             page_target: self.target.clone(),
             selected: None,
             checked: None,
+            refuse_whole: self.refuse_whole,
+            took_whole: false,
             target_warnings: Vec::new(),
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
@@ -222,6 +229,7 @@ impl CompileSession {
         let result = f(&mut cx);
         self.design_overlay = cx.design_overlay;
         self.checked = cx.checked;
+        self.took_whole |= cx.took_whole;
         self.target_warnings.append(&mut cx.target_warnings);
         result
     }
@@ -502,7 +510,7 @@ impl CompileSession {
     /// compiles an app that compares the platform for no host (LLP 1258.003 D4).
     pub fn add_target_warnings(&mut self, path: &Path, report: &mut CheckReport) {
         let entry = contract_key(path);
-        for mut error in std::mem::take(&mut self.target_warnings) {
+        for error in std::mem::take(&mut self.target_warnings) {
             // The admission can write the path of a file in another way than the check. The span
             // identifies the file too.
             let same = |known: &CompileError| {
@@ -511,18 +519,42 @@ impl CompileSession {
             if report.diagnostics.iter().any(|known| same(&known.error)) {
                 continue;
             }
-            let file = error.file.as_deref().unwrap_or(path);
-            let shown = display_for_target(&report.file, &entry, file);
-            if !report.files.contains_key(&shown) {
-                let text = self.with_cx(|cx| {
-                    let held = cx.contract_text(file);
-                    held.or_else(|| diagnostic_source(cx.policy.as_mut(), file, None))
-                });
-                report.files.insert(shown.clone(), text.unwrap_or_default());
-            }
-            error.file = Some(Path::new(&shown).into());
-            report.diagnostics.push(error.into());
+            self.add_error(path, &entry, report, error);
         }
+    }
+
+    /// Add to `report` what an admission after it refused.
+    pub fn add_target_errors(
+        &mut self,
+        path: &Path,
+        report: &mut CheckReport,
+        errors: Vec<CompileError>,
+    ) {
+        report.ok = false;
+        let entry = contract_key(path);
+        for error in errors {
+            self.add_error(path, &entry, report, error);
+        }
+    }
+
+    fn add_error(
+        &mut self,
+        path: &Path,
+        entry: &Path,
+        report: &mut CheckReport,
+        mut error: CompileError,
+    ) {
+        let file = error.file.as_deref().unwrap_or(path);
+        let shown = display_for_target(&report.file, entry, file);
+        if !report.files.contains_key(&shown) {
+            let text = self.with_cx(|cx| {
+                let held = cx.contract_text(file);
+                held.or_else(|| diagnostic_source(cx.policy.as_mut(), file, None))
+            });
+            report.files.insert(shown.clone(), text.unwrap_or_default());
+        }
+        error.file = Some(Path::new(&shown).into());
+        report.diagnostics.push(error.into());
     }
 
     /// Run `check_path_source` with a temporary per-call overlay map merged on top of the

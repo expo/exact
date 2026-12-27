@@ -168,7 +168,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
         assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
     }
-    for bits in 0..524288 {
+    for bits in (0..524288).chain([524288, 1048576, 1572864]) {
         let code = Archive {
             paged: bits & 1 != 0,
             defaults: bits & 2 != 0,
@@ -188,7 +188,9 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             send_keys: bits & 16384 != 0,
             run_room: bits & 65536 != 0,
             text_language: bits & 131072 != 0,
-            theme_modes: bits & 262144 != 0,
+            accent_roles: bits & 262144 != 0,
+            theme_modes: bits & 524288 != 0,
+            dials: bits & 1048576 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));
     }

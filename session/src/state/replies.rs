@@ -196,8 +196,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 });
             } else {
                 if live {
-                    work.headers
-                        .push(("Accept".into(), "text/event-stream".into()));
+                    self.streams[&ticket].ask(&mut work.headers);
                 }
                 table.observe_fetch(&work);
             }
@@ -244,6 +243,24 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Ok(Some(failure)) => events.push(failure),
             Ok(None) => {}
             Err(why) => self.pending_failures = Some(Err(why)),
+        }
+    }
+
+    /// Record the requests that their time limit ended, of those cancelled since `first`.
+    pub(super) fn record_timeouts(&mut self, first: usize) {
+        let Some(Ok(events)) = &mut self.pending_failures else {
+            return;
+        };
+        let engine = self.engine.read_engine();
+        let ended = self.cancelled[first..].iter();
+        for ticket in ended.filter(|&&ticket| engine.timed_out(ticket)) {
+            let work = &self.books.held[ticket].1;
+            events.push(api::TestFailure {
+                ticket: *ticket,
+                target: work.target.clone(),
+                send: engine.sends(&work.target),
+                message: "the request took too long".into(),
+            });
         }
     }
 

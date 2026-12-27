@@ -51,7 +51,7 @@ pub(crate) fn resolve_border_axis(
     edge: U,
     calc: &CalcTable,
 ) -> Option<Option<U>> {
-    if value == LengthValue::Auto {
+    if value.is_auto() {
         return Some(None);
     }
     resolve_border_length(value, basis, box_sizing, edge, calc)
@@ -127,15 +127,15 @@ impl BoxMetrics {
                 Ok(resolve_length(value, basis, calc)?
                     .map(|n| s.box_sizing.border_size(n, authored_edges[a]).max(edges[a])))
             };
-            if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
+            if !s.min_size[a].is_auto() && !s.min_size[a].is_zero_px() {
                 let value = s.min_size[a];
                 let basis = basis[a].or_else(|| (!value.is_stretch()).then_some(ZERO));
                 min[a] = resolve(value, basis)?.unwrap_or(edges[a]);
             }
-            if s.size[a] != LengthValue::Auto {
+            if !s.size[a].is_auto() {
                 size[a] = resolve(s.size[a], basis[a])?;
             }
-            if s.max_size[a] != LengthValue::Auto {
+            if !s.max_size[a].is_auto() {
                 max[a] = resolve(s.max_size[a], basis[a])?;
             }
         }
@@ -205,6 +205,8 @@ pub(crate) struct Container {
     /// its ratio gives its width, or else its maximum. It holds even while the column is
     /// measured for its content height, without them.
     pub break_height: Option<U>,
+    /// The inner maximum height, also while the box is measured without its bounds.
+    height_limit: Option<U>,
     pub ratio_axis: Option<usize>,
     pub main: usize,
     pub reverse: [bool; 2], // physical reversal by logical axis
@@ -231,6 +233,13 @@ pub(crate) fn gaps(
 }
 
 impl Container {
+    /// The room that a definite height, else a maximum, gives the lines of an orthogonal item
+    /// (CSS Writing Modes 4 §7.3.1).
+    pub fn orthogonal_room(&self) -> Option<U> {
+        self.inner[1]
+            .filter(|_| self.definite[1])
+            .or(self.height_limit)
+    }
     #[inline(never)]
     pub fn new(
         s: &BoxStyle,
@@ -301,6 +310,13 @@ impl Container {
             definite[1] |= definite[0];
         }
         let main = usize::from(s.flex_direction.is_column());
+        // Browsers take no percentage as a bound here.
+        let height_limit = bounded.max[1]
+            .filter(|_| !s.max_size[1].reads_basis(calc))
+            .map(|max| {
+                let min = Some(bounded.min[1]).filter(|_| !s.min_size[1].reads_basis(calc));
+                (max.max(min.unwrap_or(ZERO)) - bounded.edges[1]).max(ZERO)
+            });
         let mut content_limits = space.content_block_limits(s);
         // Descendants resolve percentages against the offer even when
         // the flex container contributes the extent of its wrapped lines.
@@ -335,6 +351,7 @@ impl Container {
             inner,
             definite,
             break_height,
+            height_limit,
             ratio_axis,
             main,
             reverse,
@@ -416,14 +433,16 @@ impl Container {
             self.block_basis = Some(block);
             self.definite[1] = true;
         }
-        self.gap = gaps(style, self.item_basis(), calc)?;
+        self.gap = gaps(style, self.item_basis(false), calc)?;
         Ok(())
     }
     pub fn basis(&self) -> [Option<U>; 2] {
         [self.inner[0].filter(|_| self.definite[0]), self.block_basis]
     }
-    pub fn item_basis(&self) -> [Option<U>; 2] {
-        [self.inner[0], self.block_basis]
+    /// The percentage basis of an item, in the container's axes.
+    pub fn item_basis(&self, orthogonal: bool) -> [Option<U>; 2] {
+        let room = || orthogonal.then(|| self.orthogonal_room()).flatten();
+        [self.inner[0], self.block_basis.or_else(room)]
     }
     pub fn sides(&self, axis: usize) -> [usize; 2] {
         let mut sides = self.writing.axis_sides(axis);

@@ -207,7 +207,7 @@ internal class PressFeedback(
         val dropped = tracks.removeAll {
             scene.pressStyle(it.node) == null || scene.nodes[it.id] !== it.node ||
                 it.node.generation != it.generation || scene.nodes[it.controlId] !== it.control ||
-                !ExactCanvasView.isRippleTargetLive(scene, it.controlId, it.controlGeneration, view.renderRootOverride)
+                !ExactCanvasView.isRippleTargetLive(scene, it.controlId, it.controlGeneration, view.renderRootOverride, released = it !in held)
         }
         if (dropped) {
             held = held.filter { it in tracks }
@@ -254,11 +254,7 @@ internal class PressFeedback(
     }
 
     /** The views over the canvas read its fills, since a native view paints them behind itself. */
-    private fun place() {
-        beginDraw()
-        moved()
-        endDraw()
-    }
+    private fun place() = view.withLooks(moved)
 
     /** Put the pressed backgrounds on the scene until [endDraw]. */
     fun beginDraw() {

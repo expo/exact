@@ -69,7 +69,10 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   static let key = unsafeBitCast(SearchEvents.self, to: UnsafeRawPointer.self)
 
   func unbindEditor() {
-    if let editor { host?.forgetMarkedRange(editor) }
+    if let editor, let host {
+      retireSuggestions(host, editor)
+      host.forgetMarkedRange(editor)
+    }
     disabledObservation = nil
     if let editor, editor.delegate === clear { editor.delegate = clear.original }
     clear.pending = false
@@ -85,6 +88,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     nativeTraits = (next.keyboardType, next.autocorrectionType)
     host.views[id] = next
     next.tag = Int(id)
+    watchSuggestions(host, next)
     next.accessibilityIdentifier = host.testIdentifier(id)
     next.accessibilityLabel = scene.name(id)
     objc_setAssociatedObject(next, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -585,4 +589,17 @@ func restoreSearchEditorAfterHatchEnd(
     }
   #endif
   host.fieldFace(id)
+}
+
+@inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+
+@inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}
+
+@MainActor func completeSearchSuggestion(_ field: UITextField) -> Bool {
+  guard let events = objc_getAssociatedObject(field, SearchEvents.key) as? SearchEvents,
+    let bar = sequence(first: field as UIView, next: \.superview).first(where: { $0 is UISearchBar }
+    ) as? UISearchBar
+  else { return false }
+  events.searchBar(bar, textDidChange: field.text ?? "")
+  return true
 }

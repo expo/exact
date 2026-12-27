@@ -1,7 +1,7 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    content_width_over, scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID,
+    content_width_over, scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
@@ -37,8 +37,8 @@ pub(super) fn abs_child_is_simple(
             || cinfo.has_leaf
             || !cs.has_no_gutter()
             || is_grid && !non_scrolling_overflow(cs)
-            || (cs.size[0] == LengthValue::Auto
-                && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto)
+            || (cs.size[0].is_auto()
+                && (cs.inset[3].is_auto() || cs.inset[1].is_auto())
                 && !shrinks_to_max_content(cs))
         {
             return false;
@@ -46,6 +46,12 @@ pub(super) fn abs_child_is_simple(
         true
     } else {
         simple_childless_box(tree, ch, cinfo, allowed)
+            || cinfo.has_leaf
+                && allowed & ALLOW_LEAF != 0
+                && cs.has_no_gutter()
+                && tree.text_style(ch).properties.is_none()
+                && (tree.leaf_source(ch).flatten())
+                    .is_some_and(|source| is_absolute_image_of_given_size(cs, source.as_ref()))
     }
 }
 
@@ -88,17 +94,15 @@ pub(super) fn place_simple_abs_children(
         if cs.display == Display::None || cs.position != Position::Absolute {
             continue;
         }
-        let auto = |low: usize, high: usize| {
-            cs.inset[low] == LengthValue::Auto && cs.inset[high] == LengthValue::Auto
-        };
+        let auto = |low: usize, high: usize| cs.inset[low].is_auto() && cs.inset[high].is_auto();
         let entry = if auto(0, 2) || auto(1, 3) {
             static_entry(parent, ch, cs, content)
         } else {
             OutOfFlow::default()
         };
-        // A run that records leaves the parent to the general solver, whose records of its
-        // children let later edits stop at more of them.
-        if cs.margin.contains(&LengthValue::Auto) && cold.recording_obs() {
+        // An edit leaves the parent to the general solver, whose records of its children let
+        // later edits stop at more of them.
+        if cs.margin.contains(&LengthValue::Auto) && cold.edits() {
             return None;
         }
         let mut abs = containing.resolve(cs, entry, tree.calc_table());
@@ -247,8 +251,8 @@ fn height_proof(definite: bool) -> HeightProof {
 /// changes the fit), no stretch keyword and no aspect ratio.
 fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
     matches!(cs.display, Display::Block | Display::Flex)
-        && (cs.min_size[0] == LengthValue::Auto || cs.min_size[0].is_zero_px())
-        && cs.max_size[0] == LengthValue::Auto
+        && (cs.min_size[0].is_auto() || cs.min_size[0].is_zero_px())
+        && cs.max_size[0].is_auto()
         && !cs.uses_stretch(0)
         && cs.aspect_ratio.is_none()
 }
@@ -256,7 +260,7 @@ fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
 /// Whether only its self-alignment keeps a box from simple absolute sizing, and nothing
 /// reads that alignment's size: it changes one only between opposing insets.
 fn aligned_without_stretch(cs: &BoxStyle) -> bool {
-    (cs.inset[0] == LengthValue::Auto || cs.inset[2] == LengthValue::Auto)
+    (cs.inset[0].is_auto() || cs.inset[2].is_auto())
         && cs.grid_item == GridItemStyle::default()
         && cs.is_simple_absolute_but_for_alignment()
 }

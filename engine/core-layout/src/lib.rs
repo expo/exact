@@ -50,9 +50,9 @@ pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
     driver_block_with_inline,
 };
-use leaf::auto_ratio;
 #[cfg(test)]
 use leaf::CoreLeaf;
+use leaf::{auto_ratio, field_padding};
 pub use leaf::{with_text_fit, with_typography};
 pub use math::{with_lines, with_math, MathResolver};
 use modal::{refused, viewport_style};
@@ -654,6 +654,7 @@ impl CoreLayoutDriver {
             || expansion.is_some()
             || padding.is_some()
             || style.reads_controller_margins()
+            || style.reads_list_margins()
             || is_math
             || self.asides.iter().any(|held| held.id == id))
         {
@@ -1050,6 +1051,8 @@ impl LayoutDriver for CoreLayoutDriver {
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
+                || cfg!(exact_host_appkit)
+                    && field_padding(kind, &meta.style) != field_padding(kind, style)
                 || if self.typography.is_some() {
                     !meta.style.measures_text_as(style)
                 } else {
@@ -1088,6 +1091,24 @@ impl LayoutDriver for CoreLayoutDriver {
             self.mark_nested_tables();
         }
         Ok(Some(shared))
+    }
+
+    fn move_box(
+        &mut self,
+        id: SlotId,
+        from: &ComputedStyle,
+        to: &Rc<ComputedStyle>,
+    ) -> Result<bool, CoreFault> {
+        unmounted!(self, "move_box");
+        let Some((key, solved)) = self.moved(id, from, to) else {
+            return Ok(false);
+        };
+        self.save_meta(id);
+        self.nodes.find_mut(&slot_key(id)).unwrap().style = to.clone();
+        system_spacing! { self.mark_spacing(id); }
+        self.set_solver_style(key, Rc::new(solved));
+        self.table_on_style(id, LayoutKind::Container);
+        Ok(true)
     }
 
     #[cfg(any(
@@ -1273,6 +1294,10 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn scroll_padding(&self, id: SlotId) -> ([i32; 4], [Option<i32>; 4]) {
         self.settled_padding(id).unwrap_or_default()
+    }
+
+    fn pane_size(&self, id: SlotId) -> Option<(i32, Option<i32>)> {
+        self.observations.as_ref()?.containers.get(&id).copied()
     }
 
     fn set_owner(

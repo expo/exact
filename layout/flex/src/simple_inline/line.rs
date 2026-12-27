@@ -37,7 +37,9 @@ pub(super) fn auto_min_for_opt_base(
     if min <= base {
         return Some(ZERO);
     }
-    it.is_leaf().then_some(min)
+    // After an edit the general solver takes the row: what it records of such a container lets
+    // later edits stop inside it.
+    (it.is_leaf() || !cold.edits()).then_some(min)
 }
 
 /// The automatic minimum of an item where that is over `enough`, else a size from it to
@@ -124,9 +126,6 @@ fn flex_line(
             it.target = it.hypothetical;
         }
         return Some(());
-    }
-    if items.iter().any(|it| it.base_clamped() && it.shrink > 0.) {
-        return None;
     }
     reveal_held_bases(items, m, env, ctx, cold, budget)?;
     if m.a == 1 {

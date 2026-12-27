@@ -92,7 +92,27 @@ A `scroll` directly inside a bounded `column` scrolls on its own. When a flex wr
 
 On iOS and Android, the default `viewport-fit="auto"` lays out routes inside the safe area and leaves `env(safe-area-inset-top)` at 0. Omit extra padding on an ordinary route. To draw behind the bars and read the [window insets](styles.md#safe-areas-and-layout-regions) with `env()`, set `viewport-fit="cover"` on the root element. `env()` measures the window, so it leaves out the navigation bar that a route's `header` makes. To start a route's content below that bar, write `padding-top="var(--exact-safe-area-inset-top)"` on the route.
 
-`var(--exact-safe-area-inset-top)` measures the remaining overlap at this box. It reads zero if the route has already cleared the bar, the box is below the safe edge or it sits inside a `scroll`. To supply your own top padding, set `-exact-safe-area-ignore="container top"` on the route. The web build accepts this setting but ignores it. In a test, `prefer safe-area "47 0 34 0"` sets the top inset to 47 and the bottom to 34.
+On native hosts, `var(--exact-safe-area-inset-top)` measures the remaining overlap at this box. It reads zero if the route has already cleared the bar, the box is below the safe edge or a `scroll` above it has taken the inset. To supply your own top padding, set `-exact-safe-area-ignore="container top"` on the route. The web ignores this setting and inherits the inset from the document unless a box overrides it. In a test, `prefer safe-area "47 0 34 0"` sets the top inset to 47 and the bottom to 34.
+
+For a feed that scrolls under a floating bar and the status bar, put `-exact-safe-area-ignore="container top"` on the [document scroller](navigation.md#going-back) itself. This lets the feed add the window inset once with `env(safe-area-inset-top)`, even inside a horizontal carousel.
+
+```contract
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      header position="relative" z-index=2 background-color="transparent"
+        padding-top="var(--exact-safe-area-inset-top)"
+        margin-bottom="calc(-64px - var(--exact-safe-area-inset-top))"
+        view margin="8px 12px" height=48 border-radius=24 background-color="#FF000080"
+      scroll document width="100%" height="100dvh" position="relative"
+        -exact-safe-area-ignore="container top"
+        column width="100%" min-height="100dvh"
+          padding-top="calc(env(safe-area-inset-top) + 64px)"
+          view height=280 background-color="#00CC88"
+          view height=1400 background-color="#1166FF"
+```
+
+The bar and its two 8px margins take 64px. The negative margin lets the scroller start at the top of the window. The first row starts below the bar and scrolls under it. Keep the header transparent and paint only the bar. In mobile Safari a full-width background touching the top edge can also colour the status bar.
 
 ## Lists and scrolling
 
@@ -138,7 +158,7 @@ component App:
     column:
       button "Go to row 80" press=jump
       button "Back to top" press=top
-      list id="rows" virtualized=true height=300 estimated-item-height=48:
+      list id="rows" virtualized=true height=300:
         for r in rows key=r:
           row height=48:
             text `Row ${r}`
@@ -205,7 +225,46 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### `replace` leaves the first screen open
 
-The first screen in a stack stays its root route, so `replace` with another route changes nothing there. Use `reset(nav, "/done")` to start a new stack after sign-in or onboarding. The compiler warns with `lower-replace-root`.
+The first screen in a stack stays its root route, so `replace` with another route changes nothing there. The compiler warns with `lower-replace-root`. [Give the first route a guard](#reset-still-shows-back) that opens the other route.
+
+### `reset` still shows Back
+
+In an app without `tab` lines, the first route in the table is the bottom of every stack. `reset(nav, "/done")` opens `done` on top of it, so `depth(nav)` is 2 and iOS shows a Back button, in an empty bar if the screen has no header. For a sign-in or onboarding screen with no way back, give the first route a guard that refuses it for now:
+
+```contract
+routes nav:
+  home "/" Home:
+    when welcomed else redirect welcome
+  welcome "/welcome" Welcome
+  notfound render=build
+
+component App:
+  state welcomed = false persist
+  provide:
+    finish
+  action finish:
+    welcomed = true
+    nav = reset(nav, "/")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Home:
+  view:
+    h1 "Home"
+
+component Welcome:
+  inject:
+    finish: action()
+  view:
+    column gap=8 padding=16:
+      h1 "Welcome"
+      button "Start" press=finish testId="start"
+```
+
+While `welcomed` is false, `welcome` has no Back button and `home` draws nothing. [A sign-in](sign-in.md#show-screens-only-to-signed-in-people) works the same way.
 
 ## Actions
 
@@ -232,11 +291,11 @@ component App:
 
 ### A press changes nothing
 
-When an action fails partway, Exact undoes every write it made and keeps the state from before the press. Two causes compile without an error. One is a number that isn't finite, such as the result of `0 / 0`. The other is more than 65,536 list steps in one action. Check a divisor before you divide, and give a list a maximum length, as in `state items: Item[256] = []`. [Evaluation limits](contract.md#evaluation-limits) explains the count.
+When an action fails partway, Exact undoes every write it made and keeps the state from before the press. Two causes compile without an error. One is a number that isn't finite, such as the result of `0 / 0`. The other is more than 65,536 list steps in one action, or in a derive that its writes change. Check a divisor before you divide, and give a list a maximum length, as in `state items: Item[256] = []`. [Evaluation limits](contract.md#evaluation-limits) explains the count.
 
 ### A list updates on the web and not on a phone or a Mac
 
-With many rows, a page that works on the web can keep its old rows on iOS, macOS, Android, Linux or Windows, or show the message meant for a failed request. One evaluation there may take at most 65,536 list steps, and a refused update also makes `failed(x)` true for the resource whose reply caused it. `exact check` names the place in a `lower-termination-bound` warning, and a development page on the web prints `IterationLimit` in the browser console. When a reply passes the limit, `exact test` warns once for each value, with its line. The iOS development host and Android log it with `IterationLimit` in the message: press `l` in `exact dev ios`, or run `adb logcat -s Exact:W`. [Evaluation limits](contract.md#evaluation-limits) shows how to write it with fewer steps.
+With many rows, a page that works on the web can keep its old rows on iOS, macOS, Android, Linux or Windows, or show the message meant for a failed request. One evaluation there may take at most 65,536 list steps, and a refused update also makes `failed(x)` true for the resource whose reply caused it. `exact check` names the place in a `lower-termination-bound` warning, and a development page on the web prints `IterationLimit` in the browser console. When a reply passes the limit, `exact test` warns once for each value, with its line. The iOS development host and Android log it with `IterationLimit` in the message: press `l` in `exact dev ios`, or run `adb logcat -s Exact:W`. `exact dev macos` prints it in the terminal. A released app says nothing to the person or to you. [Evaluation limits](contract.md#evaluation-limits) shows how to write it with fewer steps.
 
 ### A child component starts again when it comes back
 
@@ -280,7 +339,7 @@ Enter in a text field runs the field's `submit` action. It doesn't press the Sav
 
 ### A key or a hold does nothing on a phone
 
-Android sends no `keyup`, and it sends `keydown` only from a focused `canvas` or `view` with `tabindex`, not from a field. Neither phone host accepts `pointerdown`. Give every action a button and treat keys as shortcuts. For a hold, use `longpress`. [Interactions across hosts](interactions.md#gestures-and-pointer-events) lists the events that each host sends.
+A software keyboard sends no `keydown` from a field on Android, and only a hardware keyboard sends one on iOS. iOS does not accept `pointerdown`. Give every action a button and treat keys as shortcuts. For a hold, use `longpress`, or [`pointerdown` on Android](interactions.md#track-one-hold). [Interactions across hosts](interactions.md#gestures-and-pointer-events) lists the events that each host sends.
 
 ## Drag handles
 
@@ -380,7 +439,9 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ### `exact dev ios` refuses the Swift file
 
-`exact dev ios` reports `dev.refused` because the prebuilt development host can't load Swift files from `modules/apple/`. [Build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app) to include your hatch.
+The `exact dev ios` of an installed toolchain reports `dev.refused` because the prebuilt development host can't load Swift files from `modules/apple/`. Install the CLI from an Exact checkout, and `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch. You can also [build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app) yourself.
+
+Neither build accepts a hatch with Swift in `modules/apple/` in an app that uses a collection, draws a canvas or declares `surfaces` or `worlds`.
 
 ### A change to the view stays after the hatch ends
 
@@ -424,7 +485,7 @@ component About:
 
 ### `exact check` passes and a control is missing
 
-A host can accept a control that it doesn't draw yet, as Linux does with `input type="color"`. `exact check` without a host checks only the language. Run it for each host you ship, such as `exact check linux`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
+`exact check` without a host checks only the language, and a host can refuse a control, as Windows does with `input type="color"`. Run it for each host you ship, such as `exact check linux`, then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
 
 ### A browser test reports `unknown`
 

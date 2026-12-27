@@ -15,6 +15,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         "closeLinkedHosts",
         HOST,
         &[
+            "closeSharedElements(host)",
             "closeDeliveryHost(host)",
             "closeRowRasterHost(host)",
             "closeWorkerHost(host)",
@@ -22,10 +23,12 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "closeContextClick(host)",
             "closeClipboardWriter(host)",
             "closeSounds(host)",
+            "closeEventStreams(host)",
             "closeScreenRequests(host)",
             "closeFoldHost(host)",
             "disposeVideoViews(host)",
             "disposeNativeViews(host)",
+            "closeReaders(host)",
             "closeMaterialHost(host)",
             "closeBoxShadowHost(host)",
             "closeTransformHost(host)",
@@ -47,6 +50,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "drainDeliveryChecks(host)",
             "drainClipboardWrites(host)",
             "drainSounds(host)",
+            "drainEventStreams(host)",
         ],
     ),
     (
@@ -64,8 +68,10 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         "retireLinkedView",
         "(_ host: SessionView, _ id: UInt32, _ view: UIView, departing: Bool, held: Bool)",
         &[
+            "discardRevealTravel(view)",
             "retireVideo(host, view, keepingDisplay: departing)",
             "retireNativeView(host, view)",
+            "retireReader(host, view, keepingDisplay: departing || held)",
             "retireMaterial(host, id, view, keepingDisplay: departing || held)",
             "retireBoxShadowHook(host, id)",
             "retireTransformHook(host, id)",
@@ -78,6 +84,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         &[
             "resetRecycledVideo(host, view)",
             "resetRecycledNativeView(host, view)",
+            "resetRecycledReader(host, view)",
             "resetRecycledMaterial(host, id, view)",
             "resetRecycledBoxShadow(host, id)",
             "resetRecycledTransform(host, id, view)",
@@ -107,6 +114,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "stageListPlacementsHook(host)",
             "finishRowRasterApply(host, shown)",
             "applySystemBars(host, revision)",
+            "refreshDateSuggestions(host, shown, changed())",
         ],
     ),
 ];

@@ -581,7 +581,7 @@ const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "rowsmore",
         include_str!("fixtures/rowsmore.contract"),
-        "cf02e3c41b94fc0a26cac635068755cccdcfcef123bd535d14e3a20cc9bd6270",
+        "943ff28c62444fec22c73a85fae4d157d58eb83a6ed03bb85bbf30f1016f39be",
     ),
     (
         "motion-feel",
@@ -745,6 +745,94 @@ fn writing_suggestions_belong_to_a_text_field() {
 }
 
 #[test]
+fn a_vertical_axis_belongs_to_a_text_input_that_grows() {
+    let axis = "aria-label=\"Address\" -exact-text-axis=\"vertical\"";
+    let grows = "field-sizing=\"content\"";
+    for mapped in [false, true] {
+        for kind in ["", "type=\"text\"", "type=\"url\"", "type=\"email\""] {
+            lower(&format!("input {kind} {axis} {grows}"), mapped).unwrap();
+        }
+        let mut bad = vec![
+            (format!("textarea {axis} {grows}"), "belongs to an `input`"),
+            (format!("text \"Address\" {axis}"), "belongs to an `input`"),
+            (format!("input {axis}"), "`field-sizing=\"content\"`"),
+            (format!("input {axis} field-sizing=\"fixed\""), "`field-sizing=\"content\"`"),
+            (format!("input {axis} field-sizing=\"Content\""), "`field-sizing=\"content\"`"),
+            (
+                format!("input aria-label=\"Address\" -exact-text-axis=\"Vertical\" {grows}"),
+                "the literal \"vertical\"",
+            ),
+            (
+                format!("input aria-label=\"Address\" -exact-text-axis=\"horizontal\" {grows}"),
+                "the literal \"vertical\"",
+            ),
+            (
+                format!("input aria-label=\"Address\" -exact-text-axis=(1 > 0 ? \"vertical\" : \"\") {grows}"),
+                "the literal \"vertical\"",
+            ),
+        ];
+        for kind in [
+            "password", "search", "number", "tel", "date", "file", "checkbox",
+        ] {
+            bad.push((
+                format!("input type=\"{kind}\" {axis} {grows}"),
+                "the literal `type`",
+            ));
+        }
+        for (source, needle) in bad {
+            let errs = lower(&source, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("-exact-text-axis") && e.message.contains(needle)),
+                "{source}: {errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_zooming_scroll_holds_one_child_that_it_places() {
+    let photo = r#"image "photo.png" alt="Photo""#;
+    let scroll = |zoom: &str, children: &str| {
+        format!("scroll height=200 -exact-max-zoom={zoom}:\n      {children}")
+    };
+    let either = format!("if 1 > 0:\n        {photo}\n      else:\n        text \"None\"");
+    for mapped in [false, true] {
+        for (zoom, children) in [
+            ("4", photo),
+            ("1", photo),
+            ("(1 > 0 ? 4 : 1)", photo),
+            ("4", &either),
+            ("4", "column:\n        text \"One\"\n        text \"Two\""),
+        ] {
+            lower(&scroll(zoom, children), mapped).unwrap();
+        }
+        let two = format!("{photo}\n      text \"Caption\"");
+        let many = "for i in range(2) key=i:\n        text `${i}`";
+        let turned = format!("{photo} rotate=\"90deg\"");
+        for (source, part) in [
+            (scroll("4", &two), "Put the photo alone in the `scroll`"),
+            (scroll("4", many), "Put the photo alone in the `scroll`"),
+            (
+                "scroll height=200 -exact-max-zoom=4".into(),
+                "Put the photo alone in the `scroll`",
+            ),
+            (scroll("4", &turned), "`rotate` cannot be on it"),
+            (scroll("0.5", photo), "a number of at least 1"),
+            (scroll("\"4\"", photo), "without quotes"),
+            (scroll("(1 > 0 ? 4 : 0)", photo), "a number of at least 1"),
+            ("column -exact-max-zoom=4".into(), "belongs on a `scroll`"),
+        ] {
+            let errors = lower(&source, mapped).err().expect("invalid use");
+            assert!(
+                errors.iter().any(|e| e.message.contains(part)),
+                "{source}: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn late_scopes_need_a_scope_selector_in_a_header() {
     let source = r#"column:
       header:
@@ -815,5 +903,22 @@ fn a_preview_selection_needs_web_admission() {
         assert!(errors
             .iter()
             .any(|e| e.message.contains("data-markdown-source")));
+    }
+}
+
+#[test]
+fn keyboard_accessory_requires_a_literal_on_a_textarea() {
+    for bad in [
+        r#"input aria-label="Word" -exact-keyboard-accessory="done""#,
+        r#"textarea aria-label="Words" -exact-keyboard-accessory="next""#,
+        r#"textarea aria-label="Words" -exact-keyboard-accessory=(1 > 0 ? "done" : "")"#,
+    ] {
+        let errors = lower(bad, false).err().expect("invalid accessory");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("-exact-keyboard-accessory")),
+            "{bad}: {errors:?}"
+        );
     }
 }

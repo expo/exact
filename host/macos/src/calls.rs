@@ -1,8 +1,9 @@
 //! Ordinary app calls are owned by one per-session worker (LLP 1252).
 use crate::links::{bindings, hooks};
 use crate::select::SelectedPlan;
-use crate::MacosAppConfig;
+use crate::{MacosAdmissionRefusal, MacosAppConfig};
 use exact_apple_tool::{build::mac_store::Package, reject_if, swift_sources};
+use exact_diag::Range;
 use exact_js_ts_build::calls;
 pub use exact_js_ts_build::calls::watch_inputs;
 use exact_plan::Plan;
@@ -30,7 +31,30 @@ pub fn compile(
     origin: bool,
     release: bool,
 ) -> Result<Option<Vec<u8>>, String> {
-    compile_mapped(plan, dir, None, config, origin, release)
+    compile_mapped(plan, dir, None, config, origin, release).map_err(|refusal| refusal.message)
+}
+
+fn app_refusal(dir: &Path, error: exact_js_ts_build::BuildError) -> MacosAdmissionRefusal {
+    let range = error.location.as_ref().and_then(|at| {
+        let root = dir.canonicalize().ok()?;
+        let name = at.file.strip_prefix(root).ok()?.to_string_lossy();
+        let text = std::fs::read_to_string(&at.file).ok()?;
+        let line = text
+            .split_inclusive('\n')
+            .nth(at.line.checked_sub(1)? as usize)?;
+        let start = line.as_ptr() as usize - text.as_ptr() as usize;
+        let from = start + at.col.saturating_sub(1) as usize;
+        Some(Range::in_text(
+            name.replace('\\', "/"),
+            &text,
+            from,
+            start + line.trim_end().len(),
+        ))
+    });
+    MacosAdmissionRefusal {
+        range,
+        ..error.message.into()
+    }
 }
 
 pub(crate) fn compile_mapped(
@@ -40,7 +64,7 @@ pub(crate) fn compile_mapped(
     config: &MacosAppConfig,
     origin: bool,
     release: bool,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Vec<u8>>, MacosAdmissionRefusal> {
     use exact_apple_tool::build::native_views::local;
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
@@ -66,12 +90,13 @@ pub(crate) fn compile_mapped(
             return Ok(None);
         }
         if let Some(package) = &config.rust_package {
-            return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts."));
+            return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts.").into());
         }
         return Err(format!(
             "Missing app.ts for {}. Provide an exported function for each app source.",
             sources.join(", ")
-        ));
+        )
+        .into());
     }
     let types = contract::typescript_exporting(plan, None, &config.store_sources)?;
     let env = match map {
@@ -82,7 +107,22 @@ pub(crate) fn compile_mapped(
         None => Default::default(),
     };
     let manifest = contract::Manifest::read(dir)?;
-    let bytes = calls::compile_app(dir, &types, &sources, release, &env, &manifest.data_actor())?;
+    // The fallback bundle identifier comes from the folder name, which two apps can share.
+    let app = &manifest.json;
+    let id = app["app"].get("id").unwrap_or(&app["id"]);
+    reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
+        "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
+    let actor = manifest.data_actor();
+    // The account door keeps its own secrets. `exact:secrets` keeps the other names.
+    let reserved = calls::Reservations {
+        auth: manifest.auth()?.map(|auth| auth.secret),
+        headers: exact_core_plan::secret_header_names(plan),
+    };
+    let bytes =
+        calls::compile_app_keeping_secrets(dir, &types, &sources, release, &env, &actor, &reserved)
+            .map_err(|error| app_refusal(dir, error))?;
+    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
+        .map_err(|why| format!("app.ts: {why}"))?;
     Ok((!sources.is_empty()).then_some(bytes))
 }
 
@@ -164,6 +204,7 @@ void exact_mac_calls_close(void *);
     if archive.app_http {
         header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
         use exact_apple_tool::build as tool;
+        swift.push_str(tool::http_reader_link(!archive.data_actor.is_empty()));
         for (linked, declared, stub) in [
             (
                 archive.app_upload,

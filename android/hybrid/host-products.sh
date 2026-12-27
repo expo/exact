@@ -22,8 +22,8 @@ if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resol
     sys.exit(1)
 
 recipe = root / "android/hybrid"
-inputs = [recipe / "build.sh", recipe / "host-products.sh", recipe / "plan-features.sh", recipe / "sounds.sh", java,
-          jdk / "lib/modules", Path(stdlib), Path(android)]
+inputs = [recipe / "build.sh", recipe / "host-products.sh", recipe / "plan-features.sh", recipe / "sounds.sh",
+          recipe / "compile/compile-only.txt", java, jdk / "lib/modules", Path(stdlib), Path(android)]
 inputs.extend(sorted((jdk / "lib/server").glob("libjvm.*")))
 if compiler_cp:
     inputs.extend(map(Path, compiler_cp.split(os.pathsep)))
@@ -110,7 +110,7 @@ PYEOF
 
 # A whole DEX can only stand in for an app with no native providers.
 host_dex() {
-    [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls$has_frame_tabs" = "000" ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
+    [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls$has_frame_tabs" = "000" ] && [ -z "$drawn$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
     host_product dex "$1"
 }
 
@@ -119,6 +119,8 @@ compile_kotlin() {
     shift
     # Both launchers must use only the standard library passed on the classpath.
     set -- -jvm-target 17 -no-stdlib -no-reflect "$@"
+    # The launcher's own limit of 512 MB is too small for a host with all features and a module.
+    [ -n "$kotlin_compiler_jar${JAVA_OPTS:-}" ] || set -- -J-Xmx1G "$@"
     if [ -n "$kotlin_compiler_jar" ]; then
         "$jvm" -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "$@"
     elif [ -f "$kotlinc" ] && [ ! -x "$kotlinc" ]; then
@@ -135,4 +137,76 @@ app_java() {
         set -- -XX:TieredStopAtLevel=1 -XX:+UseSerialGC "$@"
     fi
     java "$@"
+}
+
+# Constants, inline functions and type aliases need no runtime class. Keep
+# feature-dependent omissions here beside the common recipe.
+omit_compile_only() (
+    cd "$stage/classes/exact/android" || exit 1
+    set --
+    cr=$(printf '\r')
+    while IFS= read -r file || [ -n "$file" ]; do
+        file=${file%"$cr"}
+        case "$file" in
+            /*|*..*|*[!a-zA-Z0-9_./]*) ;;
+            *.class) set -- "$@" "./$file"; continue ;;
+        esac
+        echo "Invalid compile-only class path: $file" >&2
+        exit 1
+    done < "$root/android/hybrid/compile/compile-only.txt" || exit 1
+    [ "$#" -gt 0 ] || exit 1
+    if [ "$has_image_sizes" = 0 ]; then
+        set -- "$@" images/ImageSizesStubKt.class images/ImageSizesStub.class
+    fi
+    if [ "$has_frames" = 0 ]; then
+        set -- "$@" ExactFrameHostStubKt.class ExactFrameHost.class
+    fi
+    if [ "$has_field_commands$has_list_reveals" = "00" ]; then
+        set -- "$@" SceneCommandsKt.class
+    fi
+    if [ "$has_placement" = 0 ]; then
+        set -- "$@" PlacementStubKt.class PlacementStub.class PlacementNative.class
+    fi
+    if [ "$has_native_views" = 0 ]; then
+        set -- "$@" ExactNativeViewHostStubKt.class
+    fi
+    rm -f "$@"
+)
+
+compile_host() {
+    if [ -n "$drawn" ]; then
+        xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
+    fi
+    host_cp="$android_jar:$kotlin_stdlib:$stage/classes"
+    if [ "$has_frame_tabs" = 1 ]; then
+        for lib in "$nv_stage"/src/*.jar; do
+            host_cp="$host_cp:$lib"
+        done
+    fi
+    compile_kotlin java -classpath "$host_cp" \
+        -d "$stage/classes" "$@"
+
+    if [ "$has_native_views$has_local_calls" != "00" ]; then
+        mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
+        for cls in \
+            ExactActivityResult ExactCallFailure ExactPermissionDenied ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
+            ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels; do
+            for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
+                if [ -f "$cf" ]; then
+                    cp "$cf" "$nv_stage/api/exact/android/"
+                fi
+            done
+        done
+        for km in "$stage"/classes/META-INF/*.kotlin_module; do
+            if [ -f "$km" ]; then
+                cp "$km" "$nv_stage/api/META-INF/"
+            fi
+        done
+        (cd "$nv_stage/api" && zip -q -r "$nv_stage/exact-native-api.jar" .)
+        if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
+            rm "$stage/classes/exact/android/ExactProtocolKt.class"
+        fi
+    fi
+    omit_compile_only
+    (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 }

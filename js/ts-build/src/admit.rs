@@ -325,14 +325,20 @@ fn secret_sites(
         for (_, name) in calls {
             let location = found.remove(&name).or_else(|| decoded.location(line));
             if let Some(mut location) = location {
-                if let Some((path, _)) = mounts.resolve(&location.file) {
-                    location.file = path;
-                }
+                name_mounted(mounts, &mut location);
                 sites.entry(name).or_insert(location);
             }
         }
     }
     sites
+}
+
+/// Give a place in a folder of `typescript.sources` its own file, with the column in bytes.
+fn name_mounted(mounts: &crate::snapshot::SourceMounts, at: &mut crate::Location) {
+    if let Some((path, _)) = mounts.resolve(&at.file) {
+        at.file = path;
+        crate::check::column_in_bytes(at);
+    }
 }
 
 /// The source position of the last mapping at or before each wanted column.
@@ -425,9 +431,7 @@ fn admit(
             }
         }
         if let Some(src) = &mut loc {
-            if let Some((path, _)) = mounts.resolve(&src.file) {
-                src.file = path;
-            }
+            name_mounted(mounts, src);
         }
         let where_str = match &loc {
             Some(src) if helper.is_some() => format!(
@@ -445,7 +449,7 @@ fn admit(
             None => format!("bundle line {l}"),
         };
         let hint = if f.symbol == "[<dynamic>]" && helper.is_none() {
-            ". Use a finite `switch` or `Map.get(k)`. For array reads with a nonnegative integer index, use `.at(i)`. Negative indices count from the end."
+            ". If the key is a number, write `list[+i]`, for a read or a write and also on a typed array. For a text key, use a finite `switch` or `Map.get(k)`."
         } else {
             ""
         };

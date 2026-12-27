@@ -257,6 +257,9 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::View(sent)) => Input::Other {
                 kind: format!("emit {} {}", label(sent.node), sent.event),
             },
+            Cause::Event(Event::Pan { node, by }) => Input::Other {
+                kind: format!("drag {} {by:?}", label(*node)),
+            },
             Cause::Event(Event::Reveal { node }) => Input::Reveal {
                 target: label(*node),
             },
@@ -306,7 +309,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                         format!("failed {:?} {:?}", f.kind, f.message)
                     }
                     Some(Entry::Stream(_, event)) => {
-                        use exact_core_engine::TestStream::*;
+                        use exact_core_engine::StreamTurn::*;
                         match event {
                             Subscribe => "stream subscribe",
                             Open(_) => "stream open",
@@ -726,11 +729,13 @@ pub(super) fn shown_node<'a>(scene: &'a [Mounted], test_id: &str) -> Option<(u32
 }
 
 fn commit(verdict: Verdict, refusal: Option<String>) -> Commit {
+    let explained = refusal.is_some();
     let cause = || refusal.unwrap_or_else(|| verdict.fix().into());
     match verdict {
         Verdict::Accepted => Commit::Accepted,
         Verdict::ReplyRefused => Commit::ReplyRefused { cause: cause() },
         Verdict::CommitRefused | Verdict::AppRefused => Commit::Refused { cause: cause() },
+        Verdict::Dropped if explained => Commit::Refused { cause: cause() },
         v => Commit::Door {
             verdict: format!("{v:?}"),
         },

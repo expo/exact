@@ -13,6 +13,9 @@ pub struct Release {
     pub surface: ArtifactSurfaceSet,
     pub grants: BTreeSet<GrantSpec>,
     pub implementations: BTreeMap<String, String>,
+    /// What the grant of `process.run` names.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub programs: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub swift_pins: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -53,6 +56,9 @@ impl Release {
         for grant in &self.grants {
             add("grant", serde_json::json!(grant));
         }
+        for program in &self.programs {
+            add(PROCESS_RUN, serde_json::json!(program));
+        }
         if self.background_audio {
             add("UIBackgroundModes", serde_json::json!("audio"));
         }
@@ -85,6 +91,11 @@ impl Release {
         .map_err(|errors| format!("{id}: {}", errors[0].reason))?;
         if let Some(grant) = candidate.grants.difference(&self.grants).next() {
             return Err(format!("{id}: new grant {grant:?} requires a new binary"));
+        }
+        if let Some(program) = candidate.programs.difference(&self.programs).next() {
+            return Err(format!(
+                "{id}: adding {program} to {PROCESS_RUN} requires a new binary"
+            ));
         }
         if candidate.background_audio && !self.background_audio {
             return Err(format!(
@@ -339,9 +350,13 @@ fn selected_release(
     let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
-            let layers = maps::has_layers(plan);
+            let level = maps::Level::of(plan);
+            let layers = level >= maps::Level::Layers;
             // Apple updates can drop the separately recorded overlay implementation.
-            let schema = maps::projected(target != Target::Web || layers);
+            let schema = maps::projected(match target {
+                Target::Web => level,
+                _ => maps::Level::Layers,
+            });
             let digest = if target == Target::Web {
                 let url = manifest["config"][MAPS]["styleUrl"]
                     .as_str()
@@ -350,8 +365,14 @@ fn selected_release(
                     MAPS.into(),
                     BTreeMap::from([("styleUrl".into(), url.into())]),
                 );
-                crate::digest::sha256_hex(maps::web(layers).as_bytes())
+                crate::digest::sha256_hex(maps::web(level).as_bytes())
             } else {
+                if level.has_points() {
+                    implementations.insert(
+                        format!("{MAPS}/points"),
+                        crate::digest::sha256_hex(maps::SWIFT_POINTS),
+                    );
+                }
                 if layers {
                     implementations.insert(
                         format!("{MAPS}/layers"),
@@ -397,6 +418,10 @@ fn selected_release(
         let grants = &unit.schema.slices[0].grants;
         if target == Target::Linux {
             linux_access(&unit.schema)?;
+        }
+        if target == Target::Android {
+            records_location(&app, &unit.schema)?;
+            launches(&app, &unit.schema)?;
         }
         if matches!(target, Target::Linux | Target::Windows) {
             for grant in grants {
@@ -466,9 +491,16 @@ fn selected_release(
         .artifact_surfaces
         .pop()
         .ok_or("missing app surface")?;
+    let mut programs = BTreeSet::new();
+    let runs =
+        |grant: &GrantSpec| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN);
+    if result.grants.iter().any(runs) {
+        programs.extend(self::programs(&manifest).map(str::to_owned));
+    }
     Ok(Release {
         target,
         surface,
+        programs,
         grants: result.grants,
         implementations,
         swift_pins,
@@ -479,7 +511,10 @@ fn selected_release(
 }
 
 fn recorded_providers(plan: &exact_plan::Plan, target: Target) -> impl Iterator<Item = &str> {
-    provider_ids(plan).filter(move |id| target.is_apple() || *id == MAPS_PROVIDER || app_owned(id))
+    // An Android build links the map as it links a provider with a library.
+    let maps = target != Target::Android;
+    provider_ids(plan)
+        .filter(move |id| target.is_apple() || (maps && *id == MAPS_PROVIDER) || app_owned(id))
 }
 
 /// Admission decides which of these elements can play in the background.
@@ -576,7 +611,8 @@ pub fn linux_providers(
             continue;
         };
         let mut schema = match provider_interface(id) {
-            clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema)?,
+            clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
+            local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
             _ => reminder_provider(plan, id, schema)?,
         };
         // Another target's rule can name a slice that this executable leaves out.

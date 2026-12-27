@@ -17,6 +17,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         mut q: Question,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
+        #[cfg(debug_assertions)]
+        assert!(
+            self.state.txn.undone.is_none() || self.state.deferred.roots.is_empty(),
+            "a question after a rollback, before `settle` drops the first layouts it undid"
+        );
         if !self.tree.contains(q.node) {
             return Err(LayoutRefusal::UnknownNode);
         }
@@ -94,14 +99,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                 let flex_measure_hit = kind == CacheKind::Measure
                     && q.solver == Solver::Flex
                     && self.has_builtin_solver(Solver::Flex);
+                let id = self.state.arena.intern_normalized_space(space);
                 let cached = (!self.state.caches.is_empty())
                     .then(|| self.state.caches.get(&q.node))
                     .flatten()
-                    .filter(|cache| cache.may_answer(epoch))
-                    .and_then(|cache| {
-                        Some((cache, self.state.arena.lookup_normalized_space(space)?))
-                    });
-                let id = if let Some((cache, id)) = cached {
+                    .filter(|cache| cache.may_answer(epoch));
+                if let Some(cache) = cached {
                     let find = |kind| Some((cache.lookup(q.solver, kind, (id, epoch))?, kind));
                     let hit = find(kind).or_else(|| {
                         let (hit, _) = find(CacheKind::Layout).filter(|_| flex_measure_hit)?;
@@ -120,16 +123,13 @@ impl<T: LayoutTree> Asking<'_, T> {
                                 None,
                             );
                         }
+                        self.state.arena.release_space(id);
                         self.state.arena.retain(frag_id);
                         work.answer = Some(Ok(answer));
                         work.answer_proof = Some(proof);
                         return Ok(());
                     }
-                    self.state.arena.retain_space(id);
-                    id
-                } else {
-                    self.state.arena.intern_normalized_space(space)
-                };
+                }
                 CacheInput::Box(kind, id, epoch)
             }
             QuestionKind::Intrinsic(i) => {
@@ -142,7 +142,29 @@ impl<T: LayoutTree> Asking<'_, T> {
                     self.tree.has_measured_leaf(q.node),
                 );
                 let cache = self.state.caches.get(&q.node);
-                if let Some(sizes) = cache.and_then(|cache| cache.widths(q.solver, i)) {
+                // Asked alone, the box may have to leave records this time.
+                let alone = work.record_observations && caller.is_none();
+                let own = work.record_observations
+                    && caller.as_ref().is_some_and(|caller| caller.node == q.node);
+                let found = (cache.and_then(|cache| cache.widths(q.solver, i)))
+                    .filter(|&(_, unrecorded)| !(unrecorded && alone));
+                // Widths that depend on a height are recorded without the height they had.
+                let found = found.or_else(|| {
+                    let height = self.tree.hints(q.node).intrinsic_depends_on_block != 0;
+                    if !work.record_observations || alone || height {
+                        return None;
+                    }
+                    let held = self.state.caches.observation(&q.node)?;
+                    Some((held.held_widths(q.solver, i)?, held.unrecorded_widths()))
+                });
+                let found = found.filter(|found| {
+                    let unrecorded = found.1;
+                    !own || self.note_own_widths(q.node, unrecorded) || !unrecorded
+                });
+                if own && found.is_none() {
+                    self.note_own_widths(q.node, false);
+                }
+                if let Some((sizes, unrecorded)) = found {
                     let answer = FrameAnswer::Intrinsic(sizes);
                     if work.record_observations && caller.is_some() {
                         let input = CacheInput::Intrinsic(*i);
@@ -154,6 +176,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                             answer,
                             None,
                         );
+                        if unrecorded && !own {
+                            self.note_unrecorded_widths(q.node);
+                        }
                     }
                     work.answer = Some(Ok(answer));
                     return Ok(());
@@ -161,7 +186,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 CacheInput::Intrinsic(*i)
             }
         };
-        let started = self.start(work, &q, input, caller, budget);
+        let started = self.start(work, &mut q, input, caller, budget);
         if started.is_err() {
             input.release(&self.state.arena);
         }
@@ -173,8 +198,8 @@ impl<T: LayoutTree> Asking<'_, T> {
     fn start(
         &mut self,
         work: &mut Work,
-        q: &Question,
-        input: CacheInput,
+        q: &mut Question,
+        mut input: CacheInput,
         caller: Option<Caller>,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
@@ -247,6 +272,14 @@ impl<T: LayoutTree> Asking<'_, T> {
                     }
                 }
             }
+            // These two find both widths, so they are asked for both, and the answer serves
+            // either question. A flex container and a text can leave out the minimum.
+            if let (Solver::Block | Solver::Grid, QuestionKind::Intrinsic(asked)) =
+                (q.solver, &mut q.kind)
+            {
+                asked.max_content_only = false;
+                input = CacheInput::Intrinsic(*asked);
+            }
             let framed = if let Some(framed) = self.registry.configured_frame(q) {
                 (framed?, false)
             } else {
@@ -260,7 +293,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             framed
         };
         // Frames read the records of the layout before.
-        if work.record_observations {
+        if work.record_observations && !work.nested {
             self.state.deferred.collecting = None;
             self.apply_waiting();
         }
@@ -360,10 +393,12 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) -> Option<FrameAnswer> {
         let node = q.node;
         let stack = core::mem::take(&mut work.stack);
-        let joins = work.joins.take();
+        debug_assert!(work.joins.is_none(), "{node:?} is asked in a resized root");
         let records = core::mem::take(&mut work.cold_obs.records);
         let bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
         let kept = core::mem::take(&mut work.cold_obs.kept);
+        let measured = core::mem::take(&mut work.cold_obs.measured);
+        let any_measured = core::mem::take(&mut work.cold_obs.any_measured);
         self.state.any_handed_over = true;
         // A box can be answered without a pass of its own, and then takes this for its run.
         work.cold_obs.last_serial = 0;
@@ -373,13 +408,20 @@ impl<T: LayoutTree> Asking<'_, T> {
         let base = core::mem::replace(&mut self.state.pass_serial, first);
         // General frames take a cached layout as it is, so one that a boundary below has outdated
         // is renewed first. Where the cache is emptied instead, the box's last layout is in the
-        // records that wait.
-        if !self.state.renew(self.tree, node) {
+        // records that wait. Saved rows answer only while the box's record names their layout.
+        if !self.state.renew(self.tree, node) || self.state.asks_for_rows(node, &q.kind) {
             self.state.deferred.collecting = None;
             self.apply_waiting();
         }
         debug_assert!(!self.state.holds_patched(node), "{node:?} is handed over");
+        // These frames record at once, and the fast run around them may still wait. The records
+        // that they read can be older than a resize that waits: an edit then climbs further.
+        let collecting = self.state.deferred.collecting.take();
+        self.state.txn.framed |= collecting.is_some();
+        // The fast run records the answer. A rollback drops that record if it still waits.
+        self.state.txn.note_cached(node);
         let answer = self.answer_whole(work, q, budget);
+        self.state.deferred.collecting = collecting;
         let run = core::mem::replace(&mut self.state.last_root_run_serial, last_run);
         debug_assert!(
             run <= base || run > first,
@@ -392,8 +434,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         let sink = &mut work.cold_obs;
         sink.pass_serial = core::mem::replace(&mut self.state.pass_serial, base);
         (sink.records, sink.bookmarks, sink.kept) = (records, bookmarks, kept);
+        (sink.measured, sink.any_measured) = (measured, any_measured);
+        // Without this the box counts as laid out by an unknown run, and an edit inside it does
+        // not stop there.
         sink.last_serial = run;
-        (work.stack, work.joins) = (stack, joins);
+        work.stack = stack;
         answer
     }
 
@@ -445,12 +490,19 @@ impl<T: LayoutTree> Asking<'_, T> {
                 work.answer_proof = Some(proof);
             }
             (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
-                self.state
-                    .caches
-                    .cache_for(&self.state.arena, node)
-                    .store_intrinsic(solver, k, s);
+                let unrecorded = work.record_observations && !self.tree.children(node).is_empty();
+                // A question for more than a height has no room for the mark.
+                if !unrecorded || k.stretch_fit == [None; 2] {
+                    let cache = self.state.caches.cache_for(&self.state.arena, node);
+                    cache.store_widths(solver, k, s, unrecorded);
+                }
                 if work.record_observations && !work.stack.is_empty() {
                     self.record_observation(caller, node, solver, input, answer, Some(0));
+                }
+                if unrecorded && caller.is_some_and(|caller| caller.node == node) {
+                    self.note_own_widths(node, true);
+                } else if unrecorded {
+                    self.note_unrecorded_widths(node);
                 }
                 work.answer = Some(Ok(answer));
             }

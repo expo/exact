@@ -33,7 +33,12 @@ fn the_player_takes_each_handler_and_no_position() {
         ))
         .map(|_| ())
     };
-    for rest in ["playbackRate=1.5", "timeupdate=moved", "error=failed"] {
+    for rest in [
+        "playbackRate=1.5",
+        "preload=\"none\"",
+        "timeupdate=moved",
+        "error=failed",
+    ] {
         assert_eq!(app(rest), Ok(()), "{rest}");
     }
     let error = app("currentTime=at").unwrap_err();
@@ -532,4 +537,37 @@ fn a_library_without_the_moves_refuses_fast_seek() {
     .err()
     .expect("the app needs --cfg exact_media_seek");
     assert!(error.contains("exact_media_seek"), "{error}");
+}
+
+#[cfg(all(exact_native, exact_audio, exact_audio_level))]
+#[test]
+fn a_sound_carries_the_id_that_a_reader_of_its_level_names() {
+    let mut session = boot(
+        r#"component App
+  state note = "first"
+  action other
+    note = "second"
+  view
+    column width="100%" height="100%"
+      audio "assets/song.mp3"
+      audio "assets/note.mp3" id=note
+      button press=other testId="other"
+        text "Other"
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    let ids = |applied: wire::Applied| {
+        let rows = applied.audio.unwrap().into_iter();
+        rows.map(|row| (row.src, row.id)).collect::<Vec<_>>()
+    };
+    let song = ("assets/song.mp3".to_string(), String::new());
+    let note = |id: &str| ("assets/note.mp3".to_string(), id.to_string());
+    let first = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(ids(first), [song.clone(), note("first")]);
+    let button = mirror.by_test_id("other").unwrap();
+    let generation = mirror.nodes[&button].generation;
+    assert!(session.press(mirror.revision, button, generation, 10));
+    let changed = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(ids(changed), [song, note("second")]);
 }

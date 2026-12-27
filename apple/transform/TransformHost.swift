@@ -12,6 +12,10 @@ private func resizeGradient<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CAL
 @inline(__always)
 private func stopGradientEnds(_: some Sequence<CALayer>) {}
 
+@MainActor private func applyGestureTransform(_: ExactSceneTransform, in _: some UIView) -> Bool {
+  false
+}
+
 /// Session-owned model transforms.
 @MainActor
 final class TransformHost {
@@ -58,6 +62,21 @@ final class TransformHost {
 
   private func applyRow(_ row: ExactSceneTransform, on session: SessionView) {
     let id = row.node
+    let gesture = row.transitions & (1 | 4 | 128) != 0 && applyGestureTransform(row, in: session)
+    var row = row
+    // A photo can fade or resize while the handle supplies its transform.
+    if gesture { row.transitions &= ~(1 | 4 | 32 | 128) }
+    if row.touch_action != 0 || row.transitions != 0 {
+      let policy = policies[id] ?? PresentationPolicy(row)
+      policies[id] = policy
+      policy.sync(row, in: session)
+    } else {
+      clear(id)
+    }
+    if gesture {
+      active.remove(id)
+      return
+    }
     var dx = CGFloat(row.tx)
     var dy = CGFloat(row.ty)
     if row.tx_pct != 0 || row.ty_pct != 0 {
@@ -68,13 +87,6 @@ final class TransformHost {
       dx += CGFloat(row.tx_pct) * 0.01 * bounds.width
       dy += CGFloat(row.ty_pct) * 0.01 * bounds.height
     }
-    if row.touch_action != 0 || row.transitions != 0 {
-      let policy = policies[id] ?? PresentationPolicy(row)
-      policies[id] = policy
-      policy.sync(row, in: session)
-    } else {
-      clear(id)
-    }
     var matrix = CATransform3DMakeTranslation(dx, dy, CGFloat(row.tz))
     if row.angle != 0 {
       matrix = CATransform3DRotate(
@@ -84,7 +96,9 @@ final class TransformHost {
     matrix = CATransform3DScale(matrix, CGFloat(row.scale), CGFloat(row.scale_y), 1)
     setTransform(matrix, to: id, on: session)
     // The first frame must commit the model and its transform animations together.
-    if row.transitions & (5 | 128) != 0 { policies[id]?.finish(in: session, transformsOnly: true) }
+    if row.transitions & (5 | 32 | 128) != 0 {
+      policies[id]?.finish(in: session, transformsOnly: true)
+    }
   }
 
   private func setTransform(_ matrix: CATransform3D, to id: UInt32, on session: SessionView) {
@@ -224,7 +238,7 @@ class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
     }
   }
 
-  func retire() {}
+  @discardableResult func retire() -> (() -> Void)? { nil }
 
   override func canPrevent(_ other: UIGestureRecognizer) -> Bool {
     guard let scroll = other.view as? UIScrollView else { return false }
@@ -265,14 +279,15 @@ private final class PresentationPolicy {
   ]
   init(_ row: ExactSceneTransform) { self.row = row }
 
-  func clear() {
+  @discardableResult func clear() -> (() -> Void)? {
+    let interruption = pan?.retire()
     if let pan {
-      pan.retire()
       view?.removeGestureRecognizer(pan)
     }
     pan = nil
     panGeneration = nil
     clearAnimations()
+    return interruption
   }
 
   private func clearAnimations() {
@@ -295,8 +310,13 @@ private final class PresentationPolicy {
   func sync(_ next: ExactSceneTransform, in host: SessionView) {
     let target = host.views[next.node]
     let generation = next.touch_action & 4 != 0 ? host.snapshot?.node(next.node)?.generation : nil
+    var interrupt: (() -> Void)?
     if target !== view || row.touch_action != next.touch_action || generation != panGeneration {
-      clear()
+      let disabled =
+        target === view && next.touch_action & 4 == 0
+        && panGeneration == host.snapshot?.node(next.node)?.generation
+      let pending = clear()
+      if disabled { interrupt = pending }
     } else if row.transitions != next.transitions {
       // A pan handler can turn easing off during the drag without losing its contact.
       clearAnimations()
@@ -307,7 +327,7 @@ private final class PresentationPolicy {
       background?.configure(row.background_timing)
     }
     view = target
-    if let target, row.touch_action != 0, pan == nil {
+    if let target, row.touch_action & 7 != 0, pan == nil {
       let gate = makePolicyPan(row.touch_action, in: host, node: row.node)
       gate.delegate = gate
       gate.policy = row.touch_action
@@ -316,6 +336,8 @@ private final class PresentationPolicy {
       pan = gate
       panGeneration = generation
     }
+    // The action can synchronously install another policy.
+    interrupt?()
   }
 
   // Commit model values first. Only changes to an existing model value animate.
@@ -395,15 +417,19 @@ private final class PresentationPolicy {
         }
         if row.transitions & 32 != 0 {
           // Translation is the scale pivot correction. A resized box with the same
-          // scale takes its new offset immediately, without moving the pivot.
-          let timing =
-            changingScale || row.scale_timing.disabled
-            ? row.scale_timing : ExactSceneTransitionTiming()
-          for (key, value) in [(keys[3], layer.transform.m41), (keys[4], layer.transform.m42)] {
+          // scale takes its new offset with its size, without moving the pivot.
+          let resizes = !changingScale && !row.scale_timing.disabled
+          let grows = row.transitions & 8 != 0
+          for (key, value, size) in [
+            (keys[3], layer.transform.m41, ExactSceneTransitionTiming()),
+            (keys[4], layer.transform.m42, grows ? row.height_timing : .init()),
+          ] {
+            let timing = resizes ? size : row.scale_timing
             update(key, value, timing, restart: changingScale, reverses: reverses)
           }
         }
-        if row.transitions & 1 != 0 {
+        // A pivot without a scale transition records the scale to tell when it changes.
+        if row.transitions & 33 != 0 {
           for (key, value) in zip(keys, [scale.x, scale.y]) {
             update(key, value, row.scale_timing, restart: changingScale, reverses: reverses)
           }

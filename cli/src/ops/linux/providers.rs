@@ -4,12 +4,17 @@ use exact_linux_api as api;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Default)]
 struct Sources {
     camera: bool,
     clipboard: bool,
+    /// The app copies HTML or an address, which takes the sanitizer.
+    rich: bool,
     stage: Stage,
 }
 
@@ -23,11 +28,16 @@ impl Sources {
         let (release, standard) = local::linux_providers(root, plan, &[], |id| match id {
             local::NOTIFICATIONS => Some(exact_pkg_notifications::schema()),
             local::clipboard::PACKAGE_ID => Some(exact_pkg_clipboard::schema()),
+            local::local_network::PACKAGE_ID => Some(exact_pkg_local_network::schema()),
             _ => None,
         })?;
         for schema in standard {
+            let rich = [local::clipboard::WRITE_HTML, local::clipboard::WRITE_URL];
+            let mut calls = schema.operations.iter().map(|op| op.name.as_str());
+            out.rich |= calls.any(|name| rich.contains(&name));
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
+                local::local_network::PACKAGE_ID => NEARBY,
                 _ => READER,
             };
             out.stage.files.insert(
@@ -83,16 +93,27 @@ impl Sources {
                 local::clipboard::PACKAGE_ID,
                 "src/desktop/clipboard_read.rs",
             ),
+            (
+                NEARBY,
+                local::local_network::PACKAGE_ID,
+                "src/providers/nearby.rs",
+            ),
         ] {
             if self.stage.files.contains_key(file) {
-                self.bind(id, &host.join(source))?;
+                let rich = (self.rich && file == READER).then_some(RICH);
+                let sources = [Some(source), rich].into_iter().flatten();
+                self.bind(id, sources.map(|source| host.join(source)))?;
             }
         }
         Ok(())
     }
 
-    fn bind(&mut self, id: &str, path: &Path) -> Result<(), String> {
-        let bytes = fs::read(path).map_err(|e| format!("Linux SDK {}: {e}", path.display()))?;
+    fn bind(&mut self, id: &str, paths: impl Iterator<Item = PathBuf>) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        for path in paths {
+            let source = fs::read(&path);
+            bytes.extend(source.map_err(|e| format!("Linux SDK {}: {e}", path.display()))?);
+        }
         let file = self
             .stage
             .files
@@ -122,6 +143,11 @@ impl Sources {
         if self.stage.files.contains_key(READER) {
             packages.push_str(
                 "exact_linux::providers::Package::clipboard_reader(include_bytes!(\"clipboard.json\"))?,\n",
+            );
+        }
+        if self.stage.files.contains_key(NEARBY) {
+            packages.push_str(
+                "exact_linux::providers::Package::nearby_services(include_bytes!(\"nearby.json\"))?,\n",
             );
         }
         if reminders {
@@ -161,6 +187,8 @@ impl Sources {
 
 const REMINDERS: &str = "src/reminders.json";
 const READER: &str = "src/clipboard.json";
+const NEARBY: &str = "src/nearby.json";
+const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 
 const PACKAGE: &str = r#"
 pub mod api;
@@ -171,11 +199,42 @@ pub fn package()->Result<Package,String>{
 }
 "#;
 
-pub(super) fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<api::App, String> {
-    if root.join("app.ts").exists() || root.join("app.ibc").exists() {
-        return Err("Linux module packages cannot yet be combined with an app worker".into());
+pub(super) fn describe(
+    map: &contract::SourceMap,
+    plan: &Plan,
+    dev: bool,
+    release: bool,
+) -> Result<api::App, String> {
+    let root = map.compiled_app_root();
+    if root.join("app.ibc").exists() {
+        return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());
     }
-    api::providers::describe(root, plan, dev, Sources::collect(root, plan)?.identity())
+    let sources = Sources::collect(root, plan)?;
+    let script = root.join("app.ts").exists();
+    if script {
+        let omit = if sources.camera {
+            "a module that uses the camera"
+        } else if sources.clipboard || sources.stage.files.contains_key(READER) {
+            "copyText and @exact/clipboard"
+        } else if !contract::kept_secret_names(root).is_empty() {
+            "kept secrets"
+        } else {
+            ""
+        };
+        if !omit.is_empty() {
+            return Err(format!(
+                "To call native modules beside app.ts on Linux, omit {omit}."
+            ));
+        }
+    }
+    let linked = api::providers::Linked {
+        input: sources.identity(),
+        collection: None,
+        module: script
+            .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
+            .transpose()?,
+    };
+    linked.describe(root, plan, dev)
 }
 
 pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
@@ -291,13 +350,10 @@ fn binds_installed_source(sources: &mut Sources, root: &Path, id: &str, source: 
 }
 
 #[test]
-fn only_an_app_that_reads_the_clipboard_links_its_reader() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/clipboard/tests/paste");
-    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
-    let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
+fn an_app_links_only_the_clipboard_calls_that_it_uses() {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/clipboard/tests");
+    let source = |app| fs::read_to_string(fixtures.join(app).join("app.contract")).unwrap();
     let writer = r#"use writeText from "@exact/clipboard"
 component App:
   action copy:
@@ -305,11 +361,19 @@ component App:
   view:
     button "Copy" press=copy
 "#;
-    for (source, reads) in [(source.as_str(), true), (writer, false)] {
+    for (source, reads, rich) in [
+        (source("paste"), true, false),
+        (source("copy"), true, true),
+        (writer.to_owned(), false, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::copy(fixtures.join("paste/app.json"), root.join("app.json")).unwrap();
         fs::write(root.join("app.contract"), source).unwrap();
         let (app, plan, _) = super::compile(root, false, None).unwrap();
         let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
         assert!(sources.clipboard);
+        assert_eq!(sources.rich, rich);
         assert_eq!(sources.stage.files.contains_key(READER), reads);
         sources.main(b"");
         let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
@@ -320,9 +384,69 @@ component App:
                 .join("../host/linux")
                 .join(source)
                 .exists());
+            let host = root.join("linux-sdk/host/linux");
+            if rich {
+                fs::create_dir_all(host.join(RICH).parent().unwrap()).unwrap();
+                fs::write(host.join(RICH), "").unwrap();
+            }
             binds_installed_source(&mut sources, root, local::clipboard::PACKAGE_ID, source);
+            if rich {
+                fs::remove_file(host.join(RICH)).unwrap();
+                assert!(sources.bind_standard(&host).unwrap_err().contains(RICH));
+            }
         }
     }
+}
+
+#[test]
+fn seeded_an_app_draws_beside_its_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = r#"{"app":{"id":"org.example.meter","name":"Meter"},"packages":["@exact/clipboard"],"grants":["clipboard.write"],"surfaces":{"meter":"meter::Meter"}}"#;
+    fs::write(root.join("app.json"), manifest).unwrap();
+    let entry = root.join("app.contract");
+    let source = r#"use writeText from "@exact/clipboard"
+component App:
+  action copy:
+    writeText(text="one")
+  view:
+    column:
+      canvas surface=meter width=100 height=40
+      button "Copy" press=copy
+"#;
+    fs::write(&entry, source).unwrap();
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&entry, "linux")
+        .unwrap();
+    let contract::PortCompiled::Ordinary(plan, map) = compiled else {
+        panic!("the app has no collection");
+    };
+    let app = describe(&map, &plan, false, false).unwrap();
+    assert!(app.surfaces.unwrap().names.contains("meter"));
+}
+
+#[test]
+fn an_app_links_the_search_for_nearby_services() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/local-network/tests");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["app.json", "app.contract"] {
+        fs::copy(fixture.join("speakers").join(file), root.join(file)).unwrap();
+    }
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    let recommended = super::recommends(&app.images, &plan);
+    assert_eq!(recommended, "Recommends: avahi-daemon\n");
+    let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    sources.main(b"");
+    let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+    assert!(main.contains("Package::nearby_services(include_bytes!(\"nearby.json\"))"));
+    assert!(sources.stage.files.contains_key(NEARBY));
+    let source = "src/providers/nearby.rs";
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host/linux");
+    assert!(sdk.join(source).exists());
+    let id = local::local_network::PACKAGE_ID;
+    binds_installed_source(&mut sources, root, id, source);
 }
 
 pub(super) fn camera(root: &Path, plan: &Plan, app: &api::App) -> Result<bool, String> {
@@ -369,9 +493,19 @@ pub(super) fn link(
             features.push_str(&format!(r#"", "{name}"#));
         }
         lock = row.lock.to_owned();
+    } else if data.module.is_some() {
+        // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
+        features.push_str(r#"", "script"#);
+        lock = "script-Provider.lock".into();
     }
     if sources.stage.files.contains_key(READER) {
         features.push_str(r#"", "clipboard-read"#);
+    }
+    if sources.rich {
+        features.push_str(r#"", "clipboard-rich"#);
+    }
+    if sources.stage.files.contains_key(NEARBY) {
+        features.push_str(r#"", "nearby"#);
     }
     let menus = data.collection.is_some() && api::menus(plan);
     if api::context_menus(plan) || menus {
@@ -380,9 +514,22 @@ pub(super) fn link(
     if api::status_item(plan) {
         features.push_str(r#"", "tray"#);
     }
-    for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
-        if needed {
+    if app.surfaces.is_some() {
+        features.push_str(r#"", "surfaces"#);
+    }
+    // The sanitizer is in the package that the writer of `copyText` links, so one lockfile fits both.
+    for (name, feature, package) in [
+        ("camera", sources.camera, sources.camera),
+        (
+            "clipboard",
+            sources.clipboard,
+            sources.clipboard || sources.rich,
+        ),
+    ] {
+        if feature {
             features.push_str(&format!(r#"", "{name}"#));
+        }
+        if package {
             lock = format!("{name}-{lock}");
         }
     }

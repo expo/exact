@@ -494,7 +494,7 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
     for editor in [&plain, &wired] {
         assert!(!editor.contains("func retireTextArea("));
         assert!(!editor.contains("func disposeTextArea("));
-        assert!(editor.contains(&super::text_input_hints(false, false)));
+        assert!(editor.contains(&super::text_input_hints(false, false, false)));
         assert!(editor.contains(super::TEXT_INPUT_ALIGNMENT));
         assert!(editor.contains(super::TEXT_INPUT_DIRECTION));
     }
@@ -528,6 +528,22 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
 }
 
 #[test]
+fn a_page_continues_its_colour_only_in_an_app_that_paints_one() {
+    let source = "routes nav:\n  home \"/\"\ncomponent App:\n  view:\n    main width=\"100%\" height=\"100%\" background-color=\"#168acd\" navigationBack=\"back\":\n      for e in stack(nav) key=e.id:\n        column navigationKey=`${e.id}` width=\"100%\":\n          text \"Home\"\n";
+    let painted = source.replace("column ", "column background-color=\"#be296d\" ");
+    for (source, development, wanted) in [
+        (source, false, false),
+        (&painted, false, true),
+        (source, true, true),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, true, false, false, development, development);
+        assert_eq!(hooks.page_grounds, wanted, "{source}");
+    }
+}
+
+#[test]
 fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     let push_only = contract::compile(
         "routes nav\n  home \"/\" Home\n    detail \"/detail\" Detail\n  notfound NotFound\ncomponent App\n  view\n    column\n      outlet\ncomponent Home\n  view\n    text \"Home\"\ncomponent Detail\n  view\n    text \"Detail\"\ncomponent NotFound\n  view\n    text \"404\"\n",
@@ -535,7 +551,7 @@ fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     .unwrap();
     let mut push_hooks = SwiftHooks::default();
     push_hooks.configure_window_hosts(&push_only, true, false, false, false, false);
-    assert!(!push_hooks.modal_sheets);
+    assert!(!push_hooks.modal_sheets && !push_hooks.page_grounds);
     let mut push_out = String::new();
     push_hooks.emit(&mut push_out);
     assert!(!push_out.contains("func sceneContentDidLayoutHook("));
@@ -1039,6 +1055,47 @@ fn plain_scroll_selects_reports_only_with_a_listener() {
     }
 }
 
+/// LLP 1263.004 D14: a swipe that no `toggle` hears links nothing for it.
+#[test]
+fn only_a_heard_swipe_links_the_report_of_its_rest() {
+    let grouped = "list listStyle=\"inset-grouped\":\n      section:\n        row delete=go";
+    for (row, base) in [
+        ("scroll height=100:\n      row delete=go", "SwipeScroll"),
+        (grouped, "DeleteScroll"),
+    ] {
+        for toggle in ["", " toggle=changed"] {
+            let source = format!(
+                "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    {row}{toggle}:\n          text \"Eggs\"\n"
+            );
+            let plan = contract::compile(&source).unwrap();
+            crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
+            let heard = !toggle.is_empty();
+            let mut hooks = SwiftHooks {
+                appearance: true,
+                snap: crate::selection::snap(&plan),
+                row_recycle: crate::selection::reports(&plan),
+                owner: super::owner_policy(&plan),
+                ..Default::default()
+            };
+            let mut sources = vec![];
+            hooks.select_list_paint(&plan, false, &mut sources);
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with("SwipeRest.swift")),
+                heard
+            );
+            let mut out = String::new();
+            hooks.emit(&mut out);
+            assert!(
+                out.contains(&format!("typealias SceneScrollBase = {base}")),
+                "{row}"
+            );
+            // An animated close sends its end only from this class.
+            let completes = out.contains(&format!("typealias {base}Base = CompletionScroll"));
+            assert_eq!(completes, heard, "{row}");
+        }
+    }
+}
+
 #[path = "pan_tests.rs"]
 mod pan;
 
@@ -1184,4 +1241,23 @@ fn viewport_scroll_selects_the_gesture_base_and_editor_reveal() {
             assert!(links.contains(&format!("typealias PlatformScroll = {expected}")));
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_batch_between_display_frames_keeps_the_next_rows_coming() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Later.swift");
+    let fixture = include_str!("../../tests/navigation/Later.swift");
+    std::fs::write(&source, format!("{fixture}\n{}", super::LATER_ROWS_HOOK)).unwrap();
+    let bin = dir.path().join("later");
+    assert!(std::process::Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library"])
+        .arg(source)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new(bin).status().unwrap().success());
 }

@@ -551,6 +551,7 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
         "tooltip",
         "application",
         "code",
+        "log",
     ];
     // A painted box keeps its own AppKit view, so each role has one to read.
     let node = |indent: usize, kind: &str, role: &str, tail: &str| {
@@ -610,6 +611,7 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
       ("meter", .levelIndicator, "AXMeter"), ("article", .group, "AXDocumentArticle"),
       ("note", .group, "AXDocumentNote"), ("tooltip", .group, "AXUserInterfaceTooltip"),
       ("application", .group, "AXWebApplication"), ("code", .group, "AXCodeStyleGroup"),
+      ("log", .group, "AXApplicationLog"),
       ("tree", .outline, nil), ("treeitem", .row, "AXOutlineRow"), ("table", .table, nil),
       ("row", .row, nil), ("columnheader", .cell, nil), ("cell", .cell, nil),
     ]
@@ -724,6 +726,52 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() {
 }
 
 #[test]
+#[ignore = "measures the titles of narrow buttons in an AppKit window"]
+fn a_narrow_button_keeps_one_line_unless_it_asks_for_more() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"WrappedTitle","id":"org.example.wrapped-title"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/wrapped-title.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-wrapped-title"),
+        "WrappedTitle",
+        include_str!("WrappedTitle.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "reads the pixels of narrow buttons in an AppKit window"]
+fn a_title_shrinks_to_its_limit_and_grows_back() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"TitleFit","id":"org.example.title-fit"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/title-fit.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-title-fit"),
+        "TitleFit",
+        include_str!("TitleFit.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "shows and removes spinners in an AppKit window"]
 fn a_native_button_shows_a_spinner_and_takes_clicks_in_its_slop() {
     let app = tempfile::tempdir().unwrap();
@@ -744,6 +792,61 @@ fn a_native_button_shows_a_spinner_and_takes_clicks_in_its_slop() {
         include_str!("ButtonStates.swift"),
         false,
     );
+}
+
+#[test]
+#[ignore = "turns an AppKit page from left to right while a field has the focus"]
+fn a_changed_direction_keeps_the_focus_the_words_and_the_scroll_place() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Turned","id":"org.example.turned"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/turned.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-turned"),
+        "Turned",
+        include_str!("Turned.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "moves AppKit sliders and reads the pixels of controls in both directions"]
+fn controls_begin_at_the_side_at_which_lines_begin() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Mirrored","id":"org.example.mirrored"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/mirrored.contract"),
+    )
+    .unwrap();
+    let home = exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-mirrored"),
+        "Mirrored",
+        include_str!("Mirrored.swift"),
+        false,
+    );
+    // The Mac's own language turns no control that has a direction.
+    let arabic = [
+        "--exact-background",
+        "-AppleTextDirection",
+        "YES",
+        "-NSForceRightToLeftWritingDirection",
+        "YES",
+    ];
+    run_window(&home, "Mirrored", arabic);
 }
 
 #[test]

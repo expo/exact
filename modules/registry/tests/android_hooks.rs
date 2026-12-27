@@ -26,8 +26,9 @@ enum Android {
     /// Served by the adapter file (in the package's `android/`) that implements the slice's
     /// generated interface, whose platform calls need these permissions.
     Served(&'static str, &'static [&'static str]),
-    /// The hybrid host generates calls to each operation in this file, whose platform calls
-    /// need these permissions. The operations listed last present from a press.
+    /// The hybrid host generates calls to each operation in this file, or to each stream of a
+    /// slice without operations. Their platform calls need these permissions. The operations
+    /// listed last present from a press.
     Called(
         &'static str,
         &'static [&'static str],
@@ -116,12 +117,17 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "events",
-        Refused("Remove pushEvents(), setAppBadge() and clearAppBadge() on Android"),
+        Called("PushProvider.kt", &[], &[]),
     ),
     (
         "@exact/notifications",
         "badge",
         Refused("Android has no call that sets the number on an icon"),
+    ),
+    (
+        "@exact/notifications",
+        "settings",
+        Refused("notificationSettings()"),
     ),
     (
         "@exact/background",
@@ -157,11 +163,22 @@ const SLICES: &[(&str, &str, Android)] = &[
         "camera",
         Served("ExactMediaCamera.kt", &["android.permission.CAMERA"]),
     ),
-    ("@exact/media", "video", Refused("only in an iOS app.")),
+    (
+        "@exact/media",
+        "video",
+        Called(
+            "VideoProvider.kt",
+            &[
+                "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO",
+            ],
+            &["startVideoRecording"],
+        ),
+    ),
     (
         "@exact/media",
         "playback",
-        Refused("only in a web or iOS app."),
+        Called("PlaybackLevel.kt", &[], &[]),
     ),
     ("@exact/photos", "picker", Served("ExactPhotos.kt", &[])),
     (
@@ -170,6 +187,17 @@ const SLICES: &[(&str, &str, Android)] = &[
         Refused("library access has no Android adapter"),
     ),
     ("@exact/clipboard", "core", Served("ExactClipboard.kt", &[])),
+    ("@exact/clipboard", "link", Refused("Linux and the web")),
+    (
+        "@exact/clipboard",
+        "kinds",
+        Refused("clipboardKinds on Linux"),
+    ),
+    (
+        "@exact/clipboard",
+        "detect",
+        Refused("hasProbableWebURL on iOS and macOS"),
+    ),
     ("@exact/keyboard", "core", Served("ExactKeyboard.kt", &[])),
     (
         "@exact/device",
@@ -383,18 +411,19 @@ fn served_failures(
             return false;
         };
         if let Some(pressed) = pressed {
-            let ops: Vec<_> = schema
-                .operations
-                .iter()
-                .filter(|op| op.slice == slice)
+            let mut calls: Vec<_> = (schema.operations.iter())
+                // Contract refuses this call by name on Android.
+                .filter(|op| op.slice == slice && op.name != exact_pkg_media::MUTE_VIDEO)
+                .map(|op| (&op.name, op.requires_user_activation))
                 .collect();
-            return !ops.is_empty()
-                && ops.iter().all(|op| {
-                    op.requires_user_activation == pressed.contains(&op.name.as_str())
-                        && text.contains(&format!(
-                            "suspend fun {}(context: ExactModuleContext",
-                            op.name
-                        ))
+            if calls.is_empty() {
+                let streams = schema.streams.iter().filter(|st| st.slice == slice);
+                calls.extend(streams.map(|stream| (&stream.name, false)));
+            }
+            return !calls.is_empty()
+                && calls.iter().all(|(name, activation)| {
+                    *activation == pressed.contains(&name.as_str())
+                        && text.contains(&format!("suspend fun {name}(context: ExactModuleContext"))
                 });
         }
         class_headers(text)
@@ -476,7 +505,7 @@ fn refused_failures(package: &Package, slice: &str, phrase: &str) -> Vec<String>
     let declared = (schema.providers.iter())
         .flat_map(|p| &p.targets)
         .filter(|t| t.target == Target::Android)
-        .find_map(|t| t.refusal_for_slice(slice));
+        .find_map(|t| schema.slice_refusal(t, slice));
     match android_closure(&[schema], &[(&schema.package_id, slice)]) {
         Ok(_) => failures.push(format!("{subject}: links on Android, declared refused")),
         Err(refusal) => {

@@ -199,6 +199,8 @@ struct Door {
 }
 
 struct Pending {
+    #[cfg(exact_page)]
+    page: Option<fn(u64) -> (bool, bool)>,
     declaration: Declaration,
     window: SlotsId,
     key_index: usize,
@@ -239,9 +241,19 @@ impl Collecting {
         pub fn set_row_pairs(&mut self, config: Option<RowPairConfig>);
         /// Install the store of the root component's persisted state, before the first open.
         pub fn set_root_settings(&mut self, store: std::sync::Arc<dyn RootSettings>);
+        /// Share the root component's persisted state in `store` with the other windows of
+        /// `app`, before the first open.
+        #[cfg(not(exact_core_product))]
+        pub fn share_settings(
+            &mut self,
+            app: std::sync::Arc<exact_core_engine::ExactApp>,
+            store: std::sync::Arc<dyn RootSettings>,
+        );
         /// The display's pixels to a point, before the first open.
         #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
         pub fn set_display_scale(&mut self, scale: f32);
+        #[cfg(exact_wall_clock)]
+        pub fn set_wall_clock(&mut self, sample: fn(&mut exact_core_plan::host_facts::HostFacts) -> Result<(f64, f64), &'static str>);
         /// What `exactDelivery()` reads, before the first open.
         pub fn set_delivery(&mut self, delivery: DeliveryFacts) -> Verdict;
         /// Whether the underlying engine has an open session.
@@ -254,6 +266,36 @@ impl Collecting {
         pub fn account_seal(&self) -> Option<&str>;
         /// Take the updated `EXKP` kept-answers image when any declared `keep` resource changed.
         pub fn take_kept(&mut self) -> Option<Vec<u8>>;
+    }
+
+    /// The streams that the host reads, as [`CoreEngine::declare_event_streams`] takes them.
+    /// Call before the first request of the session goes out.
+    #[cfg(feature = "event-streams")]
+    pub fn declare_event_streams(&mut self, rows: &str) {
+        self.engine.declare_event_streams(rows);
+    }
+
+    /// What the streams ask of the host, once it has the requests of the same turn.
+    #[cfg(feature = "event-streams")]
+    pub fn take_stream_commands(&mut self) -> Vec<exact_core_engine::StreamCommand> {
+        self.dispatch(CoreEngine::take_stream_commands)
+    }
+
+    /// Run what one input of stream connection `id` causes.
+    #[cfg(feature = "event-streams")]
+    pub fn stream_input(
+        &mut self,
+        id: u64,
+        input: exact_core_engine::StreamInput<'_>,
+        now: f64,
+    ) -> Verdict {
+        self.dispatch(|engine| engine.stream_input(id, input, now))
+    }
+
+    /// Take the persisted values that other windows of the app saved.
+    #[cfg(not(exact_core_product))]
+    pub fn take_shared_settings(&mut self) {
+        self.turn(CoreEngine::sync_auth_fence);
     }
 
     /// Open an ascending primary-key origin or a flat served collection with
@@ -444,6 +486,8 @@ impl Collecting {
             check_window: links.ranked.map(|ranked| ranked.check_window),
             served,
             pending: Some(Pending {
+                #[cfg(exact_page)]
+                page: None,
                 declaration,
                 window,
                 key_index,
@@ -459,30 +503,27 @@ impl Collecting {
         })
     }
 
-    /// Keep the collection window in sync with an authored viewport change.
+    /// Take a whole sample of the window.
     #[cfg(feature = "development")]
     pub fn resize_with_sample(&mut self, sample: ViewportSample) -> Verdict {
-        self.resize_using(sample.viewport(), |engine, _| {
-            engine.resize_with_sample(sample)
-        })
+        self.measured(|engine| engine.resize_with_sample(sample))
     }
 
-    fn resize_using(
-        &mut self,
-        viewport: Viewport,
-        apply: impl FnOnce(&mut CoreEngine, Viewport) -> Verdict,
-    ) -> Verdict {
+    /// Take what the host measured of its window, a page or a mounted view. The collection's
+    /// window of rows follows the height of the viewport.
+    pub fn measured(&mut self, report: impl FnOnce(&mut CoreEngine) -> Verdict) -> Verdict {
         while self.engine.posted_len() > 0 {
             let _ = self.run();
         }
         let before = self.engine.next_turn_index();
-        let verdict = apply(&mut self.engine, viewport);
+        let verdict = report(&mut self.engine);
         self.after_turns(before);
-        if verdict == Verdict::Accepted {
-            self.viewport = viewport;
+        let height = self.engine.viewport_height();
+        if height != self.viewport.height {
+            self.viewport.height = height;
             if let Some(hook_rc) = self.hook.as_ref() {
                 let mut hook = hook_rc.borrow_mut();
-                let due = hook.state.set_viewport(viewport.height as f64);
+                let due = hook.state.set_viewport(height as f64);
                 hook.due |= due;
             }
         }
@@ -498,6 +539,21 @@ impl Collecting {
     fn state_mut(&self) -> Option<RefMut<'_, OriginState>> {
         let hook = self.hook.as_ref()?;
         Some(RefMut::map(hook.borrow_mut(), |h| &mut h.state))
+    }
+
+    /// Sample this window when the partition finishes opening. The scene can change
+    /// while the collection writer is preparing its first answer.
+    #[cfg(exact_page)]
+    pub fn set_initial_page(&mut self, page: fn(u64) -> (bool, bool)) {
+        if let Some(pending) = &mut self.pending {
+            pending.page = Some(page);
+        }
+    }
+
+    #[cfg(exact_page)]
+    pub fn set_window_visibility(&mut self, focused: bool, hidden: bool) -> Result<bool, String> {
+        self.dispatch(|engine| engine.set_window_visibility(focused, hidden))
+            .map_err(|_| "window visibility refused".into())
     }
 
     /// Current wall-clock host facts (`epoch_at_zero`, `utc_offset`).
@@ -959,6 +1015,17 @@ impl Collecting {
         open_fn: impl FnOnce(&mut CoreEngine, &str) -> Result<String, Refusal>,
     ) -> Result<String, Refusal> {
         if !self.engine.is_open() {
+            #[cfg(exact_page)]
+            if let Some(page) = self.pending.as_ref().and_then(|pending| pending.page) {
+                let (focused, hidden) = page(self.session);
+                self.engine
+                    .set_window_visibility(focused, hidden)
+                    .map_err(|_| Refusal {
+                        reason: exact_location::Reason::Table,
+                        detail: "window visibility refused".into(),
+                        fix: "supply the scene state before opening the collection",
+                    })?;
+            }
             self.engine.set_boot_clock(time::launch_clock());
             let wall = time::launch_time();
             let place = time::launch_place();
@@ -1260,7 +1327,7 @@ impl Engine for Collecting {
     }
 
     fn resize(&mut self, viewport: Viewport) -> Verdict {
-        self.resize_using(viewport, Engine::resize)
+        self.measured(|engine| engine.resize(viewport))
     }
 
     forward_engine!(history Collecting);

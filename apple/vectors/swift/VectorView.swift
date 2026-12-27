@@ -57,6 +57,12 @@ public final class VectorView: UIView {
   private var pathWires: [Int: String] = [:]
   private var rowColors: [UIColor?]
   private var laidOutSize: CGSize?
+  #if VECTOR_LOOPS
+    private var copies = VectorCopies()
+    /// While set, a change of colour waits, so that many rows need one pass over the layers.
+    private var gathers = false
+    private var repaints = false
+  #endif
   private var gradientLayer: CAGradientLayer?
   private var scrubReticle: CAShapeLayer?
   private var scrubRecognizer: UIPanGestureRecognizer?
@@ -161,19 +167,61 @@ public final class VectorView: UIView {
   private func buildSublayers(for rec: VectorRecord) {
     layers.reserveCapacity(rec.nodes.count)
     for node in rec.nodes {
-      #if VECTOR_GRADIENTS
-        let l =
-          node.gradient != nil
-          ? VectorGradientLayer() : node.shape != nil ? CAShapeLayer() : CALayer()
-      #else
-        let l: CALayer = node.shape != nil ? CAShapeLayer() : CALayer()
+      #if VECTOR_LOOPS
+        if rec.isTemplate(layers.count) {
+          layers.append(CALayer())
+          continue
+        }
       #endif
-      l.anchorPoint = .zero
-      applyGeometry(node, to: l)
+      let l = makeLayer(node)
       (node.parent.map { layers[$0] } ?? root).addSublayer(l)
       layers.append(l)
     }
   }
+
+  private func makeLayer(_ node: VectorNode) -> CALayer {
+    #if VECTOR_GRADIENTS
+      let l =
+        node.gradient != nil
+        ? VectorGradientLayer() : node.shape != nil ? CAShapeLayer() : CALayer()
+    #else
+      let l: CALayer = node.shape != nil ? CAShapeLayer() : CALayer()
+    #endif
+    l.anchorPoint = .zero
+    applyGeometry(node, to: l)
+    return l
+  }
+
+  #if VECTOR_LOOPS
+    /// Gives each element that the scene has in a loop its own layers, in the order of the scene.
+    /// `set` then supplies each row.
+    public func follow(_ scene: [VectorPart], set: (VectorSupply) -> Void) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      copies.follow(scene, in: &record)
+      rowColors += Array(repeating: nil, count: record.rows.count - rowColors.count)
+      for copy in copies.added {
+        for row in copy.rows { (rowColors[row], metricValues[row]) = (nil, nil) }
+        for node in copy.nodes {
+          pathWires[node] = nil
+          #if VECTOR_MOTION
+            (outlines[node], dashLists[node]) = (nil, nil)
+          #endif
+        }
+      }
+      copies.arrange(&layers, new: copies.added) { node in
+        let layer = makeLayer(record.nodes[node])
+        // A transition of the colour has nothing to start from.
+        (layer as? CAShapeLayer)?.fillColor = nil
+        return layer
+      }
+      (gathers, repaints) = (true, !copies.added.isEmpty)
+      copies.supplies(scene, record).forEach(set)
+      gathers = false
+      if repaints { repaint(moves: true) }
+      CATransaction.commit()
+    }
+  #endif
 
   private func applyGeometry(_ node: VectorNode, to l: CALayer) {
     #if VECTOR_GRADIENTS
@@ -365,6 +413,12 @@ public final class VectorView: UIView {
   public func setRow(_ index: Int, color: UIColor?) {
     guard rowColors[index] != color else { return }
     rowColors[index] = color
+    #if VECTOR_LOOPS
+      guard !gathers else {
+        repaints = true
+        return
+      }
+    #endif
     #if VECTOR_MOTION
       repaint(moves: true)
     #else

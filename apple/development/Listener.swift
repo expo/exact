@@ -285,6 +285,8 @@ final class HostListener {
             }
             let retry = wasStarted && seed.hasSuffix("open-frame-retry")
             if retry { host.seedOverride = "wrong-base" }
+            // The layout above can take a frame, as when a keyboard has just left. Present it first.
+            host.settleWaitingRevision()
             host.takeOpening(attempt)
             if retry { host.seedOverride = nil }
             #if IMAGES
@@ -508,7 +510,7 @@ final class HostListener {
             rejectWrongKind("press", target, "use the test id of a control")
             return
           }
-          guard control.isEnabled, let window = host.window else {
+          guard control.isEnabled, control.isUserInteractionEnabled, let window = host.window else {
             rejectInput("press", target, "enable and reveal the control")
             return
           }

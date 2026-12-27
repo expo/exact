@@ -222,6 +222,34 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
 }
 
 #[test]
+fn only_possible_toolbars_and_grids_link_group_keys() {
+    let config = MacosAppConfig::defaults_for("Groups");
+    for (attr, linked) in [
+        ("", false),
+        (r#"role="group""#, false),
+        (r#"role=(first ? "group" : "list")"#, false),
+        (r#"role="toolbar""#, true),
+        (r#"role="grid""#, true),
+        (r#"role=(first ? "group" : "grid")"#, true),
+        (r#"role=(first ? "toolbar" : "group")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state first = true\n  view:\n    column {attr}:\n      button \"Go\"\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.mac_key_groups, linked, "{attr}");
+        assert_eq!(
+            swift.contains(include_str!("../swift/GroupKeys.swift").trim()),
+            linked,
+            "{attr}"
+        );
+        assert_eq!(swift.contains("struct Held {}"), !linked, "{attr}");
+    }
+}
+
+#[test]
 fn tab_ranks_link_only_for_plans_with_a_tab_index() {
     let config = MacosAppConfig::defaults_for("Order");
     for (attr, ranked) in [
@@ -242,6 +270,26 @@ fn tab_ranks_link_only_for_plans_with_a_tab_index() {
         assert!(!ranked || selected.native_hints);
         exact_core_link::emit_appkit(&plan, false, false, selected.native_hints, false)
             .unwrap_or_else(|error| panic!("{attr}: {error}"));
+    }
+}
+
+#[test]
+fn the_focus_of_any_element_but_a_field_links_the_window_report() {
+    let config = MacosAppConfig::defaults_for("Focus");
+    for (element, linked) in [
+        ("button \"Go\" press=note", false),
+        ("input focus=note blur=note aria-label=\"Name\"", false),
+        ("column tabindex=0 focus=note", true),
+        ("button \"Go\" blur=note", true),
+        ("column focusin=note", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state count = 0\n  action note:\n    count = count + 1\n  view:\n    column:\n      {element}\n"
+        ))
+        .unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        let report = format!("let macFocusEvents: Bool = {linked}");
+        assert!(swift.contains(&report), "{element}");
     }
 }
 

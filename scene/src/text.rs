@@ -59,4 +59,15 @@ pub trait StyledPlatform {
     fn measure_field(&self, request: &Measurement<'_>) -> crate::Metrics {
         self.measure(request)
     }
+
+    /// An editor on AppKit without the border of the system.
+    fn measure_bare_field(&self, request: &Measurement<'_>) -> crate::Metrics {
+        self.measure_field(request)
+    }
+
+    /// The height of the platform's slider, or 0 for the height that layout gives one.
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> f32 {
+        0.
+    }
 }

@@ -27,7 +27,7 @@ const PROVIDER_LIBRARY_RULES = [
   ['library-unload', 'unloads a library, so another build could take its place', code => !/\b(?:dlclose|FreeLibrary\w*)\b/.test(code)],
   ['library-path', 'takes the library from another place than the folder of the program', code =>
     (code.match(/\bLibrary::new\(/g) ?? []).length === 1 &&
-      /let program = std::env::current_exe\(\)[^;]*;\s*let path = program\.with_file_name\(file\);\s*Self::linked\(bytes, move \|\| Box::new\(Library::new\(path, build\)\)\)/.test(code)],
+      /let program = std::env::current_exe\(\)[^;]*;\s*let path = program\.with_file_name\(file\);\s*Self::linked\(bytes, move \|\| Box::new\(Library::new\(path, build, window\)\)\)/.test(code)],
 ];
 
 /** Opens the system's WebKitGTK for an `iframe`, while the file holds `SYSTEM_LIBRARY_RULES`. */
@@ -46,11 +46,12 @@ const SYSTEM_LIBRARY_RULES = [
 export const SURFACE_LIBRARY = 'host/linux/src/desktop/surface/library.rs';
 const SURFACE_LIBRARY_RULES = [
   ['second-library-load', 'loads a library in more than one place', code =>
-    (code.match(FORBIDDEN_CRATES_ANYWHERE) ?? []).length === 2 && /\blibloading::Library::new\(file\)/.test(code) &&
-      /\blibloading::Error\b/.test(code) && !code.match(LOADERS)],
-  SYSTEM_LIBRARY_RULES[1],
+    // The declaration and the one call.
+    (code.match(LOADERS) ?? []).length === 2 && /\bfn dlopen\(/.test(code) && !code.match(FORBIDDEN_CRATES_ANYWHERE)],
+  PROVIDER_LIBRARY_RULES[1],
   ['library-path', 'takes another file than the one that its caller has checked', code =>
     (code.match(/\bLibrary::open\(/g) ?? []).length === 1 &&
+      /\bfn open\(file: &Path\)[^{]*\{\s*let path = CString::new\(file\.[^;]*;[\s\S]*\bdlopen\(path\.as_ptr\(\)/.test(code) &&
       /pub fn open\(file: &Path, [^)]*\)[^{]*\{\s*let library = Library::open\(file\)/.test(code)],
 ];
 const LOADED_LIBRARIES = new Map([

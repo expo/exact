@@ -336,6 +336,27 @@ impl<W: Send + Clone + 'static> Pump<W> {
             .map(|(_, lease, facts, at)| (lease, facts, at)))
     }
 
+    /// Parks until the shell hands the launch window over, or the Activity ends. The edges and
+    /// inputs before it wait here for the mount.
+    #[cfg(target_os = "android")]
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn await_window(
+        &mut self,
+        frame: &mut FrameHandle<W>,
+    ) -> Result<Option<(Lease<W>, ViewFacts, WallTime)>, Refusal> {
+        loop {
+            self.clear_wake();
+            let mut batch = frame.drain();
+            let opening = self.opening(&mut batch)?;
+            let pumped = self.take(batch)?;
+            pumped.refuse_overflow()?;
+            if opening.is_some() || pumped.ended {
+                return Ok(opening);
+            }
+            self.park();
+        }
+    }
+
     /// Takes a batch and gives the mount what it has room for (`take`, `flush`).
     pub fn apply(
         &mut self,

@@ -1,22 +1,25 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
 use super::library::Library;
+use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
-pub use exact_module_schema::local::protocol_routes;
+pub use exact_module_schema::local::{approves, protocol_routes};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
+    share_claim: bool,
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
@@ -26,9 +29,8 @@ pub struct Packages {
     pub passkey_domain: Option<String>,
     /// The Bonjour services that the app can search for.
     service_types: BTreeSet<String>,
-    /// Grants of iOS modules, some of which sign entitlements, each with the iCloud
-    /// container that its line names.
-    ios_grants: BTreeMap<String, Option<String>>,
+    /// Each signing grant and its optional iCloud container.
+    signing_grants: BTreeMap<String, Option<String>>,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -52,6 +54,8 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
+    /// A tap on a reminder can open a page.
+    pub(in crate::build) reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     /// Swift that makes the providers that work from the start of a window.
@@ -59,6 +63,7 @@ pub struct Packages {
     pub hatches: Vec<String>,
 }
 
+#[derive(Debug)]
 struct Provider {
     package: String,
     bindings: String,
@@ -69,16 +74,26 @@ struct Provider {
     library: Option<Library>,
 }
 
-pub fn has_calls(plan: &Plan) -> bool {
+/// The calls of the app's own modules and of the packages whose Swift the build links.
+pub(crate) fn calls(plan: &Plan) -> impl Iterator<Item = &exact_plan::ModulesRow> {
     plan.modules
         .iter()
-        .any(|m| plan.str(m.package).starts_with("local/"))
+        .filter(|m| plan.str(m.package).starts_with("local/"))
+}
+
+/// The views of the same modules and packages.
+pub(crate) fn views(plan: &Plan) -> impl Iterator<Item = &exact_plan::ViewsRow> {
+    plan.views
+        .iter()
+        .filter(|v| plan.str(v.package).starts_with("local/"))
+}
+
+pub fn has_calls(plan: &Plan) -> bool {
+    calls(plan).next().is_some()
 }
 
 pub fn has_views(plan: &Plan) -> bool {
-    plan.views
-        .iter()
-        .any(|v| plan.str(v.package).starts_with("local/"))
+    views(plan).next().is_some()
 }
 
 /// Whether the Mac shows definitions beside the words of its views.
@@ -241,6 +256,7 @@ pub(crate) fn check_with_requests(
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
+        reminder_paths: local::routed_reminders(plan),
         ..Packages::default()
     };
     if !uses.is_empty() || !reachable_hatches.is_empty() {
@@ -302,16 +318,21 @@ fn resolve_packages(
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_clipboard::schema,
             exact_pkg_contacts::schema,
             exact_pkg_device::schema,
             exact_pkg_local_auth::schema,
             exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
+            exact_pkg_background::schema,
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
-        local::check_operation_modes(plan, &schema)?;
+        // A standard schema was checked as it was linked.
+        if local::app_owned(id) {
+            local::check_operation_modes(plan, &schema)?;
+        }
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
             && ["ios", "record-control"]
@@ -338,13 +359,14 @@ fn resolve_packages(
         }
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
-        if target == Target::Ios {
-            let container = |name: &String| access.container(name).map(str::to_owned);
-            let grants = access
-                .names
-                .iter()
-                .map(|name| (name.clone(), container(name)));
-            result.ios_grants.extend(grants);
+        for name in &access.names {
+            if target == Target::Ios
+                || (target == Target::Macos && local::ICLOUD_GRANTS.contains(&name.as_str()))
+            {
+                result
+                    .signing_grants
+                    .insert(name.clone(), access.container(name).map(str::to_owned));
+            }
         }
         result.temporary_files |= provider.temporary_files;
         result.picked_files |= provider.picked_files;
@@ -378,8 +400,13 @@ fn resolve_packages(
             library.swift(&module)
         } else {
             let mut bindings = String::new();
-            if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
-                bindings.push_str("typealias MapSurface = MapCamera\n");
+            if id == local::MAPS_PROVIDER {
+                let level = local::maps::Level::of(plan);
+                if level == local::maps::Level::Camera {
+                    bindings.push_str("typealias MapSurface = MapCamera\n");
+                } else if !level.has_points() {
+                    bindings.push_str("typealias MapSurface = MapLayers\n");
+                }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
             for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
@@ -487,6 +514,7 @@ fn resolve_packages(
                 module: module.clone(),
                 name: name.clone(),
                 grants: grants.clone(),
+                reads_picks: provider.picked_files && access.names.iter().any(|g| g == "fs.read"),
             });
         }
         result.graph.select(&provider.directory)?;
@@ -560,10 +588,6 @@ fn development_flags(sdk: &str, cache: &Path, help: &str) -> Vec<String> {
     let mut flags = strings(&["-Osize"]);
     flags.extend(super::reuse::swift_cache_options(cache, help));
     flags
-}
-
-fn captures_source_location(text: &str) -> bool {
-    text.contains("#file") || text.contains("#sourceLocation")
 }
 
 /// The compiler's errors with their notes, by path in the app. `text` itself when it has none.
@@ -670,6 +694,25 @@ enum Composition<'a> {
 }
 
 impl Packages {
+    pub(crate) fn check_widget_product(&self, manifest: &contract::Manifest) -> Result<(), String> {
+        if let Some(name) = crate::build::widgets::own::product(manifest) {
+            self.graph.widget(name)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::build) fn attach_widget_product(
+        &self,
+        name: &str,
+        ctx: &Build<'_>,
+        args: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let mut graph = self.graph.widget(name)?;
+        let search = graph.build(ctx, &self.lock, args)?;
+        args.extend(search);
+        graph.copy_bundles(ctx.resources)
+    }
+
     pub(in crate::build) fn ios_entitlements(
         &self,
         manifest: &contract::Manifest,
@@ -687,7 +730,7 @@ impl Packages {
             account,
         );
         let development = sdk == SdkTarget::Simulator || development;
-        for (name, container) in &self.ios_grants {
+        for (name, container) in &self.signing_grants {
             entitlements.enable_device(name, container.as_deref(), development);
         }
         if self.apple_sign_in {
@@ -702,10 +745,32 @@ impl Packages {
         entitlements
     }
 
-    pub(in crate::build) fn start_activities_by_push(&mut self, frequent: bool) {
-        (self.push_start, self.live_activities) = (true, true);
+    pub(in crate::build) fn show_activities(&mut self, push: bool, frequent: bool) {
+        self.live_activities = true;
+        self.push_start = push;
         if frequent {
             self.flags.insert("NSSupportsLiveActivitiesFrequentUpdates");
+        }
+    }
+
+    pub(in crate::build) fn link_notifications(
+        &self,
+        sandbox: bool,
+        registry: &mut String,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        let folder = root().join("modules/packages/notifications/swift");
+        if self.reminder_paths {
+            sources.push(folder.join("ReminderTap.swift"));
+            // `ModuleLaunch.swift` has the one launch method of the app delegate.
+            if !self.launches() {
+                sources.push(folder.join("ReminderLaunch.swift"));
+            }
+        }
+        if self.push_notifications() {
+            let environment = if sandbox { "sandbox" } else { "production" };
+            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
+            sources.push(folder.join("PushDelegate.swift"));
         }
     }
 
@@ -726,73 +791,87 @@ impl Packages {
         self.views = true;
     }
 
+    /// The inputs of the link, by a name that a person can look for, or why each build links.
     pub(in crate::build) fn simulator_inputs(
         &mut self,
         app: &Path,
         work: &Path,
-    ) -> crate::Result<Option<Vec<(String, String)>>> {
+    ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
+        let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
         // A reused link restores nothing that a module itself adds to the app.
-        if !self.can_reuse_host() || !self.graph.shaders.is_empty() {
-            return Ok(None);
+        if self.providers.is_empty() {
+            return Ok(Err("the app has no Swift module".into()));
+        }
+        if !self.can_register() {
+            let uses = "app.launch, background tasks, temporary files or the playback level";
+            return Ok(Err(format!("a module uses {uses}")));
+        }
+        if let Some(shader) = self.graph.shaders.first() {
+            return Ok(Err(format!("{} is a Metal shader", named(shader))));
         }
         for provider in &self.providers {
             // Decide for the whole graph before redirecting any source to the snapshot. Only the
             // complete build checks what Cargo reads for a Rust provider.
-            if provider.library.is_some()
-                || !provider.directory.starts_with(app)
-                || provider.sources.iter().any(|path| !path.starts_with(app))
-            {
-                return Ok(None);
+            if provider.library.is_some() {
+                return Ok(Err(format!("{} is written in Rust", provider.package)));
             }
-            for dir in ["Frameworks", "Resources"] {
-                let path = provider.directory.join(dir);
-                if path.is_symlink() || path.try_exists()? {
-                    return Ok(None);
-                }
+            let mut files = provider.sources.iter().chain([&provider.directory]);
+            if files.any(|path| !path.starts_with(app)) {
+                let package = &provider.package;
+                return Ok(Err(format!("the files of {package} are outside the app")));
+            }
+            let frameworks = provider.directory.join("Frameworks");
+            if frameworks.is_symlink() || frameworks.try_exists()? {
+                return Ok(Err(format!(
+                    "{} has frameworks",
+                    named(&provider.directory)
+                )));
             }
         }
 
         let mut inputs = Vec::new();
         let snapshot = work.join("inputs");
-        let stage =
-            |path: &Path, inputs: &mut Vec<_>, library_source: bool| -> crate::Result<PathBuf> {
-                let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
-                let bytes = exact_apple_stamp::fs_confined::read_no_follow(path)
-                    .map_err(|e| e.to_string())?;
-                if library_source && captures_source_location(&String::from_utf8_lossy(&bytes)) {
-                    return Err("build this Swift library at its original path".into());
-                }
-                inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
-                // Compile the bytes we compared even if the author saves again.
-                let copy = snapshot.join(relative);
-                fs::create_dir_all(copy.parent().unwrap())?;
-                fs::write(&copy, bytes)?;
-                Ok(copy)
-            };
+        let stage = |path: &Path, inputs: &mut Vec<_>| -> crate::Result<PathBuf> {
+            let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+            let bytes =
+                exact_apple_stamp::fs_confined::read_no_follow(path).map_err(|e| e.to_string())?;
+            inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
+            // Compile the bytes we compared even if the author saves again.
+            let copy = snapshot.join(relative);
+            fs::create_dir_all(copy.parent().unwrap())?;
+            fs::write(&copy, bytes)?;
+            Ok(copy)
+        };
         if self.graph.has_packages() {
             if self.lock.is_symlink() {
-                return Ok(None);
+                return Ok(Err(format!("{} is a symbolic link", named(&self.lock))));
             }
             let lock = if self.lock.try_exists()? {
-                stage(&self.lock, &mut inputs, false)?
+                stage(&self.lock, &mut inputs)?
             } else {
                 self.lock.clone()
             };
-            let Some(manifest) = self
+            let staged = self
                 .graph
-                .stage_library(&lock, |path, source| stage(path, &mut inputs, source))
-            else {
-                if snapshot.try_exists()? {
-                    fs::remove_dir_all(&snapshot)?;
+                .stage_library(app, &snapshot, &lock, |path| stage(path, &mut inputs));
+            match staged {
+                Ok(manifest) => inputs.push(("Swift package manifest".into(), manifest)),
+                Err(why) => {
+                    if snapshot.try_exists()? {
+                        fs::remove_dir_all(&snapshot)?;
+                    }
+                    return Ok(Err(why));
                 }
-                return Ok(None);
-            };
-            inputs.push(("Swift package manifest".into(), manifest));
+            }
         }
         for provider in &mut self.providers {
+            let declaration = provider.directory.with_file_name("module.contract");
+            if declaration.is_file() {
+                stage(&declaration, &mut inputs)?;
+            }
             for path in &mut provider.sources {
-                *path = stage(path, &mut inputs, false)?;
+                *path = stage(path, &mut inputs)?;
             }
             provider.directory = snapshot.join(
                 provider
@@ -809,18 +888,23 @@ impl Packages {
         let mut registry = String::new();
         self.register_routes(&mut registry);
         self.emit_registration(&mut registry, Composition::Installed(work));
+        // Each build copies the files. A new name can be that of a Swift package's bundle.
+        inputs.push((
+            "resource bundles".into(),
+            format!("{:?}", self.bundle_names()),
+        ));
         inputs.push((
             "module registration".into(),
             sha256_hex(registry.as_bytes()),
         ));
-        Ok(Some(inputs))
+        Ok(Ok(inputs))
     }
 
     /// Compile only the selected app code. The caller supplies the matching host
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without temporary files or app.launch");
+            "the installed host supports only local providers without background tasks, temporary files or app.launch");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -879,6 +963,11 @@ impl Packages {
         !self.hatches.is_empty()
     }
 
+    /// Whether a provider runs at launch.
+    pub(in crate::build) fn launches(&self) -> bool {
+        !self.launch.is_empty()
+    }
+
     pub fn local_views(&self) -> bool {
         self.installed_abi || !self.bindings.is_empty()
     }
@@ -905,6 +994,33 @@ impl Packages {
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|| p.package.clone())
         })
+    }
+
+    pub(crate) fn select_share_claim(
+        &mut self,
+        plan: &Plan,
+        manifest: &serde_json::Value,
+        origin: bool,
+    ) -> Result<(), String> {
+        self.share_claim = manifest["share_target"]["claim"] == "acknowledged";
+        // The view holds the claim, and a change of login replaces the view.
+        if self.share_claim && origin {
+            return Err("An app with an account collection cannot use share_target.claim. Remove claim to take a share out of the inbox when its route opens.".into());
+        }
+        if self.share_claim
+            && !calls(plan).any(|row| {
+                let id = plan.str(row.package);
+                row.send
+                    && local::app_owned(id)
+                    && self
+                        .providers
+                        .iter()
+                        .any(|p| p.package == id && p.library.is_none())
+            })
+        {
+            return Err("For share_target.claim, send the save to an app-owned Swift provider or remove claim.".into());
+        }
+        Ok(())
     }
 
     pub fn selected(&self) -> bool {
@@ -949,9 +1065,24 @@ impl Packages {
         Ok(None)
     }
 
+    pub fn macos_icloud(&self, id: &str, development: bool) -> BTreeMap<String, serde_json::Value> {
+        let mut signed = BTreeMap::new();
+        for (name, container) in &self.signing_grants {
+            Entitlements::add_grant(&mut signed, name, id, container.as_deref(), development);
+        }
+        signed
+    }
+
+    pub fn refuses_dev_host(&self) -> bool {
+        self.apple_sign_in
+            || local::ICLOUD_GRANTS
+                .iter()
+                .any(|name| self.signing_grants.contains_key(*name))
+    }
+
     /// A Mac app needs a provisioning profile for these entitlements.
     pub fn needs_profile(&self) -> bool {
-        self.apple_sign_in || self.passkey_domain.is_some()
+        self.refuses_dev_host() || self.passkey_domain.is_some()
     }
 
     pub fn can_reuse_host(&self) -> bool {
@@ -961,9 +1092,24 @@ impl Packages {
     fn can_register(&self) -> bool {
         !self.temporary_files
             && !self.playback_level
+            // The app links the coordinator that this module reaches.
+            && !self.has_module("ExactBackground")
             && self.launch.is_empty()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
+    }
+
+    /// Whether the link takes the packages' files from these folders alone. A Swift package, a
+    /// Rust module or the `#include` of a shader can name files that neither folder has.
+    pub(in crate::build) fn reads_only(&self, folders: &[&Path]) -> bool {
+        let inside = |path: &PathBuf| folders.iter().any(|folder| path.starts_with(folder));
+        self.shares_compiler_work()
+            && self.graph.shaders.is_empty()
+            && self.providers.iter().all(|provider| {
+                provider.library.is_none()
+                    && inside(&provider.directory)
+                    && provider.sources.iter().all(inside)
+            })
     }
 
     /// SwiftPM keeps its own checkout and build directory with the app.
@@ -976,9 +1122,20 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>, String> {
-        return_if!(!self.can_reuse_host() => self.attach(ctx, sources));
-        let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
-        self.attach_swift(ctx, sources, Some(&help), false)
+        crate::stage("compiling the app's Swift modules", || {
+            return_if!(!self.can_reuse_host() => self.attach(ctx, sources));
+            let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
+            self.attach_swift(ctx, sources, Some(&help), false)
+        })
+    }
+
+    /// The names of the resource bundles in the providers' folders.
+    pub(in crate::build) fn bundle_names(&self) -> BTreeSet<&OsStr> {
+        self.graph.bundle_names().collect()
+    }
+
+    pub(in crate::build) fn copy_bundles(&self, app: &Path) -> Result<(), String> {
+        self.graph.copy_bundles(app)
     }
 
     pub(in crate::build) fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
@@ -1232,6 +1389,9 @@ impl Packages {
             // example app. Each service checks the current call and manifest.
             if self.needs_capture_permission() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
+            }
+            if self.share_claim {
+                runtime.push(sdk.join("ExactShare.swift"));
             }
             if self.temporary_files {
                 runtime.push(sdk.join("ExactTemporaryFiles.swift"));

@@ -1,20 +1,34 @@
 package exact.android
 
 import android.graphics.Canvas
-import android.graphics.Paint
+import android.text.Layout
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
-import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.TreeMap
-import kotlin.math.roundToInt
 
 internal const val INLINE_PARAGRAPHS = true
+
+internal inline fun CharSequence.visitInlinePaints(start: Int, end: Int, visit: (TextPaint, Int, Int) -> Unit): Boolean {
+    if (this !is Spanned) return false
+    val runs = getSpans(start, end, InlineStyle::class.java)
+    for (run in runs) visit(run.style, maxOf(start, getSpanStart(run)), minOf(end, getSpanEnd(run)))
+    return runs.isNotEmpty()
+}
+
+internal fun CharSequence.hasInlineGap(): Boolean =
+    this is Spanned && getSpans(0, length, InlineStyle::class.java).any { it.style.hasLineGap }
+
+internal fun CharSequence.inlinePaintAt(at: Int): TextPaint? =
+    (this as? Spanned)?.getSpans(at, at + 1, InlineStyle::class.java)?.firstOrNull()?.style
+
+internal fun CharSequence.nextInlineChange(at: Int): Int =
+    (this as? Spanned)?.nextSpanTransition(at, length, InlineStyle::class.java) ?: length
 
 /** The room of a run's language tag, which zeros fill (`exact_schema::Language`). */
 private const val LANGUAGE_BYTES = 11
@@ -48,13 +62,7 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val styled = styledText(text, runs, if (isMinContent(maxWidth)) Float.POSITIVE_INFINITY else maxWidth)
         val width = offerPx(maxWidth, styled, paint)
-        measureLines(styled, paint, width, lineHeight, maxLines, out, isMinContent(maxWidth))
-        val boxes = styled.getSpans(0, styled.length, LineBoxes::class.java).firstOrNull()
-        // A negative limit asks for the last baseline.
-        if (boxes != null && maxLines >= 0) {
-            out[1] = boxes.bottom.toFloat()
-            out[2] = boxes.baseline.toFloat()
-        }
+        measureLines(styled, paint, width, lineOf(lineHeight), maxLines, out, isMinContent(maxWidth), lineRoom(lineHeight))
     }
 
     private fun styledText(text: String, runs: ByteArray, maxWidth: Float): Spannable {
@@ -86,6 +94,30 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
 }
 
 internal class InlineStyle(val style: LabelPaint, private val background: Int = 0) : MetricAffectingSpan() {
+    private var showsLetters = true
+    private var showsBackground = true
+
+    companion object {
+        /** Draw the backgrounds of the runs, then what [between] draws, then their letters. */
+        fun drawApart(layout: Layout, canvas: Canvas, between: () -> Unit) {
+            val text = layout.text as Spanned
+            val runs = text.getSpans(0, text.length, InlineStyle::class.java)
+            fun show(backgrounds: Boolean, letters: Boolean) {
+                for (run in runs) {
+                    run.showsBackground = backgrounds
+                    run.showsLetters = letters
+                }
+                if (INLINE_ATOMS) text.showPills(backgrounds, letters)
+            }
+            show(backgrounds = true, letters = false)
+            layout.draw(canvas)
+            between()
+            show(backgrounds = false, letters = true)
+            layout.draw(canvas)
+            show(backgrounds = true, letters = true)
+        }
+    }
+
     override fun updateMeasureState(paint: TextPaint) {
         paint.textSize = style.textSize
         paint.letterSpacing = style.letterSpacing
@@ -96,51 +128,13 @@ internal class InlineStyle(val style: LabelPaint, private val background: Int = 
 
     override fun updateDrawState(paint: TextPaint) {
         updateMeasureState(paint)
-        paint.color = style.color
-        paint.bgColor = background
+        paint.color = if (showsLetters) style.color else 0
+        paint.bgColor = if (showsBackground) background else 0
         if (TEXT_DECORATION) {
             paint.isUnderlineText = style.isUnderlineText
             paint.isStrikeThruText = style.isStrikeThruText
         }
     }
-}
-
-/**
- * Gives each line the box of the fonts on it and of [strut], the paragraph's own, up to the offset
- * [end] of the text that shows. The edges of the lines round to pixels from the start of the text.
- */
-internal class LineBoxes(private val strut: LineBox, private val density: Float, private val end: Int) : LineHeightSpan {
-    var baseline = 0
-        private set
-    var bottom = 0
-        private set
-
-    override fun chooseHeight(
-        text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt,
-    ) {
-        var (above, below) = strut.above to strut.below
-        for (run in (text as Spanned).getSpans(start, minOf(end, this.end), InlineStyle::class.java)) {
-            val box = run.style.lineBox(density)
-            above = maxOf(above, box.above)
-            below = maxOf(below, box.below)
-        }
-        val top = if (start == 0) 0 else bottom
-        if (start == 0) baseline = above
-        bottom = top + above + below
-        val base = ((top + above) * density).roundToInt()
-        // `lineHeight` is the top of the line.
-        fm.ascent = lineHeight - base
-        fm.descent = (bottom * density).roundToInt() - base
-        fm.top = fm.ascent
-        fm.bottom = fm.descent
-    }
-}
-
-/** Gives the lines of a paragraph with runs the height of their fonts, if one of these has a line gap. */
-internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {
-    val runs = text.getSpans(0, text.length, InlineStyle::class.java)
-    if (!paint.hasLineGap && runs.none { it.style.hasLineGap }) return
-    text.setSpan(LineBoxes(paint.lineBox(density), density, end()), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
 }
 
 /**
@@ -161,43 +155,66 @@ internal fun SceneState.textRuns(
     }
 }
 
-internal fun SceneState.paragraphText(node: SceneNode): String =
+internal fun SceneState.paragraphText(node: SceneNode, accessible: Boolean): String =
     if (node.children.isEmpty()) node.text
-    else buildString { textRuns(node, accessible = true) { run, _ -> append(run.text) } }
+    else buildString { textRuns(node, accessible) { run, _ -> append(run.text) } }
 
 internal fun SceneNode.paragraphInk(inherited: Int): Int = if (hasTextColor) textColor else inherited
 
 private fun SceneState.paintsRuns(node: SceneNode): Boolean {
     for (id in node.children) {
         val run = nodes[id] ?: continue
-        if (run.bgColor ushr 24 != 0 || paintsRuns(run)) return true
+        if (run.bgColor ushr 24 != 0 || INLINE_ATOMS && run.hasPills || paintsRuns(run)) return true
     }
     return false
 }
 
-/**
- * Each run's background under the UTF-8 offset where the run ends in the glyphs' source, or null
- * when none is painted.
- */
-internal fun SceneState.runBackgrounds(paragraph: SceneNode): TreeMap<Int, Int>? {
-    if (!paintsRuns(paragraph)) return null
+/** One colour of each run, under the UTF-8 offset where the run ends in the glyphs' source. */
+private fun SceneState.runColors(paragraph: SceneNode, color: (SceneNode, Int) -> Int): TreeMap<Int, Int> {
     val ends = TreeMap<Int, Int>()
     var end = 0
     textRuns(paragraph, accessible = false) { run, background ->
         end += run.text.encodeToByteArray().size
-        ends[end] = background
+        ends[end] = color(run, background)
     }
     return ends
 }
 
-internal fun CanvasPrimitives.drawParagraph(canvas: Canvas?, scene: SceneState, node: SceneNode, width: Float, ink: Int) {
+/** The backgrounds of the runs, or null when none is painted. */
+internal fun SceneState.runBackgrounds(paragraph: SceneNode): TreeMap<Int, Int>? =
+    if (paintsRuns(paragraph)) runColors(paragraph) { _, background -> background } else null
+
+/** The text colours of the runs, or null when all have the paragraph's [ink]. */
+internal fun SceneState.runInks(paragraph: SceneNode, ink: Int): TreeMap<Int, Int>? {
+    if (paragraph.children.isEmpty()) return null
+    var differs = false
+    textRuns(paragraph, accessible = false) { run, _ -> if (run.paragraphInk(ink) != ink) differs = true }
+    return if (differs) runColors(paragraph) { run, _ -> run.paragraphInk(ink) } else null
+}
+
+/** Draw a paragraph with the selection of [view], or only lay it out without a [canvas]. */
+internal fun CanvasPrimitives.drawParagraph(
+    canvas: Canvas?, scene: SceneState, node: SceneNode, width: Float, ink: Int, view: ExactCanvasView? = null,
+) {
     val color = node.paragraphInk(ink)
-    obtainLayout(node, width, color) {
+    val layout = obtainLayout(node, width, color) {
         val text = SpannableStringBuilder()
         scene.textRuns(node, accessible = false) { run, background ->
-            val paint = measurer.drawPaintFor(run, run.paragraphInk(color))
+            val letters = run.paragraphInk(color)
+            if (INLINE_ATOMS && appendAtoms(text, node, run, letters, background, width)) return@textRuns
+            val paint = measurer.drawPaintFor(run, letters)
             text.append(node.layoutText(run.text), InlineStyle(paint, background), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         text
-    }.draw(canvas ?: return)
+    }
+    if (canvas == null) return
+    if (INLINE_ATOMS) view?.readyPills(layout)
+    if (TEXT_SELECTION && view != null) {
+        // The platform draws the background of a run together with its letters, above any highlight.
+        if (scene.highlights(view, node) && scene.paintsRuns(node)) {
+            return InlineStyle.drawApart(layout, canvas) { scene.drawHighlight(view, canvas, node, shaped = false) }
+        }
+        scene.drawHighlight(view, canvas, node, shaped = false)
+    }
+    layout.draw(canvas)
 }

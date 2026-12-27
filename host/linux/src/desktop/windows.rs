@@ -401,14 +401,17 @@ where
                 );
                 let mut options = Options {
                     #[cfg(feature = "transfers")]
-                    photos: app.images.photos.clone(),
+                    drag: drag::Store::new(&app),
                     settings: settings.clone(),
+                    #[cfg(feature = "event-streams")]
+                    streams: app.streams.clone(),
                     #[cfg(feature = "reader")]
                     pages: pages.clone(),
                     #[cfg(feature = "surfaces")]
                     surfaces: surface::App::new(&app),
                     member: Some(member),
                     commands: Some(commands::Policy::read(&plan)),
+                    slider: exact_core_plan::needs_slider(&plan),
                     dev: dev && id == 1,
                     hint_delays: app.hint_delays,
                     ..Default::default()

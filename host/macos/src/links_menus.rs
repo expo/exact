@@ -53,6 +53,12 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   return (nextPart(), nextPart(), nextPart())
 }
 "#]);
+    hooks! { swift, selected.menu_alternates;
+        "macMenuAlternate(_ snapshot: Snapshot, _ id: UInt32) -> Bool" => [r#"{
+  let placement = decodeLenPrefixed3(snapshot.sideText(id, .menucommand)).0
+  return placement.hasSuffix(" alternate") || placement.hasSuffix(" alternate only")
+}"#], "false";
+    }
     if selected.nav_chrome {
         swift_sources!(swift; selected.search_menu => [include_str!("../swift/SearchMenu.swift")]
             else "@inline(__always) func isMacSearchCommand(_: Snapshot, _: UInt32) -> Bool { false }\n\
@@ -61,7 +67,6 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
     if menus {
         swift_sources!(swift; selected.pad_buttons => [include_str!("../../../apple/keyboard/PadKeys.swift"), include_str!("../swift/PadButtons.swift")]
             else r#"@inline(__always) func macPadKey(_: Substring) -> String? { nil }
-@inline(__always) func macPadReaches(_: SessionView, _: UInt32, _: MacKeyChord, _: Snapshot) -> Bool { true }
 "#);
         swift_sources!(swift; selected.dock => [include_str!("../swift/Dock.swift")]
             else "@inline(__always) func activateMacDock(_ controller: MacMainMenuController, _ owner: MacMenuHost) {}\n");
@@ -168,6 +173,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             "(host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false", "false";
         "macInputWindow(_ host: SessionView) -> NSWindow?" =>
             "(host.dialogHostStorage as? MacDialogHost)?.inputWindow ?? host.routeSheets.front ?? host.window", "host.routeSheets.front ?? host.window";
+        "macHearsKeys(_ host: SessionView, _ window: NSWindow) -> Bool" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.hearsKeys(window) ?? host.routeSheets.hearsKeys(window)", "host.routeSheets.hearsKeys(window)";
         "appDialogsPresentedCount(_ host: SessionView) -> Int" =>
             "(host.dialogHostStorage as? MacDialogHost)?.presentedCount ?? 0", "0";
         "appOpenDialogsCount(_ host: SessionView) -> Int" =>
@@ -176,6 +183,10 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             "((host.dialogHostStorage as? MacDialogHost)?.surfaceCount ?? 0) > 0", "false";
         "macModalDialog(_ host: SessionView) -> UInt32?" =>
             "(host.dialogHostStorage as? MacDialogHost)?.modal", "nil";
+        "macKeyOwners(_ host: SessionView, _ nodes: [UInt32], _ snapshot: Snapshot) -> [UInt32]" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.keyOwners(nodes, in: snapshot) ?? nodes", "nodes";
+        "pressMacAlertButton(_ host: SessionView, _ id: UInt32) -> Bool" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.pressAlertButton(id) ?? false", "false";
         "requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.requestCloseDialog(dialogId) ?? false", "false";
         "requestCloseTopmostAppDialog(_ host: SessionView)" =>
@@ -195,8 +206,37 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         "followAppNamedBoxes(_ host: SessionView, _ snapshot: Snapshot)" =>
             "(host.dialogHostStorage as? MacDialogHost)?.stack.forEach { $0.movePopover?(snapshot) }";
     }
+    if selected.archive_plan.apple_backdrop {
+        // Dialogs sync before the applier updates the views' colour scopes.
+        hooks! { swift, selected.scene_admission;
+            "macDialogAppearance(_ snapshot: Snapshot, _ id: UInt32) -> NSAppearance?" => [r#"{
+  var current: UInt32? = id
+  while let node = current {
+    if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope),
+      let appearance = macSchemeAppearance(scope.scheme & 3) { return appearance }
+    current = UInt32(exactly: snapshot.parent(node))
+  }
+  return nil
+}"#], "nil";
+        }
+    }
+    hooks! { swift, selected.dialogs && selected.archive_plan.modal_panels;
+        "macDialogCanOpen(_ snapshot: Snapshot, _ id: UInt32, _ modal: Bool) -> Bool" =>
+            "exact_snapshot_dialog_can_open(snapshot.raw, id, modal)", "!snapshot.inert(id)";
+        "updateModalPanel(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ modal: Bool)" =>
+            [r#"{
+  if exact_snapshot_set_modal_panel(snapshot.raw, id, modal) {
+    host.refreshDialogGates(id, snapshot)
+  }
+}"#];
+    }
     let custom_sheet = selected.focus_events || orders_items(selected);
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
+        if selected.archive_plan.apple_backdrop {
+            include_str!("../swift/DialogBackdrop.swift")
+        } else {
+            "@inline(__always) func updateMacDialogBackdrop(_: NSView, _: Snapshot, _: UInt32, _: MacDialogHost) {}\n"
+        },
         if selected.archive_plan.popover_side {
             include_str!("../swift/PopoverSide.swift")
         } else {
@@ -242,6 +282,14 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   mutating func mount(_ alert: NSAlert, _ dialog: UInt32, _ scene: Snapshot) {}
   mutating func sync(_ dialog: UInt32, _ scene: Snapshot) -> Bool { true }
   func commit(_ host: SessionView) -> Bool { true }
+}
+"#
+        },
+        if selected.alert_icon {
+            include_str!("../swift/AlertIcon.swift")
+        } else {
+            r#"struct MacAlertIcon {
+  @inline(__always) mutating func sync(_ alert: NSAlert?, _ dialog: UInt32, _ scene: Snapshot, _ host: SessionView?) {}
 }
 "#
         },

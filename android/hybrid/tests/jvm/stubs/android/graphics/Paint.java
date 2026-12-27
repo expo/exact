@@ -2,6 +2,8 @@ package android.graphics;
 
 public class Paint {
     public static final int ANTI_ALIAS_FLAG = 1;
+    public static final int LINEAR_TEXT_FLAG = 0x40;
+    public static final int SUBPIXEL_TEXT_FLAG = 0x80;
     public static final int FILTER_BITMAP_FLAG = 2;
 
     public static class FontMetricsInt {
@@ -24,6 +26,12 @@ public class Paint {
 
     public void setStrokeJoin(Join join) {}
 
+    public void setStrokeMiter(float miter) {}
+
+    private PathEffect pathEffect;
+    public PathEffect setPathEffect(PathEffect effect) { return pathEffect = effect; }
+    public PathEffect getPathEffect() { return pathEffect; }
+
     private float strokeWidth;
     public void setStrokeWidth(float width) { strokeWidth = width; }
     public float getStrokeWidth() { return strokeWidth; }
@@ -34,6 +42,8 @@ public class Paint {
     }
 
     private boolean antiAlias;
+    private boolean subpixelText;
+    private boolean linearText;
     private boolean underline;
     private boolean strike;
     private int color;
@@ -41,7 +51,8 @@ public class Paint {
     private Xfermode xfermode;
     private Shader shader;
 
-    public Paint() {}
+    // Android 16 enables antialiasing on the default paint.
+    public Paint() { this(ANTI_ALIAS_FLAG); }
 
     /** Every letter is 10 pixels wide. */
     public float measureText(String text) {
@@ -68,6 +79,16 @@ public class Paint {
 
     public Paint(int flags) {
         antiAlias = (flags & ANTI_ALIAS_FLAG) != 0;
+        subpixelText = (flags & SUBPIXEL_TEXT_FLAG) != 0;
+        linearText = (flags & LINEAR_TEXT_FLAG) != 0;
+    }
+
+    public boolean isSubpixelText() {
+        return subpixelText;
+    }
+
+    public boolean isLinearText() {
+        return linearText;
     }
 
     public boolean isAntiAlias() {
@@ -94,6 +115,12 @@ public class Paint {
         strike = value;
     }
 
+    public void setTextSize(float size) {}
+
+    public Typeface setTypeface(Typeface face) {
+        return face;
+    }
+
     public void setColor(int color) {
         this.color = color;
     }
@@ -113,6 +140,16 @@ public class Paint {
     public Xfermode setXfermode(Xfermode xfermode) {
         this.xfermode = xfermode;
         return xfermode;
+    }
+
+    private ColorFilter colorFilter;
+
+    public ColorFilter setColorFilter(ColorFilter filter) {
+        return colorFilter = filter;
+    }
+
+    public ColorFilter getColorFilter() {
+        return colorFilter;
     }
 
     public Xfermode getXfermode() {

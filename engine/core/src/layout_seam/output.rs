@@ -25,16 +25,24 @@ pub struct LayoutOutput {
     /// The box's mode, outside the layout wire format: its paint can read it.
     #[cfg(exact_theme_modes)]
     pub mode: u8,
+    /// Bit 0 is direction and bit 1 is relative positioning. The remaining bits
+    /// distinguish successive changes to a dial's paint outside the wire format.
+    #[cfg(exact_packed_flow)]
+    flow: u8,
+    #[cfg(all(exact_dials, not(exact_packed_flow)))]
+    dial: u8,
     pub text: crate::style_ir::TextPresentation,
     pub appearance: u8,
-    pub relative: bool,
+    #[cfg(not(exact_packed_flow))]
+    relative: bool,
     pub parent: Option<SlotId>,
     pub rect: Rect,
     pub baseline: i32,
     pub color: u32,
     pub dark: u32,
     pub font_size: i32,
-    pub direction: Direction,
+    #[cfg(not(exact_packed_flow))]
+    direction: Direction,
     pub display: Display,
 }
 /// What a host is given beside a node's layout where the node has it, held apart from the
@@ -84,6 +92,7 @@ impl Extended {
             return true;
         }
         self.snap != 0
+            || cfg!(all(exact_native, exact_text_fit)) && self.bounds.width != 0
             || self.edge_flags & EXTRA_EDGES != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
@@ -112,6 +121,33 @@ const _: () =
     assert!(core::mem::size_of::<LayoutOutput>() <= if cfg!(exact_item_order) { 96 } else { 88 });
 
 impl LayoutOutput {
+    #[inline]
+    pub fn direction(&self) -> Direction {
+        #[cfg(not(exact_packed_flow))]
+        return self.direction;
+        #[cfg(exact_packed_flow)]
+        if self.flow & 1 == 0 {
+            Direction::Ltr
+        } else {
+            Direction::Rtl
+        }
+    }
+    #[inline]
+    pub fn relative(&self) -> bool {
+        #[cfg(not(exact_packed_flow))]
+        return self.relative;
+        #[cfg(exact_packed_flow)]
+        return self.flow & 2 != 0;
+    }
+    /// Whether a dial has changed the box's paint, which no other field shows.
+    pub(crate) fn dialled(&self) -> bool {
+        #[cfg(all(exact_dials, not(exact_packed_flow)))]
+        return self.dial != 0;
+        #[cfg(all(exact_dials, exact_packed_flow))]
+        return self.flow >> 2 != 0;
+        #[cfg(not(exact_dials))]
+        false
+    }
     // Bits 4 and 5 distinguish ordinary sticky boxes, a field at zero top,
     // and a box that also meets the drawn header constraints (LLP 1263.004).
     pub(super) const STICKY: u8 = 1 << 4;
@@ -120,6 +156,8 @@ impl LayoutOutput {
     pub(super) const PINNED_BOTTOM: u8 = 1 << 6;
     /// Keep demand changes visible even when the image frame stays the same.
     pub const IMAGE_SIZE: u8 = 1 << 7;
+    /// Any other node has its clip here, which a state can change without moving a box.
+    const CLIPS: u8 = Self::IMAGE_SIZE;
 
     /// A height change moves the top edge of an absolute box with only a bottom inset.
     #[cfg(exact_native)]
@@ -170,7 +208,7 @@ impl LayoutOutput {
         }
     }
     pub(crate) fn has_presentation(self) -> bool {
-        self.text != Default::default() || self.relative || self.appearance != 0
+        self.text != Default::default() || self.relative() || self.appearance != 0
     }
     #[inline]
     pub fn sticky_top_edge(self) -> bool {
@@ -183,5 +221,160 @@ impl LayoutOutput {
     #[inline]
     pub fn sticky(self) -> bool {
         self.appearance & Self::STICKY_BOX_TOP != 0
+    }
+}
+
+impl LayoutRow {
+    #[cfg(test)]
+    pub(super) fn output(&self) -> LayoutOutput {
+        self.output_with_style(&self.style.get())
+    }
+    fn sticky_flags(&self, style: &ComputedStyle) -> u8 {
+        use StyleValue::{Auto, Calc, Length, Percent, Points};
+        if style.position != 3 {
+            0
+        } else if matches!(style.insets, [Length(0), Auto, Auto, Auto])
+            && matches!(style.margin, [Length(0), _, Length(0), _])
+        {
+            LayoutOutput::STICKY_BOX_TOP
+        } else if cfg!(exact_native)
+            && self.kind == LayoutKind::Field
+            && match style.insets[0] {
+                Length(0) | Percent(0) => true,
+                Points(bits) => f32::from_bits(bits) == 0.,
+                Calc(c) => c.length == 0 && c.basis_points == 0,
+                _ => false,
+            }
+        {
+            LayoutOutput::STICKY_FIELD_TOP
+        } else {
+            LayoutOutput::STICKY
+        }
+    }
+    pub(super) fn output_with_style(&self, style: &ComputedStyle) -> LayoutOutput {
+        use StyleValue::Auto;
+        let pinned_bottom = cfg!(exact_native)
+            && style.position == 2
+            && style.insets[0] == Auto
+            && style.insets[2] != Auto;
+        let image = self.kind == LayoutKind::Image;
+        let measure = ANDROID_IMAGE_SIZES && image;
+        let (text, font_size) = (style.text, style.font_size);
+        #[cfg(exact_text_fit)]
+        let (text, font_size) = match self.shrunk {
+            0 => (text, font_size),
+            shrunk => (text.resized(), shrunk),
+        };
+        LayoutOutput {
+            precise: None,
+            #[cfg(exact_typography)]
+            content_baseline: self.content_baseline,
+            #[cfg(exact_item_order)]
+            order: match style.position {
+                2 | 4 => 0,
+                _ => style.order(),
+            },
+            #[cfg(exact_theme_modes)]
+            mode: style.mode,
+            #[cfg(exact_packed_flow)]
+            flow: {
+                let flow = style.direction as u8 | (u8::from(style.relative) << 1);
+                #[cfg(exact_dials)]
+                let flow = flow | self.dial << 2;
+                flow
+            },
+            #[cfg(all(exact_dials, not(exact_packed_flow)))]
+            dial: self.dial,
+            text,
+            appearance: style.appearance
+                | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
+                | self.sticky_flags(style)
+                | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
+                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE)
+                | (u8::from(!image && style.clips()) * LayoutOutput::CLIPS),
+            #[cfg(not(exact_packed_flow))]
+            relative: style.relative,
+            parent: self.parent,
+            rect: self.rect,
+            baseline: self.baseline,
+            color: style.color,
+            dark: style.dark,
+            font_size,
+            #[cfg(not(exact_packed_flow))]
+            direction: style.direction,
+            display: style.display,
+        }
+    }
+    pub(super) fn extended(
+        &self,
+        borders: Option<BorderReader>,
+        seam: &LayoutSeam,
+    ) -> Option<Extended> {
+        self.extended_with_style(&self.style.get(), borders, seam)
+    }
+    pub(super) fn extended_with_style(
+        &self,
+        style: &ComputedStyle,
+        borders: Option<BorderReader>,
+        seam: &LayoutSeam,
+    ) -> Option<Extended> {
+        let (waivers, _, route) = if cfg!(exact_native) {
+            style.safe_area_policy()
+        } else {
+            Default::default()
+        };
+        let e = Extended {
+            paint_body: if self.reads_body {
+                seam.body.points().to_bits()
+            } else {
+                0
+            },
+            border: borders.map_or_else(Default::default, |read| read(style)),
+            bounds: match self.interior.as_deref() {
+                Some([LayoutInterior::Scroll(bounds)]) => *bounds,
+                interior => {
+                    let mut bounds = ScrollBounds::default();
+                    if let Some([LayoutInterior::FieldInsets(edges)]) = interior {
+                        bounds.padding = *edges;
+                    } else {
+                        bounds.padding = route.map(i32::from);
+                    }
+                    #[cfg(exact_run_room)]
+                    if self.room != [0; 2] {
+                        // An image in a paragraph has no box, so its size goes with the room.
+                        let size = |side| match (self.kind, side) {
+                            (LayoutKind::Image, StyleValue::Length(units)) => units,
+                            _ => 0,
+                        };
+                        let (height, width) = (size(style.height), size(style.width));
+                        bounds.padding = [height, self.room[1], width, self.room[0]];
+                    }
+                    #[cfg(all(exact_native, exact_android_canvas))]
+                    if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
+                        [bounds.top, _, bounds.overflow_bottom, _] = style.scroll_margins();
+                    }
+                    // A native title has no scroll port. Keep its limit in the unused
+                    // width so a change reaches the host even at identical bounds.
+                    #[cfg(all(exact_native, exact_text_fit))]
+                    if let Some(limit) = style.text_fit() {
+                        let parent = || self.parent.and_then(|id| seam.rows.get(id));
+                        if self.kind == LayoutKind::Button
+                            || self.kind == LayoutKind::Text
+                                && parent().is_some_and(|p| p.kind == LayoutKind::Button)
+                        {
+                            bounds.width = limit.to_bits() as i32;
+                        }
+                    }
+                    bounds
+                }
+            },
+            typography: style.typography(),
+            interactive: style.interactive(),
+            #[cfg(exact_typography)]
+            decoration: style.effective_decoration(),
+            snap: style.snap(),
+            edge_flags: self.edge_flags(style) | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM,
+        };
+        (e.bits() != 0 || e.has_extra()).then_some(e)
     }
 }

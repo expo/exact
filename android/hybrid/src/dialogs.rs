@@ -87,6 +87,11 @@ pub struct DialogHostState {
     /// Modal route groups shown in a sheet, lowest first, and every page of theirs.
     pub(crate) routes: Vec<crate::route_sheets::RouteSheet>,
     pub(crate) route_pages: BTreeSet<u32>,
+    /// The group that the last revision moved from its sheet to the main window.
+    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    pub(crate) outgrown: Option<u32>,
+    /// Dialogs that one batch closed and opened again. The next tail asks for new windows.
+    pub(crate) reopened: Vec<u32>,
 }
 
 /// Decoded dialog action row carried inside an `EXDG` tail (for hostless tests and wire checks).
@@ -107,6 +112,8 @@ pub struct DialogTailRow {
     pub generation: u32,
     pub kind: u8,
     pub commanded: bool,
+    /// The window on screen belongs to an opening that has ended.
+    pub reopened: bool,
     pub closedby: u8,
     pub open: bool,
     #[cfg(any(exact_popovers, not(exact_core_product)))]
@@ -116,10 +123,20 @@ pub struct DialogTailRow {
     /// For a menu that a finger asked for: `POINT` and two coordinates.
     #[cfg(exact_popover_anchor)]
     pub place: Option<[u32; 3]>,
+    /// What covers the page behind a modal dialog: an ARGB colour, and the bits of the radius of
+    /// a blur in layout units.
+    #[cfg(exact_dialog_backdrop)]
+    pub backdrop: Option<[u32; 2]>,
     pub grabber: u8,
+    /// None follows the window's colour scheme.
+    pub panel_dark: Option<bool>,
     /// The first page of a modal route's group, or zero for a dialog.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
     pub root: u32,
+    /// The height that the first page asks for and the number of the request. Zeros for a dialog,
+    /// whose row leaves them out.
+    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    pub asked: [u32; 2],
     pub title: String,
     pub detents: String,
     pub message: String,
@@ -510,11 +527,32 @@ fn collect_dialog_message_and_actions(
     (messages.join("\n"), actions)
 }
 
+/// The host's own dimming, for a `::backdrop` with a blur alone (`DEFAULT_SHEET_DIM` in Kotlin).
+#[cfg(exact_dialog_backdrop)]
+const HOST_DIM: u32 = 0x7300_0000;
+
+/// The `::backdrop` of `dialog`, in the colour scheme of that dialog. An alert has the system's.
+#[cfg(exact_dialog_backdrop)]
+fn backdrop(
+    engine: &crate::core_engine::CoreEngine,
+    snapshot: &Snapshot,
+    dialog: u32,
+    dark: bool,
+) -> Option<[u32; 2]> {
+    let (row, _) = snapshot.row::<Dialog>(dialog)?;
+    let backdrop = matches!(row.kind, 1 | 3).then(|| engine.dialog_backdrop(dialog))??;
+    let dark = crate::material::effective_dark(snapshot, dialog, dark, false);
+    let color = backdrop.color.map(|pair| pair[usize::from(dark)]);
+    let color = color.map_or(HOST_DIM, crate::delta::rgba_to_argb);
+    Some([color, backdrop.blur.to_bits()])
+}
+
 fn build_dialog_tail(
     engine: &crate::core_engine::CoreEngine,
     snapshot: &Snapshot,
     state: &DialogHostState,
     test_ids: &std::collections::HashMap<u32, String>,
+    _dark: bool,
 ) -> DialogTail {
     let mut rows: Vec<DialogTailRow> = Vec::with_capacity(state.hidden_roots.len());
     for &id in &state.hidden_roots {
@@ -542,6 +580,7 @@ fn build_dialog_tail(
             generation: item.node.generation,
             kind: dlg.kind.min(u32::from(u8::MAX)) as u8,
             commanded: true,
+            reopened: state.reopened.contains(&id),
             closedby: state.closedby(dlg, engine).min(u32::from(u8::MAX)) as u8,
             open: state.is_open(id),
             #[cfg(any(exact_popovers, not(exact_core_product)))]
@@ -552,9 +591,14 @@ fn build_dialog_tail(
                 .contains(&id)
                 .then(|| state.place(engine, snapshot, id))
                 .flatten(),
+            #[cfg(exact_dialog_backdrop)]
+            backdrop: backdrop(engine, snapshot, id, _dark),
             grabber: dlg.grabber.min(2) as u8,
+            panel_dark: crate::material::scoped_dark(snapshot, id),
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root: 0,
+            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            asked: [0; 2],
             title,
             detents,
             message,
@@ -564,7 +608,7 @@ fn build_dialog_tail(
     // The session keeps stack order. Rows follow the node order of hidden_roots.
     let mut open_stack = state.open_ids();
     open_stack.retain(|id| rows.binary_search_by_key(id, |row| row.node).is_ok());
-    state.add_route_rows(&mut rows, &mut open_stack);
+    state.add_route_rows(snapshot, &mut rows, &mut open_stack);
     DialogTail {
         dialogs: rows,
         open_stack,
@@ -581,6 +625,7 @@ pub(crate) fn encode_dialog_tail(
     snapshot: &Snapshot,
     test_ids: &std::collections::HashMap<u32, String>,
     state: &mut DialogHostState,
+    dark: bool,
 ) {
     let force_emit = std::mem::take(&mut state.pending_tail_sync) || whole;
     if state.hidden_roots.is_empty()
@@ -600,11 +645,20 @@ pub(crate) fn encode_dialog_tail(
         };
         state.projection_dirty |= tail.dialogs.iter().any(turned);
     }
+    // So does a change of the colour scheme with the colour of a backdrop.
+    #[cfg(exact_dialog_backdrop)]
+    if let Some(tail) = &state.last_tail {
+        let recoloured = |row: &DialogTailRow| {
+            row.backdrop.is_some() && row.backdrop != backdrop(engine, snapshot, row.node, dark)
+        };
+        state.projection_dirty |= tail.dialogs.iter().any(recoloured);
+    }
     if !force_emit && !state.projection_dirty && state.last_tail.is_some() {
         return;
     }
-    let tail = build_dialog_tail(engine, snapshot, state, test_ids);
+    let tail = build_dialog_tail(engine, snapshot, state, test_ids, dark);
     state.projection_dirty = false;
+    state.reopened.clear();
     if !force_emit && state.last_tail.as_ref() == Some(&tail) {
         return;
     }
@@ -615,7 +669,8 @@ pub(crate) fn encode_dialog_tail(
         buf.extend_from_slice(&row.node.to_le_bytes());
         buf.extend_from_slice(&row.generation.to_le_bytes());
         buf.push(row.kind);
-        buf.push(u8::from(row.commanded));
+        // One is a dialog that commands open. Two also asks for a new window.
+        buf.push(u8::from(row.commanded) + u8::from(row.reopened));
         buf.push(row.closedby);
         // EXDG presentation is closed (0), modal (1), popover (2) or popover with a place (3).
         let presentation = u8::from(row.open);
@@ -624,12 +679,26 @@ pub(crate) fn encode_dialog_tail(
         #[cfg(exact_popover_anchor)]
         let presentation = presentation + u8::from(row.place.is_some());
         buf.push(presentation);
-        buf.push(row.grabber);
+        // The low two bits hold the grabber, the next two the panel's colour scheme.
+        let scheme = row.panel_dark.map_or(0, |dark| 1 + u8::from(dark));
+        buf.push(row.grabber | (scheme << 2));
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
-        buf.extend_from_slice(&row.root.to_le_bytes());
+        {
+            buf.extend_from_slice(&row.root.to_le_bytes());
+            for word in row.asked.iter().filter(|_| row.root != 0) {
+                buf.extend_from_slice(&word.to_le_bytes());
+            }
+        }
         #[cfg(exact_popover_anchor)]
         for word in row.place.iter().flatten() {
             buf.extend_from_slice(&word.to_le_bytes());
+        }
+        #[cfg(exact_dialog_backdrop)]
+        {
+            buf.push(u8::from(row.backdrop.is_some()));
+            for word in row.backdrop.iter().flatten() {
+                buf.extend_from_slice(&word.to_le_bytes());
+            }
         }
         push_str(buf, &row.title);
         push_str(buf, &row.detents);
@@ -673,25 +742,44 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         let node = row.u32().ok()?;
         let generation = row.u32().ok()?;
         let kind = row.u8().ok()?;
-        let commanded = row.u8().ok()? != 0;
+        let commanded = row.u8().ok().filter(|&value| value <= 2)?;
         let closedby = row.u8().ok()?;
         let presentation = row.u8().ok().filter(|&value| value <= PRESENTATIONS)?;
+        let panel = row.u8().ok()?;
+        let grabber = panel & 3;
+        if grabber == 3 || panel >> 2 > 2 {
+            return None;
+        }
+        #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+        let root = row.u32().ok()?;
         Some(DialogTailRow {
             node,
             generation,
             kind,
-            commanded,
+            commanded: commanded != 0,
+            reopened: commanded == 2,
             closedby,
             open: presentation != 0,
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: presentation >= 2,
-            grabber: row.u8().ok().filter(|&value| value <= 2)?,
+            grabber,
+            panel_dark: (panel >> 2 != 0).then_some(panel >> 2 == 2),
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
-            root: row.u32().ok()?,
+            root,
+            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            asked: match root {
+                0 => [0; 2],
+                _ => [row.u32().ok()?, row.u32().ok()?],
+            },
             #[cfg(exact_popover_anchor)]
             place: match presentation {
                 3 => Some([row.u32().ok()?, row.u32().ok()?, row.u32().ok()?]),
                 _ => None,
+            },
+            #[cfg(exact_dialog_backdrop)]
+            backdrop: match row.u8().ok()? {
+                0 => None,
+                _ => Some([row.u32().ok()?, row.u32().ok()?]),
             },
             title: crate::wire::string(row)?,
             detents: crate::wire::string(row)?,
@@ -879,6 +967,11 @@ impl crate::Session {
             }
         }
         if changed {
+            let again = closed_targets
+                .iter()
+                .filter(|c| self.dialogs.open.contains(c));
+            let again: Vec<_> = again.map(|&(id, _)| id).collect();
+            self.dialogs.reopened.extend(again);
             self.sync_presented_dialogs_to_engine(&closed_targets);
             self.dialogs.pending_tail_sync = true;
             let rev = self.snapshot.header.revision;

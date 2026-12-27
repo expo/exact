@@ -10,7 +10,6 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.util.IdentityHashMap
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val EXACT_NATIVE_VIEWS_ENABLED: Boolean = true
@@ -22,7 +21,7 @@ internal const val EXACT_NATIVE_VIEWS_ENABLED: Boolean = true
  * hardware-layered punch-hole `ExactCanvasView` (matching `ExactVideoHost`) so partial and
  * semi-transparent Contract overlays paint and hit-test above the native view in true scene order,
  * while preserving stateful view instances across offscreen scroll, occlusion, `opacity == 0`,
- * and covered routes until node unmount or generation change.
+ * and covered routes until node unmount or generation change. A window overlay lies above.
  */
 internal class ExactNativeViewHost private constructor(
     private val context: Context,
@@ -80,6 +79,7 @@ internal class ExactNativeViewHost private constructor(
     private val punchClipScratch = BackdropClipOutScratch()
     private var destroyed = false
     private var hardwareLayerAcquired = false
+    private var ground: NativeGround? = null
     private var syncDeferredWhileDeferring = false
     private var lastSyncSpecsVersion: Long = -1L
     private var lastSyncLayoutSeq: Int = Int.MIN_VALUE
@@ -204,12 +204,18 @@ internal class ExactNativeViewHost private constructor(
         if (!hardwareLayerAcquired) {
             hardwareLayerAcquired = true
             canvasView.acquireHardwareLayer()
+            if (ownsModule && !canvasView.passThroughUnclaimedTouches) {
+                canvasView.becomeGround()
+                ground = NativeGround(rootLayout, canvasView)
+            }
         }
     }
 
     private fun releaseHardwareLayerIfHeld() {
         if (hardwareLayerAcquired) {
             hardwareLayerAcquired = false
+            ground?.detach()
+            ground = null
             canvasView.releaseHardwareLayer()
         }
     }
@@ -222,13 +228,13 @@ internal class ExactNativeViewHost private constructor(
         hPx: Float,
     ): Int {
         val b = bindings[nodeId] ?: return ExactCanvasView.PUNCH_SKIP_HIDDEN
-        if (b.isHidden || b.instance == null) return ExactCanvasView.PUNCH_SKIP_HIDDEN
+        if (!b.showsThroughCanvas) return ExactCanvasView.PUNCH_SKIP_HIDDEN
         b.viewport.inRow = canvasView.edges.recording
         if (b.viewport.inRow) {
             b.drawInRow(canvas, canvasView.gestureTransform(nodeId).drawnOpacity(scene.nodes[nodeId]?.opacity ?: 1f))
             return ExactCanvasView.PUNCH_SKIP_HIDDEN
         }
-        return punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx)
+        return b.fitHole(canvas, density, punchClipScratch)
     }
 
     /**
@@ -236,25 +242,27 @@ internal class ExactNativeViewHost private constructor(
      * that lies under a view outside the scroller. That view shows only what is behind the canvas.
      */
     private fun staysBehind(scroller: Int): Boolean {
-        val (inside, outside) = bindings.values.filter { !it.isHidden && it.instance != null }
+        val (inside, outside) = bindings.values.filter { it.showsThroughCanvas }
             .partition { scene.isWithin(it.nodeId, scroller) }
         return inside.any { row ->
-            resolveFactory(row.tag).requiresSeparateSurface() || outside.any(row::liesUnder)
+            shared.resolveFactory(row.tag).requiresSeparateSurface() || outside.any(row::liesUnder)
         }
     }
 
-    private fun isVisibleNativeView(nodeId: Int): Boolean {
-        val b = bindings[nodeId] ?: return false
-        return !b.isHidden && b.instance != null
-    }
+    private fun showsThroughCanvas(nodeId: Int): Boolean = bindings[nodeId]?.showsThroughCanvas == true
+
+    /** Whether a video or native view is one that the canvas leaves a hole for when it is visible. */
+    private fun isUnderlay(id: Int): Boolean =
+        if (scene.nodes[id]?.kind == KIND_NATIVE_VIEW) bindings[id]?.isOverlay != true
+        else canvasView.videoLiveSpecCheck?.invoke(id) != false
 
     fun punchNativeViewDescendants(
         canvas: Canvas, container: SceneNode, wPx: Float, hPx: Float, density: Float, viewHeightPx: Float,
         hiddenReorderRowId: Int, transformFor: (Int) -> GestureController.TransformState?,
         punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
-    ) = punchNativeViewDescendantsGeometry(
+    ) = canvasView.primitives.punchNativeViewDescendantsGeometry(
         canvas, scene, container, wPx, hPx, density, viewHeightPx, hiddenReorderRowId,
-        canvasView.renderRootOverride, transformFor, ::isNativeViewAncestor, ::isVisibleNativeView, punchLeaf,
+        canvasView.renderRootOverride, transformFor, ::isNativeViewAncestor, ::showsThroughCanvas, punchLeaf,
     )
 
     fun createSheetHost(sheetCard: FrameLayout, sheetCanvas: ExactCanvasView): ExactNativeViewHost =
@@ -372,8 +380,14 @@ internal class ExactNativeViewHost private constructor(
         }
     }
 
-    /** Parse optional trailing `EXNV` native-view delta block emitted by `native_views.rs`. */
+    /** Parse the optional `EXNC` and `EXNV` blocks that `native_views.rs` writes at the end of a delta. */
     fun applyTail(buf: ByteBuffer, deltaWhole: Boolean) {
+        if (deltaWhole) shared.colours.clear()
+        val colours = parseNativeColours(buf)
+        if (colours.isNotEmpty()) {
+            shared.colours.putAll(colours)
+            shared.specsVersion++
+        }
         val parsed = parseNativeViewTail(buf) ?: return
         check(parsed.whole == deltaWhole) {
             "EXNV whole flag ${parsed.whole} disagrees with enclosing delta whole=$deltaWhole"
@@ -384,6 +398,7 @@ internal class ExactNativeViewHost private constructor(
         }
         for (removedId in parsed.removals) {
             shared.specs.remove(removedId)
+            if (removedId !in colours) shared.colours.remove(removedId)
             shared.validatedSpecs.remove(removedId)
         }
         for ((nodeId, spec) in parsed.upserts) {
@@ -411,7 +426,7 @@ internal class ExactNativeViewHost private constructor(
                 ?: throw IllegalStateException("native view missing EXNV spec node=$id")
             val key = spec.tag to spec.propsJson
             if (shared.validatedSpecs[id] == key) continue
-            resolveFactory(spec.tag)
+            shared.resolveFactory(spec.tag)
             if (decodeNativeViewPropsStrict(spec.propsJson) == null) {
                 val err = IllegalArgumentException("malformed native view props JSON")
                 android.util.Log.e("Exact", formatNativeViewErrorLog(spec.tag, "decodeProps", err))
@@ -478,10 +493,6 @@ internal class ExactNativeViewHost private constructor(
             }
             return
         }
-        val density = context.resources.displayMetrics.density
-        val viewWidthDp = if (density > 0f) viewW / density else 0f
-        val viewHeightDp = if (density > 0f) viewH / density else 0f
-
         // Step 1: Retire only bindings whose spec was removed, node disappeared, kind changed,
         // or subtree moved out of this host. Offscreen/occluded/covered-route nodes stay alive.
         var punchInvalidationNeeded = false
@@ -506,15 +517,19 @@ internal class ExactNativeViewHost private constructor(
         val visibleIds = ArrayList<Int>(paintOrder.size)
         val visibleSet = HashSet<Int>(paintOrder.size)
         occlusionCache.clear()
+        occlusionCache.density = context.resources.displayMetrics.density
 
         for (id in paintOrder) {
             val spec = specs[id] ?: continue
             val node = scene.nodes[id] ?: continue
+            val density = occlusionCache.density
+            val viewWidthDp = if (density > 0f) viewW / density else 0f
+            val viewHeightDp = if (density > 0f) viewH / density else 0f
             fun project(transformFor: (Int) -> GestureController.TransformState?) = projectNativeViewGeometry(
-                scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, transformFor,
+                scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, density, transformFor,
             )
             var projection = project(canvasView::gestureTransform) ?: continue
-            val ownSurface = !projection.supportsSeparateSurface() && resolveFactory(spec.tag).requiresSeparateSurface()
+            val ownSurface = !projection.supportsSeparateSurface() && shared.resolveFactory(spec.tag).requiresSeparateSurface()
             if (ownSurface) projection = project(::surfaceTransform) ?: continue
             if (scene.coveredByLaterSibling(
                     id, projection.visLeft, projection.visTop, projection.visRight, projection.visBottom,
@@ -572,7 +587,7 @@ internal class ExactNativeViewHost private constructor(
                     binding.container.visibility = View.VISIBLE
                 }
                 val transformFor = if (ownSurface) ::surfaceTransform else canvasView::gestureTransform
-                if (syncGeometryAndClip(binding, node, projection, density, hiddenReorderRowId, transformFor)) {
+                if (syncGeometryAndClip(binding, node, projection, hiddenReorderRowId, transformFor)) {
                     punchInvalidationNeeded = true
                 }
                 visibleIds.add(id)
@@ -622,9 +637,10 @@ internal class ExactNativeViewHost private constructor(
             }
         }
 
+        updateColours()
         updateVisibleAncestors(visibleIds, rootOverride)
         syncStackOrder(visibleIds, rootOverride)
-        if (visibleIds.isNotEmpty()) {
+        if (visibleIds.any(::showsThroughCanvas)) {
             ensureHardwareLayer()
         } else {
             releaseHardwareLayerIfHeld()
@@ -701,6 +717,7 @@ internal class ExactNativeViewHost private constructor(
             handoff = route
             forwardTouchToCanvas = route::forward
         }
+        if (FOCUS_PAIRS) container.tag = id
         val binding = NativeBinding(nodeId = id, container = container, generation = node.generation).apply {
             this.isHidden = startHidden
         }
@@ -727,7 +744,7 @@ internal class ExactNativeViewHost private constructor(
         if (!wasDeferring) shared.deferringEvents = true
         try {
             shared.moduleContext.captureTicketsOnFailure {
-                mountInstance(binding, spec, if (unsupported) fallback(binding) else resolveFactory(spec.tag))
+                mountInstance(binding, spec, if (unsupported) fallback(binding) else shared.resolveFactory(spec.tag))
                 try {
                     if (startHidden) {
                         hideBinding(binding, force = true)
@@ -755,7 +772,6 @@ internal class ExactNativeViewHost private constructor(
             throw t
         }
         bindings[id] = binding
-        lastVisibleOrder.clear()
         if (!wasDeferring) shared.flushPendingEvents()
         return binding
     }
@@ -771,28 +787,6 @@ internal class ExactNativeViewHost private constructor(
                 shared.onRetry?.invoke(captureCommandTargets())
             }
         }
-    }
-
-    private class SanitizedNativeViewException(message: String) : IllegalStateException(message)
-
-    private fun sanitizedFailure(tag: String, op: String, t: Throwable): IllegalStateException =
-        SanitizedNativeViewException(formatNativeViewErrorLog(tag, op, t))
-
-    private fun resolveFactory(tag: String): ExactNativeFactory {
-        val factory = try {
-            shared.factoryFor(tag)
-        } catch (t: Throwable) {
-            android.util.Log.e("Exact", formatNativeViewErrorLog(tag, "module", t))
-            throw sanitizedFailure(tag, "module", t)
-        }
-        if (factory == null) {
-            val msg = "native view tag `$tag` has no registered Android ExactNativeFactory"
-            if (shared.warnedMissingTags.add(tag)) {
-                android.util.Log.e("Exact", msg)
-            }
-            throw SanitizedNativeViewException(msg)
-        }
-        return factory
     }
 
     private fun updateProps(binding: NativeBinding, spec: NativeViewSpec) {
@@ -823,6 +817,25 @@ internal class ExactNativeViewHost private constructor(
         }
     }
 
+    private fun updateColours() {
+        val changed = bindings.values.filter { it.instance != null && it.colours != shared.colours[it.nodeId] }
+        if (changed.isEmpty()) return
+        val wasDeferring = shared.deferringEvents
+        shared.deferringEvents = true
+        for (binding in changed) {
+            val colours = shared.colours[binding.nodeId] ?: continue
+            try {
+                shared.moduleContext.captureTicketsOnFailure { binding.instance?.setColors(colours.dark, colours.accent) }
+                binding.colours = colours
+            } catch (t: Throwable) {
+                if (!wasDeferring) shared.discardPendingEvents()
+                android.util.Log.e("Exact", formatNativeViewErrorLog(binding.tag, "setColors", t))
+                throw sanitizedFailure(binding.tag, "setColors", t)
+            }
+        }
+        if (!wasDeferring) shared.flushPendingEvents()
+    }
+
     private fun configureInstance(binding: NativeBinding, spec: NativeViewSpec) {
         val existing = binding.instance
         if (existing != null && binding.tag == spec.tag) {
@@ -832,7 +845,7 @@ internal class ExactNativeViewHost private constructor(
             return
         }
         teardownInstance(binding)
-        val factory = resolveFactory(spec.tag)
+        val factory = shared.resolveFactory(spec.tag)
         mountInstance(binding, spec, factory)
     }
 
@@ -930,6 +943,9 @@ internal class ExactNativeViewHost private constructor(
                 binding.container.logTag = spec.tag
                 binding.lastPropsJson = spec.propsJson
                 binding.instance = inst
+                lastVisibleOrder.clear()
+                // The canvas resets this only for a view behind it, which an overlay is not.
+                binding.viewport.inRow = false
             }
             if (!wasDeferring) shared.flushPendingEvents()
         } catch (t: Throwable) {
@@ -968,10 +984,12 @@ internal class ExactNativeViewHost private constructor(
         binding: NativeBinding,
         node: SceneNode,
         projection: NativeViewProjection,
-        density: Float,
         hiddenReorderRowId: Int,
         transformFor: (Int) -> GestureController.TransformState?,
     ): Boolean {
+        // Android 10 can lose a float held across the first translucent row's cover calculation.
+        // Read the density of this pass from the same place as the occlusion tests.
+        val density = occlusionCache.density
         val leftPx = (projection.leftDp * density).roundToInt()
         val topPx = (projection.topDp * density).roundToInt()
         val widthPx = (projection.widthDp * density).roundToInt().coerceAtLeast(1)
@@ -984,17 +1002,10 @@ internal class ExactNativeViewHost private constructor(
         binding.container.syncedWidthPx = widthPx
         binding.container.syncedHeightPx = heightPx
 
-        val maxRadius = min(projection.widthDp, projection.heightDp) * 0.5f
-        val rTL = node.radiusTL.coerceIn(0f, maxRadius) * density
-        val rTR = node.radiusTR.coerceIn(0f, maxRadius) * density
-        val rBR = node.radiusBR.coerceIn(0f, maxRadius) * density
-        val rBL = node.radiusBL.coerceIn(0f, maxRadius) * density
-        if (binding.rTLPx != rTL || binding.rTRPx != rTR || binding.rBRPx != rBR || binding.rBLPx != rBL) {
-            binding.rTLPx = rTL
-            binding.rTRPx = rTR
-            binding.rBRPx = rBR
-            binding.rBLPx = rBL
-            binding.container.applyCornerRadiiPx(rTL, rTR, rBR, rBL)
+        val radiiPx = node.fittedRadii(projection.widthDp, projection.heightDp)?.scaled(density, density)
+        if (!binding.radiiPx.contentEquals(radiiPx)) {
+            binding.radiiPx = radiiPx
+            binding.container.applyCornerRadiiPx(radiiPx)
         }
 
         val quadDp = projection.localClipQuadDp
@@ -1014,11 +1025,7 @@ internal class ExactNativeViewHost private constructor(
                 binding.clipQuadPx = null
                 binding.container.setClipQuadPx(null)
             }
-            val l = (projection.localClipLeftDp * density).roundToInt().coerceIn(0, widthPx)
-            val t = (projection.localClipTopDp * density).roundToInt().coerceIn(0, heightPx)
-            val r = (projection.localClipRightDp * density).roundToInt().coerceIn(l, widthPx)
-            val b = (projection.localClipBottomDp * density).roundToInt().coerceIn(t, heightPx)
-            val nextClip = if (l > 0 || t > 0 || r < widthPx || b < heightPx) Rect(l, t, r, b) else null
+            val nextClip = binding.clipOf(projection, density)
             if (binding.clipRect != nextClip) {
                 binding.clipRect = nextClip
                 binding.container.clipBounds = nextClip
@@ -1027,16 +1034,19 @@ internal class ExactNativeViewHost private constructor(
         }
 
         // A transformed widget pivots around its full, uncut box.
-        val viewportClip = if (projection.scale == 1f && projection.scaleY == 1f && projection.rotationDeg == 0f) binding.clipRect else null
+        val viewportClip = if (projection.isUpright()) binding.clipRect else null
         binding.viewport.place(leftPx, topPx, widthPx, heightPx, viewportClip)
 
-        val backdropPlan = resolveNativeBackdropPlan(
+        val backdropPlan = if (binding.isOverlay) {
+            NativeViewProjection.BackdropPlan(containerAlpha = projection.alpha)
+        } else resolveNativeBackdropPlan(
             scene = scene,
             nodeId = node.id,
             rootOverride = canvasView.renderRootOverride,
             hiddenReorderRowId = hiddenReorderRowId,
+            density = density,
             cache = occlusionCache,
-            isVideoUnderlay = canvasView.videoLiveSpecCheck ?: { true },
+            isUnderlay = ::isUnderlay,
             transformFor = transformFor,
         )
         binding.container.setBorder(
@@ -1051,7 +1061,7 @@ internal class ExactNativeViewHost private constructor(
         )
         if (BORDER_PATTERNS) binding.container.setBorderPatterns(scene.borderPattern(node))
         val prevExcl = binding.canvasPunchExclusions
-        val nextExcl = backdropPlan.canvasPunchExclusions
+        val nextExcl = binding.fitCovers(projection, backdropPlan.canvasPunchExclusions, density)
         val punchExclChanged = prevExcl.size != nextExcl.size ||
             nextExcl.indices.any { !prevExcl[it].sameAs(nextExcl[it]) }
         binding.canvasPunchExclusions = nextExcl
@@ -1059,7 +1069,7 @@ internal class ExactNativeViewHost private constructor(
             backdropPlan.layers,
             density,
             backdropPlan.needsRootSaveLayer,
-            backdropPlan.finalCutouts,
+            binding.fitCovers(projection, backdropPlan.finalCutouts, density),
         )
         binding.container.contentAlpha = backdropPlan.contentAlpha
         val nextContainerAlpha = backdropPlan.containerAlpha
@@ -1291,10 +1301,8 @@ internal class ExactNativeViewHost private constructor(
 
     private fun traversalAnchorFor(nodeId: Int): NativeViewProjection.TraversalAnchor {
         if (lastVisibleOrder.isEmpty()) return NativeViewProjection.TraversalAnchor()
-        val exposedNativeOrder = ArrayList<Int>(lastVisibleOrder.size)
-        for (id in lastVisibleOrder) {
-            val b = bindings[id]
-            if (b != null && !b.isHidden && !b.isInert && !b.isAxHidden) exposedNativeOrder.add(id)
+        val exposedNativeOrder = lastVisibleOrder.filter { id ->
+            bindings[id]?.run { !isHidden && !isInert && !isAxHidden } == true
         }
         if (exposedNativeOrder.isEmpty()) return NativeViewProjection.TraversalAnchor()
         return traversalCache.lookup(
@@ -1331,16 +1339,7 @@ internal class ExactNativeViewHost private constructor(
             }
             cachedZPlan
         }
-        // Assign strictly increasing negative z-order behind ExactCanvasView (z == 0f) using the
-        // unified video + native-view scene paint order so overlapping underlays stack consistently
-        // without detaching surfaces or lifting above Contract overlays or floating EditText fields.
-        for (id in visibleIds) {
-            val binding = bindings[id] ?: continue
-            val targetZ = zPlan[id] ?: continue
-            if (binding.viewport.z != targetZ) {
-                binding.viewport.z = targetZ
-            }
-        }
+        zPlan.stack(visibleIds, bindings)
     }
 
     private fun cleanupMountedView(
@@ -1490,10 +1489,10 @@ internal class ExactNativeViewHost private constructor(
 
         fun projectNativeViewGeometry(
             scene: SceneState, node: SceneNode, rootOverride: Int = 0, hiddenReorderRowId: Int = 0,
-            viewHeightDp: Float = 0f, viewWidthDp: Float = 0f,
+            viewHeightDp: Float = 0f, viewWidthDp: Float = 0f, density: Float = 0f,
             transformFor: (Int) -> GestureController.TransformState? = { null },
         ): NativeViewProjection? = projectNativeViewGeometryCore(
-            scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, transformFor,
+            scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, density, transformFor,
         )
     }
 }

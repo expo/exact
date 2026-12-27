@@ -43,6 +43,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_text_popover",
         "exact_geometry_observers",
         "exact_advisory",
+        "exact_access_options",
     ] {
         assert_eq!(
             flags.matches(&format!("'{flag}'")).count(),
@@ -330,4 +331,10 @@ fn typechecks(host: &SelectedPlan) {
     args.extend(super::swift_defines(host));
     args.extend(super::path_args(super::host_sources(host, work, true)));
     super::run_swift(&args, work).unwrap();
+}
+
+#[test]
+fn the_shared_host_of_this_mac_skips_whole_program_optimization() {
+    let host = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(host.archive_plan.development && host.archive_plan.quick);
 }

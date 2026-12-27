@@ -108,6 +108,7 @@ pub(super) fn select(
         modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
+        copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_html: captured || exact_core_plan::share_html_required(plan),
         reveal_results: captured || reveal_results,
         selection_results,
@@ -116,6 +117,8 @@ pub(super) fn select(
         player: exact_core_plan::any_command(plan, |name, _| {
             name == "fastSeek" || name.ends_with("PictureInPicture")
         }),
+        documents: exact_core_link::reader::selected(plan)
+            && exact_core_plan::document_commands_required(plan),
         key_surface: exact_core_link::plan_uses_field_commands(plan)
             && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
         ..Default::default()
@@ -186,6 +189,7 @@ pub(super) struct Commands {
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
+    pub copy_image: bool,
     pub share_html: bool,
     pub reveal: bool,
     pub reveal_results: bool,
@@ -194,6 +198,8 @@ pub(super) struct Commands {
     pub scheme: bool,
     pub open_url: bool,
     pub player: bool,
+    /// An action has a command for a document in an `iframe`.
+    pub documents: bool,
     /// A focus command can name a canvas or box that hears keys.
     pub key_surface: bool,
 }
@@ -227,6 +233,7 @@ pub(super) fn emit(
             || commands.scheme
             || commands.open_url
             || commands.player
+            || commands.documents
             || commands.key_surface)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
@@ -246,6 +253,10 @@ pub(super) fn emit(
         );
     }
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(
+        commands.share || commands.copy_image,
+        "clipboard/MountedPicture",
+    );
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));

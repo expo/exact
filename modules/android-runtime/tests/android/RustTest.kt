@@ -12,7 +12,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.*
 
-internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
+internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>
 
 internal interface OwnerGate {
     fun post(block: Runnable): Boolean
@@ -66,6 +66,7 @@ private class Session(name: String) {
         module: String = "my-notes",
         page: Page? = null,
         left: Boolean = false,
+        beside: Boolean = false,
         arguments: Answer.() -> Unit = { list(emptyList<Unit>(), 0) {} },
     ): Call {
         val lease = ExactModuleContext(
@@ -80,7 +81,7 @@ private class Session(name: String) {
         ).also(leases::add)
         if (left) lease.close()
         val answer = CompletableFuture<ByteArray>()
-        val bytes = Answer().apply(arguments).finish()
+        val bytes = Answer(beside).apply(arguments).finish()
         val invoke = suspend {
             calls.invoke(lease, "local/$module", operation, bytes) { _, _, _, _ -> error("view") }
         }
@@ -303,6 +304,35 @@ private fun bytesCrossInEachPlace() {
     session.close()
 }
 
+/** The app's text can look like the place of an array. */
+private fun bytesCrossBesideTheValue() {
+    val session = Session("beside")
+    val large = ByteArray(3 shl 20) { (it * 31 + (it shr 8)).toByte() }
+    for ((photo, mask) in listOf(large to null, byteArrayOf() to byteArrayOf(7), large to byteArrayOf())) {
+        for (module in listOf("clock", "my-notes")) for (beside in listOf(true, false)) {
+            val reply = session.call("copy", module, beside = beside) {
+                list(listOf(photo), 1) {
+                    record(if (module == "clock") 3 else 2) {
+                        if (module == "clock") option(mask) { bytes(it) }
+                        bytes(it)
+                        text("@0")
+                    }
+                }
+            }.bytes()
+            check((reply[0] == 0xfe.toByte()) == beside) { "$module answers in the other encoding" }
+            Arguments(reply).run {
+                record(3) {
+                    check(option { bytes() }.contentEquals(mask.takeIf { module == "clock" }))
+                    check(bytes().contentEquals(photo) && text() == "@0") { "$module changed the bytes" }
+                }
+                end()
+            }
+        }
+    }
+    check(session.call("blank", beside = true) { list(listOf(1), 1) { record(1) { text("@1") } } }.declined()) { "a place without an array" }
+    session.close()
+}
+
 private fun aLosslessStreamWaitsForThePage() {
     val session = Session("lossless")
     val page = Page()
@@ -468,6 +498,7 @@ fun main() {
     aRecordKeepsItsDeclaredOrder()
     anIdCrossesAsItsString()
     bytesCrossInEachPlace()
+    bytesCrossBesideTheValue()
     aProviderKeepsItsStateForOneSession()
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()

@@ -142,7 +142,7 @@ fn seeded_mixed_package_cannot_launch() {
     assert_eq!(info.id, copy.id);
     assert_eq!(plan.encode(), restored.encode());
     let mut obsolete = bytes.clone();
-    let marker = b"gtk4-v17";
+    let marker = b"gtk4-v20";
     let at = obsolete
         .windows(marker.len())
         .position(|chunk| chunk == marker)
@@ -962,6 +962,15 @@ fn seeded_game_hud_edits_preserve_the_provider_contract() {
     let edited = edit("button press=say(\"fire\")",
         "button press=say(\"fire\"):\n            text \"Launch\"\n          button press=say(\"fire\")");
     describe(&root, &edited, true).unwrap();
+    let leave = source
+        .replacen("  view:", "  action leave:\n    close()\n  view:", 1)
+        .replacen(
+            "button press=say(\"fire\")",
+            "button press=leave:\n            text \"Leave\"\n          button press=say(\"fire\")",
+            1,
+        );
+    let refused = describe(&root, &contract::compile(&leave).unwrap(), true);
+    assert!(refused.unwrap_err().contains("Remove `close()`"));
     assert!(contract::compile(&source.replace(
         r#"postMessage(cmd, "world")"#,
         r#"postMessage(cmd, "other")"#

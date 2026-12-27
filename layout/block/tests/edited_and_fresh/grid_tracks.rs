@@ -190,6 +190,26 @@ fn a_column_as_wide_as_a_box_that_shrank_fits_the_grid_again() {
     }
 }
 
+/// The column is wide enough for the text of 120px, but the text's padding or margin of 13px is
+/// not in the width that sizes it. The text wraps, until it is one word that sticks out.
+#[test]
+fn a_text_beside_its_percentage_edge_shows_its_least_width() {
+    let [unbroken, broken] = wrapping_columns::UNBROKEN;
+    let mut s = style(Display::Grid);
+    s.size[0] = px(130.);
+    s.grid.columns = vec![GridTrackSize::Auto];
+    let tenth = LengthValue::Percent(0.1);
+    for (padding, margin) in [(tenth, px(0.)), (px(0.), tenth)] {
+        let mut item = style(Display::Block);
+        item.size[1] = px(60.);
+        item.padding[1] = padding;
+        item.margin[1] = margin;
+        item.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
+        let edits = [6, broken, unbroken].map(|words| Edit::Text(1, words));
+        assert_fresh(node(s.clone(), vec![text(item, broken)]), &edits);
+    }
+}
+
 /// `align-content` puts space before the first row and between the rows, so an edited row
 /// alone in its row starts where the browsers have it, not at the edge or a gap from the next.
 #[test]
@@ -319,6 +339,51 @@ fn an_edit_moves_or_grows_an_item_in_a_named_row() {
         let in_order = root([(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)]);
         assert_fresh(in_order, &edits.map(|s| Edit::Style(index, s)));
     }
+}
+
+/// A row is as high as the vertical text in it, not as that is wide.
+#[test]
+fn an_edit_keeps_the_height_of_a_row_with_vertical_text() {
+    let mut vertical = style(Display::Block);
+    vertical.writing.mode = WritingMode::VerticalRl;
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(40.))];
+    for turned in 0..4 {
+        let item = |n| {
+            let mut s = style(Display::Block);
+            if n == turned {
+                s = vertical.clone();
+            }
+            text(s, [3, 1, 2, 1][n])
+        };
+        let root = block(vec![node(grid.clone(), (0..4).map(item).collect())]);
+        for edited in 2..6 {
+            assert_fresh(
+                root.clone(),
+                &[Edit::Text(edited, 4), Edit::Text(edited, 1)],
+            );
+        }
+    }
+}
+
+/// Vertical text turns horizontal, and is then as high as its column is wide. It stays in the middle
+/// of a row that the text beside it holds open.
+#[test]
+fn text_that_turns_horizontal_stays_in_the_middle_of_its_row() {
+    let mut horizontal = style(Display::Block);
+    horizontal.align_self = AlignSelf::Center;
+    let mut vertical = horizontal.clone();
+    vertical.writing.mode = WritingMode::VerticalRl;
+    horizontal.leaf_sizing = LeafSizing::BlockText;
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(48.)); 2];
+    grid.grid_container.auto_flow.packing = GridPacking::Dense;
+    let mut items: Vec<_> = [2, 4, 3, 4, 2]
+        .map(|n| text(style(Display::Block), n))
+        .into();
+    items[2] = text(vertical, 3);
+    let root = block(vec![node(grid, items)]);
+    assert_fresh(root, &[Edit::Style(4, horizontal)]);
 }
 
 /// A column with a grid of twelve texts.
@@ -586,5 +651,76 @@ fn rows_share_what_a_small_flex_factor_leaves_after_an_edit() {
         let boxes = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
         let grids = boxes.iter().map(|b| b[0].2.height.raw() / 64);
         assert!(grids.eq(heights));
+    }
+}
+
+/// An item wider than its lane widens it only where the lane's minimum is automatic.
+#[test]
+fn a_lane_gets_or_loses_its_automatic_minimum() {
+    let lanes = |automatic: [bool; 2]| {
+        let mut lanes = grid(Display::GridLanes, 2);
+        lanes.size[0] = px(25.);
+        lanes.gap = [px(5.); 2];
+        for (column, automatic) in lanes.grid.columns.iter_mut().zip(automatic) {
+            if automatic {
+                *column = GridTrackSize::Fr(1.);
+            }
+        }
+        lanes
+    };
+    let ratio = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..style(Display::Block)
+    };
+    let all = [[false; 2], [true, false], [false, true], [true; 2]];
+    for second in [ratio, sized(LengthValue::Auto, px(5.))] {
+        for (first, then) in all.iter().flat_map(|a| all.iter().map(move |b| (*a, *b))) {
+            let items = vec![
+                node(sized(px(15.), LengthValue::Auto), vec![]),
+                node(second.clone(), vec![]),
+            ];
+            let page = node(style(Display::Block), vec![node(lanes(first), items)]);
+            assert_fresh(page, &[then, first].map(|to| Edit::Style(1, lanes(to))));
+        }
+    }
+}
+
+/// Rows as high as their content follow an edit in each of them, and take or lose a height to share.
+#[test]
+fn rows_as_high_as_their_content_follow_edits() {
+    use GridTrackSize::{Fr, MaxContent, MinContent};
+    for rows in [
+        [MinContent, Fr(1.), MinContent],
+        [MaxContent, MinContent, Fr(3.)],
+    ] {
+        for columns in [1, 2] {
+            let mut s = style(Display::Grid);
+            s.grid.columns = vec![GridTrackSize::Length(px(80.)); columns];
+            s.grid.rows = rows.to_vec();
+            let mut tall = s.clone();
+            tall.min_size[1] = px(300.);
+            let mut two = s.clone();
+            two.grid.rows[0] = Fr(1.);
+            // 0 grid > 1 to 6 texts
+            let items = (0..3 * columns).map(|_| text(style(Display::Block), 3));
+            let last = 3 * columns;
+            let edits = [
+                Edit::Text(1, 9),
+                Edit::Text(1, 1),
+                Edit::Text(1 + columns, 7),
+                Edit::Text(1 + columns, 1),
+                Edit::Text(last, 8),
+                Edit::Text(last, 3),
+                Edit::Style(0, tall),
+                Edit::Text(1 + columns, 5),
+                Edit::Style(0, s.clone()),
+                Edit::Text(1, 6),
+                Edit::Style(0, two),
+                Edit::Text(1, 2),
+                Edit::Style(0, s.clone()),
+                Edit::Text(last, 9),
+            ];
+            assert_fresh(node(s, items.collect()), &edits);
+        }
     }
 }

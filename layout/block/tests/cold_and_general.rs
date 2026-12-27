@@ -3,6 +3,8 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "cold_and_general/asked_again.rs"]
+mod asked_again;
 #[path = "cold_and_general/baseline_rows.rs"]
 mod baseline_rows;
 #[path = "cold_and_general/block_items.rs"]
@@ -13,6 +15,8 @@ mod calculations;
 mod captions;
 #[path = "cold_and_general/column_items.rs"]
 mod column_items;
+#[path = "cold_and_general/fitted_boxes.rs"]
+mod fitted_boxes;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
 #[path = "cold_and_general/flex_order.rs"]
@@ -27,6 +31,8 @@ mod grid_placement;
 mod image_widths;
 #[path = "cold_and_general/implicit_column.rs"]
 mod implicit_column;
+#[path = "cold_and_general/kept_heights.rs"]
+mod kept_heights;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
 #[path = "cold_and_general/keyword_widths.rs"]
@@ -47,6 +53,8 @@ mod scroll;
 mod tracks;
 #[path = "cold_and_general/unread_ratios.rs"]
 mod unread_ratios;
+#[path = "cold_and_general/vertical_text.rs"]
+mod vertical_text;
 #[path = "cold_and_general/widths_from_heights.rs"]
 mod widths_from_heights;
 

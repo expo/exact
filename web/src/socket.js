@@ -3,7 +3,8 @@ function readSocket(entry,spec,signal,current,publish,arm){
     const {resource,request}=entry;
     const protocol=new Headers(request.headers).get('Sec-WebSocket-Protocol');
     const socket=new WebSocket(request.url,protocol?[protocol]:[]);
-    /*send{*/entry.connection=socket;
+    /*development{*/socket.eventStream=resources[resource].family??resource;
+    /*}else{*//*}development*/    /*send{*/entry.connection=socket;
     /*}else{*//*}send*//*reconnect{*/entry.dropped=true;
     /*}else{*//*}reconnect*/signal.addEventListener('abort',()=>{
       socket.onopen=socket.onmessage=socket.onerror=socket.onclose=null;
@@ -18,7 +19,7 @@ function readSocket(entry,spec,signal,current,publish,arm){
       }catch(error){/*reconnect{*/entry.dropped=false;/*}else{*//*}reconnect*/reject(error);}
     }
     socket.onopen=()=>{/*reconnect{*/
-      entry.opened=performance.now();/*}else{*//*}reconnect*/
+      entry.opened=/*development{*/globalThis.exactClock?.now()??/*}else{*//*}development*/performance.now();/*}else{*//*}reconnect*/
       receive(()=>{if(spec.open)publish(spec.open);});
     };
     socket.onmessage=({data})=>receive(()=>{

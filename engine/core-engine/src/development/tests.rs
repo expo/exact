@@ -378,6 +378,66 @@ const SWITCH: &str = r#"component App:
       input type="checkbox" switch aria-label="Share" checked=shared change=toggle testId="toggle"
 "#;
 
+// A session without a host has no picture to copy, so AppKit's rules admit this plan.
+#[cfg(exact_host_appkit)]
+#[test]
+fn copied_elements_keep_the_action_order_and_name_one_mounted_node() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.clip","name":"Clip"},"grants":["clipboard.write"]}"#,
+    )
+    .unwrap();
+    let app = compile(
+        &dir,
+        r##"component App:
+  state rows = ["one"]
+  action copy:
+    copyText("before")
+    copyImage("#chart")
+    copyText("after")
+  action add:
+    rows = ["one", "two"]
+  action clear:
+    rows = []
+  view:
+    column:
+      button "Copy" press=copy testId="copy"
+      button "Add" press=add testId="add"
+      button "Clear" press=clear testId="clear"
+      for row in rows key=row:
+        column id="chart" testId=`chart-${row}` width=10 height=10
+"##,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let press = |engine: &mut CoreEngine, id: &str| {
+        let node = find(engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let copied = |engine: &mut CoreEngine| {
+        press(engine, "copy");
+        let mut items = Vec::new();
+        engine.take_clipboard_items(|text, node, generation| {
+            items.push((text.map(str::to_owned), node, generation));
+        });
+        engine.take_clipboard_items(|_, _, _| panic!("delivered twice"));
+        items
+    };
+    let text = |value: &str| (Some(value.to_owned()), 0, 0);
+    let chart = find(&mut engine, "chart-one");
+    let reader = engine.session.as_ref().unwrap().reader();
+    let slot = engine.view.numbers.resolve(&reader, chart).unwrap();
+    let image = (None, chart, engine.slot_generation(slot).unwrap());
+    assert_eq!(copied(&mut engine), [text("before"), image, text("after")]);
+    // The ID must name one mounted element.
+    for change in ["add", "clear"] {
+        press(&mut engine, change);
+        assert_eq!(copied(&mut engine), [text("before"), text("after")]);
+    }
+}
+
 #[test]
 fn repeated_control_edits_record_only_the_handlers_that_ran() {
     let dir = tempfile::tempdir().unwrap();
@@ -421,6 +481,59 @@ fn repeated_control_edits_record_only_the_handlers_that_ran() {
     assert_eq!(engine.post(Event::Press { node: blue }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.detail(turn).unwrap().handler, None);
+}
+
+#[test]
+fn a_test_presses_a_command_that_only_the_menu_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let check = |source: &str, presses: &[(&str, Verdict)]| {
+        std::fs::write(&entry, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&entry, "macos");
+        let Ok(contract::PortCompiled::Ordinary(plan, map)) = compiled else {
+            panic!("the app is not compiled");
+        };
+        let app = Compiled::mapped(plan, &map, dir.path()).unwrap();
+        let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+        engine.open("/").unwrap();
+        for (name, verdict) in presses {
+            let node = find(&mut engine, name);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(&engine.run(), verdict, "{name}");
+        }
+        assert_eq!(engine.state(&["size".into()]).unwrap(), ["2"]);
+    };
+    check(
+        r#"component App:
+  state size = 1
+  action grow:
+    size = size + 1
+  view:
+    button "Larger" -exact-menu="view only" press=grow testId="grow"
+"#,
+        &[("grow", Verdict::Accepted)],
+    );
+    // A hidden part of the page takes its commands away.
+    check(
+        r#"component App:
+  state size = 1
+  state open = true
+  action grow:
+    size = size + 1
+  action fold:
+    open = false
+  view:
+    column:
+      column display=(open ? "flex" : "none"):
+        button "Larger" -exact-menu="view only" press=grow testId="grow"
+      button "Fold" press=fold testId="fold"
+"#,
+        &[
+            ("grow", Verdict::Accepted),
+            ("fold", Verdict::Accepted),
+            ("grow", Verdict::Dropped),
+        ],
+    );
 }
 
 #[test]
@@ -509,13 +622,13 @@ fn change_only_switch_press_does_not_toggle_back_under_exact_native() {
         ),
         Verdict::Queued
     );
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(turn).unwrap().handler, None);
 
     let direct_turn = engine.next_turn_index();
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(direct_turn).unwrap().handler, None);
 }
@@ -777,6 +890,11 @@ component Boats(catches: Catch[]):
         );
         let refusal = engine.detail(turn).unwrap().refusal.clone().unwrap();
         assert!(refusal.ends_with("app.contract:8:3)"), "{refusal}");
+        let shown = engine.turn_error(Verdict::CommitRefused);
+        assert!(
+            shown.starts_with("turn CommitRefused. derive `twins` refused because "),
+            "{shown}"
+        );
         logged.extend(std::iter::from_fn(|| engine.next_limit()).take(2));
         let node = find(&mut engine, "again");
         engine.post(Event::Press { node });
@@ -786,5 +904,53 @@ component Boats(catches: Catch[]):
     assert!(
         logged[0].contains("twins") && logged[0].contains("65,536 list steps"),
         "{logged:?}"
+    );
+}
+
+#[test]
+fn a_live_session_finds_the_element_of_the_open_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"routes nav:
+  tab first "/" First
+  tab second "/second" Second
+  notfound render=build
+
+component App:
+  action openSecond:
+    nav = select(nav, "second")
+  view:
+    column:
+      outlet
+      button "Second" press=openSecond testId="open"
+
+component First:
+  view:
+    column:
+      text "First" testId="page"
+      text "Only here" testId="only"
+
+component Second:
+  view:
+    text "Second" testId="page"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::from_app(&entry, 1).unwrap();
+    engine.open("/").unwrap();
+    let first = find(&mut engine, "page");
+    let only = find(&mut engine, "only");
+    let node = find(&mut engine, "open");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let second = find(&mut engine, "page");
+    assert_ne!(second, first);
+    assert_eq!(engine.texts(second).unwrap(), ["Second"]);
+    assert_eq!(
+        find(&mut engine, "only"),
+        only,
+        "a hidden element is still found"
     );
 }

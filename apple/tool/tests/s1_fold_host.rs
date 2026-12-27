@@ -163,6 +163,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let sidebar = if hinge {
         concat!(
             include_str!("../../panes/TabSidebar.swift"),
+            include_str!("../../tabs/SidebarDelegate.swift"),
             include_str!("../../swift/ControllerBar.swift")
         )
     } else {
@@ -448,8 +449,12 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     if stdout.contains("ANIMATED_SCROLL_EXECUTED") {
         seeds.extend(animated.into_iter().map(|(b, e, i)| (b, e, i, None)));
     }
-    let markers = ["DIRECT_ROWS_PASSED", "FOLD_APPLIER_PASSED"];
-    let required = if has_ios_27_1 { 2 } else { 1 };
+    let markers = [
+        "DIRECT_ROWS_PASSED",
+        "MOVED_BOXES_PASSED",
+        "FOLD_APPLIER_PASSED",
+    ];
+    let required = if has_ios_27_1 { 3 } else { 2 };
     check(&applier_bin, &markers[..required]);
     let mut failures = 0;
     for (seed, expected, ios_27_1_only, case) in seeds {

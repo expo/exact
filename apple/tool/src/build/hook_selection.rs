@@ -1,9 +1,12 @@
 //! Which hooks a plan, its options and a fixture app select.
 use super::super::{core_archive::CoreArchivePlan, core_product, Options, SwiftFiles};
 use super::{fades_disabled, swift, window_hooks, SwiftHooks};
-use crate::selection;
+use crate::{root, selection, Result};
 use exact_schema::PropId;
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 impl SwiftHooks {
     pub(in super::super) fn configure_window_hosts(
@@ -24,6 +27,7 @@ impl SwiftHooks {
             self.material && (reloadable || selection::material_container(plan));
         self.route_zoom = navigation
             && (reloadable || selection::native_property(plan, &[PropId::NavigationSource]));
+        self.shared_elements = navigation && (reloadable || exact_core_plan::shared_elements(plan));
         self.moving_mounts = reloadable
             || navigation
             || selection::moving_mounts(plan)
@@ -39,11 +43,14 @@ impl SwiftHooks {
         self.undo_button = reloadable || selection::undo_button(plan);
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
+        self.access_options = reloadable || exact_core_plan::access_options(plan);
+        self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
         self.modal_sheets = navigation && reloadable || sheets;
+        self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
         self.sheet_options = window_hooks::sheet_options(plan);
@@ -98,11 +105,43 @@ impl SwiftHooks {
             menus && self.images => [include_str!("../../../swift/MenuSymbol.swift")];
             menus && !self.images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
             !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n@inline(__always) func refreshButtonMenus(_ host: SessionView) {}\n"];
+            menus && contexts && !self.hrefs => ["extension Snapshot { @inline(__always) func hrefValue(_ id: UInt32) -> String { \"\" } }\n"];
             !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
         }
     }
 
     /// Link the checks that a simulator test of text reads in its own fixture app.
+    /// Adds what VoiceOver reads and does in the app.
+    pub(in super::super) fn attach_accessibility(
+        &self,
+        out: &Path,
+        plan: &exact_plan::Plan,
+        (images, reloadable): (bool, bool),
+        sources: &mut Vec<PathBuf>,
+    ) -> Result<()> {
+        if !self.accessibility {
+            return Ok(());
+        }
+        let accessibility = swift(
+            images,
+            exact_scene_images::ACCESSIBILITY_SWIFT,
+            exact_scene::ACCESSIBILITY_SWIFT,
+        );
+        let file = out.join("SceneAccessibility.swift");
+        fs::write(&file, accessibility)?;
+        sources.push(file);
+        sources.push(root().join("apple/accessibility/Accessibility.swift"));
+        let default_focus = reloadable || exact_core_plan::default_focus(plan);
+        sources.swift(default_focus, "accessibility/DefaultFocus");
+        let focus = reloadable || selection::accessibility_focus(plan);
+        sources.swift(focus, "accessibility/AccessFocus");
+        sources.group("", &selection::element_access(plan, reloadable));
+        if self.accessibility_acceptance {
+            sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
+        }
+        Ok(())
+    }
+
     pub(in super::super) fn select_text_checks(
         &mut self,
         app: &str,
@@ -115,6 +154,8 @@ impl SwiftHooks {
         self.atom_press_checks = app == "press-atoms" && config.atom_press;
         self.run_checks = app == "inline-runs" && pads_runs;
         self.fit_checks = app == "fitting-text";
+        self.leaving_checks = app == "leaving-field";
+        self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
         for (linked, file) in [
@@ -123,6 +164,8 @@ impl SwiftHooks {
             (self.atom_press_checks, "AtomPressChecks"),
             (self.run_checks, "RunChecks"),
             (self.fit_checks, "FitChecks"),
+            (self.leaving_checks, "LeavingChecks"),
+            (self.language_checks, "LanguageChecks"),
             (self.selected_run_checks, "SelectedRunChecks"),
             (self.measured_checks, "MeasuredChecks"),
         ] {
@@ -195,6 +238,10 @@ impl SwiftHooks {
                 | "tab-hints"
                 | "editor-hints"
                 | "disclosure-access"
+                | "input-labels"
+                | "access-focus"
+                | "button-value"
+                | "activation-point"
         );
         self.notes_acceptance = development && app == "notes" && !is_resident;
         self.captured_input_acceptance = simulator

@@ -4,10 +4,13 @@ use super::*;
 
 #[path = "watch_state.rs"]
 mod watch_state;
+#[path = "widgets/values.rs"]
+mod widget_values;
 
+#[derive(Debug)]
 /// A product with a session archive of its own: Hello on the incremental core, the same
 /// build with the current engine in the core's place, or the stampable `dev-device` host
-/// linked against `exact_core_link::dynamic(StyleColumn::Web)` (LLP 1242 D2.2).
+/// linked against `exact_core_link::apple_window(false, images)` (LLP 1242 D2.2).
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Own {
     Core,
@@ -32,12 +35,15 @@ impl Own {
     }
 }
 
+#[derive(Debug)]
 /// What a build holds of a product with a session archive of its own: which of the pair
 /// it is, if either, whether it reports the host's launch mark on a device, and the core
 /// links generated for its plan.
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    /// The module host stays on this machine ([`push_quick`]).
+    pub(super) quick: bool,
     pub(super) account_files: bool,
     pub(super) packages: super::native_views::local::Packages,
     pub(super) config: CoreArchivePlan,
@@ -50,10 +56,14 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
+    /// One of them has kind `module`.
+    pub(super) module_tasks: bool,
     /// The watch app that this build embeds.
     pub(super) watch: Option<contract::WatchEntry>,
     /// The app's id and the states that it sends to its watch app.
     pub(super) watch_state: Option<(String, Vec<String>)>,
+    /// The Swift with which the app reads the choices of its placed widgets.
+    pub(super) placed_widgets: Option<String>,
     pub(super) links: Option<String>,
     pub(super) delivery: Option<delivery::LinkedValues>,
 }
@@ -154,7 +164,7 @@ pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
 }
 
 /// Build the stampable unsigned physical-device development host (`dev-device`,
-/// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Web`, live clock, and
+/// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Ios`, live clock, and
 /// unconditional `URLSession` transport, compiled without `-D RESIDENT` (LLP 1242 D2.2).
 pub fn build_dev_device() -> Result<Product> {
     hello(Options::development(false), Own::DynamicCore, false)
@@ -181,7 +191,7 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
-            BuildAction::ModuleHost(_) => (Some(Own::DynamicCore), false),
+            BuildAction::ModuleHost(..) => (Some(Own::DynamicCore), false),
             BuildAction::LinkPath { core: true, .. } | BuildAction::LinkSimulatorApp => {
                 (Some(Own::Core), false)
             }
@@ -193,9 +203,10 @@ impl Selected {
         };
         Self {
             own,
-            module_host: matches!(action, BuildAction::ModuleHost(_)),
+            module_host: matches!(action, BuildAction::ModuleHost(..)),
             observed,
             stress_lab: own == Some(Own::Tier2),
+            quick: matches!(action, BuildAction::ModuleHost(_, true)),
             ..Self::default()
         }
     }
@@ -205,6 +216,7 @@ impl Selected {
         if self.watch_state.is_some() {
             manifest.admit_watch_sync(true)?;
         }
+        self.config.uikit.widget_values = false;
         self.own = None;
         Ok(())
     }
@@ -222,6 +234,11 @@ impl Selected {
     /// Whether the product selects the Tier-2 inline text stack (`LLP 1186.003` D4).
     pub(super) fn is_tier2(&self) -> bool {
         self.own == Some(Own::Tier2)
+    }
+
+    fn uses_local_provider(&self, plan: &exact_plan::Plan) -> bool {
+        (!self.account_files && native_views::local::has_calls(plan))
+            || native_views::local::has_views(plan)
     }
 
     pub(super) fn select_app_providers(
@@ -242,21 +259,20 @@ impl Selected {
         }
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.button_hints = selection::control_hints(plan);
+        self.config.access_options = exact_core_plan::access_options(plan);
+        self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
         self.config.uikit.remote_tab_icons =
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
-        let local = (!self.account_files && super::native_views::local::has_calls(plan))
-            || super::native_views::local::has_views(plan);
-        reject_if!(local && !standalone =>
-            "Local Swift providers require a standalone UIKit app".into());
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        self.background_tasks = manifest
-            .get("background_tasks")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|entries| !entries.is_empty());
+        let tasks = manifest["background_tasks"].as_array();
+        self.background_tasks = tasks.is_some_and(|entries| !entries.is_empty());
+        self.module_tasks =
+            tasks.is_some_and(|entries| entries.iter().any(|task| task["kind"] == "module"));
         reject_if!(self.background_tasks && !per_app =>
             "background_tasks require a per-app standalone UIKit product with ExactBackgroundAdapter linked".into());
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_wakelock(plan) {
@@ -266,6 +282,14 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
             reject_if!(!per_app => message.into());
             self.config.sounds = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.reader = true;
+            self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
+            self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
+                || reader::opens_at_a_place(plan);
+            self.config.document_commands = exact_core_plan::document_commands_required(plan);
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
@@ -283,10 +307,6 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.uikit.orientationlock = true;
         }
-        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
-            reject_if!(!per_app => message.into());
-            self.config.geometry_observers = true;
-        }
         let hatches = self.packages.has_hatches() || selection::scroll_edge_bar(plan);
         self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
@@ -295,17 +315,20 @@ impl Selected {
         if !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
-            && !local
+            && self.config.event_streams.is_empty()
+            && !self.uses_local_provider(plan)
             && !self.config.uikit.field_decorations
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
-            && !self.config.geometry_observers
+            && !(standalone && self.config.geometry_observers)
             && !(standalone && self.config.list_selection)
             && !screen
             && !self.config.sounds
+            && !self.config.reader
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
+            && !(per_app && exact_core_plan::text_language(plan))
         {
             return Ok(());
         }
@@ -332,8 +355,12 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.apple_backdrop =
+            super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
+        self.config.modal_panels =
+            resident || self.is_dynamic_core() || selection::modal_panels(plan);
         self.config.text_popover =
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
@@ -343,10 +370,17 @@ impl Selected {
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
-        let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
+        let app_host = !resident && !origin && !has_canvas;
+        reject_if!(!app_host && self.uses_local_provider(plan) =>
+            "Local Swift providers require a standalone UIKit app".into());
+        let standalone = app_host && !self.config.worlds;
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.geometry_observers = true;
         }
         if let Some((_, message)) = choice {
             reject_if!(!standalone => message.into());
@@ -420,6 +454,9 @@ impl Selected {
             sources.push(root().join("apple/selection/GlyphLayout.swift"));
             sources.push(root().join("apple/selection/GlyphInks.swift"));
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
+            let holds = |file: &PathBuf| file.ends_with("selection/InlineControls.swift");
+            let controls = sources.iter().any(holds);
+            sources.swift(controls, "selection/GlyphControls");
             sources.swift(self.has_tier2_stress_lab(), "tests/swift/Tier2StressLab");
         }
     }
@@ -561,6 +598,7 @@ impl Selected {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
+        self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);
@@ -580,7 +618,7 @@ impl Selected {
             self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
-            self.config.uikit.activities = exact_core_plan::host_facts::reads_push_start(plan);
+            self.config.uikit.activities = exact_core_plan::uses_activities(plan);
             self.config.root_settings = plan.root_settings_required();
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);
@@ -674,7 +712,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         *registry += &format!("let exact_images_sizes = {symbol}\n");
     }
 
-    fn ios_plan(
+    pub(super) fn ios_plan(
         &self,
         development: bool,
         (catalogue, target, piece): (&str, &str, &str),
@@ -683,6 +721,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         CoreArchivePlan {
             target: target.into(),
             development,
+            quick: development && target.ends_with("-sim"),
             catalogue: catalogue.into(),
             piece: piece.into(),
             tier2: self.is_tier2(),
@@ -782,6 +821,10 @@ mod orientationlock_tests;
 #[cfg(test)]
 #[path = "audio_tests.rs"]
 mod audio_tests;
+
+#[cfg(test)]
+#[path = "beside_drawing_tests.rs"]
+mod beside_drawing_tests;
 
 #[cfg(test)]
 #[path = "hatches_tests.rs"]

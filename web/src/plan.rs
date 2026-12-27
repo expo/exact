@@ -310,7 +310,7 @@ pub(crate) struct Facts {
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
     dialog_arguments: Cell<Option<Box<Facts>>>,
-    pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
+    pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
     pub(crate) split_custom_writer: OnceCell<bool>,
@@ -325,6 +325,7 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) option_lines: OnceCell<BTreeSet<usize>>,
     pub(crate) formats: OnceCell<BTreeSet<crate::formats::Form>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
@@ -792,7 +793,7 @@ impl<'p> Plan<'p> {
             .iter()
             .filter_map(|m| m.then)
             .chain(self.mutation_failures.iter().map(|row| row.action))
-            .chain(self.selection_actions())
+            .chain(self.result_actions())
             .chain(crate::webmcp::actions(self))
     }
 

@@ -183,7 +183,8 @@ impl GridFrame {
         let reads_height = child.part != Some(BoxPart::TableCell);
         let waits_for_rows = reads_height
             && !self.stacks_items()
-            && (child.leaf_sizing.is_replaced() || holds_row_dependent(ctx, item));
+            && (child.leaf_sizing.is_replaced()
+                || holds_row_dependent(ctx, item, self.known_area_height(item).is_some()));
         let (block_basis, definite_block) = if !waits_for_rows {
             (
                 self.known_area_height(item)
@@ -514,7 +515,9 @@ impl GridFrame {
             } else if reads_row || replaced && style.uses_stretch(1) {
                 self.column_review.get_or_insert(ColumnReview::ReplacedOnly);
                 ColumnInput::Remeasure
-            } else if !self.stacks_items() && holds_row_dependent(ctx, item) {
+            } else if !self.stacks_items()
+                && holds_row_dependent(ctx, item, self.known_area_height(item).is_some())
+            {
                 self.column_review = Some(ColumnReview::RowArea);
                 ColumnInput::Remeasure
             } else {

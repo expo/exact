@@ -79,6 +79,24 @@ opt-level = "s"
     repository
 }
 
+#[test]
+fn rustc_paths_are_relative_to_the_remapped_root() {
+    let repo = repository();
+    let dir = repo.0.join(PROVIDER);
+    let files = inputs(dir.parent().unwrap()).unwrap();
+    let provider = crate::local::rust::build::Provider::new(dir, files).unwrap();
+    let expected = Path::new("modules/barcode/rust/lib.rs");
+    for name in [
+        r"\apps\shop\modules\barcode\rust\lib.rs",
+        "/apps/shop/modules/barcode/rust/lib.rs",
+    ] {
+        assert_eq!(provider.source(name).as_deref(), Some(expected));
+    }
+    let reader = dunce::canonicalize(repo.0.join("crates/reader/src/lib.rs")).unwrap();
+    assert_eq!(provider.source("crates/reader/src/lib.rs"), Some(reader));
+    assert_eq!(provider.source("entry.rs"), None);
+}
+
 fn record(repository: &Path) -> Release {
     let app = repository.join("apps/shop");
     let record = |target| release_for(&app, target, "shop", &[ID]).unwrap();
@@ -352,7 +370,7 @@ fn the_build_moves_a_provider_with_its_dependencies_and_profile() {
 }
 
 #[test]
-fn a_rust_provider_answers_async_and_read_operations_only() {
+fn a_rust_provider_answers_calls_and_streams() {
     let repository = repository();
     let app = repository.0.join("apps/shop");
     let generate = |declaration: &str, target| {
@@ -380,10 +398,6 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
         (
             "  present decode(text: string) -> bool\n",
             "Change `present decode`",
-        ),
-        (
-            "  stream codes: string latest-value\n",
-            "sends streams on Android alone, so ios refuses `stream codes`",
         ),
         ("  value ready: boolean\n", "ios refuses `value ready`"),
         (
@@ -424,27 +438,84 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
     assert!(error.unwrap_err().contains(expected));
 
     let codes = "  stream codes(from: string): Codes lossless(3)\n";
-    let api = generate(codes, Target::Android).unwrap();
-    for part in [
-        "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
-        "Operations::codes(self,context,args,context.sender()?)",
-        r#""codes" => &["from"],"#,
+    for target in [
+        Target::Ios,
+        Target::Macos,
+        Target::Android,
+        Target::Linux,
+        Target::Windows,
     ] {
-        assert!(api.contains(part), "{api}");
+        let api = generate(codes, target).unwrap();
+        for part in [
+            "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
+            "Operations::codes(self,context,args,context.sender()?)",
+            r#""codes" => &["from"],"#,
+        ] {
+            assert!(api.contains(part), "{api}");
+        }
     }
+    let lists = "  async decode(texts: string[], at: number?) -> string\n";
+    for target in [Target::Linux, Target::Windows] {
+        let api = generate(lists, target).unwrap();
+        assert!(api.contains("pub texts: Vec<String>,") && api.contains("pub at: Option<f64>,"));
+    }
+    for target in [Target::Ios, Target::Android] {
+        let error = generate(lists, target).unwrap_err();
+        assert!(error.contains("argument decode.texts"), "{error}");
+    }
+
     let sender = "type Sender = { id: string }\nmodule:\n  stream codes: Sender lossless(3)\n";
     let sender = meter_schema(sender);
     for api in [
         crate::codegen::generate_rust_provider(&sender, Target::Android),
         crate::codegen::generate_windows(&sender),
+        crate::codegen::generate_linux(&sender),
     ] {
         assert!(api.unwrap_err().contains("Rename the type `Sender`"));
+    }
+
+    let asks = |grant| {
+        meter_schema(&format!(
+            "module:\n  requires {grant}\n  read cell() -> string\n"
+        ))
+    };
+    let provide = |grant| crate::codegen::generate_rust_provider(&asks(grant), Target::Windows);
+    assert!(provide("clipboard.write").is_ok() && provide("device.screen-capture").is_ok());
+    for api in [
+        provide("media.camera"),
+        crate::codegen::generate_windows(&asks("media.camera")),
+    ] {
+        assert!(api
+            .unwrap_err()
+            .contains("only `clipboard.write` and `device` grants"));
     }
 }
 
 #[allow(dead_code)]
 #[path = "../../../../rust-runtime/module.rs"]
 mod runtime;
+
+#[test]
+fn a_thread_that_cannot_start_answers_with_the_system_error() {
+    use runtime::{later, Json};
+    use std::{io, sync::mpsc};
+
+    struct Reply(mpsc::Sender<Result<Json, String>>);
+    impl later::Reply for Reply {
+        fn cancelled(&self) -> bool {
+            false
+        }
+        fn give(self: Box<Self>, result: Result<Json, String>) {
+            self.0.send(result).unwrap();
+        }
+    }
+
+    let (sender, answer) = mpsc::channel();
+    let error = io::Error::from(io::ErrorKind::WouldBlock);
+    let reason = error.to_string();
+    later::dispatch(Box::new(Reply(sender)), |_| Err(error));
+    assert_eq!(answer.recv().unwrap(), Err(reason));
+}
 
 #[test]
 fn a_provider_reads_only_the_canonical_text_of_bytes() {
@@ -457,11 +528,12 @@ fn a_provider_reads_only_the_canonical_text_of_bytes() {
         (&[251, 255], "+/8="),
         (&[251, 255, 254], "+//+"),
     ] {
-        assert_eq!(Json::from(bytes.to_vec()), Json::String(text.into()));
+        assert_eq!(runtime::base64(bytes), text);
         assert_eq!(read(text).unwrap(), bytes);
     }
     for length in 0..=all.len() {
         let bytes = &all[all.len() - length..];
+        assert_eq!(read(&runtime::base64(bytes)).unwrap(), bytes);
         assert_eq!(Json::from(bytes.to_vec()).to_bytes().unwrap(), bytes);
     }
     let others = "A AA AAA AAA== = == ==== A=== AA=A AA==AAAA AB== AAB= -_-_ éé".split(' ');
@@ -504,7 +576,7 @@ pub mod desktop {
         pub trait View {
             fn child(&self) -> gtk::Widget;
             fn apply(&mut self, props: &Props) -> Result<(), String>;
-            fn dispatch(&mut self, name: &str, fields: &Fields) -> Result<(), String>;
+            fn dispatch(&mut self, name: &str, fields: &Fields) -> Result<Json, String>;
         }
         pub struct Bindings {
             pub package: &'static str,
@@ -530,7 +602,7 @@ fn moved(card: ExactId_Card, deck: ExactId_Deck, rest: Vec<ExactId_Card>) -> Mov
 "#;
 
 const VIEW: &str = r#"
-use super::api::card_panel::{Command, Events, Implementation, Props};
+use super::api::card_panel::{Command, Events, Implementation, Props, TopArgs, UndoArgs};
 use crate::exact_linux::desktop::views::gtk::Widget;
 pub struct CardPanel(Events);
 impl Implementation for CardPanel {
@@ -541,6 +613,11 @@ impl Implementation for CardPanel {
         assert_eq!(card, ExactId_Card("02".into()));
         self.0.emit_picked(ExactId_Deck("d1".into()));
     }
+    fn undo(&mut self, args: UndoArgs) -> Result<Moved, String> {
+        if args.strokes > 1.0 { return Err("one stroke".into()); }
+        Ok(moved(ExactId_Card("01".into()), ExactId_Deck("d1".into()), vec![]))
+    }
+    fn top(&mut self, _: TopArgs) -> Result<Option<ExactId_Card>, String> { Ok(None) }
 }
 "#;
 
@@ -571,7 +648,13 @@ fn main() {
 const SHOW: &str = r#"
     let mut view = api::UI.views[0].1(exact_linux::desktop::views::Events);
     view.apply(&[("card".to_string(), "01".to_string())].into()).unwrap();
-    view.dispatch("select", &Fields::from([("card".into(), text("02"))])).unwrap();
+    let selected = view.dispatch("select", &Fields::from([("card".into(), text("02"))]));
+    assert_eq!(selected, Ok(Json::Null));
+    let mut undo = |strokes| view.dispatch("undo", &Fields::from([("strokes".into(), Json::Number(strokes))]));
+    let Ok(Json::Object(undone)) = undo(1.0) else { panic!("undo answers with a record") };
+    assert_eq!((undone.len(), &undone["deck"]), (4, &text("d1")));
+    assert_eq!(undo(2.0), Err("one stroke".into()));
+    assert_eq!(view.dispatch("top", &Fields::new()), Ok(Json::Option(None)));
 "#;
 
 #[test]
@@ -587,6 +670,8 @@ module:
     prop card: Id<Card>
     event picked(deck: Id<Deck>)
     command select(card: Id<Card>) once
+    command undo(strokes: number) -> Moved once
+    command top() -> option<Id<Card>> once
 ";
     let portable =
         crate::codegen::generate_rust_provider(&meter_schema(source), Target::Android).unwrap();

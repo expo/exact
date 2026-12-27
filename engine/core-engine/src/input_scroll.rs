@@ -2,7 +2,7 @@
 //! 1,500-line source cap).
 use super::*;
 use exact_core_plan::lists::WindowTarget;
-use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend};
+use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend, Scrollsnapchange};
 
 fn finite(field: &str) -> Option<f64> {
     field.parse::<f64>().ok().filter(|n| n.is_finite())
@@ -25,8 +25,8 @@ enum Along {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Read the retained host offset after a refused scroll without sending another input.
-    #[cfg(debug_assertions)]
+    /// Read the retained host offset without sending another input.
+    #[cfg(any(debug_assertions, not(exact_core_product)))]
     #[doc(hidden)]
     pub fn probe_window_position(&self, node: u32) -> Option<ScrollPosition> {
         let (session, id) = self.mounted_node(node)?;
@@ -72,7 +72,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         // An action can ask for the position in the middle of a gesture.
-        if self.reads_scroll_metrics() {
+        if self.reads_scroll_metrics() || session.moves_visible_rows(id) {
             return None;
         }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
@@ -345,14 +345,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             session
                 .handler(id, Scroll)
                 .or_else(|| session.handler(id, Scrollend))
+                .or_else(|| session.handler(id, Scrollsnapchange))
                 .or_else(|| Self::swipe_toggle(session, id))?;
             if SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some() {
                 return None;
             }
             session.core().computed_style(id)
         };
+        // A list inside a shelf shows other rows as the shelf moves.
+        let moves = || {
+            let (session, id) = self.mounted_node(node)?;
+            (session.moves_visible_rows(id) && !self.holds_window(node))
+                .then(|| session.core().computed_style(id))?
+        };
         SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && listener().is_some_and(|s| s.horizontal_scroll())
+            || moves().is_some_and(|s| s.horizontal_scroll())
+    }
+
+    /// Whether `node` is the scroll that shows a row and hides its Delete.
+    pub fn hides_delete(&self, node: u32) -> bool {
+        let site = |(session, id): (&Session<DATA, SELECT>, SlotId)| session.node_site(id);
+        let site = self.mounted_node(node).and_then(site);
+        site.is_some_and(|site| {
+            exact_core_plan::swipes::is_delete_row(&self.plan, &self.plan.node(site))
+        })
     }
 
     /// The action that hears a row's swipe actions open and close.
@@ -423,6 +440,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(Some(outcome.position))
     }
 
+    #[cfg(all(exact_host_appkit, exact_native, not(exact_core_no_std)))]
+    fn pending_row_reveal(&self, list: SlotId) -> bool {
+        use crate::host_commands::RevealTarget;
+        Self::HOST_REVEALS
+            && self.window.pending_host_commands.iter().any(|command| {
+                let HostCommand::Reveal(RevealTarget::Row(row), _) = command else {
+                    return false;
+                };
+                let session = self.session.as_ref().unwrap();
+                // A section can stand between the row and its list.
+                let parent = |id| session.core().layout_output(id)?.parent;
+                core::iter::successors(parent(*row), |&id| parent(id))
+                    .find(|&id| session.list_total_count(id).is_some())
+                    == Some(list)
+            })
+    }
+
     fn scroll(
         &mut self,
         node: u32,
@@ -438,10 +472,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .numbers
             .resolve(&reader, node)
             .ok_or(Verdict::AppRefused)?;
-        if !matches!(
+        let scrolls = matches!(
             self.view.sites.site(session.core(), id),
             Some((Kind::Scroll, _))
-        ) {
+        );
+        #[cfg(exact_engine_development)]
+        let scrolls = scrolls || self.test_scrolls(node);
+        if !scrolls {
             return Err(Verdict::AppRefused);
         }
         if self.covers(id, node) {
@@ -511,6 +548,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         offset: at.clamp(0., maximum),
                         maximum,
                     });
+                // A report of the previous clip can reach the worker after a keyed
+                // reveal mounted its row. The listener still sees the movement, but
+                // refilling here would unmount the target before AppKit receives it.
+                #[cfg(all(exact_host_appkit, exact_native, not(exact_core_no_std)))]
+                if native_maximum.is_some() && self.pending_row_reveal(id) {
+                    let Some(shown) = native else { return Ok(None) };
+                    self.session
+                        .as_mut()
+                        .unwrap()
+                        .observe_native_offset(id, shown.offset);
+                    self.view.forget_frames();
+                    let dispatched =
+                        self.scroll_action(id, offset, shown, 0., Along::Column, writes)?;
+                    return Ok(Some(outcome(shown, shown.offset != offset, dispatched)));
+                }
                 if let Some(position) = native {
                     at = position.offset;
                 }
@@ -630,25 +682,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let left = horizontal && style.scrolls_left();
         drop(style);
         let flip = |at: f64| if left { maximum - at } else { at };
-        let previous = self.view.numbers.reported_scroll_offset(id);
-        let next = apply(flip(previous.max(0.)), maximum)?;
+        let (previous, last_reported) = self.view.numbers.scroll_offsets(id);
+        let next = apply(flip(previous), maximum)?;
         let ends = matches!(motion, ScrollMotion::Start | ScrollMotion::End);
         let next = if ends { flip(next) } else { next };
         let shown = next.clamp(0.0, maximum);
         let offset = flip(shown);
+        // A host can rest on the whole pixel after a fractional end.
+        let elastic = next < 0. || next >= maximum + 1.;
         let reported = if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 }
             && native_maximum.is_some()
             && !horizontal
-            && next < 0.
+            && elastic
             && session.handler(id, Scroll).is_some()
         {
             next
         } else {
             offset
         };
-        self.view.numbers.remember_offset(id, reported);
-        if previous != reported {
+        self.view.numbers.remember_offsets(id, offset, reported);
+        if previous != offset {
             self.view.forget_frames();
+            if session.moves_visible_rows(id) {
+                self.view.status.scrolled(session.core());
+            }
         }
         let observed = ScrollPosition {
             offset: reported,
@@ -659,16 +716,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             Along::Column
         };
-        let prior_action = self.scroll_action(id, previous, observed, 0., axis, writes)?;
+        let prior_action = self.scroll_action(id, last_reported, observed, 0., axis, writes)?;
         let position = ScrollPosition {
             offset: shown,
             maximum,
         };
-        Ok(Some(outcome(
-            position,
-            previous.max(0.) != offset,
-            prior_action,
-        )))
+        // A drag along the other axis alone leaves the last report unset.
+        let crossed = cfg!(not(exact_core_product)) && last_reported.is_nan();
+        let moved = previous != offset || crossed;
+        Ok(Some(outcome(position, moved, prior_action)))
     }
 
     /// Where the children of a scroller end, from the start of its port.
@@ -712,12 +768,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Ok(false);
         };
         let horizontal = !matches!(axis, Along::Column);
-        let (left, top) = match axis {
+        #[allow(unused_mut)]
+        let (mut left, mut top) = match axis {
             // CSSOM View counts down from 0 where the content continues to the left.
             Along::Row { left: true } => (0. - position.offset, 0.),
             Along::Row { left: false } => (position.offset, 0.),
             Along::Column => (0., position.offset),
         };
+        #[cfg(not(exact_core_product))]
+        match horizontal {
+            true => top += self.view.numbers.crossed(id),
+            false => left += self.view.numbers.crossed(id),
+        }
         let (x, y) = (Value::Number(left), Value::Number(top));
         // Contract accepts the two offsets and an optional trailing ScrollEvent.
         let params = self.plan.action(handler.action).params.len;
@@ -796,6 +858,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // A window can move within the mounted rows without a scene edit.
             self.view.forget_frames();
             let session = self.session.as_ref().unwrap();
+            session.forget_quiet_rows(id);
             self.view.status.scrolled(session.core());
             if let Some(kind) = frame.edge {
                 if matches!(target, WindowTarget::NativeClip) {

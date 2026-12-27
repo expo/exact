@@ -66,6 +66,28 @@ fn default_focus() {
 }
 
 #[test]
+#[ignore = "reads the names that Voice Control takes for a button in an AppKit window"]
+fn input_labels() {
+    exercise_list_fixture(
+        false,
+        "InputLabels",
+        include_str!("../../../../apple/tool/tests/accessibility/input-labels.contract"),
+        include_str!("InputLabelsWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "reads the value of a button beside its name in an AppKit window"]
+fn button_value() {
+    exercise_list_fixture(
+        false,
+        "ButtonValue",
+        include_str!("../../../../apple/tool/tests/accessibility/button-value.contract"),
+        include_str!("ButtonValueWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "reads merged summaries in an AppKit window as their background and count change"]
 fn merged_names() {
     exercise_list_fixture(
@@ -162,7 +184,10 @@ fn press_look() {
             worker,
             "PressLook",
             include_str!("press-look.contract"),
-            include_str!("PressLook.swift"),
+            concat!(
+                include_str!("PressRecorder.swift"),
+                include_str!("PressLook.swift")
+            ),
         );
     }
 }
@@ -179,6 +204,43 @@ fn headings_and_descriptions() {
             "Headings",
             contract,
             include_str!("HeadingsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "samples the panel in an offscreen AppKit window"]
+fn dialog_backdrop() {
+    exercise_list_fixture(
+        false,
+        "DialogBackdrop",
+        include_str!("../../../../apple/tool/tests/alerts/backdrop.contract"),
+        include_str!("DialogBackdrop.swift"),
+    );
+}
+
+#[test]
+#[ignore = "sends keys to the editor in a route sheet and to its presenter on return"]
+fn sheet_return() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SheetReturn",
+            include_str!("sheet-return.contract"),
+            include_str!("SheetReturn.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens one dialog as a sheet and as a popover under an inert parent"]
+fn modal_popover() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ModalPopover",
+            include_str!("../../../../apple/tool/tests/dialog_access/modal-popover.contract"),
+            include_str!("ModalPopover.swift"),
         );
     }
 }

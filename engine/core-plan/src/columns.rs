@@ -82,6 +82,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
+        || support::KEYBOARD_ACCESSORY
+        || support::WRITING_SUGGESTIONS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
     {
         support::held_kind

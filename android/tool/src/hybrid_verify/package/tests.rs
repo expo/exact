@@ -68,20 +68,21 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     let config = r#"{"app":{"id":"com.exact.test","name":"Test","version":"2.4","buildNumber":"17"},
         "host":{"android":{"minSdkVersion":30}}}"#;
     fs::write(stage.join("app.json"), config).unwrap();
-    check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
+    let plan = Plan::decode(bytes).unwrap();
+    check_resource_plan(Some(&stage), &plan).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
     let opts = HybridVerifyOptions {
         app_dir: Some(stage.clone()),
         ..Default::default()
     };
     let expected = resolve_expectations(&opts).unwrap();
-    let error = link(&sdk, dir.path(), &expected, &opts).unwrap_err();
+    let error = link(&sdk, dir.path(), &expected, &opts, &plan).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, dir.path(), &expected, &opts).unwrap();
+    link(&sdk, dir.path(), &expected, &opts, &plan).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -209,7 +210,7 @@ const PARAGRAPH: &str = r##"column padding=24 background-color="#ffffff":
         text "Red " color="#d02020" font-size=24 font-weight=700
         text "Blue" color="#2040d0" font-size=36 font-style="italic""##;
 
-const VISUALS: &str = r##"column padding=24 background-color="#ffffff" gap=16:
+const VISUALS: &str = r##"column padding=24 background-color="#ffffff" gap=16 status-bar-style="dark-content" box-shadow="0 2px 4px #000000":
       view height=96 background-image="linear-gradient(to right, #ff0000, #0000ff)"
       text "A balanced heading for a narrow screen" width=240 font-size=24 text-wrap="balance"
       text "These words should reach both edges of the first line and wrap onto the next." width=240 font-size=18 text-align="justify"
@@ -251,6 +252,20 @@ fn seeded_source_build_admits_static_views_and_refuses_optional_features() {
         );
     }
     check(r#"text "Label" color="CanvasText" color-scheme="dark""#).unwrap();
+    check(
+        r##"column status-bar-style="light-content" box-shadow="0 2px 4px #000000":
+      text "Card""##,
+    )
+    .unwrap();
+    // No native host draws a shadow that a state sets.
+    let error = check(
+        r##"column width=80:
+      :hover:
+        box-shadow="0 2px 4px #000000"
+      text "Card""##,
+    )
+    .unwrap_err();
+    assert!(error.contains("box-shadow in a state block"), "{error}");
     check(r#"text "Body" line-height=24 font-size=16 font-weight=500"#).unwrap();
     for body in [
         r#"column:
@@ -312,6 +327,8 @@ fn build_source_fixture(body: &str, export: &str) {
     for marker in [
         b"Lexact/android/ExactGradients$Entry;".as_slice(),
         b"Lexact/android/Tier2Shaper;",
+        b"Lexact/android/StatusProjection;",
+        b"Lexact/android/ShadowHost$Shadow;",
         b"Java_exact_android_Native_invalidateTier2Env",
     ] {
         assert_eq!(
@@ -604,20 +621,19 @@ fn windows_prepares_dex_from_host_jars_in_private_storage() {
 
 #[test]
 fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
-    let build = include_str!("../../../../hybrid/build.sh")
-        .replace('\r', "")
-        .replace("\\\n", " ");
-    let expected: HashSet<_> = build
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("rm -f "))
-        .flat_map(str::split_whitespace)
-        .filter_map(|arg| {
-            let path = arg.trim_matches('"');
-            path.strip_prefix("$stage/classes/exact/android/")
-                .unwrap_or(path)
-                .strip_suffix(".class")
-        })
-        .collect();
+    let common = include_str!("../../../../hybrid/compile/compile-only.txt");
+    let mut previous = "";
+    for path in common.lines() {
+        assert!(path > previous, "duplicate or out of order: {path}");
+        previous = path;
+        let stem = path.strip_suffix(".class").unwrap();
+        for part in stem.split('/') {
+            assert!(
+                !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+                "{path}"
+            );
+        }
+    }
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path();
     let field = src.join("FieldCommandsStub.kt");
@@ -630,7 +646,78 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let staged = Features::default().kotlin_sources(src, src).unwrap();
     assert!(staged.iter().all(|path| path.is_file()));
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
+    // Read the shell's literal paths even on hosts without a shell. An
+    // additional removal must be noticed even if no fixture emits that class.
+    let build = include_str!("../../../../hybrid/build.sh");
+    let products = include_str!("../../../../hybrid/host-products.sh");
+    let commands = [build, products]
+        .join("\n")
+        .replace('\r', "")
+        .replace("\\\n", " ");
+    let conditional: HashSet<_> = commands
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("rm -f ") || line.starts_with("set -- "))
+        .flat_map(str::split_whitespace)
+        .filter_map(|arg| {
+            let path = arg.trim_matches('"');
+            path.strip_prefix("$stage/classes/exact/android/")
+                .unwrap_or(path)
+                .strip_suffix(".class")
+        })
+        .collect();
+    let expected: HashSet<_> = common
+        .lines()
+        .map(|path| path.strip_suffix(".class").unwrap())
+        .chain(conditional.iter().copied())
+        .collect();
     assert_eq!(omitted(), expected);
+    #[cfg(unix)]
+    for enabled in [false, true] {
+        let stage = tempfile::tempdir().unwrap();
+        let classes = stage.path().join("classes/exact/android");
+        let keep = ["ExactActivity", "TextLanguageKt", "images/ImageSizes"];
+        for name in expected.iter().copied().chain(keep) {
+            let path = classes.join(format!("{name}.class"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        let start = build
+            .find(r#". "$root/android/hybrid/host-products.sh""#)
+            .unwrap();
+        let (host, _) = build[start..].split_once("\nif host_dex load;").unwrap();
+        let bit = u8::from(enabled);
+        let probe = format!(
+            r#"root=$1 stage=$2 nv_stage=$2/modules
+drawn="" android_jar="" kotlin_stdlib=""
+has_frame_tabs=0 has_local_calls=0
+has_image_sizes={bit} has_frames={bit} has_placement={bit}
+has_field_commands={bit} has_list_reveals={bit} has_native_views={bit}
+{host}
+compile_kotlin() {{ :; }}
+compile_host
+unzip -q "$stage/app-classes.jar" -d "$stage/archive"
+"#
+        );
+        let result = Command::new("/bin/sh")
+            .args(["-eu", "-c", &probe, "sh"])
+            .arg(crate::workspace().unwrap())
+            .arg(stage.path())
+            .status()
+            .unwrap();
+        assert!(result.success());
+        let classes = stage.path().join("archive/exact/android");
+        for name in &expected {
+            assert_eq!(
+                classes.join(format!("{name}.class")).try_exists().unwrap(),
+                enabled && conditional.contains(name),
+                "{name}, features enabled = {enabled}"
+            );
+        }
+        for name in keep {
+            assert!(classes.join(format!("{name}.class")).is_file(), "{name}");
+        }
+    }
 
     fs::remove_file(frame).unwrap();
     assert!(!omitted().contains("ExactFrameHost"));
@@ -643,9 +730,12 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
     assert!(plain.contains("KeyframesStubKt"));
+    assert!(plain.contains("HoverLookStubKt"));
     assert!(plain.contains("ContextPressStubKt"));
     assert!(plain.contains("ElementActionsStubKt"));
     assert!(plain.contains("AccessSetsStubKt"));
+    assert!(plain.contains("ButtonValueStubKt"));
+    assert!(plain.contains("DescriptionStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -863,7 +953,7 @@ fn source_pack(app: &Path, pack: &Path) {
         ..HybridVerifyOptions::for_host_pack(Some(&plan))
     };
     let expected = resolve_expectations(&opts).unwrap();
-    link(&sdk, pack, &expected, &opts).unwrap();
+    link(&sdk, pack, &expected, &opts, &plan).unwrap();
     run(
         sdk.command(&sdk.zip)
             .current_dir(pack)
@@ -951,4 +1041,63 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
         assert_eq!(fs::read(&output).unwrap(), original);
     }
     assert!(stale_calls.is_empty(), "{stale_calls:?}");
+}
+
+fn arabic_app(app: &Path) -> Plan {
+    fs::create_dir(app.join("strings")).unwrap();
+    for lang in ["en", "ar"] {
+        fs::write(app.join(format!("strings/{lang}.json")), r#"{"hi":"Hi"}"#).unwrap();
+    }
+    hello_plan(app, r#"text "Hi""#)
+}
+
+#[test]
+fn relink_accepts_an_arabic_table_without_providers() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let plan = arabic_app(app);
+    assert!(rtl_locale(&plan));
+    let pack = crate::hybrid_fixture::build_zip(&[(HYBRID_PLAN, &plan.encode(), 0)], false);
+    fs::write(app.join("unsigned.apk"), pack).unwrap();
+    for pack in [None, Some(app)] {
+        android::compile(app, pack, true).unwrap();
+    }
+    let config = app.join("app.json");
+    let json = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        json.replacen('{', r#"{"orientation":"portrait","#, 1),
+    )
+    .unwrap();
+    let reason = android::compile(app, None, true).err().unwrap();
+    assert!(reason.contains("generated host providers"), "{reason}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn relink_writes_the_arabic_layout_flag() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let plan = arabic_app(app);
+    let opts = HybridVerifyOptions {
+        app_dir: Some(app.into()),
+        ..HybridVerifyOptions::for_host_pack(Some(&plan))
+    };
+    let sdk = Sdk::for_verification(None).unwrap();
+    link(
+        &sdk,
+        app,
+        &resolve_expectations(&opts).unwrap(),
+        &opts,
+        &plan,
+    )
+    .unwrap();
+    let tree = run(
+        sdk.command(&sdk.aapt2)
+            .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
+            .arg(app.join("unsigned.apk")),
+        "read linked manifest",
+    )
+    .unwrap();
+    rtl_tree(&tree).unwrap();
 }

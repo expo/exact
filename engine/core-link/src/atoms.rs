@@ -13,10 +13,10 @@ use exact_plan::Plan;
 use serde_json::Value;
 use std::{collections::BTreeSet, fmt::Write};
 
-/// Report field errors even when shared admission prevents link generation.
+/// Check the same tables as the linker without emitting code in a running app.
 pub fn check_atoms(plan: &Plan) -> Result<(), String> {
     if exact_core_plan::atom_faces(plan) {
-        field(plan)?;
+        visit(plan, |_, _, _, _, _| {})?;
     }
     Ok(())
 }
@@ -26,19 +26,16 @@ pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> 
     if !exact_core_plan::atom_faces(plan) {
         return Ok(());
     }
-    let mut cache = Default::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
-    let nested = plan.nodes.iter().any(|node| {
-        node_bindings(plan, &node).any(|b| b.is_prop(PropId::AtomFaces))
-            && mounts
-                .ancestors(&node)
-                .iter()
-                .any(|&id| plan.node(id).node_type == NodeType::Text as u8)
+    let presses = |id| plan.handler(id).event == exact_plan::EventKind::Atompress;
+    let styled = plan.nodes.iter().any(|node| {
+        let prop = |id| node_bindings(plan, &node).find(|b| b.is_prop(id));
+        let markup = prop(PropId::Markup).map(|b| b.direct_text(plan));
+        node.node_type == NodeType::TextInput as u8
+            && prop(PropId::AtomFaces).is_some()
+            && (markup.is_some_and(|m| m != Some("none")) || node.handlers.iter().any(presses))
     });
-    Err(if exact_core_plan::field_atoms(plan) {
-        "prop.atomFaces: Android draws atoms in a `text`, not in a `textarea`. Remove `atoms` and `atomFaces` from the field."
-    } else if nested {
-        "prop.atomFaces: Android draws atoms in a `text` that is not inside another. Move it out, or remove `atoms` and `atomFaces`."
+    Err(if styled {
+        "prop.atomFaces: Android draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`."
     } else if tier2 {
         "prop.atomFaces: Tier-2 text cannot draw them. Remove them, or the styles that need Tier-2 text."
     } else {
@@ -128,8 +125,10 @@ pub(super) const OPENED: exact_core_plan::AtomLink = exact_core_plan::AtomLink {
     },
 };
 
-/// The link's `atoms` field, with a row for each kind of each table a text binds.
-pub(super) fn field(plan: &Plan) -> Result<String, String> {
+fn visit(
+    plan: &Plan,
+    mut accept: impl FnMut(&str, &str, &str, AtomRoom, AtomPaint),
+) -> Result<(), String> {
     let mut tables = BTreeSet::new();
     for node in plan.nodes.iter() {
         let prop = |id| node_bindings(plan, &node).find(|b| b.is_prop(id));
@@ -145,22 +144,28 @@ pub(super) fn field(plan: &Plan) -> Result<String, String> {
     }
     let _profiles = style::bind_profiles(plan);
     let _theme = style::theme_batch::bind(plan);
-    let (mut rooms, mut paints) = (BTreeSet::new(), BTreeSet::new());
     for (kinds, styles) in tables {
         let rows: Vec<Value> = serde_json::from_str(kinds).map_err(|e| format!("atoms: {e}"))?;
         let table = decode(plan, "atom", styles)?;
         for row in &rows {
             let name = row["name"].as_str().ok_or("atoms: a kind has no name")?;
-            let room = room(row);
-            rooms.insert(format!(
-                "({kinds:?}, {name:?}) => Some(exact_core_plan::{room:?}),\n"
-            ));
-            let paint = paint(plan, name, &table)?;
-            paints.insert(format!(
-                "({styles:?}, {name:?}) => Some(exact_core_plan::{paint:?}),\n"
-            ));
+            accept(kinds, styles, name, room(row), paint(plan, name, &table)?);
         }
     }
+    Ok(())
+}
+
+/// The link's `atoms` field, with a row for each kind of each table a text binds.
+pub(super) fn field(plan: &Plan) -> Result<String, String> {
+    let (mut rooms, mut paints) = (BTreeSet::new(), BTreeSet::new());
+    visit(plan, |kinds, styles, name, room, paint| {
+        rooms.insert(format!(
+            "({kinds:?}, {name:?}) => Some(exact_core_plan::{room:?}),\n"
+        ));
+        paints.insert(format!(
+            "({styles:?}, {name:?}) => Some(exact_core_plan::{paint:?}),\n"
+        ));
+    })?;
     let mut colours = String::new();
     for (name, colour) in style::theme_pairs(plan) {
         writeln!(colours, "{name:?} => Some({colour:?}),").unwrap();

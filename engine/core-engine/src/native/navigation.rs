@@ -2,6 +2,8 @@
 use super::*;
 
 mod items;
+#[cfg(exact_route_flights)]
+mod shared;
 
 const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
     && !cfg!(any(exact_host_appkit, exact_android_canvas));
@@ -46,6 +48,8 @@ pub(crate) struct NavUpdate {
     pub(crate) props: NavProps,
     children: Option<Vec<u32>>,
     pub(crate) route: Option<NavRoute>,
+    #[cfg(exact_route_flights)]
+    pub(crate) shared: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -54,6 +58,8 @@ pub(crate) struct Navigation {
     pub(crate) nodes: BTreeMap<u32, NavNode>,
     pub(crate) routes: BTreeMap<u32, NavRoute>,
     names: NamedNodes,
+    #[cfg(exact_route_flights)]
+    shared: shared::SharedNames,
     pub(crate) last_pushed: BTreeSet<u64>,
     pub(crate) watched_names: BTreeSet<String>,
     drawn_bars: bool,
@@ -235,6 +241,8 @@ impl Navigation {
             },
             children,
             route,
+            #[cfg(exact_route_flights)]
+            shared: shared::name(row),
         })
     }
 
@@ -251,6 +259,8 @@ impl Navigation {
     }
 
     pub fn apply(&mut self, node: u32, update: NavUpdate) {
+        #[cfg(exact_route_flights)]
+        self.shared.set(node, update.shared);
         let held = self.nodes.entry(node).or_default();
         if held.props.name != update.props.name {
             remove_named_node(&mut self.names, held.props.name.take(), node);
@@ -270,9 +280,27 @@ impl Navigation {
     }
 
     pub fn remove(&mut self, node: u32) {
+        #[cfg(exact_route_flights)]
+        self.shared.set(node, None);
         self.routes.remove(&node);
         let name = self.nodes.remove(&node).and_then(|n| n.props.name);
         remove_named_node(&mut self.names, name, node);
+    }
+
+    /// The page beneath the page `key` in the same stack.
+    fn beneath(key: u64, sides: &Sides) -> Option<&exact_scene::Entry> {
+        let page = &sides.entries.get(&key)?.0;
+        sides
+            .entries
+            .values()
+            .map(|(entry, _)| entry)
+            .filter(|entry| {
+                entry.outlet == page.outlet
+                    && entry.modal_group == page.modal_group
+                    && entry.presented_stack == page.presented_stack
+                    && entry.stack_order() < page.stack_order()
+            })
+            .max_by_key(|entry| entry.stack_order())
     }
 
     /// The element that a route's page grows out of, on the page beneath in the same stack.
@@ -285,21 +313,44 @@ impl Navigation {
         sides: &Sides,
     ) -> Option<u32> {
         let named = self.names.get(name)?;
-        let page = &sides.entries.get(&route.key?)?.0;
-        let beneath = sides
-            .entries
-            .values()
-            .map(|(entry, _)| entry)
-            .filter(|entry| {
-                entry.outlet == page.outlet
-                    && entry.modal_group == page.modal_group
-                    && entry.presented_stack == page.presented_stack
-                    && entry.stack_order() < page.stack_order()
-            })
-            .max_by_key(|entry| entry.stack_order())?;
+        let beneath = Self::beneath(route.key?, sides)?;
         let root = numbers.resolve(reader, beneath.node)?;
         let mut found = named.iter().copied();
         found.find(|&node| node_in_subtree(reader, numbers, node, root))
+    }
+
+    /// A host hides a page by the node of its entry, which is the first root of the page. This
+    /// covers the other roots while another page stands in its place. A sheet leaves the page
+    /// below it in view.
+    fn cover_roots(&self, reader: &ReaderProjection, numbers: &NodeNumbers, sides: &mut Sides) {
+        let entries = || sides.entries.values().map(|(entry, _)| entry);
+        let tabbed = entries().any(|entry| entry.stack().is_some());
+        let hidden = |route: &&NavRoute| {
+            let Some((page, _)) = route.key.and_then(|key| sides.entries.get(&key)) else {
+                return false;
+            };
+            let place = |e: &exact_scene::Entry| (e.outlet, e.column, e.modal_group, e.stack());
+            let over = |e: &exact_scene::Entry| {
+                e.stack_order() > page.stack_order() && place(e) == place(page)
+                    || e.modal_group > page.modal_group
+                        && e.presentation == exact_scene::Presentation::FullScreen as u32
+            };
+            // The navigation root can carry the key of a page inside it.
+            page.node != route.node
+                && (tabbed && page.stack().is_none() || entries().any(over))
+                && numbers
+                    .resolve(reader, route.node)
+                    .is_some_and(|root| !node_in_subtree(reader, numbers, page.node, root))
+        };
+        let hidden: Vec<_> = self
+            .routes
+            .values()
+            .filter(hidden)
+            .map(|r| r.node)
+            .collect();
+        for node in hidden {
+            side(sides, exact_scene::Covered::new(node, 1));
+        }
     }
 
     pub(super) fn publish(
@@ -314,6 +365,9 @@ impl Navigation {
         sides.chrome_items.clear();
         sides.covered.clear();
         sides.route_sources.clear();
+        self.cover_roots(reader, numbers, sides);
+        #[cfg(exact_route_flights)]
+        self.shared.publish(reader, numbers, sides);
         self.last_pushed.clone_from(pushed);
         self.watched_names.clear();
         let mut backs = Vec::new();

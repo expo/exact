@@ -12,8 +12,12 @@ pub mod parse;
 pub mod render;
 pub mod schema;
 pub mod spec;
+pub mod web_surfaces;
 
+mod module_error;
 mod ops;
+
+pub use module_error::module_error;
 
 /// The rows of `tables/operations.toml`, generated at build.
 pub mod table {
@@ -68,7 +72,7 @@ pub fn install_parts(root: &Path, usage: Use, app: &Path) -> exact_toolchain::Re
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppBuilder {
     typescript: |input| {
         use exact_js_ts_build::{calls, PublicEnv};
@@ -100,7 +104,7 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
     },
 };
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn rust_answers(
     app: &Path,
     plan: &exact_plan::Plan,

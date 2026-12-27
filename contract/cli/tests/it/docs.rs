@@ -587,11 +587,26 @@ fn compile_example(
     if web_only(block) {
         return publish();
     }
+    // A package's calls link only in the plan of a host that answers them.
+    if let ([host], true) = (&block.targets[..], is_recipe(&block.doc)) {
+        let compiled = contract::compile_path_ported_for_target(path, host)?;
+        return Ok(match compiled {
+            contract::PortCompiled::Ordinary(plan, _) => Some(plan),
+            _ => None,
+        });
+    }
     contract::compile_path_all(path, false)
         .map(|(plan, _)| Some(plan))
         .or_else(|all| {
             if is_recipe(&block.doc) {
-                return Err(all);
+                // Some sources, such as a WebSocket, need a named host.
+                if !block.targets.iter().any(|t| t == "web") {
+                    return Err(all);
+                }
+                for host in block.targets.iter().filter(|t| *t != "web") {
+                    contract::compile_path_ported_for_target(path, host)?;
+                }
+                return publish();
             }
             // Only a recipe names its targets. Another guide can show an app for
             // the web, or one that keeps a collection.
@@ -710,7 +725,9 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                 // only says. The reference guides show some warnings on purpose.
                 if copied(&block.doc) {
                     if !web_only(block) {
-                        warnings = contract::compile_path_all_warned(&path, false).1;
+                        if let (Ok(_), all) = contract::compile_path_all_warned(&path, false) {
+                            warnings = all;
+                        }
                     }
                     for e in warnings.iter().filter(|w| !contract::information(w)) {
                         if e.id == "lower-termination-bound" {

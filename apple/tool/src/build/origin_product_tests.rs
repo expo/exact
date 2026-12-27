@@ -2,11 +2,12 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
-fn only_a_collection_on_the_device_gets_the_preference_store() {
+fn only_a_persisted_state_selects_the_preference_store() {
     for (root_settings, piece, kept) in [
         (true, "origin", true),
         (false, "origin", false),
-        (true, "account-origin", false),
+        (true, "account-origin", true),
+        (false, "account-origin", false),
     ] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
             root_settings,
@@ -20,14 +21,17 @@ fn only_a_collection_on_the_device_gets_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 9] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 12] = [
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
+        (|p| p.mac_key_groups = true, "exact_mac_key_groups"),
         (|p| p.font_smoothing = true, "exact_font_smoothing"),
         (|p| p.mac_swipes = true, "exact_mac_swipes"),
         (|p| p.mac_focus = true, "exact_mac_focus"),
         (|p| p.mac_characters = true, "exact_mac_characters"),
         (|p| p.select_control = true, "exact_select_control"),
+        (|p| p.slider_limits = true, "exact_slider_limits"),
+        (|p| p.suggestions = true, "exact_suggestions"),
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
@@ -69,17 +73,22 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 #[test]
 fn origin_archive_matches_the_swift_readers() {
     let out = tempfile::tempdir().unwrap();
-    for (press_detail, context_events, background_layers, popover) in [
-        (false, false, false, false),
-        (true, false, false, false),
-        (false, true, false, false),
-        (false, false, true, false),
-        (true, false, false, true),
+    for (press_detail, context_events, access_focus, background_layers, popover, apple_backdrop) in [
+        (false, false, false, false, false, false),
+        (true, false, false, false, false, false),
+        (false, true, false, false, false, false),
+        (false, false, true, false, false, false),
+        (false, false, false, true, false, false),
+        (true, false, false, false, true, false),
+        (false, false, false, false, false, true),
     ] {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
             context_events,
+            access_focus,
             background_layers,
+            alerts: true,
+            apple_backdrop,
             popover_side: popover,
             popover_anchor: popover,
             ..Default::default()
@@ -89,12 +98,20 @@ fn origin_archive_matches_the_swift_readers() {
         let mut selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
             list_selection: false,
+            geometry: false,
             code: Default::default(),
             localized: false,
             bundle_version: false,
+            wall_clock: false,
+            page: false,
+            root_settings: false,
             system_spacing: false,
+            text_language: false,
+            conditional_pan: false,
+            slider_limits: false,
+            suggestions: false,
         };
-        let native = press_detail || context_events;
+        let native = press_detail || context_events || access_focus || apple_backdrop;
         let catalogue = if native { "rust-native" } else { "rust" };
         let mut command = |list_selection, images| {
             selected.list_selection = list_selection;
@@ -122,13 +139,18 @@ fn origin_archive_matches_the_swift_readers() {
             assert_ne!(directory(false), directory(true));
         }
         assert_eq!(swift.contains("tapCount"), press_detail);
+        assert_eq!(swift.contains("func paintDialogBackdrop("), apple_backdrop);
         for (flag, selected) in [
             ("exact_press_detail", press_detail),
             ("-press-detail", press_detail),
             ("exact_context_events", context_events),
             ("-context", context_events),
+            ("exact_access_focus", access_focus),
+            ("-access-focus", access_focus),
             ("exact_background_layers", background_layers),
             ("-background-layers", background_layers),
+            ("exact_apple_backdrop", apple_backdrop),
+            ("-apple-backdrop", apple_backdrop),
             ("exact_popover_side", popover),
             ("-popover-side", popover),
             ("exact_popover_anchor", popover),

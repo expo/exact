@@ -61,6 +61,8 @@ fn web_links() -> impl Fn(String) + Send {
 pub(super) fn font(theme: Option<pango::FontDescription>) -> text::Font {
     text::Font {
         row: LINE_HEIGHT as f32,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme,
     }
@@ -88,8 +90,13 @@ pub(super) fn run(
         scale: 1,
         whole: true,
         drain_on_close: options.drain_on_close,
+        #[cfg(feature = "event-streams")]
+        streams: options.streams,
         settings: options.settings,
-        system,
+        seen: appearance::Seen {
+            system,
+            ..Default::default()
+        },
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: false,
@@ -136,6 +143,8 @@ struct Model {
     wanted: (u32, u32),
     /// The window fills its display.
     full: bool,
+    /// An action called `close()`.
+    closed: bool,
     scale: u32,
     dirty: bool,
     passive_scroll: bool,
@@ -206,6 +215,7 @@ impl Model {
             viewport: (0, 0),
             wanted: (0, 0),
             full: false,
+            closed: false,
             scale: ONE,
             dirty: false,
             passive_scroll: false,
@@ -321,6 +331,10 @@ impl Model {
         #[cfg(feature = "origin")]
         if let Some(prompt) = page.refusal {
             return Err(prompt.message);
+        }
+        if page.closes {
+            self.closed = true;
+            return Ok(());
         }
         self.next = Some(page);
         Ok(())

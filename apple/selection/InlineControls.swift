@@ -24,6 +24,14 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
   return lineBox(control.fragments, line, host.snapshot, UInt32(control.tag))
 }
 
+/// Keeps the touch point of a control in a paragraph. Its frame also spans words between the lines
+/// of its own, so the point is in its first line.
+@MainActor func keepInlineTouch(_ view: NSObject, _ point: [CGFloat]?) -> Bool {
+  guard let control = view as? InlineControl else { return false }
+  control.touch = point
+  return true
+}
+
 /// The box of an inline element in one line, from its parts, with its border above and below.
 @MainActor func lineBox(_ parts: [CGRect], _ line: CGRect, _ scene: Snapshot?, _ id: UInt32)
   -> CGRect
@@ -59,7 +67,7 @@ func isInlineLabel(_ view: UIView) -> Bool { view is InlineLabel }
 
 // The paragraph paints the glyphs. Its controls own only input and accessibility.
 final class InlineControl: SceneControlBase {
-  weak var paragraph: InlineLabel?
+  weak var paragraph: UIView?
   override var frame: CGRect {
     didSet {
       // A retained revision may restore the empty scene box below an intermediate span.
@@ -79,6 +87,8 @@ final class InlineControl: SceneControlBase {
   }
 
   var fragments: [CGRect] = []
+  /// A share of the width and an offset, then the same of the height.
+  var touch: [CGFloat]?
 
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     fragments.contains { $0.contains(point) }
@@ -96,15 +106,20 @@ final class InlineControl: SceneControlBase {
 
   override var accessibilityActivationPoint: CGPoint {
     get {
-      guard let first = fragments.first else { return super.accessibilityActivationPoint }
-      let rect = UIAccessibility.convertToScreenCoordinates(first, in: self)
-      return CGPoint(x: rect.midX, y: rect.midY)
+      guard let line = fragments.first else { return super.accessibilityActivationPoint }
+      let rect = UIAccessibility.convertToScreenCoordinates(line, in: self)
+      let point = touch ?? [0.5, 0, 0.5, 0]
+      return CGPoint(
+        x: rect.minX + rect.width * point[0] + point[1],
+        y: rect.minY + rect.height * point[2] + point[3])
     }
     set { super.accessibilityActivationPoint = newValue }
   }
 
   override func accessibilityActivate() -> Bool {
-    guard isEnabled, !fragments.isEmpty, window != nil else { return false }
+    guard isEnabled, isUserInteractionEnabled, !fragments.isEmpty, window != nil else {
+      return false
+    }
     sendActions(for: .touchUpInside)
     return true
   }
@@ -155,17 +170,8 @@ final class InlineLabel: TypographyLabel {
   override func layoutSubviews() {
     super.layoutSubviews()
     // Only the outer label has a layout. Intermediate spans can have zero bounds.
-    guard !(superview is InlineLabel) else { return }
+    guard !(superview is InlineLabel), !isGlyphText(superview) else { return }
     let text = attributedText ?? NSAttributedString()
-    var controls: [Int: InlineControl] = [:]
-    var pending = subviews
-    while let child = pending.popLast() {
-      if let control = child as? InlineControl {
-        controls[control.tag] = control
-      } else if child is InlineLabel {
-        pending.append(contentsOf: child.subviews)
-      }
-    }
     exclusions.removeAll(keepingCapacity: true)
     exclusions.append(contentsOf: layAtoms(self, text))
     var held: SelectionLayout?
@@ -174,25 +180,42 @@ final class InlineLabel: TypographyLabel {
       held = layout
       return layout.rectangles(range).filter { $0.intersects(self.bounds) }
     }
-    guard !controls.isEmpty else { return }
-    let layout = SelectionLayout(self, text)
-    var pieces: [Int: [CGRect]] = [:]
-    text.enumerateAttribute(inlineTarget, in: NSRange(location: 0, length: text.length)) {
-      value, range, _ in
-      guard let id = (value as? NSNumber)?.intValue, controls[id] != nil else { return }
-      for rect in layout.rectangles(range) {
-        let visible = rect.intersection(self.bounds)
-        if !visible.isEmpty { pieces[id, default: []].append(visible) }
+    exclusions += placeControls(self) {
+      let layout = SelectionLayout(self, text)
+      var words: [(CGRect, UInt32)] = []
+      text.enumerateAttribute(inlineTarget, in: NSRange(location: 0, length: text.length)) {
+        value, range, _ in
+        guard let id = (value as? NSNumber)?.uint32Value else { return }
+        words += layout.rectangles(range).map { ($0, id) }
       }
+      return words
     }
-    for (id, control) in controls {
-      let rects = pieces[id] ?? []
-      let box = rects.reduce(CGRect.null) { $0.union($1) }
-      let frame = box.isNull ? .zero : convert(box, to: control.superview)
-      control.paragraph = self
-      if control.frame != frame { control.frame = frame }
-      control.fragments = rects.map { convert($0, to: control) }
-      exclusions.append(contentsOf: rects)
+  }
+}
+
+// A shaped paragraph links the concrete overload.
+@inline(__always) private func isGlyphText<T: UIView>(_: T?) -> Bool { false }
+
+/// Gives each control in a paragraph the visible part of its words, and returns all of these parts.
+@MainActor func placeControls(_ paragraph: UIView, _ words: () -> [(CGRect, UInt32)]) -> [CGRect] {
+  var controls: [InlineControl] = []
+  var pending = paragraph.subviews
+  while let child = pending.popLast() {
+    if let control = child as? InlineControl {
+      controls.append(control)
+    } else if child is InlineLabel {
+      pending.append(contentsOf: child.subviews)
     }
+  }
+  let words = controls.isEmpty ? [] : words()
+  return controls.flatMap { control in
+    let rects = words.filter { Int($0.1) == control.tag }
+      .map { $0.0.intersection(paragraph.bounds) }.filter { !$0.isEmpty }
+    let box = rects.reduce(CGRect.null) { $0.union($1) }
+    let frame = box.isNull ? .zero : paragraph.convert(box, to: control.superview)
+    control.paragraph = paragraph
+    if control.frame != frame { control.frame = frame }
+    control.fragments = rects.map { paragraph.convert($0, to: control) }
+    return rects
   }
 }

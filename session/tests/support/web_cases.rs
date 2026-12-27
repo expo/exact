@@ -78,6 +78,7 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         .join("../tools/browser/launch.mjs")
         .canonicalize()
         .unwrap();
+    let mut requests = include_str!("../../../session/web/requests.mjs").to_owned();
     let mut helper = include_str!("../../../session/web/helper.mjs")
         .replace(
             "'../../tools/browser/launch.mjs'",
@@ -278,12 +279,20 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         _=>panic!("Unknown mutation {seed}"),
     };
     if !anchor.is_empty() {
-        assert!(helper.contains(anchor));
-        helper = helper.replacen(anchor, mutation, 1);
+        let file = if helper.contains(anchor) {
+            &mut helper
+        } else {
+            &mut requests
+        };
+        assert!(file.contains(anchor));
+        *file = file.replacen(anchor, mutation, 1);
     }
     fs::write(tools.join("session/web/helper.mjs"), helper).unwrap();
     let gestures = include_str!("../../../session/web/gestures.mjs");
     fs::write(tools.join("session/web/gestures.mjs"), gestures).unwrap();
+    fs::write(tools.join("session/web/requests.mjs"), requests).unwrap();
+    let work = include_str!("../../../session/web/work.mjs");
+    fs::write(tools.join("session/web/work.mjs"), work).unwrap();
     for (name, source) in files {
         fs::write(root.join(name), source).unwrap();
     }
@@ -524,8 +533,8 @@ test "failed sign-in":
 fn seeded_web_inputs_need_the_intended_control_and_value() {
     let enter = r#"  type "free" key "Enter""#;
     for (seed, steps, reason) in [
-        ("", r#"  expect tree has "absent""#, "is missing"),
-        ("", r#"  expect tree missing "now""#, "still mounted"),
+        ("", r#"  expect tree has "absent""#, "tree to have"),
+        ("", r#"  expect tree missing "now""#, "tree to omit"),
         ("", r#"  type "q" key "Enter""#, "does not have the focus"),
         ("cancel-enter", enter, "did not submit"),
         (
@@ -600,7 +609,7 @@ fn seeded_web_observes_the_presented_document() {
         (
             "disappear",
             "  tap \"go\"\n  expect text \"now\" == \"\"",
-            "missing",
+            "no node has testId",
         ),
         ("back", "  tap \"go\"\n  back", "history"),
         ("", "  expect text \"now\" == \"wrong\"", "exists"),
@@ -611,7 +620,7 @@ fn seeded_web_observes_the_presented_document() {
             r#"  type "free" "X"
   expect text "echo" == "X"
   expect text "free" == """#,
-            r#"got "X""#,
+            r#"got Some("X")"#,
         ),
     ] {
         let out = run(steps, seed);
@@ -786,7 +795,7 @@ test "third":
         "{why}"
     );
     let third = tests[2]["failures"][0].as_str().unwrap();
-    assert!(third.contains("got \"Hello\""), "{out}");
+    assert!(third.contains("got Some(\"Hello\")"), "{out}");
 }
 
 fn check_timeout(seed: &str, stage: &str) {

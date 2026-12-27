@@ -106,6 +106,19 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert!(terminal()
         .lines()
         .any(|line| line.trim() == "android ready (local-android-sdk)"));
+    let absent = scratch.path().join("absent.jar");
+    let output = command(&["setup", "--check", "--json"])
+        .env("KOTLIN_STDLIB", &absent)
+        .output()
+        .unwrap();
+    let setup: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let android = &setup["result"]["targets"]["android"];
+    let named = format!("KOTLIN_STDLIB names no file: {}", absent.display());
+    assert_eq!(android["ready"], false, "{android}");
+    assert!(
+        android["remedy"].as_str().unwrap().contains(&named),
+        "{android}"
+    );
     let prepared = || {
         let (status, build) = run(&["build", "android", "--plan"]);
         assert_eq!(status, 0);
@@ -114,6 +127,8 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
         build
     };
     prepared();
+    #[cfg(unix)]
+    plans_without_cargo(&mut command(&["build", "android"]), scratch.path());
     std::fs::rename(platform, sdk.join("platforms/android-37")).unwrap();
     assert_eq!(prepared()["findings"], serde_json::json!([]));
     // A newer NDK serves in place of the one that setup names. An older one does not.
@@ -127,6 +142,29 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert_eq!(prepared()["findings"], serde_json::json!([]));
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());
+
+    // Without app.ts, the build above needed no TypeScript tools.
+    let entry = scratch.path().join("app.ts");
+    std::fs::write(&entry, "export const greet = () => \"Hi\";\n").unwrap();
+    let cache = scratch.path().join(".cache/exact/ts-tools");
+    let install = format!(
+        "This build compiles app.ts with exact-ts-build, which is not installed. Run this from the clone: cargo install --locked --path js/ts-build --root \"{}\"",
+        cache.display()
+    );
+    assert_android_blocked(&run, &install);
+    android::executable(&cache.join("bin/exact-ts-build"));
+    let tools = cache.join("esbuild-0.28.2-tsc-7.0.2");
+    let missing = |tool: &str| {
+        let plan = run(&["build", "android", "--plan"]).1;
+        let blockers = plan["result"]["blockers"].to_string();
+        assert!(blockers.contains(&format!("missing {tool}")), "{plan}");
+    };
+    missing("bin/esbuild");
+    android::executable(&tools.join("bin/esbuild"));
+    missing("lib/tsc");
+    android::executable(&tools.join("lib/tsc"));
+    prepared();
+    std::fs::remove_file(entry).unwrap();
 
     android_updates::left_out(scratch.path(), &command, &prepared);
 }
@@ -149,6 +187,21 @@ pub(super) fn direct_build_warnings(app: &std::path::Path) -> Vec<String> {
         .filter_map(|line| line.strip_prefix("warning: "))
         .map(str::to_owned)
         .collect()
+}
+
+/// The builder runs the compiler and its own programs from `exact`, so it learns the API level of
+/// the app without Cargo, which fails here.
+#[cfg(unix)]
+fn plans_without_cargo(build: &mut Command, root: &std::path::Path) {
+    let path = std::env::join_paths([root.join("bin"), "/usr/bin".into(), "/bin".into()]);
+    let output = build.env("PATH", path.unwrap()).output().unwrap();
+    assert!(!output.status.success());
+    let steps = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        steps.contains("The Android NDK lacks aarch64-linux-android29-clang."),
+        "{steps}"
+    );
+    std::fs::remove_dir_all(root.join(".exact")).unwrap();
 }
 
 /// Lays out what the Android builder resolves, as executables that fail if run.
@@ -238,4 +291,59 @@ pub(super) fn assert_android_blocked(
     assert_eq!(finding["id"], "build.host-unavailable");
     assert_eq!(finding["actual"], "setup.missing-android-prerequisite");
     assert_eq!(finding["message"], missing);
+}
+
+/// A partial installation has the tools that check `app.ts`, without the program that the build runs.
+#[cfg(unix)]
+#[test]
+fn check_android_names_a_missing_typescript_driver_and_its_repair() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let cache = root.join(".cache/exact/ts-tools");
+    for tool in ["bin/esbuild", "lib/tsc"] {
+        android::executable(&cache.join("esbuild-0.28.2-tsc-7.0.2").join(tool));
+    }
+    // No source calls the module. The build compiles it all the same.
+    std::fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    text \"Hi\"\n",
+    )
+    .unwrap();
+    let warnings = |tools: Option<&std::path::Path>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        android::configure(&mut command, root);
+        if let Some(tools) = tools {
+            command.env("EXACT_TS_TOOLS_DIR", tools);
+        }
+        let output = command
+            .current_dir(root)
+            .args(["check", "android", "app.contract", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let checked: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let findings = checked["findings"].as_array().unwrap().clone();
+        findings
+            .into_iter()
+            .filter(|finding| finding["actual"] == "contract-ts-tools-missing")
+            .map(|finding| finding["message"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(warnings(None), [""; 0]);
+    std::fs::write(root.join("app.ts"), "export const greet = () => \"Hi\";\n").unwrap();
+    let repair = format!(
+        "exact-ts-build, which is not installed. Run this from the clone: cargo install --locked --path js/ts-build --root \"{}\"",
+        cache.display()
+    );
+    let missing = warnings(None);
+    assert!(
+        missing.len() == 1 && missing[0].ends_with(&repair),
+        "{missing:?}"
+    );
+    let other = root.join("tools");
+    android::executable(&other.join("bin/exact-ts-build"));
+    assert_eq!(warnings(Some(&other)), [""; 0]);
+    // The repair installs the driver here.
+    android::executable(&cache.join("bin/exact-ts-build"));
+    assert_eq!(warnings(None), [""; 0]);
 }

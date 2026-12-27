@@ -68,9 +68,11 @@ pub extern "C" fn parse(
             let pieces = if cell {
                 exact_markdown::pieces_cell(text, &atoms)
             } else {
-                exact_markdown::pieces_with(text, &atoms)
+                exact_markdown::pieces_mapped(text, &atoms)
             };
-            #[cfg(not(editor))]
+            #[cfg(all(mapped, not(editor)))]
+            let pieces = exact_markdown::pieces_mapped(text, &atoms);
+            #[cfg(not(any(editor, mapped)))]
             let pieces = exact_markdown::pieces_with(text, &atoms);
             if pieces.iter().any(|p| {
                 if p.atom.is_some() {
@@ -83,13 +85,24 @@ pub extern "C" fn parse(
             }
             // A caption and a field read runs without elements.
             let nested = !cfg!(editor) || mode % 2 == 0;
-            let tree = nested.then(|| {
-                let blocks = style(text).paragraphs;
-                markup_tree::structure(&Runs, blocks, &pieces, true)
-            });
-            match tree.flatten() {
-                Some((nodes, _)) => elements(out, &nodes, mode, press),
-                None => pieces.iter().for_each(|p| run(out, p, mode, press)),
+            if nested {
+                let styled = style(text);
+                let runs = Runs {
+                    #[cfg(editor)]
+                    links: styled.links,
+                };
+                let tree = markup_tree::structure(&runs, styled.paragraphs, &pieces, true);
+                let nodes = tree.map_or_else(
+                    || {
+                        let mut nodes = Vec::new();
+                        markup_tree::Lower::line(&runs, &mut nodes, &pieces, "", false);
+                        nodes
+                    },
+                    |(nodes, _)| nodes,
+                );
+                elements(out, &nodes, mode, press);
+            } else {
+                pieces.iter().for_each(|p| run(out, p, mode, press));
             }
             out.as_ptr()
         })
@@ -121,7 +134,10 @@ fn atom_json(
 /// Elements for text that changes. Each run keeps its line break, so its source range still
 /// covers its text.
 #[cfg(not(plain))]
-struct Runs;
+struct Runs {
+    #[cfg(editor)]
+    links: Vec<exact_markdown::LinkSyntax>,
+}
 #[cfg(not(plain))]
 impl markup_tree::Lower for Runs {
     type Text = exact_markdown::Piece;
@@ -141,11 +157,29 @@ impl markup_tree::Lower for Runs {
         _: &str,
         _: bool,
     ) {
-        nodes.extend(runs.iter().map(|run| {
+        let leaf = |run: &Self::Text| {
             let mut node = markup_tree::Node::new("span");
             node.text = Some(run.clone());
             node
-        }));
+        };
+        #[cfg(not(editor))]
+        nodes.extend(runs.iter().map(leaf));
+        #[cfg(editor)]
+        {
+            let mut rest = runs;
+            while let Some(first) = rest.first() {
+                let label = exact_markdown::link_runs(&self.links, rest);
+                let (runs, after) = rest.split_at(label.max(1));
+                rest = after;
+                if label == 0 {
+                    nodes.push(leaf(first));
+                    continue;
+                }
+                let link = nodes.push_mut(markup_tree::Node::new("a"));
+                link.attrs.insert("href", first.href.clone());
+                link.children.extend(runs.iter().map(leaf));
+            }
+        }
     }
 }
 
@@ -203,7 +237,8 @@ fn run(out: &mut Vec<u8>, p: &exact_markdown::Piece, mode: u32, press: i32) {
     if cfg!(editor) || cfg!(mapped) && mode != 0 {
         out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.start).to_le_bytes());
         out.extend_from_slice(&p.source.map_or(u32::MAX, |r| r.end).to_le_bytes());
-        if cfg!(editor) && mode >= 2 {
+        // A field underlines its links. Elsewhere the element around the runs has the address.
+        if cfg!(editor) && mode == 3 {
             let href = if p.role == Role::Link {
                 p.href.as_str()
             } else {

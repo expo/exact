@@ -40,6 +40,25 @@ pub fn is_method(name: &str) -> bool {
     METHODS.contains(&name)
 }
 
+/// The refusal of a `getModifierState` call that names no key it can answer for.
+pub(crate) const MODIFIER_NAMES: &str = "`getModifierState` takes one key's name in quotes: `\"Shift\"`, `\"Control\"`, `\"Alt\"`, `\"Meta\"`, `\"CapsLock\"` or `\"NumLock\"`";
+
+/// The event field that `getModifierState(…)` reads. The lock keys have fields of their own, which
+/// are spelled as the call because an author can only write the call.
+pub(crate) fn modifier_field(args: &[crate::Expr]) -> Option<String> {
+    let [crate::Expr::Str(name, _)] = args else {
+        return None;
+    };
+    Some(match name.as_str() {
+        "Shift" => "shiftKey".into(),
+        "Control" => "ctrlKey".into(),
+        "Alt" => "altKey".into(),
+        "Meta" => "metaKey".into(),
+        "CapsLock" | "NumLock" => format!("getModifierState({name:?})"),
+        _ => return None,
+    })
+}
+
 /// The refusal of `name(x, …)` for a function written on its value: the edit,
 /// with the author's receiver when it is a name.
 pub fn method_form(name: &str, args: &[crate::Expr]) -> String {
@@ -195,7 +214,7 @@ pub fn refusal(name: &str) -> Option<String> {
             "write `{name}(n)`: `Math.{name}(n)`, written as a function"
         ),
         // @ref LLP 1027.000 D1 — a draw is a pure function of a seed passed in.
-        "random" => "Contract has no ambient randomness: a draw comes from a seed passed to a pure function. For rolls in an expression, copy `roll(seed, k, n)` from docs/recipes/random-rolls.md: `1 + roll(time.seed, rolls, 6)` is a die, with `time` an `exactTime()` resource and `rolls` a counter in state; a deal or a shuffle is the data module's (docs/recipes/random-and-shuffle.md)".into(),
+        "random" => "Contract has no ambient randomness: a draw comes from a seed passed to a pure function. For rolls in an expression, copy `roll(seed, k, n)` from contract/reference/docs/recipes/random-rolls.md: `1 + roll(time.seed, rolls, 6)` is a die, with `time` an `exactTime()` resource and `rolls` a counter in state; a deal or a shuffle is the data module's (contract/reference/docs/recipes/random-and-shuffle.md)".into(),
         "String" => "write `x.toString()`, or a template, `` `${x}` ``".into(),
         "useState" | "useMemo" => format!(
             "Contract has no `{name}`. Use `state` for values an `action` updates and `derive` for computed values"

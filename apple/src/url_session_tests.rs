@@ -20,6 +20,30 @@ void exact_http_download_install(void *, const uint8_t *, size_t, void *(*)(cons
 
 // Stores what the sender installs in the six words `worker` points to.
 const HARNESS: &str = r#"import Foundation
+func ibexReadsBody(_ head: [String]) -> Bool { head.first == "stream" }
+final class TimeoutProbe: HttpHop, @unchecked Sendable {
+  var forwarded: [String] = []
+  var config: URLSessionConfiguration?
+
+  override func start(head: [String], body: Data, _ config: URLSessionConfiguration) -> URLSessionDataTask? {
+    forwarded = head
+    self.config = config
+    return nil
+  }
+}
+@_cdecl("exact_test_timeouts")
+public func checkTimeouts() -> Bool {
+  let head = ["https://api.example.test/", "GET", "0"]
+  let probe = TimeoutProbe(out: nil, event: { _, _, _, _, _ in false })
+  _ = probe.start(head: head, body: Data())
+  guard probe.forwarded == head, let ordinary = probe.config,
+    ordinary.timeoutIntervalForRequest == 30, ordinary.timeoutIntervalForResource == 35
+  else { return false }
+  _ = probe.start(head: ["stream"] + head, body: Data())
+  guard probe.forwarded == head, let stream = probe.config else { return false }
+  return stream.timeoutIntervalForRequest == 60
+    && stream.timeoutIntervalForResource == URLSessionConfiguration.ephemeral.timeoutIntervalForResource
+}
 @_cdecl("exact_http_sender_install")
 public func capture(
   _ worker: UnsafeMutableRawPointer?,
@@ -110,6 +134,13 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
         let path = CString::new(library.to_str().unwrap()).unwrap();
         let handle = dlopen(path.as_ptr(), 2);
         assert!(!handle.is_null(), "the sender library loads");
+        let timeouts = dlsym(handle, c"exact_test_timeouts".as_ptr());
+        assert!(!timeouts.is_null());
+        let timeouts: unsafe extern "C" fn() -> bool = std::mem::transmute(timeouts);
+        assert!(
+            timeouts(),
+            "the sender must strip the stream marker and use the long timeout"
+        );
         let install = dlsym(handle, c"exact_test_install_http".as_ptr());
         assert!(
             !install.is_null(),
@@ -152,7 +183,7 @@ pub(super) fn request(url: &str, host: &str, port: u16) -> HttpRequest {
         headers: vec![],
         body: vec![],
         file: None,
-        saves: false,
+        streaming: false,
     }
 }
 
@@ -226,6 +257,7 @@ fn swift_sender_honors_the_selected_address_and_heap_limit() {
     #[cfg(all(not(feature = "data-actor"), not(exact_core_product)))]
     cancellation_stops_a_hop_before_the_reply(&sender);
     each_hop_reaches_the_address_the_carrier_selected(&sender);
+    a_device_is_reached_through_loopback_and_its_refusal_is_told(&sender);
     response_headers_share_the_body_limit(&sender);
     upload::tests::an_app_file_goes_out_in_parts(&sender, &owner, &home);
     download::tests::a_reply_replaces_the_file_once_it_is_whole(&sender, &owner, &home);
@@ -264,6 +296,31 @@ fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender<()>) {
     for server in servers {
         server.join().unwrap();
     }
+}
+
+/// A relay on the device's address could not be bound, and one on this machine's address would be
+/// open to the network and closed to App Transport Security.
+fn a_device_is_reached_through_loopback_and_its_refusal_is_told(sender: &Sender<()>) {
+    let refusal = |ip: Ipv4Addr, port| {
+        let request = request(
+            &format!("http://speaker.example:{port}/"),
+            "speaker.example",
+            port,
+        );
+        match sender.send_hop(&request, ip.into(), &mut |_| Ok(())) {
+            Err(CarrierError::Transport(why)) => why,
+            other => panic!("{:?}", other.map(|reply| reply.status)),
+        }
+    };
+    // No machine has a route to this address (RFC 1122 §3.2.1.3).
+    let why = refusal(Ipv4Addr::new(0, 0, 0, 9), 1400);
+    assert!(why.starts_with("No route to host"), "{why}");
+    let port = {
+        let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        closed.local_addr().unwrap().port()
+    };
+    let why = refusal(Ipv4Addr::LOCALHOST, port);
+    assert!(why.starts_with("Connection refused"), "{why}");
 }
 
 fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender: Sender<()>) {
@@ -320,9 +377,8 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender:
     );
 }
 
-#[test]
-fn https_names_use_the_relay_unless_the_system_bypasses_it() {
-    // Return the request head in place of a response so this check does not need a TLS identity.
+// Return the request head in place of a response so the test needs no TLS identity.
+fn captured_head(hop: &HttpRequest) -> String {
     unsafe extern "C" fn capture(
         head: *const u8,
         len: usize,
@@ -335,8 +391,6 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
         std::ptr::null_mut()
     }
     unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
-    let mut hop = request("https://localhost/", "localhost", 443);
-    hop.origin.scheme = "https".into();
     let owner = Arc::new(HttpCalls::default());
     owner.issue(0, ());
     let sender = Sender {
@@ -346,19 +400,30 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
         upload: None,
         download: None,
     };
-    let Err(CarrierError::Transport(head)) =
-        sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()))
-    else {
-        panic!("expected captured request or refusal")
-    };
+    match sender.send_hop(hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(())) {
+        Err(CarrierError::Transport(head)) => head,
+        _ => panic!("expected captured request or refusal"),
+    }
+}
+
+#[cfg(feature = "data-actor")]
+#[test]
+fn only_a_streaming_reply_without_a_download_gets_the_stream_marker() {
+    let mut hop = request("http://127.0.0.1/", "127.0.0.1", 80);
+    assert!(captured_head(&hop).starts_with("http://"));
+    hop.streaming = true;
+    assert!(captured_head(&hop).starts_with("stream\nhttp://"));
+}
+
+#[test]
+fn https_names_use_the_relay_unless_the_system_bypasses_it() {
+    let mut hop = request("https://localhost/", "localhost", 443);
+    hop.origin.scheme = "https".into();
+    let head = captured_head(&hop);
     assert!(head.contains("loopback IP"), "{head}");
     hop.origin.host = "api.example.test".into();
     hop.url = "https://api.example.test/".into();
-    let Err(CarrierError::Transport(head)) =
-        sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()))
-    else {
-        panic!("expected captured request or refusal")
-    };
+    let head = captured_head(&hop);
     let port = head
         .strip_prefix("https://api.example.test/\nGET\n")
         .unwrap();
@@ -366,7 +431,7 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
 }
 
 #[test]
-fn only_a_reply_that_goes_to_a_file_may_take_as_long_as_it_needs() {
+fn streamed_replies_use_the_long_transfer_when_installed() {
     unsafe extern "C" fn ordinary(
         _: *const u8,
         _: usize,
@@ -379,14 +444,20 @@ fn only_a_reply_that_goes_to_a_file_may_take_as_long_as_it_needs() {
         std::ptr::null_mut()
     }
     unsafe extern "C" fn long(
-        _: *const u8,
-        _: usize,
+        head: *const u8,
+        len: usize,
         _: *const u8,
         _: usize,
         out: *const c_void,
         event: Event,
     ) -> *mut c_void {
-        event(out, 3, 0, b"long".as_ptr(), 4);
+        let bytes = std::slice::from_raw_parts(head, len);
+        let name = if bytes.starts_with(b"http://") {
+            "long"
+        } else {
+            "unexpected prefix"
+        };
+        event(out, 3, 0, name.as_ptr(), name.len());
         std::ptr::null_mut()
     }
     unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
@@ -403,8 +474,8 @@ fn only_a_reply_that_goes_to_a_file_may_take_as_long_as_it_needs() {
         }),
     };
     let mut hop = request("http://127.0.0.1/", "127.0.0.1", 80);
-    for (saves, expected) in [(false, "ordinary"), (true, "long")] {
-        hop.saves = saves;
+    for (streaming, expected) in [(false, "ordinary"), (true, "long")] {
+        hop.streaming = streaming;
         let sent = sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()));
         let Err(CarrierError::Transport(started)) = sent else {
             panic!("each start answers with its name")

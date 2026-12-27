@@ -188,3 +188,42 @@ fn a_failed_request_stops_reading_the_file() {
     assert!(shown.contains("Connection reset"), "{shown}");
     app.skip(&[Step::File, Step::Open, Step::Write, Step::Head, Step::Close]);
 }
+
+/// Progress counts from the start of the part, and leaves out the piece that failed.
+#[test]
+fn progress_counts_the_bytes_that_were_written() {
+    use exact_android::app_http::upload::send;
+    use exact_core_engine::ibex_carrier::upload::{FilePart, Progress};
+    use std::cell::RefCell;
+
+    const PIECE: usize = 64 * 1024;
+    let clip = Clip::new("progress", 3 * PIECE);
+    let (start, len) = (1000, PIECE + 500);
+    let total = len as u64;
+    for (accepted, counts, sent) in [
+        (2, vec![0, PIECE as u64], total),
+        (1, vec![0, PIECE as u64], PIECE as u64),
+        (0, vec![0], 0),
+    ] {
+        let part = FilePart {
+            file: std::fs::File::open(&clip.0).unwrap(),
+            start: start as u64,
+            len: total,
+            progress: Arc::new(Progress::default()),
+        };
+        part.progress.begin(total);
+        // What was counted before each write, and the bytes that it got.
+        let writes = RefCell::new((Vec::new(), Vec::new()));
+        send(&part, |piece| {
+            let (before, body) = &mut *writes.borrow_mut();
+            before.push(part.progress.read().unwrap().0);
+            body.extend_from_slice(piece);
+            before.len() <= accepted
+        })
+        .unwrap();
+        let (before, body) = writes.into_inner();
+        assert_eq!(before, counts, "{accepted} accepted");
+        assert!(body == clip.1[start..start + body.len()]);
+        assert_eq!(part.progress.read(), Some((sent, total)));
+    }
+}

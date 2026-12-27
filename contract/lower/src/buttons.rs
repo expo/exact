@@ -201,6 +201,33 @@ impl Lowerer<'_> {
             None
         };
         let children = spinner.as_deref().unwrap_or(children);
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == "-exact-corner-style") {
+            if literals(&a.value).is_some_and(|values| values.contains(&"circle")) {
+                let unsupported = |host: &str| !matches!(host, "ios" | "macos");
+                if self.cx.named_host.map_or_else(
+                    || self.cx.targets.iter().any(|t| unsupported(&t.name)),
+                    unsupported,
+                ) {
+                    return err(
+                        "lower-button-style-attr",
+                        r#"`-exact-corner-style="circle"` needs iOS or macOS. Omit `-exact-corner-style` on this host."#,
+                        a.span,
+                    );
+                }
+                if self.in_header
+                    || self.in_bottom_toolbar
+                    || crate::controls::face_counts(self, children, false)?
+                        .iter()
+                        .any(|&face| face != (0, 1))
+                {
+                    return err(
+                        "lower-button-style-attr",
+                        r#"`-exact-corner-style="circle"` needs a button outside a system bar with one symbol image and no text. Omit `-exact-corner-style` for other buttons."#,
+                        a.span,
+                    );
+                }
+            }
+        }
         let timed = crate::motion::attrs(&attrs, crate::theme::motion_tokens(&self.cx));
         let timed = timed.as_deref().unwrap_or(&attrs);
         let composed = self.compose_animation(timed)?;
@@ -232,6 +259,10 @@ impl Lowerer<'_> {
             Some((Bare::Drops(written), longhand))
         } else {
             match self.check_native_button(checked, children, span) {
+                Ok(()) if self.fits_own_face(&attrs, children)? => Some((
+                    Bare::Face,
+                    "a `button` with `text-fit` is the platform's own only with a `buttonStyle` or `appearance=\"auto\"`".to_owned(),
+                )),
                 Ok(()) => None,
                 // Only the list of titles is refused, so the button stays native.
                 Err(e) if titles.is_some_and(|a| a.span == e.span) => return Err(e),
@@ -270,6 +301,27 @@ impl Lowerer<'_> {
             bare_reason,
             migrate,
         }))
+    }
+
+    /// Whether a button that names no native look shrinks its title. Every host shrinks a text in a
+    /// box, and only some shrink the title of the platform's button.
+    fn fits_own_face(&self, attrs: &[Attr], children: &[Node]) -> Result<bool, LowerError> {
+        let fits = |attrs: &[Attr]| attrs.iter().any(|a| rows(a).contains(&StyleId::Fit));
+        if attrs.iter().any(|a| a.name == "buttonStyle") {
+            return Ok(false);
+        }
+        if fits(attrs) {
+            return Ok(true);
+        }
+        for node in Node::walk(children) {
+            if let Node::Element { attrs, .. } = node {
+                let class = self.class_rows(attrs)?;
+                if fits(attrs) || class.is_some_and(|(_, rows)| fits(&rows)) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn styled_button_face(&self, nodes: &[Node]) -> Result<bool, LowerError> {

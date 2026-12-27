@@ -3,6 +3,7 @@ use exact_vector::{
     bake, bake_android, bake_appkit, bake_uikit, has_live_dashes,
     lower::{lower_plan, Lowered, Refusal},
     record::{validate_runtime_wire, Dynamic},
+    Catalogue,
 };
 
 /// The report's stroke: `d`, and how much of it is drawn, come from data.
@@ -48,13 +49,26 @@ fn a_path_from_data_draws_itself() {
     assert_eq!(rows(&drawing), [Dynamic::DashOffset(0), Dynamic::Path(0)]);
     assert_eq!(drawing.record.nodes[0].shape.as_ref().unwrap().dashes, [1.0, 1.0]);
     assert_eq!(drawing.path_lengths, [(0, 1.0)]);
-    assert!(has_live_dashes(&plan));
+    assert!(has_live_dashes(&plan, Catalogue::Uikit));
     let bytes = bake_uikit(&plan).unwrap();
     assert_eq!(bytes, bake_appkit(&plan).unwrap());
     // The table comes last. A streamed drawing has no rows, so it cannot carry one.
     assert_eq!(bytes[12] & 128, 128);
     assert_eq!(bytes[bytes.len() - 8..], [1, 0, 0, 0, 0, 0, 128, 63]);
     assert!(validate_runtime_wire(&bytes[12..]).is_err());
+}
+
+/// Android leaves the list of an `svg` to its box. UIKit refuses one that names a value of a shape.
+#[test]
+fn a_host_finds_the_dashes_of_every_drawing_that_it_accepts() {
+    let plan = contract::compile(
+        &STROKES.replace("width=100 height=100 viewBox", "transition=\"r 1s\" width=100 height=100 viewBox"),
+    )
+    .unwrap();
+    assert!(bake_uikit(&plan).is_err() && bake_android(&plan).is_ok());
+    for host in [Catalogue::Android, Catalogue::Desktop] {
+        assert!(has_live_dashes(&plan, host));
+    }
 }
 
 #[test]
@@ -75,7 +89,7 @@ fn a_literal_shape_bakes_its_dashes_in_user_units() {
     ] {
         let (measured, plain) = (drawing(measured), drawing(plain));
         assert_eq!(bake_uikit(&measured).unwrap(), bake_uikit(&plain).unwrap());
-        assert!(!has_live_dashes(&measured));
+        assert!(!has_live_dashes(&measured, Catalogue::Uikit));
     }
     let circle = lowered(&drawing("circle cx=9 cy=9 r=8 pathLength=1 stroke-dasharray=0.25"));
     let quarter = circle.record.nodes[0].shape.as_ref().unwrap().dashes[0];
@@ -107,13 +121,13 @@ fn every_bound_value_moves_the_dashes_of_its_own_shape() {
         assert_eq!(rows(&drawing), expected, "{shape}");
         assert_eq!(drawing.path_lengths, Vec::from_iter(units.map(|n| (0, n))), "{shape}");
         let moves = expected.iter().any(|row| !matches!(row, StrokeWidth(_)));
-        assert_eq!(has_live_dashes(&plan), moves, "{shape}");
+        assert_eq!(has_live_dashes(&plan, Catalogue::Uikit), moves, "{shape}");
     }
-    assert!(!has_live_dashes(&drawing("path d=d")));
+    assert!(!has_live_dashes(&drawing("path d=d"), Catalogue::Uikit));
 }
 
 #[test]
-fn what_no_apple_host_draws_is_refused_by_name() {
+fn what_no_native_host_draws_is_refused_by_name() {
     for (shape, what, fix) in [
         ("path d=d pathLength=p stroke-dasharray=1", "a dynamic pathLength", "literal number above 0"),
         ("path d=d pathLength=0 stroke-dasharray=1", "pathLength Num(0.0)", "literal number above 0"),
@@ -139,28 +153,21 @@ fn what_no_apple_host_draws_is_refused_by_name() {
     assert!(all[0].what.contains("animation Str(\"draw 1s linear\") on <path>"), "{all:?}");
 }
 
+/// Android and a desktop host cut a dash list as they draw, so one shape keeps its fill and its dashes.
 #[test]
-fn android_says_what_it_draws() {
-    let refusal = bake_android(&contract::compile(STROKES).unwrap()).unwrap_err();
-    for part in [
-        "a dynamic d; Use literal geometry",
-        "pathLength on <path>; Write stroke-dasharray and stroke-dashoffset as literals in user units",
-        "a dynamic stroke-dashoffset; Write a literal number",
-    ] {
-        assert!(refusal.contains(part), "{part}: {refusal}");
-    }
-    let refusal = bake_android(&drawing("circle r=9 stroke-dasharray=`${p} 100`")).unwrap_err();
-    assert!(refusal.contains("a dynamic stroke-dasharray; Write a literal list"), "{refusal}");
-    bake_android(&drawing(r#"path d="M0 0H50" stroke-dasharray="4 2" stroke-dashoffset=1"#)).unwrap();
-}
-
-/// A desktop host cuts a dash list as it draws, so one shape keeps its fill and its dashes.
-#[test]
-fn a_desktop_draws_the_shapes_of_apple_and_no_transition() {
-    bake(&contract::compile(STROKES).unwrap()).unwrap();
+fn android_and_a_desktop_draw_the_shapes_of_apple_and_no_transition() {
     let literal = drawing(r#"rect width=9 height=9 fill="blue" stroke-dasharray=4"#);
-    assert_eq!(bake(&literal).unwrap(), bake_android(&literal).unwrap());
     assert_ne!(bake(&literal).unwrap(), bake_uikit(&literal).unwrap());
-    let refusal = bake(&drawing("circle r=p transition=\"r 1s\"")).unwrap_err();
-    assert!(refusal.contains("a transition of r on <circle>; Remove it, or target iOS"), "{refusal}");
+    for plan in [literal, contract::compile(STROKES).unwrap()] {
+        assert_eq!(bake(&plan).unwrap(), bake_android(&plan).unwrap());
+    }
+    for bake in [bake, bake_android] {
+        let refusal = bake(&drawing("circle r=p transition=\"r 1s\"")).unwrap_err();
+        assert!(refusal.contains("a transition of r on <circle>; Remove it, or target iOS"), "{refusal}");
+        let group = bake(&drawing("g stroke-width=p stroke-dashoffset=p:\n        path d=d")).unwrap_err();
+        for name in ["stroke-width", "stroke-dashoffset"] {
+            let part = format!("{name}; Write a literal number here, or bind it on each shape");
+            assert!(group.contains(&part), "{group}");
+        }
+    }
 }

@@ -105,8 +105,8 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
         "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
         "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
         "ImageLoadEvent: an event record, its fields naturalWidth: number, naturalHeight: number",
-        "sequence: the recipe docs/recipes/sequencer.md",
-        "keyframes: the recipe docs/recipes/motion.md",
+        "sequence: the recipe `sequencer` (contract/reference/docs/recipes/sequencer.md)",
+        "keyframes: the recipe `motion` (docs/site/pages/motion.md)",
     ] {
         assert!(out.contains(expected), "missing {expected:?} in {out}");
     }
@@ -227,11 +227,12 @@ fn font_family_vocabulary_describes_runtime_native_lists() {
 }
 
 #[test]
-fn appearance_vocab_explains_authored_bars() {
+fn appearance_vocab_explains_authored_bars_and_sliders() {
     let out = stdout(&vocab(&["appearance"]));
     assert!(out.contains("root tablist"), "{out}");
     assert!(out.contains("header button"), "{out}");
     assert!(out.contains("only that button authored"), "{out}");
+    assert!(out.contains("-exact-thumbless"), "{out}");
     let doc: Value = serde_json::from_str(&stdout(&vocab(&["appearance", "--json"]))).unwrap();
     assert!(doc["attribute"]["note"]
         .as_str()
@@ -491,6 +492,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("historyswipe", "view", "historyswipe=done"),
         ("reachstart", "view", "reachstart=done"),
         ("reachend", "view", "reachend=done"),
+        ("scrollsnapchange", "view", "scrollsnapchange=done"),
         ("text-transform", "input", "text-transform=\"uppercase\""),
         ("selectionchange", "view", "selectionchange=done"),
         ("beforeinput", "view", "beforeinput=done"),
@@ -503,6 +505,7 @@ fn contextual_attributes_are_refused_elsewhere() {
             "view",
             r#"-exact-fallback-title="Close""#,
         ),
+        ("-exact-max-zoom", "view", "-exact-max-zoom=4"),
         (
             "-exact-lift-shape",
             "view",
@@ -522,6 +525,9 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("dragstart", "view", "dragstart=done"),
         ("dragend", "view", "dragend=done"),
         (policy, "view", pauses.as_str()),
+        ("alpha", "view", "alpha=\"stacked\""),
+        ("startTime", "view", "startTime=1"),
+        ("endTime", "view", "endTime=1"),
         (
             "metadata",
             "view",

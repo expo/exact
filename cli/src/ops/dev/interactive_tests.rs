@@ -11,11 +11,13 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
         device_type: "iPhone".into(),
     };
     let mut output = None;
-    let outcome = stamp_ios_once(app.path(), &sim, true, |dir| {
+    let args = ["dev", "ios", "--once"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
+    let outcome = stamp_ios_once(&request, &sim, true, |dir| {
         output = Some(dir.to_owned());
         fs::create_dir(dir.join("Hello.app"))?;
         assert_eq!(interactive::read_remembered(app.path()), None);
-        Ok(())
+        Ok(None)
     });
     assert!(!output.unwrap().exists());
     assert_eq!(
@@ -30,9 +32,10 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
             "simulator": {"name": "iPhone", "runtime": "SimRuntime.iOS-18-0", "udid": "probe"}
         })
     );
-    assert!(outcome
-        .text
-        .contains("iOS build passed for iPhone (iOS 18.0, probe). It keeps no app: one under .exact/dev-ios is from an earlier run."));
+    assert!(outcome.text.contains(
+        "iOS build passed for iPhone (iOS 18.0, probe). It installed no app: one on the Simulator"
+    ));
+    assert_eq!(outcome.next[0].argv, ["exact", "dev", "ios"]);
     let id = "org.exact.skeleton.com.exact.example.development.dev-interactive";
     assert_eq!(
         running_ios(id, &sim, Some(7)),
@@ -93,8 +96,16 @@ component Detail:
         r#"text "Detail""#,
         r#"text `${splitCollapsed(nav, "home")}`"#,
     );
-    let err = preview(&reader).unwrap_err();
-    assert!(err.to_string().contains("splitCollapsed"), "{err}");
+    if cfg!(target_os = "macos") {
+        let reason = preview(&reader).unwrap();
+        assert!(reason.contains("splitCollapsed"), "{reason}");
+        assert!(preview(&reader).unwrap().is_empty());
+        let host = Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
+        assert!(matches!(host.host, InteractiveHost::Standalone(_)));
+    } else {
+        let err = preview(&reader).unwrap_err();
+        assert!(err.to_string().contains("splitCollapsed"), "{err}");
+    }
 }
 
 #[test]
@@ -157,6 +168,38 @@ component App:
 }
 
 #[test]
+fn interactive_ios_admits_a_sound_and_a_session_does_not() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("assets")).unwrap();
+    let write = |file: &str, bytes: &[u8]| fs::write(dir.join(file), bytes).unwrap();
+    write(
+        "app.json",
+        br#"{"app":{"id":"org.example.pad","name":"Pad"}}"#,
+    );
+    write(
+        "assets/tick.wav",
+        include_bytes!("../../../../semantics/corpus/actions/assets/tick.wav"),
+    );
+    write(
+        "app.contract",
+        b"sound \"assets/tick.wav\"\ncomponent App:\n  action hit:\n    playSound(\"assets/tick.wav\")\n  view:\n    button \"Hit\" press=hit\n",
+    );
+    let preview = Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
+    assert!(matches!(preview.host, InteractiveHost::Resident));
+    assert!(ios_error(dir).contains("Omit the sounds"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_reminder_that_opens_a_page_runs_in_a_whole_build() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/route");
+    let preview = Resident::preflight_interactive(DEV_SESSION, &app).unwrap();
+    assert!(matches!(preview.host, InteractiveHost::Standalone(_)));
+}
+
+#[test]
 fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
@@ -175,7 +218,7 @@ fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
         .iter()
         .take(1 + usize::from(cfg!(target_os = "macos")))
     {
-        let refused = run_once(dir, Some(host), None).findings;
+        let refused = crate::run(&["dev".into(), host.to_string(), "--once".into()], dir).findings;
         let checked = crate::run(&["check".into(), host.to_string()], dir).findings;
         let [refusal] = &refused[..] else {
             panic!("{host}: {refused:?}");
@@ -192,6 +235,21 @@ fn ios_error(dir: &Path) -> String {
     Resident::preflight(DEV_SESSION, dir)
         .unwrap_err()
         .to_string()
+}
+
+#[test]
+fn a_simulator_is_searched_for_the_identifier_that_the_host_installs() {
+    let app = tempfile::tempdir().unwrap();
+    let ids = |manifest: Value| {
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        let whole = InteractiveHost::Standalone(String::new());
+        [InteractiveHost::Resident, whole].map(|host| ios::bundle_id(app.path(), &host).unwrap())
+    };
+    let mut manifest = json!({"app": {"id": "org.example.tea", "name": "Tea"}});
+    let stamped = "org.exact.skeleton.org.example.tea.development.dev-interactive";
+    assert_eq!(ids(manifest.clone()), [stamped, "org.example.tea"]);
+    manifest["host"]["ios"]["bundleId"] = json!("org.example.tea.ios");
+    assert_eq!(ids(manifest), [stamped, "org.example.tea.ios"]);
 }
 
 fn meter() -> tempfile::TempDir {
@@ -469,4 +527,146 @@ fi
     runner.reload().unwrap();
     fs::remove_dir_all(resources).unwrap();
     runner.reload().unwrap();
+}
+
+/// The app needs a text style that no prebuilt host draws.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links an app for a Simulator from the checkout and needs a disposable EXACT_SIM"]
+fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
+    const INSIDE: &str = "EXACT_TEST_STANDALONE";
+    if std::env::var_os(INSIDE).is_none() {
+        let test = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--nocapture", "--exact"])
+            .arg(thread::current().name().unwrap())
+            .env(INSIDE, "1")
+            .env("EXACT_SHOW_SIMULATOR", "0")
+            .output()
+            .unwrap();
+        let log = String::from_utf8(test.stderr).unwrap();
+        assert!(test.status.success(), "{log}");
+        let builds: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("exact (iOS): "))
+            .collect();
+        let linked = |why: &str| format!("linking the app: {why}");
+        let kept = "the app keeps its linked executable".to_owned();
+        assert_eq!(
+            builds,
+            [
+                linked("no earlier link to keep"),
+                kept.clone(),
+                kept.clone(),
+                kept,
+                linked("modules/meter/ios/Meter.swift changed"),
+                linked("modules/meter/ios/Meter.swift changed"),
+                linked("what the app uses changed"),
+                linked("assets/icon.png changed"),
+            ],
+            "{log}"
+        );
+        return;
+    }
+    let app = meter();
+    let dir = app.path();
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = fs::read_to_string(dir.join(file)).unwrap();
+        assert!(text.contains(from), "{file}: {from}");
+        fs::write(dir.join(file), text.replace(from, to)).unwrap();
+    };
+    edit(
+        "app.contract",
+        "component App:\n",
+        "component App:\n  resource word = words() as shape string\n",
+    );
+    edit(
+        "app.contract",
+        "    button \"Read\"",
+        "    column:\n      text `${word}: read` text-wrap-style=\"balance\"\n      button \"Read\"",
+    );
+    let words = "export const words = (): string => \"first\";\n";
+    fs::write(dir.join("app.ts"), words).unwrap();
+    let mut runner = IosRunner::new(dir.to_owned());
+    let host = runner
+        .choose(Some(&std::env::var("EXACT_SIM").unwrap()), false, None)
+        .unwrap();
+    assert!(matches!(host, Some(InteractiveHost::Standalone(_))));
+    runner.stamp_and_launch(host).unwrap();
+    let bundle = dev_cache(dir, "dev-ios").join("standalone/Meter Trial.app");
+    // Signing changes the executable's bytes but not its identity.
+    let uuid = || {
+        let file = bundle.join("Meter Trial").display().to_string();
+        exact_apple_tool::run("xcrun", &["dwarfdump", "--uuid", &file].map(String::from)).unwrap()
+    };
+    let holds = |file: &str, text: &str| {
+        let bytes = fs::read(bundle.join(file)).unwrap();
+        bytes
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    };
+    let first = uuid();
+
+    edit("app.contract", ": read`", ": read now`");
+    runner.reload().unwrap();
+    assert!(holds("hello.plan", "read now"));
+    edit("app.ts", "first", "second");
+    runner.reload().unwrap();
+    assert!(holds("app.ibc", "second"));
+    assert_eq!(uuid(), first);
+    // The app is not built from every file in its folder.
+    let shown = runner.launched_pid.unwrap();
+    fs::write(dir.join("bench.swift"), "// not part of the app").unwrap();
+    runner.reload().unwrap();
+    assert!(runner.launched_pid == Some(shown) && pid_alive(shown));
+
+    let swift = "modules/meter/ios/Meter.swift";
+    edit(swift, "\"ready\"", "nothing");
+    let error = runner.reload().unwrap_err().to_string();
+    assert!(error.contains(&format!("{swift}:")), "{error}");
+    edit(swift, "nothing", "\"changed\"");
+    runner.reload().unwrap();
+    assert_ne!(uuid(), first);
+
+    edit(
+        "app.contract",
+        "      button",
+        "      text \"Low\" color=\"#a00\"\n      button",
+    );
+    runner.reload().unwrap();
+
+    let icon = include_bytes!("../../../../game/3d/tests/material_maps/base.png");
+    fs::create_dir(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/icon.png"), icon).unwrap();
+    let image = "      image \"assets/icon.png\" alt=\"\"\n      button";
+    edit("app.contract", "      button", image);
+    runner.reload().unwrap();
+    assert!(bundle.join("assets/icon.png").is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens an app in the shared macOS development host"]
+fn a_mac_app_keeps_running_until_an_edit_changes_it() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    let view = |text: &str| format!("component App:\n  view:\n    text \"{text}\"\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.kept","name":"Kept"}}"#,
+    );
+    write("app.contract", &view("First"));
+    let mut inputs = InputWatch::new(app.path());
+    let mut runner = MacosRunner::new(app.path().to_owned());
+    runner.launch(&mut inputs).unwrap();
+    let pid = |runner: &MacosRunner| runner.child.as_ref().unwrap().id();
+    let first = pid(&runner);
+    write("bench.swift", "// not part of the app");
+    runner.reload(&mut inputs).unwrap();
+    assert_eq!(pid(&runner), first);
+    let bundles = || fs::read_dir(&runner.cache_dir).unwrap().flatten();
+    let kept = bundles().filter(|entry| entry.file_name().to_string_lossy().contains(".gen-"));
+    assert_eq!(kept.count(), 1);
+    write("app.contract", &view("Second"));
+    runner.reload(&mut inputs).unwrap();
+    assert_ne!(pid(&runner), first);
 }

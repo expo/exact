@@ -30,7 +30,7 @@ exact dev macos
 
 The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps, and a first `app.ts`, `copyText` or sound compiles nothing. An app that needs more than that host has, such as its own Swift, `store.rs`, `wakelock` or `overflow-wrap="anywhere"`, takes a few minutes once to compile another host, and the command names what the shared one lacks. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
-The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
+The app opens in its own window and relaunches after each saved change to the app. Saving a file that the app is not built from, such as a script in its folder, leaves it running. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
 The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
 
@@ -42,7 +42,7 @@ Buttons in a page's `header` go in the window's toolbar. If the first of them ap
 
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
 
-Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host.
+Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host. A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs neither setting.
 
 ```json
 {
@@ -108,6 +108,35 @@ final class DeskModule: ExactModule {
 
 `NSApplication.willTerminateNotification` arrives between the two steps, too late for `destroy()` but before each window's `NSWindow.willCloseNotification`. Closing the last window also quits the app, and `quitDelay()` runs after that window has closed.
 
+## Add commands to the menu bar
+
+Put `-exact-menu` on a button to list it in the menu bar.
+
+```contract
+component App:
+  state size = 17
+  state copied = ""
+  action larger:
+    size = size + 1
+  action copy(what: string):
+    copied = what
+  view:
+    column gap=8:
+      text "An article" font-size=size
+      button "Larger Text" -exact-menu="view only" aria-keyshortcuts="Mod+Plus" disabled=(size == 24) press=larger
+      button "Copy Link" -exact-menu="edit" aria-keyshortcuts="Mod+Shift+C" press=copy("link")
+      button "Copy Clean Link" -exact-menu="edit alternate" aria-keyshortcuts="Mod+Alt+Shift+C" press=copy("clean link")
+      text `Copied: ${copied}`
+```
+
+The menu item shows the button's label and shortcut and follows its `disabled` and `aria-checked`. It acts on the window in front. The values are `app`, `about`, `file`, `edit`, `view`, `go`, `window`, `help` and `menu(Title)` for a menu of your own. `separator` draws a line above the item.
+
+With `only`, the item takes the button's place. The window has no button, no gap for it and no Tab stop. To dim the item, set `disabled`. To remove it, put the button inside `if`. iOS, Android and the web draw the button, and Linux and Windows refuse the word. To write the button for the Mac alone, put it inside `if page.platform == "macos":`, with `page` from `exactPage()`.
+
+With `alternate`, Option reveals the item in the place of the one above it. Write it directly after that button, in the same menu, with the same shortcut plus Alt. Both shortcuts work with the menu closed. When an editor or a standard command takes one shortcut, the menu hides both shortcut labels to keep the pair on one row. The other shortcut still works.
+
+The standard menus are in the language of your app's [translated text](../contract.md#translated-text). With `strings/en.json` and `strings/ja.json`, the Edit menu reads 編集 for a person whose Mac is in Japanese, and System Settings lists both languages for your app. A choice with `setLocale` changes the menus at the next launch. Without strings tables, set `"lang": "ja"` in `app.json` for Japanese menus. Languages without a table in `host/macos/src/menu_titles.rs` use English menu titles.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
@@ -172,6 +201,8 @@ exact build macos
 
 The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
+To see in advance whether an app builds, run `exact build macos --plan`, with `--release` for a release. It works on any computer. It refuses the source that the build refuses, and lists what signing still needs.
+
 To share the app, build a release signed with a Developer ID and notarize it:
 
 ```sh
@@ -183,6 +214,16 @@ exact build macos --release --profile direct --dmg \
 `--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and `--notary-profile` need `--release`.
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
+
+Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
+
+For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+
+### Keep a secret on the Mac
+
+An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) keeps each value in the data protection Keychain, in the app's own group, readable after first unlock on this Mac only. `app.json` must name the app with an `app.id`, because macOS keeps each value under it. `exact build macos` and `exact dev macos` link the store only for such an app, and `exact dev macos` builds the whole app for it in place of the shared development host.
+
+macOS lets an app use that Keychain only when its signature names an identifier that a provisioning profile authorizes. An ad hoc build, such as the default `exact build macos` or `exact dev macos`, runs, but each call fails with `SecretUnavailable`. To keep values, run `exact build macos --unsigned`, embed a Mac provisioning profile for the app's identifier in `Contents/embedded.provisionprofile`, and sign the app with the `com.apple.application-identifier` that the profile authorizes. Leave `keychain-access-groups` absent or name only that identifier. [Sign-in on macOS](../sign-in.md#try-sign-in-on-macos) needs the same signature.
 
 ### Include a signed helper
 
@@ -220,10 +261,10 @@ Run the executable in a built app with these flags to press, type and resize wit
 
 | Flag | What it does |
 | --- | --- |
-| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
+| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` of every mounted screen, also of one that a pushed screen or another tab hides, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
 | `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
-| `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
-| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. A `CADisplayLink` that a module takes from its view never fires, so step its animation from a timer in such a run. |
+| `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. A transition that is still running appears at its end, so watch it on the screen. |
+| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. A `CADisplayLink` that a module takes from its view never fires, so step its animation from a timer in such a run. The system runs no animation in a window that is not on screen and draws its switches grey, as in an inactive window, so check both without this flag. |
 | `--exact-exit-after-probe` | Quits after the report is written. The exit status is 1 if the script missed a step. |
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
@@ -240,7 +281,7 @@ report=$(mktemp)
   --exact-script 'press:playtest;wait-for:Step:2000;press:Step'
 ```
 
-`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is mounted. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
+`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is in sight. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
 
 `script.reasons` has one entry for each step in `script.missed`, in the same order. For example, `wait-for:Step:90000` gives:
 
@@ -264,26 +305,27 @@ REPORT="$report" bun -e '
 
 ### Script steps
 
-Separate the steps with `;`.
+Separate the steps with `;`. The pages of other tabs and the pages under the top one stay mounted, so several elements can have the same `testId`. A step, or a command of the [control socket](#capture-and-measure-a-hidden-window), takes the one on the open page. If only a hidden page has it, the step is missed and the reason says so.
 
 | Step | What it does |
 | --- | --- |
-| `press:<testId>` | Presses a mounted, enabled button or link once. |
+| `press:<testId>` | Presses a mounted, enabled button, link, checkbox or switch once. |
 | `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
 | `wait:<milliseconds>` | Waits for that long. |
-| `wait-for:<testId>:<milliseconds>` | Waits until the element is mounted, for 1 to 60000 milliseconds at most. |
+| `wait-for:<testId>:<milliseconds>` | Waits until the element is in sight, for 1 to 60000 milliseconds at most. |
 | `type:<testId>:<text>` | Replaces the text of a field that a person can edit. The text cannot contain `;`. |
 | `submit:<testId>` | Submits a field, as Enter does. |
 | `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
 | `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
 | `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
-| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window. |
-| `tab` | Moves the focus to the next control. |
+| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window, without modifiers. For a chord, write `shortcut:Meta+Z` in place of `key:cmd+z`. |
+| `tab`, `tab:back` | Moves the focus to the next control or the previous one, as Tab and Shift-Tab do, also in an open sheet. |
 | `back` | Goes back a page, as the toolbar’s Back button and ⌘[ do. |
 | `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
+| `drag:<testId>:<dx>,<dy>` | Presses the middle of the element, moves by that many points, right and down for positive numbers, and lets go. The pointer on the screen stays where it is. A slider follows the drag from its middle. The step is missed if the page is the same afterwards. It does not drag a link or a file, select text or open a menu. |
 | `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
 | `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
-| `resize:<width>:<height>` | Sets the size of the window's content in points. |
+| `resize:<width>:<height>` | Sets the size of the window's content in points. The window stops at `minWidth` and `minHeight`, as for a person, and the step is then missed. |
 | `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
 
 ## Capture and measure a hidden window
@@ -308,7 +350,7 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 | Command | Result |
 | --- | --- |
 | `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet in front. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
-| `{"op":"resize","width":800,"height":600}` | Sets the size of the content and returns it. |
+| `{"op":"resize","width":800,"height":600}` | Sets the size of the content, no smaller than `minWidth` by `minHeight`, and returns it. |
 | `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window or sheet. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
 | `{"op":"metrics"}` | Returns the counts and timings that `--exact-probe` writes. |
@@ -321,7 +363,7 @@ A trace writes two files. `frames.gray` holds one picture after another, one byt
 
 Open the database once per login. Let the application delegate retain it, and give each window’s [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) its own observation. Closing a window ends just that observation. Signing out ends all observations before releasing the database.
 
-This example simulates a login in an ordinary Mac app. Exact’s [built-in account collection](../sign-in.md#try-sign-in-on-macos) supports one window. No `app.ts` is needed.
+This example simulates a login in an ordinary Mac app. For records that Exact keeps itself, [share an account between windows](../windows.md#share-an-account-between-windows) instead. No `app.ts` is needed.
 
 ### Open one database
 
@@ -975,7 +1017,7 @@ component App:
 
 Use a single filename ending in `.txt`, `.md`, `.tsv` or `.json` and up to 64 KiB of UTF-8 text without nulls. The first save in a foreground press opens a save sheet. Choose a new file with the same extension. Existing files stay intact.
 
-Cancelling leaves the folder unchanged. A failed write shows an alert. The action receives no path or completion event, so keep the draft available for another attempt.
+Cancelling leaves the folder unchanged. A failed write shows an alert. The action receives no path or completion event, so keep the draft available for another attempt. To write a whole selection from one press, [export several files](#export-several-files).
 
 ## Export a prepared file
 
@@ -986,6 +1028,120 @@ Use `self.context.present` to [show an `NSSavePanel` as a sheet](https://develop
 A response of `.OK` confirms only the destination. Copy the ZIP to `panel.url` off the main thread and wait for the write to finish before returning `true` and releasing the prepared file.
 
 Return `false` on `.cancel`. If the destination is missing or the write fails, throw an error so Contract sees `failed(copied)`. Keep the prepared ZIP in both cases so the user can retry.
+
+## Export several files
+
+A module can ask for one folder and write several files into it. It returns an outcome for each file, so a name that is taken stops only that file.
+
+```json app.json
+{
+  "app": { "id": "org.example.decks", "name": "Decks" },
+  "packages": ["local/export"]
+}
+```
+
+```text modules/export/module.contract
+type Output = { name: string, text: string }
+type ExportResult = { cancelled: bool, outcomes: string[] }
+
+module:
+  present exportFiles(files: Output[]) -> ExportResult
+```
+
+The outcomes are in the order of `files`. Each is `written`, `exists` or `failed`. Here the decks that were written leave the selection, and the others stay for another try in another folder. Cancelling keeps the whole selection.
+
+```contract app.contract
+use ExportResult, Output, exportFiles from "local/export"
+
+type Deck = { id: string, text: string, note: string }
+
+component App:
+  state decks: Deck[] = [
+    Deck(id="Spanish", text="hola\thello\n", note=""),
+    Deck(id="Japanese", text="猫\tcat\n", note=""),
+    Deck(id="Welsh", text="bore da\tgood morning\n", note=""),
+  ]
+  state selected: string[] = []
+  state sent: string[] = []
+  mutation result as shape ExportResult then finish
+  action choose(id: string, checked: bool):
+    selected = checked ? selected.append(id) : selected.filter(one => one != id)
+  action save:
+    let chosen = decks.filter(deck => selected.includes(deck.id))
+    sent = chosen.map(deck => deck.id)
+    send result = exportFiles(files=chosen.map(deck => Output(name=`${deck.id}.tsv`, text=deck.text)))
+  action finish(done: ExportResult):
+    if !done.cancelled:
+      let outcomes = done.outcomes
+      decks = decks.map(deck => sent.includes(deck.id) ? deck with { note: outcomes.at(sent.indexOf(deck.id)) ?? "" } : deck)
+      selected = sent.filter(id => outcomes.at(sent.indexOf(id)) != some("written"))
+  view:
+    column padding=24 gap=12:
+      for deck in decks key=deck.id:
+        row gap=8:
+          input type="checkbox" checked=selected.includes(deck.id) change=choose(deck.id) disabled=pending(result) aria-label=deck.id testId=deck.id
+          text deck.id
+          text deck.note testId=`${deck.id} note`
+      button "Export" press=save disabled=(selected.isEmpty() || pending(result)) testId="export"
+      if failed(result):
+        text "Export failed. Try again." role="alert"
+```
+
+An empty new file claims the name, so a file that is already there stays as it is, also when another app adds it at that moment. The text then replaces the empty file in one step.
+
+```swift modules/export/macos/Export.swift
+import AppKit
+import ExactAppModules
+import ExactModules
+
+final class ExportModule: ExactModule {
+  func exportFiles(
+    context: CallContext, args: LocalExport_ExportFilesArgs
+  ) async throws -> ExportResult {
+    let files = args.files
+    let names = files.map(\.name)
+    guard !files.isEmpty,
+      names.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") })
+    else {
+      throw ModuleCallError.invalidArgument(field: "files", detail: "Pass plain file names.")
+    }
+    let folder: URL? = try await self.context.present(context) { window, reply in
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.canCreateDirectories = true
+      panel.message = "Choose a folder for \(files.count) files."
+      panel.prompt = "Export"
+      panel.beginSheetModal(for: window) { response in
+        _ = reply.send(response == .OK ? panel.url : nil)
+      }
+      return { panel.cancel(nil) }
+    }
+    guard let folder else { return ExportResult(cancelled: true, outcomes: []) }
+    let outcomes = await Task.detached {
+      files.map { Self.write($0.text, to: folder.appending(path: $0.name)) }
+    }.value
+    return ExportResult(cancelled: false, outcomes: outcomes)
+  }
+
+  private nonisolated static func write(_ text: String, to file: URL) -> String {
+    do {
+      try Data().write(to: file, options: .withoutOverwriting)
+    } catch CocoaError.fileWriteFileExists {
+      return "exists"
+    } catch {
+      return "failed"
+    }
+    do {
+      try Data(text.utf8).write(to: file, options: .atomic)
+      return "written"
+    } catch {
+      try? FileManager.default.removeItem(at: file)
+      return "failed"
+    }
+  }
+}
+```
 
 ## Save a package from a Swift document writer
 

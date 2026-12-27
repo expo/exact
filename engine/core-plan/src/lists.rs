@@ -414,6 +414,20 @@ pub fn uses_section_reorder(plan: &Plan) -> bool {
         .any(|(id, _)| is_grouped(plan, &plan.node(id)))
 }
 
+/// Whether a build links the lists that drag their mounted tiles.
+pub const TILE_REORDER: bool = cfg!(any(not(exact_core_product), exact_tile_reorder));
+
+/// A list that takes a drop, keeps every row mounted and has no sections is a grid of tiles.
+pub(crate) fn is_tile_grid(plan: &Plan, id: NodesId) -> bool {
+    crate::handles(plan, &plan.node(id), EventKind::Reorderdrop)
+        && !enabled(plan, id)
+        && !is_grouped(plan, &plan.node(id))
+}
+
+pub fn uses_tile_reorder(plan: &Plan) -> bool {
+    (0..plan.nodes.len() as u32).any(|id| is_tile_grid(plan, NodesId(id)))
+}
+
 pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     matches!(
         crate::sites::literal_text(plan, node, PropId::ListStyle),
@@ -448,6 +462,28 @@ pub(crate) fn windows_section(p: &Plan, region: u32) -> bool {
 /// Whether a list of the plan windows the rows inside its sections.
 pub fn windows_sections(p: &Plan) -> bool {
     (0..p.regions.len() as u32).any(|region| windows_section(p, region))
+}
+
+/// Whether each row of a list is one box with a computed style, which a render can refresh in
+/// place while the keys stand.
+pub fn refreshes_rows(p: &Plan) -> bool {
+    let node = |id| p.node(NodesId(id));
+    let lists = p.regions.iter().filter(|r| r.kind == RegionKind::Each);
+    lists.map(|list| list.arms.start).any(|arm| {
+        let mut roots = (0..p.nodes.len() as u32).filter(|&id| {
+            let row = node(id);
+            row.parent.is_none() && row.arm.is_some_and(|a| a.0 == arm)
+        });
+        let (Some(root), None) = (roots.next(), roots.next()) else {
+            return false;
+        };
+        let within = |parent: Option<NodesId>| parent.is_some_and(|id| id.0 == root);
+        node(root).handlers.is_empty()
+            && !(0..p.nodes.len() as u32).any(|id| within(node(id).parent))
+            && !p.regions.iter().any(|r| within(r.parent))
+            && bindings(p, NodesId(root))
+                .any(|b| b.kind == BindingKind::Style && crate::literal_value(p, &b).is_none())
+    })
 }
 
 /// Whether a page of the plan has a scroller that builds every row of a loop.
@@ -664,6 +700,12 @@ pub(super) fn window_arms(
     windows
 }
 
+fn handles_edge(p: &Plan, list: &exact_plan::NodesRow) -> bool {
+    use EventKind::{Reachend, Reachstart};
+    let mut handlers = list.handlers.iter();
+    handlers.any(|h| matches!(p.handler(h).event, Reachstart | Reachend))
+}
+
 pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     id: NodesId,
@@ -702,15 +744,13 @@ pub(super) fn inspect<const SELECT: u32>(
         let web =
             host == AdmissionHost::Portable && links.style_column == Some(crate::StyleColumn::Web);
         let section = || host.uikit_viewport(links.style_column) && is_grouped(p, &n);
-        if crate::handles(p, &n, EventKind::Reorderdrop) && !(SECTION_REORDER && (web || section()))
+        let tiles = || host.presenter() == AdmissionHost::AndroidCanvas && is_tile_grid(p, id);
+        if crate::handles(p, &n, EventKind::Reorderdrop)
+            && !(SECTION_REORDER && (web || section()) || TILE_REORDER && tiles())
         {
             count("list.section-reorder".into(), AdmissionSite::Node(id));
         }
-        use EventKind::{Reachend, Reachstart};
-        if n.handlers
-            .iter()
-            .any(|h| matches!(p.handler(h).event, Reachstart | Reachend))
-        {
+        if handles_edge(p, &n) {
             count("list.edge-without-window".into(), AdmissionSite::Node(id));
         }
     }
@@ -742,7 +782,16 @@ pub(super) fn inspect<const SELECT: u32>(
     if let Some(r) = row_err {
         count(r.into(), AdmissionSite::Node(id));
     }
-    if ancestors(p, id).any(|n| enabled(p, n)) {
+    // A hostless test mounts every row of an inner list, so such a list reaches no edge and keeps
+    // no place.
+    let whole = links.regions.is_some_and(|r| r.hostless_lists())
+        && !handles_edge(p, &n)
+        && !bindings(p, id).any(|b| {
+            [PropId::ScrollFollowEnd, PropId::ScrollStart]
+                .iter()
+                .any(|&prop| b.is_prop(prop))
+        });
+    if !whole && ancestors(p, id).any(|n| enabled(p, n)) {
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
@@ -783,9 +832,27 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
+        ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
+        #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
-        ("prop.writingSuggestions", "Only the web reads `writingsuggestions` so far. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
+        ("prop.writingSuggestions", "Only the web, iOS and macOS read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Linux and macOS report a failed import to the app."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
+        #[cfg(not(exact_core_product))]
+        ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
+        #[cfg(not(exact_core_product))]
+        ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.event.pointercancel", "The web, Android and Windows report `pointercancel`, and Linux on an `input` with `type=\"range\"`. On macOS a cancelled press ends with `pointerup`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.pointer-target", "Linux reports `pointerdown`, `pointerup` and `pointercancel` only on an `input` with `type=\"range\"`. For a tap on another element use `press`, and for a hold use `longpress`"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input` or `textarea`. On Android it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.pointer-source", "Android sends no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]
         (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),

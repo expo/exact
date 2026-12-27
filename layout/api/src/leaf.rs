@@ -11,7 +11,7 @@ pub use memo::measure_leaf_over;
 mod metrics;
 use memo::*;
 pub use metrics::*;
-pub use simple::{is_simple_leaf, measure_simple_leaf};
+pub use simple::{is_absolute_image_of_given_size, is_simple_leaf, measure_simple_leaf};
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
@@ -200,7 +200,8 @@ pub(crate) fn apply_block_offer(
     let Available::Definite(width) = space.available[0] else {
         return Ok(());
     };
-    if space.fixed[0].is_some() || !tree.has_measured_leaf(node) {
+    // An orthogonal box fits its content instead of filling the offer.
+    if space.fixed[0].is_some() || space.orthogonal_flow || !tree.has_measured_leaf(node) {
         return Ok(());
     }
     let style = tree.style(node);
@@ -389,6 +390,22 @@ pub fn measure_image(src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U;
     })
 }
 
+/// The answer for an image with an automatic size. The general solver has to find what the natural
+/// size of an image with two sizes decides.
+#[cold]
+#[inline(never)]
+pub fn measure_open_image(
+    s: &BoxStyle,
+    src: &dyn MeasureLeaf,
+    known: [Option<U>; 2],
+) -> Option<(U, U, U, Option<U>)> {
+    if !s.leaf_sizing.is_replaced() || !s.size.contains(&LengthValue::Auto) {
+        return None;
+    }
+    let [w, h] = measure_image(src, known)?;
+    Some((w, w, h, None))
+}
+
 /// A `natural_block_is_final()` leaf's unconstrained `(min_w, max_w, nat_h, baseline)`,
 /// with `min_w` only when it is known without a host question: a source that answers
 /// `unwrapped_text()` is asked for no minimum, and an invalid answer refuses. Any other
@@ -460,8 +477,8 @@ impl LeafConstraints {
         } else {
             resolve_axis(style.size)?
         };
-        let mut min = if (style.min_size[0] == LengthValue::Auto || style.min_size[0].is_zero_px())
-            && (style.min_size[1] == LengthValue::Auto || style.min_size[1].is_zero_px())
+        let mut min = if (style.min_size[0].is_auto() || style.min_size[0].is_zero_px())
+            && (style.min_size[1].is_auto() || style.min_size[1].is_zero_px())
         {
             [ZERO; 2]
         } else {
@@ -662,7 +679,8 @@ fn answer(
     }
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
-    let edges = edge_extents(style.writing, padding, style.padding_edge_inset());
+    let mut edges = edge_extents(style.writing, padding, style.padding_edge_inset());
+    space.fit_edges(style, &mut edges);
     let content =
         if style.has_content_block_limits() && !intrinsic_query && !space.ignore_own_bounds[1] {
             Some(content_block(source, space, ctx, epoch, memos.as_deref_mut(), budget)? - edges[1])
@@ -701,7 +719,10 @@ fn answer(
     // max-content inline size reads only the measured size.
     let reads_minimum = match query {
         Query::Intrinsic { max_content_only } => !max_content_only,
-        Query::Box => space.available.contains(&Available::MinContent),
+        Query::Box => {
+            space.available.contains(&Available::MinContent)
+                || space.orthogonal_flow && known[0].is_none()
+        }
     };
     let mut natural = None;
     if !reads_minimum
@@ -785,6 +806,13 @@ fn answer(
         [0, 1].map(|a| match space.available[a] {
             Available::MinContent => metrics.contributions[a].min_content,
             Available::MaxContent => metrics.contributions[a].max_content,
+            // An orthogonal parent leaves the fit to the box.
+            Available::Definite(room) if a == 0 && space.orthogonal_flow => {
+                let widths = metrics.contributions[0];
+                (room - edges[0])
+                    .min(widths.max_content)
+                    .max(widths.min_content)
+            }
             Available::Definite(_) => metrics.size[a],
         })
     };
@@ -1025,9 +1053,7 @@ fn answer_complex(
         let mut size = known;
         let mut grows = [false; 2];
         if size == [None; 2] && !space.ignore_own_size[0] {
-            if style.min_size[1] != LengthValue::Auto {
-                min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
-            }
+            min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
             if max[1] != U::MAX {
                 max[0] = max[0].min(transfer(1, max[1])?.max(min[0]));
             }
@@ -1055,7 +1081,7 @@ fn answer_complex(
                     + edges[0],
             }));
         }
-        let fits = space.auto_inline == AutoInline::FitContent;
+        let fits = space.auto_inline == AutoInline::FitContent || space.orthogonal_flow;
         let width = match (size[0], available_inline) {
             (None, Some(offer)) if !fits && fills_block(ctx.tree, ctx.node, style) => {
                 clamp(0, offer)
@@ -1152,7 +1178,11 @@ fn answer_complex(
             Available::MinContent => metrics.contributions[a].min_content,
             Available::MaxContent => metrics.contributions[a].max_content,
             Available::Definite(_) if a == 0 && fills_offer => available_inline.unwrap(),
-            Available::Definite(_) if a == 0 && space.auto_inline == AutoInline::FitContent => {
+            Available::Definite(_)
+                if a == 0
+                    && (space.auto_inline == AutoInline::FitContent
+                        || space.orthogonal_flow && !replaced) =>
+            {
                 available_inline
                     .unwrap()
                     .min(intrinsic.max_content)

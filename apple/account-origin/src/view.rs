@@ -6,15 +6,15 @@
 //! shows another engine, every entry of the old view is refused and changes nothing, so a
 //! draft typed under one login never reaches another's engine. An entry that runs the engine
 //! asks the host to pump, which carries what it released, and forgets the turns it recorded.
-use crate::host::AccountOrigin;
+use crate::{host::AccountOrigin, windows::Shows};
 use exact_apple_session::identifiers::{self, Cursor, Receive};
 #[cfg(any(exact_range_frames, not(exact_core_product)))]
 use exact_apple_session::{range_reader, ReadRange};
-use exact_auth_door::AccountEngine as ViewEngine;
+use exact_auth_door::{AccountEngine as ViewEngine, Many};
 #[cfg(exact_native)]
 use exact_engine_api::ShownInputs;
 use exact_engine_api::{Engine, Event, Verdict, Viewport};
-use exact_scene::{Acknowledgement, Revision, Target};
+use exact_scene::{Acknowledgement, Target};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
 use std::{
@@ -30,7 +30,9 @@ pub(crate) trait Shown {
     fn woke(&self);
 }
 
-impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> Shown for AccountOrigin<B, D> {
+impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Shown
+    for AccountOrigin<B, D, W>
+{
     fn engine_for(&mut self, mount: u64) -> Result<&mut ViewEngine, String> {
         AccountOrigin::engine_for(self, mount)
     }
@@ -48,6 +50,8 @@ pub(crate) struct View {
     mount: u64,
     error: String,
     output: String,
+    #[cfg(feature = "windows")]
+    window: exact_apple_session::window::WindowIo,
     /// The host's clock reading where the engine's session clock reads zero.
     base: f64,
 }
@@ -59,29 +63,48 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
     /// # Safety
     /// `origin` is live, and outlives every view made from it.
     pub unsafe fn view(origin: NonNull<Self>) -> *mut c_void {
-        let mount = origin.as_ref().mount();
-        let view = View {
-            origin,
-            mount,
-            error: String::new(),
-            output: String::new(),
-            base: 0.,
-        };
-        Box::into_raw(Box::new(view)).cast()
+        View::of(origin, origin.as_ref().mount())
+    }
+}
+
+impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D, Many> {
+    /// [`AccountOrigin::view`] of the engine that window `id` shows now.
+    ///
+    /// # Safety
+    /// `origin` is live, and outlives every view made from it.
+    pub unsafe fn view_in(origin: NonNull<Self>, id: u64) -> *mut c_void {
+        View::of(origin, origin.as_ref().mount_in(id))
     }
 }
 
 impl View {
+    fn of(origin: NonNull<dyn Shown>, mount: u64) -> *mut c_void {
+        let view = Self {
+            origin,
+            mount,
+            error: String::new(),
+            output: String::new(),
+            #[cfg(feature = "windows")]
+            window: Default::default(),
+            base: 0.,
+        };
+        Box::into_raw(Box::new(view)).cast()
+    }
+
     fn origin(&mut self) -> &mut dyn Shown {
         // SAFETY: the host frees every view before its origin, and calls each entry on the
         // pumping thread, so no other borrow of the origin is live during one.
         unsafe { self.origin.as_mut() }
     }
 
+    fn shown(&mut self) -> Result<&mut ViewEngine, String> {
+        let mount = self.mount;
+        self.origin().engine_for(mount)
+    }
+
     /// Run `f` on the view's engine, keeping its refusal for `exact_account_view_error`.
     fn call<T>(&mut self, f: impl FnOnce(&mut ViewEngine) -> Result<T, String>) -> Option<T> {
-        let mount = self.mount;
-        let result = self.origin().engine_for(mount).and_then(f);
+        let result = self.shown().and_then(f);
         self.remember(result)
     }
 
@@ -90,19 +113,13 @@ impl View {
     fn run(&mut self) -> bool {
         let ran = self.run_engine();
         if ran {
-            self.origin().woke();
+            self.post_released();
         }
         ran
     }
 
-    /// The next revision. The scene of an account is the app's only one, so a location that the app
-    /// asked another window for opens here first.
-    fn take_revision(&mut self) -> Option<Revision> {
-        if self.call(|engine| Ok(engine.open_windows_here())) == Some(true) {
-            self.prune();
-            self.origin().woke();
-        }
-        self.call(Engine::take_revision).flatten()
+    fn post_released(&mut self) {
+        self.origin().woke();
     }
 
     /// Forget every turn the engine recorded: the host reads none back.
@@ -157,6 +174,8 @@ macro_rules! entry {
 
 include!("../../src/origin_view.rs");
 
+measured_entries!("exact_account_view_");
+
 #[cfg(exact_canvas_images)]
 entry!(exact_account_view_image_sizes(v, records: *const exact_scene::NaturalImageSize, n: usize, arena: *const u8, len: usize) -> bool {
     let result = exact_apple_session::decode_image_sizes(records, n, arena, len);
@@ -178,13 +197,15 @@ entry!(exact_account_view_development_sites(v, bytes: *const u8, len: usize) -> 
 });
 
 entry!(exact_account_view_open(v, url: *const u8, len: usize) -> bool {
-    v.call(|engine| {
+    let opened = v.call(|engine| {
         let url = location(url, len)?;
         engine
             .open(&url)
             .map_err(|e| format!("unknown location {url}: {e:?}; open exact3:///"))
-    })
-    .is_some()
+    });
+    // A route may ask for something as it opens.
+    v.origin().woke();
+    opened.is_some()
 });
 
 entry!(exact_account_view_live_clock(v, now: extern "C" fn() -> f64) -> bool {
@@ -232,6 +253,15 @@ entry!(exact_account_view_wake(v, now: f64) -> bool {
         v.origin().woke();
     }
     ran
+});
+
+#[cfg(exact_page)]
+entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
+    match v.call(|engine| engine.set_window_visibility(focused, hidden)) {
+        Some(false) => 0,
+        Some(true) if v.run() => 1,
+        _ => -1,
+    }
 });
 
 entry!(exact_account_view_run(v) -> bool { v.run() });
@@ -287,13 +317,14 @@ entry!(exact_account_view_native_decision(s, out: *mut exact_scene::NativeDecisi
 });
 
 #[cfg(exact_native)]
-entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usize) -> () {
+entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usize, snapshot: *const c_void) -> () {
     let open = if count == 0 || nodes.is_null() {
         &[]
     } else {
         slice::from_raw_parts(nodes, count)
     };
     s.call(|engine| {
+        engine.report_modal_panels(exact_apple_session::modal_panels(snapshot));
         engine.set_presented_dialogs(open);
         Ok(())
     });
@@ -302,7 +333,7 @@ entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usi
 entry!(exact_account_view_take_clipboard(v, context: *mut c_void, emit: exact_apple_session::ClipboardEmit) -> () {
     let Some(emit) = emit else { return };
     v.call(|engine| {
-        engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len()));
+        engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len(), 0, 0));
         Ok(())
     });
 });
@@ -342,6 +373,15 @@ entry!(exact_account_view_url(v, len: *mut usize) -> *const u8 {
     v.output = v.call(|engine| Ok(engine.url())).unwrap_or_default();
     *len = v.output.len();
     v.output.as_ptr()
+});
+
+// What the app asked of its windows next: 1 opens one, 2 closes this one, and 0 is nothing. What
+// it lends lasts until the next call.
+#[cfg(feature = "windows")]
+entry!(exact_account_view_take_window_intent(v, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
+    let intent = v.call(|engine| Ok(engine.pop_window_intent())).flatten();
+    let io = &mut v.window;
+    exact_apple_session::window::write_window_intent_out(io, intent, url, url_len, target, target_len, reuse, epoch)
 });
 
 entry!(exact_account_view_back(v) -> bool {

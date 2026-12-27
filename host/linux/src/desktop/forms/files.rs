@@ -222,8 +222,13 @@ fn copy(
 }
 
 enum Step {
-    Read(Vec<PathBuf>),
+    /// What the dialog answered.
+    Read(Result<Vec<PathBuf>>),
     Done(Result<Batch>, Arc<Reader>),
+    /// The person closed the dialog without a choice.
+    Dismissed,
+    /// The person stopped the import that began with this request's `cancel`.
+    Stopped,
 }
 
 pub(in crate::desktop) struct Request {
@@ -231,7 +236,22 @@ pub(in crate::desktop) struct Request {
     pub field: Arc<Picker>,
     cancel: gio::Cancellable,
     step: Step,
-    reply: futures_channel::oneshot::Sender<Result<String>>,
+    reply: Reply,
+}
+
+/// The caption for the new selection, or `None` to keep the earlier one.
+type Reply = futures_channel::oneshot::Sender<Result<Option<String>>>;
+
+/// The app's `error` action hears of a failed import. Without one the window shows `why`.
+fn fail(
+    host: &mut impl backend::Backend,
+    target: Target,
+    reply: Reply,
+    why: &'static str,
+) -> std::result::Result<bool, String> {
+    let heard = host.pick_files(target, Some(""))?;
+    let _ = reply.send(if heard { Ok(None) } else { Err(why) });
+    Ok(heard)
 }
 
 #[derive(Default)]
@@ -271,7 +291,22 @@ impl Store {
             return Ok(false);
         }
         match step {
-            Step::Read(paths) => {
+            Step::Dismissed => return host.pick_files(target, None),
+            Step::Stopped => {
+                // An import that has ended has told the app its result.
+                let reading = self.reading.upgrade();
+                if !reading.is_some_and(|reader| reader.cancel == cancel) {
+                    return Ok(false);
+                }
+                cancel.cancel();
+                let _ = reply.send(Ok(None));
+                return host.pick_files(target, None);
+            }
+            Step::Read(chosen) => {
+                let paths = match chosen {
+                    Ok(paths) => paths,
+                    Err(why) => return fail(host, target, reply, why),
+                };
                 if self.reading.upgrade().is_some() {
                     let _ = reply.send(Err("Wait for the previous import to finish."));
                     return Ok(false);
@@ -309,10 +344,7 @@ impl Store {
                 }
                 let batch = match result {
                     Ok(batch) => batch,
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                        return Ok(false);
-                    }
+                    Err(why) => return fail(host, target, reply, why),
                 };
                 // The action that gets the names can already send the files.
                 #[cfg(feature = "script-http")]
@@ -320,7 +352,7 @@ impl Store {
                     let (copy, bytes) = preview.place();
                     host.picked(id, copy, bytes);
                 }
-                if !host.pick_files(target, &batch.wire)? {
+                if !host.pick_files(target, Some(&batch.wire))? {
                     let _ = reply.send(Err("This control cannot receive the selection."));
                     return Ok(false);
                 }
@@ -329,12 +361,22 @@ impl Store {
                     self.used.bytes += preview.size;
                     self.previews.insert(id, preview);
                 }
-                let _ = reply.send(Ok(batch.summary));
+                let _ = reply.send(Ok(Some(batch.summary)));
                 return Ok(true);
             }
         }
         Ok(false)
     }
+}
+
+/// Where the request in `Chooser::active` is.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Phase {
+    #[default]
+    Choosing,
+    Importing,
+    /// The person asked the worker to stop the import.
+    Stopping,
 }
 
 pub(super) struct Chooser {
@@ -343,6 +385,7 @@ pub(super) struct Chooser {
     options: RefCell<Option<FileInput>>,
     selected: RefCell<String>,
     active: RefCell<Option<gio::Cancellable>>,
+    phase: Cell<Phase>,
 }
 
 impl Chooser {
@@ -353,6 +396,7 @@ impl Chooser {
             options: Default::default(),
             selected: Default::default(),
             active: Default::default(),
+            phase: Default::default(),
         }
     }
 
@@ -426,6 +470,37 @@ impl Chooser {
         }
     }
 
+    /// Sends `step` to the session worker and shows its answer.
+    fn ask(
+        self: &Rc<Self>,
+        tx: &Sender<Action>,
+        target: Target,
+        field: Arc<Picker>,
+        cancel: gio::Cancellable,
+        step: Step,
+    ) {
+        let (reply, answer) = futures_channel::oneshot::channel();
+        let import = matches!(step, Step::Read(_));
+        let job = Request {
+            target,
+            field,
+            cancel: cancel.clone(),
+            step,
+            reply,
+        };
+        let _ = tx.send(Action::Files(Box::new(job)));
+        let owner = self.clone();
+        glib::spawn_future_local(async move {
+            let result = match answer.await {
+                Ok(result) => result,
+                Err(_) if !import => return,
+                Err(_) if owner.phase.get() == Phase::Stopping => Ok(None),
+                Err(_) => Err("The selection is no longer available."),
+            };
+            owner.finish(&cancel, result);
+        });
+    }
+
     pub(super) fn open(
         self: &Rc<Self>,
         parent: &Window,
@@ -433,8 +508,21 @@ impl Chooser {
         target: Target,
         tx: Sender<Action>,
     ) {
-        if self.active.borrow().is_some() {
-            self.cancel();
+        let active = self.active.borrow().clone();
+        if let Some(cancel) = active {
+            match self.phase.get() {
+                Phase::Choosing => {
+                    self.cancel();
+                    let done = gio::Cancellable::new();
+                    self.ask(&tx, target, field, done, Step::Dismissed);
+                }
+                Phase::Importing => {
+                    // The worker knows whether the app has the files already.
+                    self.phase.set(Phase::Stopping);
+                    self.ask(&tx, target, field, cancel, Step::Stopped);
+                }
+                Phase::Stopping => {}
+            }
             return;
         }
         let Some(options) = self.options.borrow().clone() else {
@@ -443,6 +531,7 @@ impl Chooser {
         let dialog = dialog(&options.accept, &self.name.borrow());
         let cancel = gio::Cancellable::new();
         self.active.replace(Some(cancel.clone()));
+        self.phase.set(Phase::Choosing);
         self.caption();
         let owner = self.clone();
         let token = cancel.clone();
@@ -450,32 +539,20 @@ impl Chooser {
             if token.is_cancelled() {
                 return;
             }
-            let paths = match selection {
+            let chosen = match selection {
                 Err(e)
                     if e.matches(gtk4::DialogError::Dismissed)
                         || e.matches(gtk4::DialogError::Cancelled) =>
                 {
-                    return owner.finish(&token, Ok(None))
+                    owner.finish(&token, Ok(None));
+                    owner.ask(&tx, target, field, token, Step::Dismissed);
+                    return;
                 }
-                Err(_) => return owner.finish(&token, Err(UNREADABLE)),
-                Ok(Err(message)) => return owner.finish(&token, Err(message)),
-                Ok(Ok(paths)) => paths,
+                Err(_) => Err(UNREADABLE),
+                Ok(chosen) => chosen,
             };
-            let (reply, rx) = futures_channel::oneshot::channel();
-            let job = Request {
-                target,
-                field,
-                cancel: token.clone(),
-                step: Step::Read(paths),
-                reply,
-            };
-            let _ = tx.send(Action::Files(Box::new(job)));
-            glib::spawn_future_local(async move {
-                let result = rx
-                    .await
-                    .unwrap_or(Err("The selection is no longer available."));
-                owner.finish(&token, result.map(Some));
-            });
+            owner.phase.set(Phase::Importing);
+            owner.ask(&tx, target, field, token, Step::Read(chosen));
         };
         let stop = gio::Cancellable::new();
         if options.multiple {
@@ -506,7 +583,8 @@ impl Chooser {
         WidgetExt::display(parent).sync();
         glib::idle_add_local_full(glib::Priority::LOW, move || {
             let stop = stop.clone();
-            cancel.connect_cancelled_local(move |_| stop.cancel());
+            // The session worker can cancel too.
+            cancel.connect_cancelled(move |_| stop.cancel());
             glib::ControlFlow::Break
         });
     }

@@ -5,6 +5,7 @@ use crate::{repeat::RepeatPlan, style::ContentAlign, table::TableTracks, tracks:
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 use exact_layout::*;
+use exact_sort::SmallSort;
 
 type GroupKey = (bool, usize);
 type Group = Vec<(Range<usize>, Contribution)>;
@@ -714,7 +715,7 @@ impl AxisSizing {
                 if !self.groups_sorted {
                     self.groups_sorted = true;
                     if self.span_groups.len() > 1 {
-                        self.span_groups.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+                        self.span_groups.small_sort_by(|a, b| b.0.cmp(&a.0));
                     }
                 }
                 let next = if !self.single_nonflex.is_empty() {
@@ -885,6 +886,11 @@ impl TrackFit {
 
     pub fn total(&self) -> i64 {
         self.base_sum.raw() + self.gap_sum()
+    }
+
+    /// Whether tracks sized to their content add up to the container's size.
+    pub fn fills(&self) -> bool {
+        self.basis.is_none() && self.free == 0
     }
 
     fn step(&mut self, tracks: &mut [Track]) -> bool {
@@ -1094,12 +1100,13 @@ impl TrackFit {
     }
 }
 
+/// Also returns whether the tracks end at the container's own size ([`TrackFit::fills`]).
 pub(crate) fn finalize_simple_tracks(
     tracks: &mut [Track],
     gap: LayoutUnit,
     geometry: &crate::geometry::BoxGeometry,
     axis: usize,
-) -> LayoutUnit {
+) -> (LayoutUnit, bool) {
     if let [t] = tracks {
         if !t.collapsed && t.weight() == 0 {
             let basis = geometry.basis[axis];
@@ -1128,7 +1135,7 @@ pub(crate) fn finalize_simple_tracks(
             {
                 t.base = t.base + unit(positive);
             }
-            return inner;
+            return (inner, basis.is_none() && free == 0);
         }
     }
     let mut fit = TrackFit::new(
@@ -1138,5 +1145,5 @@ pub(crate) fn finalize_simple_tracks(
         geometry.align[axis],
     );
     while !fit.step(tracks) {}
-    fit.inner
+    (fit.inner, fit.fills())
 }

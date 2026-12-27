@@ -23,9 +23,15 @@ pub(crate) struct Census {
     /// A build to publish, not one of `exact dev`, installs the worker that the app declares.
     pub(crate) offline: bool,
     pub(crate) test_hooks: bool,
-    pub(crate) test_plan: Option<(Box<exact_plan::Plan>, Option<contract::WebAuth>)>,
+    /// The plan of a page under test, its web sign-in and the names of its `event_streams`.
+    pub(crate) test_plan: Option<(
+        Box<exact_plan::Plan>,
+        Option<contract::WebAuth>,
+        Vec<String>,
+    )>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
+    pub(crate) surfaces: crate::world::Compiler,
     pub(crate) tooltips: contract::TooltipSettings,
     pub(crate) shortcuts: Option<crate::shortcuts::Policy>,
     pub(crate) modules: crate::modules::Modules,
@@ -119,7 +125,7 @@ pub(crate) struct Census {
     pub styles: BTreeMap<usize, String>,
     pub root_height: bool,
     pub local_insets: u32,
-    pub paired_paint: bool,
+    pub(crate) sides: crate::projection::styles::Sides,
     pub(crate) unreachable_destructive: BTreeSet<exact_plan::NodesId>,
     pub mounted_shadows: BTreeSet<usize>,
     pub literal_window: Option<u32>,
@@ -447,7 +453,9 @@ impl Census {
         scope: &crate::expr::Scope,
         site: &str,
     ) -> String {
-        self.check_expression(plan, plan.action(action).body, scope, site, Some(action))
+        let note = crate::route_results::note(plan, self, action, scope, site);
+        let body = plan.action(action).body;
+        note + &self.check_expression(plan, body, scope, site, Some(action))
     }
 
     fn check_expression(
@@ -460,6 +468,7 @@ impl Census {
     ) -> String {
         let mut scope = scope.clone();
         scope.shares_fns = true;
+        scope.action = action;
         let (value, errors) = crate::expr::collect_with_sites(plan, code, &scope);
         #[cfg(test)]
         let errors = if self.first_expression_refusal {
@@ -556,6 +565,12 @@ impl Census {
                     .or_else(|| node.and_then(|n| crate::provenance::range(map, n, app).ok()))
                     .or_else(|| {
                         use crate::resource::sources::{arguments, resource};
+                        if matches!(kind, "plan" | "region") {
+                            let missing = crate::bindings::missing::range(plan, map, app, &d.message);
+                            if missing.is_some() {
+                                return missing;
+                            }
+                        }
                         let name = match (kind, *action) {
                             ("plan", _) => {
                                 let refused = |row: &&exact_plan::ResourcesRow| {

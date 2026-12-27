@@ -1,8 +1,8 @@
 //! AppKit projections and queued input for the Apple engine owner (LLP 1252 §8).
 use super::*;
-#[cfg(all(exact_native, exact_host_appkit))]
-use exact_apple_session::host_command_wire;
 use exact_apple_session::host_viewport;
+#[cfg(all(exact_native, exact_host_appkit))]
+use exact_apple_session::{host_command_wire, HostCommand};
 #[path = "worker_identifiers.rs"]
 mod names;
 pub use names::exact_worker_identifiers;
@@ -277,7 +277,8 @@ pub(super) fn apply_window(
             };
         }
         #[cfg(exact_native)]
-        WindowEvent::PresentedDialogs(open) => {
+        WindowEvent::PresentedDialogs(open, panels) => {
+            core.loaded.engine.report_modal_panels(&panels);
             core.loaded.engine.set_presented_dialogs(&open);
             return Verdict::Accepted;
         }
@@ -438,6 +439,7 @@ impl WorkerCore {
                     || self.meta.0.lock().unwrap().appkit.keys.finish(request)
             });
         let dialogs = commands.into_iter().map(WindowUpdate::Dialog);
+        self.publish_opens_before_close(&host);
         let effects = host.into_iter().flat_map(host_command_wire);
         self.publish_updates(
             dialogs
@@ -445,6 +447,17 @@ impl WorkerCore {
                 .chain(shortcut.map(WindowUpdate::Shortcut)),
         );
         Verdict::Accepted
+    }
+
+    /// The main thread opens the windows of a turn before it closes this one. The update that
+    /// carries the close wakes it.
+    fn publish_opens_before_close(&mut self, host: &[HostCommand]) {
+        #[cfg(exact_core_product)]
+        if host.contains(&HostCommand::CloseWindow) {
+            self.publish_window_intents();
+        }
+        #[cfg(not(exact_core_product))]
+        let _ = host;
     }
 
     // A take with no revision can mean an older frame still awaits acknowledgement.
@@ -488,6 +501,7 @@ impl WorkerCore {
         self.requests.resized = false;
         self.refresh_displayed_frame();
         let host = self.loaded.engine.take_host_commands();
+        self.publish_opens_before_close(&host);
         let effects = host.into_iter().flat_map(host_command_wire);
         let menu = self.requests.menu.take().map(WindowUpdate::Menu);
         let key = self.take_shortcut().map(WindowUpdate::Shortcut);
@@ -656,6 +670,7 @@ worker_ffi! {
         &mut session,
         nodes: *const u32,
         count: usize,
+        snapshot: *const c_void,
     ) -> i32 {
         session.post_window("dialog stack", (0, -1), |worker| {
             let open = if count == 0 {
@@ -663,7 +678,7 @@ worker_ffi! {
             } else {
                 slice::from_raw_parts(nodes, count).to_vec()
             };
-            worker.set_presented_dialogs(open)
+            worker.present_dialogs(open, exact_apple_session::modal_panels(snapshot).to_vec())
         })
     }
 }
@@ -772,6 +787,8 @@ mod reader {
             NativeEvent::Message | NativeEvent::Load | NativeEvent::Close => Some(*target),
             #[cfg(exact_reader_links)]
             NativeEvent::Navigate => Some(*target),
+            #[cfg(exact_reader_place)]
+            NativeEvent::DocumentScroll => Some(*target),
             _ => None,
         }
     }

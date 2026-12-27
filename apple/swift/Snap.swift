@@ -5,14 +5,32 @@ class SnapScroll: SnapScrollBase {
   var snapDragStart = CGPoint.zero
   var snapSettle: (release: CGPoint, target: CGPoint)?
 
-  // A coasting scroller claims a touch before the finger shows a direction. A vertical scroller
-  // inside a horizontal one tracks that touch too. UIKit keeps it still during a sideways drag.
+  // A coasting pager claims a touch before the finger shows a direction. Let its list track it too.
   @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
   func sharesCoastingPan(_ pan: UIGestureRecognizer, _ other: UIGestureRecognizer) -> Bool {
     guard pan === panGestureRecognizer, let outer = other.view as? SnapScroll,
       other === outer.panGestureRecognizer, outer.isDecelerating, isDescendant(of: outer)
     else { return false }
     return gestureScrollAxes(self) == 2 && gestureScrollAxes(outer) == 1
+  }
+
+  // UIKit can admit both pans even for a sideways flick. Once the direction is known, decline
+  // the list's pan without cancelling the pager's. A diagonal drag can still move both.
+  override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+    guard super.gestureRecognizerShouldBegin(gesture) else { return false }
+    guard gesture === panGestureRecognizer else { return true }
+    let travel = panGestureRecognizer.translation(in: nil)
+    guard abs(travel.x) > 2 * abs(travel.y) else { return true }
+    var parent = superview
+    while let view = parent {
+      if let outer = view as? SnapScroll, outer.isDragging,
+        sharesCoastingPan(gesture, outer.panGestureRecognizer)
+      {
+        return false
+      }
+      parent = view.superview
+    }
+    return true
   }
 }
 
@@ -48,16 +66,6 @@ class SnapScroll: SnapScrollBase {
   if pages != scroll.isPagingEnabled { scroll.isPagingEnabled = pages }
 }
 
-/// The side to which a release flicks, or 0. A finger that turned back flicks to the stop behind the
-/// place where it lifts.
-private func flickSide(
-  _ speed: CGFloat, from start: CGFloat, to now: CGFloat, origin: inout CGFloat
-) -> CGFloat {
-  guard abs(speed) > 0.25 else { return 0 }
-  if speed * (now - start) < 0 { origin = now }
-  return speed < 0 ? -1 : 1
-}
-
 func usesSnap(_: SessionView) -> Bool { true }
 
 /// Whether this is a pager: each stop is as wide as the view, and nothing scrolls vertically.
@@ -68,6 +76,49 @@ func usesSnap(_: SessionView) -> Bool { true }
   let size = node.frame.size
   return CGFloat(extent.height) < size.height + 0.5
     && scene.snapAreas.fillWidth(id, port, size.width - 2 * scrollBorder(host.views[id]))
+}
+
+/// The offsets that a scroller can rest at, and the part of its bounds that nothing covers.
+@MainActor private func snapBox(_ host: SessionView, _ id: UInt32, _ scroll: UIScrollView)
+  -> (range: CGRect, visible: CGRect)
+{
+  let size = scroll.bounds.size
+  let inset = scroll.adjustedContentInset
+  let credit = reorderCredit(host, id)
+  let border = scrollBorder(scroll)
+  let range = CGRect(
+    x: -inset.left, y: -inset.top,
+    width: max(0, scroll.contentSize.width - size.width + inset.left + inset.right),
+    height: max(0, scroll.contentSize.height - size.height + inset.top + inset.bottom))
+  let visible = CGRect(
+    x: inset.left + credit.left + border, y: inset.top + credit.top + border,
+    width: max(0, size.width - inset.left - inset.right - credit.left - credit.right),
+    height: max(0, size.height - inset.top - inset.bottom - credit.top - credit.bottom))
+  return (range, visible)
+}
+
+@MainActor func snapRest(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> SnapRest? {
+  guard let scroll = host.views[id] as? SnapScroll, !scroll.isTracking else { return nil }
+  let (range, visible) = snapBox(host, id, scroll)
+  let turn = scroll.isDecelerating ? scroll.snapSettle?.target : nil
+  let rows: ExactSceneScrollPlacement? = snapshot.row(id, .scrollplacement)
+  return SnapRest(
+    at: turn ?? scroll.contentOffset, range: range, visible: visible, placesRows: rows != nil)
+}
+
+@MainActor func moveSnap(_ host: SessionView, _ id: UInt32, to offset: CGPoint) {
+  guard let scroll = host.views[id] as? SnapScroll else { return }
+  scroll.snapSettle = nil
+  let turned = scroll.isDecelerating
+  joinLayout(host) { scroll.setContentOffset(offset, animated: false) }
+  // That also ends a turn, and the app has to hear of its end. No report completes while a
+  // revision applies.
+  guard turned else { return }
+  DispatchQueue.main.async { [weak scroll] in
+    guard let scroll, !scroll.isDecelerating else { return }
+    // An app that reads no scroll position links no report, and its delegate hears of no end.
+    scroll.delegate?.scrollViewDidEndDecelerating?(scroll)
+  }
 }
 
 extension SessionView {
@@ -91,29 +142,14 @@ extension SessionView {
     // UIKit projects from the interrupted destination. A second clamp
     // from the fractional drag origin would consume the previous page twice.
     guard !scroll.isPagingEnabled else { return }
-    let size = scroll.bounds.size
-    let inset = scroll.adjustedContentInset
-    let credit = reorderCredit(self, id)
-    let range = CGRect(
-      x: -inset.left, y: -inset.top,
-      width: max(0, scroll.contentSize.width - size.width + inset.left + inset.right),
-      height: max(0, scroll.contentSize.height - size.height + inset.top + inset.bottom))
-    let border = scrollBorder(scroll)
-    let visible = CGRect(
-      x: inset.left + credit.left + border, y: inset.top + credit.top + border,
-      width: max(0, size.width - inset.left - inset.right - credit.left - credit.right),
-      height: max(0, size.height - inset.top - inset.bottom - credit.top - credit.bottom))
+    let (range, visible) = snapBox(self, id, scroll)
     var origin = view?.snapDragOrigin
     var flick = CGPoint.zero
     if let view, var from = origin {
-      let (start, now) = (view.snapDragStart, scroll.contentOffset)
-      // The arc of a thumb is no flick on the other axis.
-      let upright = port.axes == 2 || port.axes == 3 && abs(velocity.x) < abs(velocity.y)
-      if upright {
-        flick.y = flickSide(velocity.y, from: start.y, to: now.y, origin: &from.y)
-      } else {
-        flick.x = flickSide(velocity.x, from: start.x, to: now.x, origin: &from.x)
-      }
+      // UIKit measures the velocity in points a millisecond.
+      flick = SnapAreas.flick(
+        port, speed: CGPoint(x: velocity.x * 1000, y: velocity.y * 1000), from: view.snapDragStart,
+        to: scroll.contentOffset, origin: &from)
       origin = from
     }
     target.pointee = s.snapAreas.target(
@@ -122,5 +158,6 @@ extension SessionView {
 }
 
 private func finishAuthoredSwipe(_: some UIView, _: UIScrollView, _: inout CGFloat) {}
+private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 private func finishDeleteSwipe(_: some UIView, _: UIScrollView, _: inout CGFloat) {}

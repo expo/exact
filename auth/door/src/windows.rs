@@ -4,10 +4,16 @@ use crate::fence::Engine;
 use crate::{AccountEngine, Opener};
 use exact_core_engine::ExactApp;
 use exact_engine_api::Engine as _;
-use exact_engine_origin::{Capability, SelectedCollection};
+use exact_engine_origin::{Capability, RootSettings, SelectedCollection};
 use exact_origin_home::Home;
 use exact_origin_start::{Collection, Launched};
-use std::{collections::BTreeMap, rc::Rc, sync::Arc};
+use exact_plan::{Plan, SlotsId, Value};
+use exact_plan_observe::{restore, save};
+use std::{
+    collections::BTreeMap,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 /// Selects the account's collection from its envelope again, once for each engine.
 pub type Select<'a> = &'a dyn Fn() -> Result<SelectedCollection, String>;
@@ -60,10 +66,15 @@ impl Engines for BTreeMap<u64, AccountEngine> {
     }
 }
 
+#[cfg(exact_root_settings)]
+pub(crate) type OpenSettings = fn(&str) -> Arc<dyn RootSettings>;
+
 /// An account's partition as an engine opens over it: the account, and its kept answers.
 pub struct Account<'a> {
     pub key: &'a str,
     pub kept: &'a [u8],
+    #[cfg(exact_root_settings)]
+    pub(crate) settings: Option<OpenSettings>,
 }
 
 /// The windows of an app that shows a login, and how each gets its engine.
@@ -89,6 +100,10 @@ pub trait Windows {
     ) -> Result<(), String>;
     /// An engine for each window outside any partition.
     fn outside(&self, select: Select<'_>) -> Result<Self::Outside, String>;
+    /// Another login follows: what the windows shared under the one before ends with it.
+    fn renew(&mut self) {}
+    /// Let each window take what another one saved of the app's persisted state.
+    fn share(_: &mut impl Engines) {}
 }
 
 /// What a partition's writer answers the engines over it by.
@@ -130,6 +145,10 @@ impl Windows for One {
         _: Select<'_>,
         account: &Account<'_>,
     ) -> Result<(), String> {
+        #[cfg(exact_root_settings)]
+        if let Some(store) = account.settings {
+            engine.0.set_root_settings(store(account.key));
+        }
         let opened = (engine.0).open_kept_for_account(&self.url, account.key, account.kept);
         opened.map(drop).map_err(|why| format!("{why:?}"))
     }
@@ -147,11 +166,41 @@ impl Windows for One {
 pub type WindowOpener =
     Rc<dyn Fn(u64, SelectedCollection, Launched) -> Result<AccountEngine, String>>;
 
+/// The persisted states of the root component under one login, in the text that a host saves.
+/// They are not kept for the next launch: preferences belong to the app, and would show one
+/// account's values to the next.
+#[derive(Default)]
+struct Settings(Mutex<BTreeMap<u32, String>>);
+
+impl RootSettings for Settings {
+    fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
+        let saved = self.0.lock().unwrap();
+        restore(plan, plan.slot(id).ty, saved.get(&id.0)?.as_bytes())
+    }
+
+    fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
+        if let Some(text) = save(plan, plan.slot(id).ty, value) {
+            self.0.lock().unwrap().insert(id.0, text);
+        }
+    }
+}
+
+/// What the engines of an app's windows are made with.
+#[derive(Clone)]
+struct Shared {
+    /// Its open windows are registered with it, so the home can wake the host for each.
+    app: Arc<ExactApp>,
+    opener: WindowOpener,
+    /// What the windows save while the login's partition is open.
+    inside: Arc<Settings>,
+    /// What they save with no partition open. The login can be locked then, and a locked app
+    /// shows nothing of it.
+    outside: Arc<Settings>,
+}
+
 /// The engines of an app with several windows, which share one [`Home`] over a partition.
 pub struct Many {
-    /// Its open windows are registered with it, so the home can wake the host for each.
-    pub(crate) app: Arc<ExactApp>,
-    opener: WindowOpener,
+    shared: Shared,
     /// The open windows, and where each opens.
     pub(crate) open: BTreeMap<u64, String>,
 }
@@ -159,8 +208,19 @@ pub struct Many {
 impl Many {
     /// The windows of `app`, with none open yet.
     pub fn new(app: Arc<ExactApp>, opener: WindowOpener) -> Self {
-        let open = BTreeMap::new();
-        Self { app, opener, open }
+        Self {
+            shared: Shared {
+                app,
+                opener,
+                inside: Default::default(),
+                outside: Default::default(),
+            },
+            open: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn app(&self) -> &ExactApp {
+        &self.shared.app
     }
 
     pub(crate) fn one_outside(
@@ -171,7 +231,9 @@ impl Many {
     ) -> Result<AccountEngine, String> {
         let selection = select()?;
         let launched = unlaunched(&selection);
-        let mut engine = (self.opener)(id, selection, launched)?;
+        let shared = &self.shared;
+        let mut engine = (shared.opener)(id, selection, launched)?;
+        engine.share_settings(shared.app.clone(), shared.outside.clone());
         engine.open(url).map_err(|why| format!("{why:?}"))?;
         Ok(engine)
     }
@@ -189,13 +251,14 @@ impl Windows for Many {
     fn start(
         &self,
     ) -> impl FnOnce(Launched, SelectedCollection) -> Result<Home<Engine>, String> + 'static {
-        let (app, opener) = (self.app.clone(), self.opener.clone());
+        let shared = self.shared.clone();
         // The start asks one engine to open the collection; the others join it after.
         let first = self.open.keys().next().copied();
         move |launched, selection| {
-            let mut home = Home::new(app, selection.plan(), launched.epoch)?;
+            let mut home = Home::new(shared.app.clone(), selection.plan(), launched.epoch)?;
             let first = first.ok_or("no window is open")?;
-            home.attach(first, Engine(opener(first, selection, launched)?));
+            let engine = (shared.opener)(first, selection, launched)?;
+            home.attach(first, Engine(engine));
             Ok(home)
         }
     }
@@ -217,11 +280,18 @@ impl Windows for Many {
                 let selection = select()?;
                 let app_id = selection.plan().plan().app_id.clone();
                 let epoch = home.epoch();
-                let engine = (self.opener)(id, selection, Launched { app_id, epoch })?;
+                let launched = Launched { app_id, epoch };
+                let shared = &self.shared;
+                let engine = (shared.opener)(id, selection, launched)?;
                 home.attach(id, Engine(engine));
             }
             let waiting = home.engine(id).filter(|engine| !engine.0.is_open());
             if let Some(engine) = waiting {
+                let shared = &self.shared;
+                let settings: Arc<dyn RootSettings> = shared.inside.clone();
+                #[cfg(exact_root_settings)]
+                let settings = account.settings.map_or(settings, |open| open(account.key));
+                engine.0.share_settings(shared.app.clone(), settings);
                 let open = engine
                     .0
                     .open_kept_for_account(url, account.key, account.kept);
@@ -236,6 +306,15 @@ impl Windows for Many {
         windows
             .map(|(&id, url)| Ok((id, self.one_outside(id, url, select)?)))
             .collect()
+    }
+
+    fn renew(&mut self) {
+        self.shared.inside = Default::default();
+        self.shared.outside = Default::default();
+    }
+
+    fn share(engines: &mut impl Engines) {
+        engines.each(AccountEngine::take_shared_settings);
     }
 }
 

@@ -9,13 +9,15 @@ import AppKit
 }
 
 // A refresh owns only the settings the app changed. A newly attached shared
-// editor takes all five from its field, independent of its previous owner.
+// editor takes all of them from its field, independent of its previous owner.
 struct MacWritingSettings: Equatable {
   let quotes: Bool
   let dashes: Bool
   let replacements: Bool
+  let spacing: Bool
   let correction: Bool
   let spelling: Bool
+  let suggestions: MacWritingSuggestions
 
   init(_ hints: MacFieldHints?) {
     let enabled = (hints?.correctionOff ?? 0) == 0
@@ -23,8 +25,10 @@ struct MacWritingSettings: Equatable {
     quotes = enabled && disabled & 1 == 0
     dashes = enabled && disabled & 2 == 0
     replacements = enabled && disabled & 4 == 0
+    spacing = disabled & 16 == 0
     spelling = (hints?.spellingOff ?? 0) == 0
     correction = enabled && spelling
+    suggestions = MacWritingSuggestions(disabled)
   }
 
   @MainActor func apply(to editor: @autoclosure () -> NSTextView?, replacing old: Self? = nil) {
@@ -35,8 +39,10 @@ struct MacWritingSettings: Equatable {
     set(\.isAutomaticQuoteSubstitutionEnabled, quotes, old?.quotes)
     set(\.isAutomaticDashSubstitutionEnabled, dashes, old?.dashes)
     set(\.isAutomaticTextReplacementEnabled, replacements, old?.replacements)
+    set(\.smartInsertDeleteEnabled, spacing, old?.spacing)
     set(\.isAutomaticSpellingCorrectionEnabled, correction, old?.correction)
     set(\.isContinuousSpellCheckingEnabled, spelling, old?.spelling)
+    if old?.suggestions != suggestions { suggestions.apply(to: view) }
   }
 }
 
@@ -75,6 +81,41 @@ struct MacWritingSettings: Equatable {
   if bare { view.wantsLayer = true }
   let paint: ExactScenePaint? = bare ? snapshot.row(node.node, .paint) : nil
   view.applySurfacePaint(paint, dark: dark)
+}
+
+private let macAreaInset = NSSize(width: 6, height: 6)
+
+/// What AppKit adds to the height of a field's line, and to the lines of a text area.
+/// A session reads this before it starts, because Core can run where no view can be made.
+let macFieldBorder: (line: Float, area: Float) = MainActor.assumeIsolated {
+  let field = NSTextField()
+  field.installLineCell(NSTextFieldCell(textCell: "0"))
+  let bordered = field.intrinsicContentSize.height
+  field.isBezeled = false
+  field.isBordered = false
+  let area = NSScrollView.frameSize(
+    forContentSize: NSSize(width: 0, height: 2 * macAreaInset.height), horizontalScrollerClass: nil,
+    verticalScrollerClass: nil, borderType: .bezelBorder, controlSize: .regular,
+    scrollerStyle: .overlay)
+  return (Float(bordered - field.intrinsicContentSize.height), Float(area.height))
+}
+
+/// The height that the system's own field asks for at this font, or an author's taller line.
+/// Any thread may ask for the size of a string. Layout marks a field without the border with 3.
+func withFieldBorder(
+  _ metrics: ExactSceneMetrics, _ paragraph: ExactSceneMeasureParagraph,
+  _ font: @autoclosure () -> NSFont
+) -> ExactSceneMetrics {
+  var height = metrics.height
+  if paragraph.field == 1 {
+    let line = NSAttributedString(string: "0", attributes: [.font: font()]).size().height
+    height = max(height, Float(ceil(line)) + macFieldBorder.line)
+  } else if paragraph.field == 2 {
+    height += macFieldBorder.area
+  }
+  return ExactSceneMetrics(
+    width: metrics.width, height: height,
+    baseline: metrics.baseline + (height - metrics.height) / 2)
 }
 
 private let macBareLight = NSColor(srgbRed: 0.45, green: 0.47, blue: 0.52, alpha: 0.78)
@@ -226,6 +267,19 @@ extension MacInsetCell {
     isBezeled || isBordered ? rect : contentRect(rect)
   }
 
+  /// AppKit leaves room for its border inside any box. A padding has that room already, and with
+  /// both a line would not fit in the height that layout gives it.
+  func lineFrame(
+    _ inset: NSRect, of box: NSRect, within border: @autoclosure () -> NSRect
+  ) -> NSRect {
+    guard edges.top > 0 || edges.bottom > 0 else { return inset }
+    let border = border()
+    let top = max(box.minY, border.minY)
+    return NSRect(
+      x: inset.minX, y: top, width: inset.width,
+      height: max(0, min(box.maxY, border.maxY) - top))
+  }
+
   func contentRect(_ rect: NSRect) -> NSRect {
     let box = NSRect(
       x: rect.minX + edges.left, y: rect.minY + edges.top,
@@ -354,6 +408,10 @@ private final class MacFieldUndo: UndoManager {
   var interruptedSelection: NSRange? { get set }
 }
 
+@inline(__always) private func watchMacChoices<T>(_: T) {}
+@inline(__always) private func stopMacChoices<T>(_: T) {}
+@inline(__always) private func handleMacChoice<T>(_: T, _: Selector) -> Bool { false }
+
 extension MacSingleLine {
   func pastePlainText(_ event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -374,6 +432,7 @@ extension MacSingleLine {
   func saveInterruptedEdit() {
     guard let editor = activeEditor else { return }
     confirmMarkedText(editor)
+    composition.interrupt()
     // Another field can use the editor next. This one follows it again from its next focus.
     composition.stop()
     let range = editor.selectedRange()
@@ -394,6 +453,7 @@ extension MacSingleLine {
     activeEditor?.breakUndoCoalescing()
     composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
+    watchMacChoices(self)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
 
@@ -426,6 +486,7 @@ extension MacSingleLine {
   }
 
   func lineChanged() {
+    watchMacChoices(self)
     guard !isComposing else { return }
     cutCommittedLine(self)
     guard !writingValue else { return }
@@ -433,7 +494,10 @@ extension MacSingleLine {
     publishDraftChange()
   }
 
+  func stopChoices() { stopMacChoices(self) }
+
   func lineEnded() {
+    stopChoices()
     confirmMarkedText(currentEditor() as? NSTextView)
     leavingFocus = true
     finishDraft(stringValue)
@@ -488,8 +552,7 @@ class SceneTextAreaView: NSTextView {
   override var isEditable: Bool {
     willSet {
       if !newValue, confirmMarkedText(self) {
-        // The page hears of no composition that a disabled field ends.
-        _ = composition.take()
+        composition.interrupt()
         restyle()
       }
     }
@@ -513,11 +576,19 @@ class SceneTextAreaView: NSTextView {
 
   func applyContentBox(_ padding: NSEdgeInsets, in scroll: SceneTextAreaScroll) {
     let gutter = blockGutter(self)
-    let native = scroll.borderType != .noBorder && NSEdgeInsetsEqual(padding, NSEdgeInsets())
+    let bordered = scroll.borderType != .noBorder
+    let native = bordered && NSEdgeInsetsEqual(padding, NSEdgeInsets())
     let custom = !native || gutter > 0
     var edges = padding
     // The same room that a native box has around its text.
     if native, custom { edges = NSEdgeInsets(top: 6, left: 11, bottom: 6, right: 11) }
+    // Layout counts the border's own room into a padding above or below, and keeps AppKit's inset
+    // where there is none. Otherwise a full text area would scroll.
+    if bordered, !native {
+      let border = CGFloat(macFieldBorder.area) / 2 - macAreaInset.height
+      let inset = { $0 < 1 ? macAreaInset.height : max(0, $0 - border) }
+      (edges.top, edges.bottom) = (inset(padding.top), inset(padding.bottom))
+    }
     edges.left = max(edges.left, gutter)
     creditEditorPadding(self, scroll.contentView.contentInsets, &edges)
     if contentEdges.map({ custom && NSEdgeInsetsEqual($0, edges) }) ?? !custom { return }
@@ -528,7 +599,7 @@ class SceneTextAreaView: NSTextView {
     textContainerInset =
       custom
       ? NSSize(width: (edges.left + edges.right) / 2, height: (edges.top + edges.bottom) / 2)
-      : NSSize(width: 6, height: 6)
+      : macAreaInset
     invalidateTextContainerOrigin()
     needsDisplay = true
     syncPlaceholderVisibility()
@@ -550,7 +621,7 @@ class SceneTextAreaView: NSTextView {
     isEditable = true
     isSelectable = true
     drawsBackground = false
-    textContainerInset = NSSize(width: 6, height: 6)
+    textContainerInset = macAreaInset
     isVerticallyResizable = true
     // AppKit otherwise caps the document at the clip height, hiding later lines.
     maxSize.height = container.size.height
@@ -645,6 +716,8 @@ class SceneTextAreaView: NSTextView {
   private func plainPaste(_ event: NSEvent, _ modifiers: NSEvent.ModifierFlags) -> Bool {
     let paste = event.charactersIgnoringModifiers?.lowercased() == "v"
     guard paste, modifiers == [.command, .shift], ownsShortcut(event) else { return false }
+    // A sheet can receive the equivalent while its document's menu is inactive.
+    if let host, dispatchAppMenuKeyEquivalent(host, event) { return true }
     pasteAsPlainText(nil)
     return true
   }
@@ -988,6 +1061,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 }
 
 @MainActor protocol MacTextDraft: MacDraftEditor {
+  var compositionOwner: SessionView? { get }
   var writingValue: Bool { get set }
   var isEditable: Bool { get }
   var pendingValue: String? { get set }
@@ -998,6 +1072,11 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 }
 
 extension MacTextDraft {
+  var compositionOwner: SessionView? {
+    guard let host, host.mounts(self) else { return nil }
+    return host
+  }
+
   // Unmarking can report a change inside a responder transition or while a scene is applied.
   // Hold that report back. The caller delivers the final value once, afterwards.
   @discardableResult
@@ -1039,7 +1118,7 @@ extension MacTextDraft {
   func finishDraft(_ text: @autoclosure () -> String?) {
     let complete = composition.take()
     composition.stop()
-    if pendingValue == nil, let text = text(), let host {
+    if pendingValue == nil, !writingValue, let text = text(), let host {
       _ = commitDraft(text, to: host, id: nodeId)
     }
     if let complete {
@@ -1067,8 +1146,10 @@ extension MacTextDraft {
   }
 
   func handleLineCommand(_ sel: Selector, in editor: NSTextView) -> Bool {
+    if editor.hasMarkedText() { return false }
+    if handleMacChoice(self, sel) { return true }
     host?.prepareFieldTraversal(sel, editor: editor)
-    if sel != #selector(NSResponder.insertNewline(_:)) || editor.hasMarkedText() { return false }
+    if sel != #selector(NSResponder.insertNewline(_:)) { return false }
     if macPromptReturn(host, nodeId, editor) || confirmFromField(host, nodeId, editor) {
       return true
     }

@@ -8,10 +8,15 @@ void *exact_links_create_deferred(void);
 void *exact_session_create(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);
 bool exact_session_open(void *, const uint8_t *, size_t);
 bool exact_session_receive_state(void *, const uint8_t *, size_t);
+int32_t exact_session_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);
+int32_t exact_session_placed_widgets(void *, const uint8_t *, size_t, const uint8_t *, size_t);
+bool exact_widget_settle(void *, const uint8_t *, size_t);
+bool exact_widget_choose(void *, const uint8_t *, size_t);
 bool exact_watch_clock(void *, double (*)(void));
 bool exact_watch_time(void *, double unix_ms, double utc_offset);
 bool exact_watch_wake(void *);
 double exact_watch_wait(void *);
+uint32_t exact_widget_time(void *, uint32_t node, double *unix_ms);
 void exact_session_take_haptics(void *, void *, void (*)(void *, uint8_t));
 bool exact_session_resize(void *, float, float, float);
 const uint8_t *exact_session_error(void *, size_t *);
@@ -62,6 +67,9 @@ const uint8_t *exact_snapshot_text(const void *, uint32_t, size_t *);
 const uint8_t *exact_snapshot_name(void *, uint32_t, size_t *);
 uint32_t exact_snapshot_role(const void *, uint32_t);
 bool exact_snapshot_inert(const void *, uint32_t);
+bool exact_snapshot_set_modal_panel(void *, uint32_t, bool);
+bool exact_snapshot_modal_dialog(const void *, uint32_t);
+bool exact_snapshot_dialog_can_open(const void *, uint32_t, bool);
 bool exact_snapshot_navigation_covered(const void *, uint32_t);
 const uint32_t *exact_snapshot_order(const void *, size_t *);
 bool exact_snapshot_has_modal(const void *);
@@ -197,7 +205,9 @@ typedef struct {
     float edges[5][4];
 } ExactLayoutRegions;
 uint8_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
-int32_t exact_session_update_view_geometry(void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *);
+// The guides are the readable content's and a bar's. The arrangement is 0 outside of one. Else bit 0
+// is set, bit 1 if the pane lies in front, and the bits above are 1 for a horizontal split, 2 for a vertical.
+int32_t exact_session_update_view_geometry(void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *, const ExactSafeAreaInsets *, uint8_t);
 typedef struct {
     uint32_t relation;
     uint16_t kinds;

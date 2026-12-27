@@ -99,12 +99,13 @@ impl Resources {
                 .args(["--proguard-minimal-keep-rules", "--proguard"])
                 .arg(dir.join("layouts.pro"))
                 .arg(archive);
-            let sounds = dir.join(super::channels::SOUNDS);
-            link.args(sounds.exists().then_some(sounds));
             for ext in [".json", ".ttf", ".otf"] {
                 link.args(["-0", ext]);
             }
         }
+        // The manifest can name one of these resources.
+        let small = dir.join(super::channels::SOUNDS);
+        link.args(small.exists().then_some(small));
         run(&mut link)?;
         let mut linked = Linked::default();
         if components {
@@ -289,10 +290,17 @@ impl Receipt {
     pub(crate) fn verify(mut self, manifest: Option<&[u8]>, modules: Option<&[u8]>) -> Result<()> {
         let Some(bytes) = manifest else {
             let sounds = format!("res/raw/{}", super::channels::SOUND);
+            let icon = format!("/{}.", super::channels::ICON);
+            // A gradient written inside the vector drawable.
+            let nested = format!("/${}__", super::channels::ICON);
             let own = |name: &String| {
                 name == "resources.arsc"
+                    || name == super::network::FILE
                     || name.contains("/exact_app_icon.")
+                    || name == crate::hybrid_verify::TV_BANNER
                     || name.starts_with(&sounds)
+                    || name.contains(&icon)
+                    || name.contains(&nested)
             };
             if !self.files.keys().all(own) {
                 return Err("Android library resources require ExactResources.json".into());

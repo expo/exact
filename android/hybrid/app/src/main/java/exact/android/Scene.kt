@@ -48,6 +48,8 @@ const val FLAG_KEYBOARD_ON_DRAG = FLAG_FIELD_LITERAL
 const val FLAG_KEYBOARD_FOLLOWS = FLAG_FIELD_COMPUTED
 /** On a scroller: it hears a finger begin and end a drag. */
 const val FLAG_SCROLL_DRAGS = FLAG_FIELD_FOCUS
+/** On a scroller: it shows a row and hides the row's Delete. */
+const val FLAG_SWIPE_ROW = FLAG_FIELD_MULTILINE
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22
@@ -78,6 +80,8 @@ const val AX_CHANGE_VALUE = 1 shl 4
 // Opacity and alpha thresholds used consistently across occlusion and accessibility invalidation (P11).
 const val OPAQUE_ALPHA_THRESHOLD = 0xF0
 const val OPAQUE_OPACITY_THRESHOLD = 0.99f
+
+internal val SceneNode.isSwipeRow get() = kind == KIND_SCROLL && flags and FLAG_SWIPE_ROW != 0
 
 // Maximum scene depth supported across Android traversals and ancestor walks,
 // matching the Contract parser's 256-level nesting ceiling.
@@ -122,8 +126,9 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : ShortcutOwner() {
+class SceneState : MotionOwner() {
     internal val layoutMotion = LayoutMotion(this)
+    internal var revealResults: RevealResults? = null
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
     internal val backdrops = ExactBackdropBlur()
@@ -257,6 +262,8 @@ class SceneState : ShortcutOwner() {
     var vectorTailHook: ((ByteBuffer, (Int) -> Unit) -> Unit)? = null
     var vectorClearHook: (() -> Unit)? = null
     var vectorRemoveHook: ((Int) -> Unit)? = null
+    /** Called with the nodes that a change is about to remove. */
+    internal var beforeRemovals: ((IntArray) -> Unit)? = null
     var nativeViewTailHook: ((ByteBuffer, Boolean) -> Unit)? = null
     var nativeViewClearHook: ((Boolean) -> Unit)? = null
     var nativeViewLayoutSeq: Int = 0
@@ -301,10 +308,12 @@ class SceneState : ShortcutOwner() {
         if (IMAGE_BLUR) removeImageBlur(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
+        if (HOVER_LOOK) removeHover(node)
         if (INLINE_ATOMS) removeAtoms(node)
         if (FIELD_DECORATIONS) node.removeDecorations()
         if (ELEMENT_ACTIONS) forgetElementActions(node)
         if (SHORTCUTS) forgetShortcuts(node)
+        if (SCROLL_ZOOM) node.forgetZoom()
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -373,6 +382,7 @@ class SceneState : ShortcutOwner() {
         if (hardReset) {
             layoutMotion.clear()
             if (SHARED_ELEMENTS) shared.clear()
+            if (EXIT_MOTION) exits.clear()
         }
     }
 
@@ -416,13 +426,15 @@ class SceneState : ShortcutOwner() {
             applyPositionsDelta(buf, incomingRevision, incomingGeneration)
             return null
         }
+        check(frameKind < 2 || EXIT_MOTION && frameKind == 3) { "unknown frame kind" }
         revision = incomingRevision
         if (generation != incomingGeneration) {
             layoutMotion.clear()
             scrollRequests = null
         }
         generation = incomingGeneration
-        val whole = frameKind != 0
+        val whole = frameKind == 1
+        if (EXIT_MOTION && frameKind == 3) exits.read(this, buf)
 
         val rootCount = buf.int
         check(rootCount >= 0 && rootCount <= buf.remaining() / 4) {
@@ -457,6 +469,8 @@ class SceneState : ShortcutOwner() {
         }
         val renewedIds = if (renewedCount == 0) SceneNode.EMPTY_INTS else IntArray(renewedCount) { buf.int }
         if (LAYOUT_PANS) retireChangedPan(removedIds, renewedIds)
+        // Another document can use the same ids.
+        if (SCROLL_SNAP) holdStops(if (generation == previousGeneration) nodes else emptyMap(), renewedIds)
 
         editableChanged = whole
         gesturesChanged = whole
@@ -484,6 +498,7 @@ class SceneState : ShortcutOwner() {
         if (!whole && generation != previousGeneration) {
             for (node in nodes.values) node.inputToken = null
         }
+        if (ExactPredictiveBack.ENABLED && !whole) beforeRemovals?.invoke(removedIds)
         if (SHARED_ELEMENTS && !whole) {
             shared.leave(this, removedIds)
             shared.leave(this, renewedIds)
@@ -609,6 +624,7 @@ class SceneState : ShortcutOwner() {
             val oldRTR = node.radiusTR
             val oldRBR = node.radiusBR
             val oldRBL = node.radiusBL
+            val oldRadiiY = node.radiiY
             val oldTextColor = node.textColor
             val oldFontSize = node.fontSize
             val oldFontWeight = node.fontWeight
@@ -730,7 +746,12 @@ class SceneState : ShortcutOwner() {
                 node.radiusTR = buf.float
                 node.radiusBR = buf.float
                 node.radiusBL = buf.float
+                val ellipses = node.radiusTL.toRawBits() < 0
+                node.radiusTL = Math.abs(node.radiusTL)
+                node.radiiY = if (ellipses) FloatArray(4) { buf.float } else null
             }
+            val radiiChanged = oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR ||
+                oldRBL != node.radiusBL || !oldRadiiY.contentEquals(node.radiiY)
 
             if (mask and MASK_TEXT_STYLE != 0) {
                 node.readTextStyle(buf)
@@ -738,11 +759,13 @@ class SceneState : ShortcutOwner() {
             }
 
             if ((mask and MASK_CLIP) != 0) {
-                node.clipEnabled = buf.get().toInt() != 0
+                val clip = buf.get().toInt()
+                node.clipEnabled = clip and 1 != 0
                 node.clipX = buf.float
                 node.clipY = buf.float
                 node.clipW = buf.float
                 node.clipH = buf.float
+                if (SCROLL_CLIP) node.readScrollClip(clip, buf)
             }
 
             if ((mask and MASK_SCROLL) != 0) {
@@ -750,6 +773,7 @@ class SceneState : ShortcutOwner() {
                 node.contentHeight = buf.float
                 node.quietLo = buf.float
                 node.quietHi = buf.float
+                if (SCROLL_ZOOM) readZoom(node, buf)
             }
 
             var childrenChanged = isNew
@@ -779,16 +803,23 @@ class SceneState : ShortcutOwner() {
                 node.label = readUtf8(buf)
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
+                val oldPlaceholder = if (BUTTON_VALUES) node.placeholder else ""
                 node.placeholder = readUtf8(buf)
+                if (BUTTON_VALUES && !isNew && oldGen == node.generation && node.changesButtonValue(oldPlaceholder)) {
+                    stateChanged?.let { it[id] = (it[id] ?: 0) or AX_CHANGE_VALUE }
+                }
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (BORDER_PATTERNS) readBorderPattern(node, buf)
                 if (IMAGE_BLUR) readImageBlur(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
                 if (CONTEXT_MENUS) node.readContext(buf)
+                if (POINTER_EVENTS) node.readPointer(buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
+                if (HOVER_LOOK) readHover(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (ACCESS_SETS) readAccessSet(node, buf)
+                if (DESCRIPTIONS) readDescription(node, buf)
                 if (SHARED_ELEMENTS) shared.read(this, node, buf)
                 if (SHORTCUTS) readShortcuts(node, buf)
                 if (DATE_PICKERS) removePicker(id)
@@ -830,7 +861,7 @@ class SceneState : ShortcutOwner() {
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS or INLINE_AX_FLAGS)) != 0 ||
                         opacityChanged ||
                         ((oldBg ushr 24) >= OPAQUE_ALPHA_THRESHOLD) != ((node.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD) ||
-                        ((EXACT_NATIVE_VIEWS_ENABLED || ROUNDED_CLIPS && node.clipEnabled) && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
+                        ((EXACT_NATIVE_VIEWS_ENABLED || ROUNDED_CLIPS && node.clipEnabled) && radiiChanged) ||
                         oldX != node.x ||
                         oldY != node.y ||
                         oldW != node.width ||
@@ -875,10 +906,6 @@ class SceneState : ShortcutOwner() {
                     if (topoChanged) nvTopologyTouched = true
                 }
                 if (!nvLayoutTouched) {
-                    val radiiChanged = oldRTL != node.radiusTL ||
-                        oldRTR != node.radiusTR ||
-                        oldRBR != node.radiusBR ||
-                        oldRBL != node.radiusBL
                     val geomOrClip = isNew ||
                         oldGen != node.generation ||
                         oldKind != node.kind ||
@@ -908,7 +935,7 @@ class SceneState : ShortcutOwner() {
             if (oldParent != node.parentId) parentsChanged = true
             val scrolled = node.isScrollable && node.applyScrollBounds(
                 savedScrolls?.get(id), request, LIST_PLACEMENT && placements.owns(node),
-            )
+            ) { oweScrollReport(node) }
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
                 if (scrolled) {
@@ -976,10 +1003,7 @@ class SceneState : ShortcutOwner() {
                 oldBCR != node.borderColorRight ||
                 oldBCB != node.borderColorBottom ||
                 oldBCL != node.borderColorLeft ||
-                oldRTL != node.radiusTL ||
-                oldRTR != node.radiusTR ||
-                oldRBR != node.radiusBR ||
-                oldRBL != node.radiusBL ||
+                radiiChanged ||
                 textChanged ||
                 oldOpacity != node.opacity ||
                 oldObjectFit != node.objectFit ||
@@ -1007,6 +1031,12 @@ class SceneState : ShortcutOwner() {
         if (scrollableTopologyChanged) {
             scrollAncestors.clear()
             for (sid in scrollableIds) markAncestors(sid, scrollAncestors)
+        }
+
+        if (SCROLL_SNAP) keepStops(nodes, { LIST_PLACEMENT && placements.owns(it) }) {
+            dirtyVisual.add(it.id)
+            if (trackAx) axTopologyChanged = true
+            if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
 
         for (i in 0 until dirtyVisual.size) {
@@ -1053,6 +1083,7 @@ class SceneState : ShortcutOwner() {
         if (FIELD_DECORATIONS) readDecorations(buf)
         applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
+        if (MOTION_TRANSACTION) readStill(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
@@ -1071,7 +1102,9 @@ class SceneState : ShortcutOwner() {
             sceneOverflowFinishDelta(this, ovChildTouched, ovParentTouched, oldEntries)
         }
         if (SHARED_ELEMENTS) shared.commit(this, whole)
-        if (layoutMotion.commit(whole)) rebuildGestureAncestors()
+        val left = EXIT_MOTION && exits.commit(this, whole)
+        if (layoutMotion.commit(whole) || left) rebuildGestureAncestors()
+        if (SHARED_ELEMENTS) shared.settle(this)
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
         if (SELECT_MENUS) reconcileMenu()
@@ -1185,7 +1218,8 @@ class SceneState : ShortcutOwner() {
 
     /**
      * The words in `node`. As its `name`, a label inside stands for what it is on, and a control inside
-     * is left out, because it is a stop of its own.
+     * is left out, because it is a stop of its own. [said] hears of each text and where it starts, once
+     * `sb` ends with it.
      */
     fun descendantText(
         node: SceneNode,
@@ -1193,13 +1227,15 @@ class SceneState : ShortcutOwner() {
         skipNestedLive: Boolean = false,
         name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
-    ) = collectText(node, sb, null, skipNestedLive, name, transformFor)
+        said: ((SceneNode, Int) -> Unit)? = null,
+    ) = collectText(node, sb, null, skipNestedLive, name, transformFor, said)
 
     private fun collectText(
         node: SceneNode, sb: StringBuilder, caption: ButtonCaption?,
         skipNestedLive: Boolean = false,
         name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
+        said: ((SceneNode, Int) -> Unit)? = null,
     ) {
         if (node.kind == KIND_FIELD || node.isEditable) return
         // Inline runs share the paragraph start so they keep their authored spacing.
@@ -1220,6 +1256,7 @@ class SceneState : ShortcutOwner() {
                 if (caption != null && caption.face == null) caption.face = part
                 if (sb.isNotEmpty() && sb.length == paragraphStart) sb.append(' ')
                 sb.append(text)
+                said?.invoke(part, sb.length - text.length)
             }
             if (label.isNotEmpty()) continue
             val children = if (PAINT_ORDER) part.readingChildren else part.children

@@ -69,7 +69,7 @@ for file in "$host"/*.kt; do
         */FieldSchemeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt|*/PressDetailStub.kt|*/PressFeedbackStub.kt|*/TapPositionsStub.kt) continue ;;
-        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/ImageBlurStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
+        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/ImageBlurStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
         */LinkRoleStub.kt) file="$host/links/LinkRole.kt" ;;
     esac
     set -- "$@" "$file"
@@ -83,7 +83,7 @@ kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/te
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
     "$host/glass/MaterialBackdrop.kt" "$host/dialogs/SheetDetentState.kt" "$host/dialogs/SheetPredictiveBackState.kt" \
-    "$host/dialogs/ExactDialogHost.kt" "$host/dialogs/Alerts.kt" "$probe/CanvasProbe.kt" "$probe/BarProbe.kt" "$probe/FieldProbe.kt" "$probe/InkProbe.kt" "$host/images/ImageShrink.kt" "$probe/ImageProbe.kt" "$probe/FieldScrollProbe.kt" "$host/pickers/SelectMenu.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
+    "$host/dialogs/ExactDialogHost.kt" "$host/dialogs/Alerts.kt" "$probe/CanvasProbe.kt" "$probe/BarProbe.kt" "$probe/FieldProbe.kt" "$probe/InkProbe.kt" "$host/images/ImageShrink.kt" "$probe/ImageProbe.kt" "$probe/FieldScrollProbe.kt" "$host/pickers/SelectMenu.kt" "$host/pickers/OptionGroups.kt" "$host/pickers/OptionLines.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
 java -cp "$out/test.jar:$sdk:$std" exact.android.AccessibilityScrollTest
 d8 --lib "$sdk" --min-api 29 --output "$out" "$out/test.jar" "$std"
 aapt2 link -I "$sdk" --manifest "$probe/AndroidManifest.xml" -o "$out/probe.apk"

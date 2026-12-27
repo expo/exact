@@ -1027,7 +1027,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - With `Sources::MEDIA_RATE`, wait for `MediaOpened` before setting
     [PlaybackRate](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession.playbackrate)
     on the session. Apply the latest ratio before the first play.
-    Report `ratechange` without arguments after the session confirms it,
+    Report `ratechange` with the speed after the session confirms it,
     or `error("playbackRate")` if it refuses. Keep the track playable
     and preserve pending seeks. Discard replies for a superseded request
     or load. Let Player carry the preference to the next track and
@@ -1148,6 +1148,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     below child windows](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd#remarks).
     Use the painter's [fit, clip, corners and opacity](../host/linux/src/paint/video.rs).
     A resize changes the visual without copying a paused frame again.
+    On `WM_PAINT`, wake the worker for a paused visual.
+    [Check the device](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-checkdevicestate)
+    before reusing the frame, even if its box has not moved. On device
+    loss, copy the same frame to the replacement chain without waiting
+    for another frame from the decoder.
     [Check](../host/windows/tests/player/surface.rs) the frame number and
     require mean contrast above 192 out of 255 between adjacent one-pixel
     lines in the 1080p buffer, both playing and after a paused seek.
@@ -5757,9 +5762,20 @@ keeps titles and excerpts aligned when labels inherit the button's
 default centering. [Check both Notes lists](../host/windows/form/tests/desktop/collection.rs)
 after loading the folder.
 
-Keep up to 32 recent DirectWrite layouts per window for labels of at most
-256 UTF-8 bytes each. A scroll can reuse a label when the source text,
+Keep recent DirectWrite layouts per window for labels of at most 256 UTF-8
+bytes each. Above 512 layouts, drop those that neither of the last two frames
+drew. A scroll can reuse a layout when the source text,
 style, logical width and height, alignment and trimming all match.
+
+The CPU painter also [keeps the pixels](../host/windows/src/labels/kept.rs) that
+Direct2D drew for such a label, because each label that it draws again waits for
+Direct2D's software renderer. Drop the pixels that neither of the last two
+frames showed, and hold at most as many as one frame has. Draw the label again
+when its color, scale, subpixel position or place across changes, or when more
+of it shows than was drawn. Clip, opacity and whole pixels down apply when the
+pixels are copied. [Compare each scrolled frame with a new
+window's](../host/windows/tests/labels/cache.rs) at 100%, 125% and 200%.
+
 For hidden overflow publish the padding clip even on a text node
 without children. The desktop painter clips the label itself to that
 edge and its ancestors. With visible overflow keep the ancestor clip

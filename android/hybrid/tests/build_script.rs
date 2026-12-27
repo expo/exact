@@ -110,6 +110,51 @@ printf '%s' "$f""#
 
 #[cfg(unix)]
 #[test]
+fn a_scene_row_selects_its_own_link_tool_here_and_in_an_installed_toolchain() {
+    let script = include_str!("../build.sh");
+    let part = |from: &str, to: &str| {
+        let start = script.find(from).unwrap();
+        &script[start..start + script[start..].find(to).unwrap()]
+    };
+    let rows = part("scene_cfg=\"\"", "\n# A pill");
+    let select = part("link_cfg=\"--cfg exact_android_canvas", "\nlink_dir=");
+    let key = part("    key=$(python3", "\n");
+    // `stage_android` in toolchain/pack.py installs a link tool under the digest of its flags.
+    let installed =
+        "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())";
+    let run = |name: &str, value: u8| {
+        // An unset name is empty, as an option that no plan asked for.
+        let probe = format!(
+            r#"has_{name}={value}
+{rows}
+{select}
+{key}
+printf '%s\n' "$link_cfg" "$selection" "$key"
+printf %s "$link_cfg" | python3 -c '{installed}'
+echo "app$rustflags""#
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-ec", &probe])
+            .output()
+            .unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        <[String; 5]>::try_from(said.lines().map(str::to_owned).collect::<Vec<_>>()).unwrap()
+    };
+    for name in ["text_language", "scroll_clip", "hover_look"] {
+        let [plain, with] = [0, 1].map(|value| run(name, value));
+        let flag = format!("--cfg exact_{name}");
+        for ([link, _, key, installed, app], with) in [(&plain, false), (&with, true)] {
+            assert_eq!(link.ends_with(&flag), with, "{link}");
+            assert_eq!(app.ends_with(&flag), with, "{app}");
+            assert_eq!(key, installed, "{name}");
+        }
+        assert_ne!(with[1], plain[1], "{name}");
+        assert_ne!(with[2], plain[2], "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_selection_builds_a_small_link_tool_unless_a_kit_ships_it() {
     let script = include_str!("../build.sh");
     let start = script
@@ -146,10 +191,10 @@ fn a_build_that_compiles_the_host_again_says_why() {
     let done = script.lines().find(|l| l.contains(": > \"$compiled\""));
     let done = done.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let build = |flags: &str, links: &str| {
+    let build_as = |hosts: &str, flags: &str, links: &str| {
         std::fs::write(dir.path().join("links.rs"), links).unwrap();
         let probe = format!(
-            "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 \
+            "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 {hosts} \
              profile=host-dev cargo_feature_flags= rustflags='{flags}'; mkdir -p stage\n\
              {block}\n{done}\ncp \"$links\" core-links.rs"
         );
@@ -161,6 +206,8 @@ fn a_build_that_compiles_the_host_again_says_why() {
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
+    let build =
+        |flags: &str, links: &str| build_as("all_features=0 dev_host=0 has_tier2=1", flags, links);
     let first = build("--cfg exact_native", "a");
     assert!(first.contains("takes a few minutes") && !first.contains("last one"));
     let feature = build("--cfg exact_native --cfg exact_motion", "a");
@@ -174,6 +221,19 @@ fn a_build_that_compiles_the_host_again_says_why() {
         links.starts_with("Compiling part of the Android host again"),
         "{links}"
     );
+    let own = "needs a host of its own";
+    let shaped = build_as(
+        "all_features=1 dev_host=0 has_tier2=1",
+        "--cfg exact_shaped",
+        "b",
+    );
+    assert!(shaped.contains(own) && !build("--cfg exact_plain", "b").contains(own));
+    let shared = build_as(
+        "all_features=1 dev_host=1 has_tier2=0",
+        "--cfg exact_every",
+        "b",
+    );
+    assert!(shared.contains("for development") && !shared.contains(own));
 }
 
 #[cfg(unix)]
@@ -484,12 +544,15 @@ kotlinc=installed
 kotlin_compiler_jar=""
 args() {{ compile_kotlin "$1" -classpath 'library path' 'App file.kt'; }}
 common='<-jvm-target><17><-no-stdlib><-no-reflect><-classpath><library path><App file.kt>'
-test "$(args java)" = "<kotlinc>$common"
-test "$(args app_java)" = "<kotlinc>$common"
+unset JAVA_OPTS
+test "$(args java)" = "<kotlinc><-J-Xmx1G>$common"
+test "$(args app_java)" = "<kotlinc><-J-Xmx1G>$common"
+# An author's own options stay in force.
+test "$(JAVA_OPTS=-Xmx3G; args java)" = "<kotlinc>$common"
 # Bash runs a launcher that lacks the executable bit.
 launcher=$(mktemp)
 echo '[ -n "$BASH_VERSION" ] && printf "<%s>" kotlinc "$@"' > "$launcher"
-test "$(kotlinc=$launcher; args java)" = "<kotlinc>$common"
+test "$(kotlinc=$launcher; args java)" = "<kotlinc><-J-Xmx1G>$common"
 rm "$launcher"
 
 kotlin_compiler_jar='compiler path'
@@ -592,6 +655,9 @@ test "$kotlin_stdlib" = "$pinned/lib/kotlin-stdlib.jar"
 KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
 select_kotlin
 test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
+KOTLIN_STDLIB="$root/absent.jar"
+refused select_kotlin "KOTLIN_STDLIB names no file: $root/absent.jar"
+KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
 
 cache="$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin"
 compiler=kotlin-compiler-embeddable
@@ -680,118 +746,12 @@ test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 }
 
 #[cfg(unix)]
-#[test]
-fn packaged_host_classes_reject_stale_or_damaged_products() {
-    let script = include_str!("../host-products.sh");
-    let start = script
-        .find("host_product() {")
-        .expect("host archive boundary");
-    let end = script[start..].find("\n}\n").unwrap();
-    let cache = &script[start..start + end + 2];
-    let tmp = std::env::temp_dir().join(format!("exact-host-classes-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
-    // Use the real shell function with stand-in files. No SDK or compiler runs in this test.
-    let probe = format!(
-        r#"set -eu
-root=$PWD
-stage="$root/with space"
-nv_stage="$root/modules"
-mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
-export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh
-chmod +x jdk/bin/java jdk/bin/javac
-world_game=""
-kotlin_compiler_cp="$root/compiler.jar"
-kotlinc=""
-android_jar="$root/android.jar"
-kotlin_stdlib="$root/kotlin.jar"
-r8_jar="$root/r8.jar"
-api_level=29
-touch Host.kt compiler.jar android.jar kotlin.jar
-printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
-printf host > "$stage/app-classes.jar"
-printf api > "$nv_stage/exact-native-api.jar"
-{cache}
-miss() {{
-    if host_product classes load; then echo "unexpected reuse for $1" >&2; exit 1; fi
-}}
-miss cold
-host_product classes save
-mkdir -p "$stage/dex" android/hybrid/app
-touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro
-printf dex > "$stage/dex/classes.dex"
-if host_product dex load; then exit 1; fi
-host_product dex save
-host_product dex load
-if api_level=30 host_product dex load; then echo "reused API 29 DEX" >&2; exit 1; fi
-api_level=30 host_product classes load
-printf modified > "$nv_stage/provider.kt"
-printf shifted > "$nv_stage/R.jar"
-printf old > "$stage/app-classes.jar"
-printf old > "$nv_stage/exact-native-api.jar"
-host_product classes load
-test "$(cat "$stage/app-classes.jar")" = host
-test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh; do
-    printf changed > "$file"
-    miss "$file"
-    : > "$file"
-    host_product classes load
-done
-(JAVA_TOOL_OPTIONS=-Xmx256m miss untracked)
-KOTLINC="$root/kotlinc" host_product classes load
-printf session > "$stage/SoundSession.kt"
-printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
-miss generated-added
-host_product classes save
-mv "$stage" "$root/next stage"
-stage="$root/next stage"
-printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
-host_product classes load
-printf changed > "$stage/SoundSession.kt"
-miss generated-source
-printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
-touch World.java
-printf '%s\0' "$root/World.java" > "$stage/java-sources.list"
-miss java-added
-host_product classes save
-host_product classes load
-printf changed > World.java
-miss java-source
-: > World.java
-for home in kotlin brew/libexec; do
-    mkdir -p "$home/bin" "$home/lib" brew/bin
-    touch "$home/bin/kotlinc" "$home/lib/kotlin-compiler.jar" brew/bin/kotlinc
-    kotlin_compiler_cp="" kotlinc="$root/${{home%/libexec}}/bin/kotlinc"
-    miss "$home"
-    host_product classes save
-    host_product classes load
-    printf changed > "$home/lib/kotlin-compiler.jar"
-    miss "compiler in $home"
-done
-host_product classes save
-printf damaged >> target/android/host.classes
-miss damaged
-printf changed > Host.kt
-if host_product classes save; then exit 1; fi
-miss concurrent
-"#
-    );
-    let result = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
-        .current_dir(&tmp)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(tmp);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
+#[path = "build_script/host_products.rs"]
+mod host_products;
+
+#[cfg(unix)]
+#[path = "build_script/link_flags.rs"]
+mod link_flags;
 
 #[cfg(unix)]
 #[test]
@@ -814,6 +774,7 @@ fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir=$stage
+dev_host=0
 use_core=1
 has_delivery=0
 has_ibc=0
@@ -821,6 +782,8 @@ has_pan=0
 has_route_sheets=0
 has_native_views=0
 has_local_calls=0
+has_clipboard_html=0
+has_clipboard_png=0
 has_color_scheme=0
 has_accent_color=0
 has_head=0
@@ -834,14 +797,23 @@ case "$3" in
     routed) has_route_sheets=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
 esac
+case "$3" in
+    chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1 vector_loops=1" ;;
+    gauge) bound="bound_shapes=1 bound_dashes=1 bound_outlines=0 vector_loops=0" ;;
+    *) bound="bound_shapes=0 bound_dashes=0 bound_outlines=0 vector_loops=0" ;;
+esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
+has_line_room=0
 has_text_decoration=0
 has_text_language=0
+has_scroll_clip=0
+has_hover_look=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_video_poster=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0
@@ -851,7 +823,7 @@ has_atom_press=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -992,6 +964,27 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
+    for (assets, shapes, dashes, outlines, loops) in [
+        ("chart", true, false, true, true),
+        ("gauge", true, true, false, false),
+        ("", false, false, false, false),
+    ] {
+        let out = select("release", "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        let linked = |flag: &str| flags.contains(&format!("--cfg {flag} "));
+        assert_eq!(
+            [
+                "exact_bound_shapes",
+                "exact_bound_dashes",
+                "exact_bound_path",
+                "exact_vector_loops"
+            ]
+            .map(linked),
+            [shapes, dashes, outlines, loops],
+            "{assets}"
+        );
+    }
     for assets in ["field", "scheme", "scoped"] {
         let out = select("release", "text_root=1", "gestures=0", assets, plain);
         assert!(out.status.success());
@@ -1045,9 +1038,30 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "ScrollClipStub.kt",
+            "has_scroll_clip",
+            "scroll/ScrollClip.kt",
+        ),
+        (
             "ScrollDragsStub.kt",
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
+        ),
+        ("SwipeRowsStub.kt", "has_swipe_rows", "scroll/SwipeRows.kt"),
+        (
+            "PointerInputStub.kt",
+            "has_pointer_events",
+            "press/PointerInput.kt",
+        ),
+        (
+            "TileReorderStub.kt",
+            "has_tile_reorder",
+            "gestures/TileReorder.kt",
+        ),
+        (
+            "SnapChangesStub.kt",
+            "has_snap_changes",
+            "scroll/SnapChanges.kt",
         ),
         (
             "PullRefreshStub.kt",
@@ -1055,9 +1069,35 @@ echo "$f"
             "scroll/PullRefresh.kt",
         ),
         (
+            "RevealResultsStub.kt",
+            "has_reveal_results",
+            "lists/RevealResults.kt",
+        ),
+        (
+            "ScrollZoomStub.kt",
+            "has_scroll_zoom",
+            "scroll/ScrollZoom.kt",
+        ),
+        (
             "KeySurfaceStub.kt",
             "has_key_routes",
             "keyboard/KeySurface.kt",
+        ),
+        (
+            "EventFactsStub.kt",
+            "has_event_facts",
+            "press/EventFacts.kt",
+        ),
+        (
+            "FocusStopsStub.kt",
+            "has_key_routes",
+            "keyboard/FocusStops.kt",
+        ),
+        ("FocusStopsStub.kt", "has_slider", "keyboard/FocusStops.kt"),
+        (
+            "FocusPairsStub.kt",
+            "has_focus_pairs",
+            "fields/FocusPairs.kt",
         ),
         (
             "ShortcutsStub.kt",
@@ -1068,6 +1108,11 @@ echo "$f"
             "DisclosureStub.kt",
             "has_disclosures",
             "fields/Disclosure.kt",
+        ),
+        (
+            "DialogBackdropStub.kt",
+            "has_dialog_backdrop",
+            "dialogs/DialogBackdrop.kt",
         ),
         (
             "RouteSheetsStub.kt",
@@ -1081,7 +1126,10 @@ echo "$f"
             let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &select])
                 .env("base", base)
-                .envs([("has_keyboard", "0"), ("has_frames", "0")])
+                .envs(
+                    ["has_keyboard", "has_frames", "has_key_routes", "has_slider"]
+                        .map(|f| (f, "0")),
+                )
                 .env(flag, value)
                 .output()
                 .unwrap();
@@ -1091,95 +1139,6 @@ echo "$f"
                 format!("host/{expected}")
             );
         }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_calls() {
-    let script = include_str!("../build.sh");
-    let from =
-        script.find("if [ \"$has_native_views$has_local_calls\" != \"00\" ]; then\n    cargo_");
-    let block = &script[from.unwrap()..];
-    let block = &block[..block.find("\nfi\n").unwrap() + 4];
-    let probe = format!("set -eu\ncargo_feature_flags= rustflags=\n{block}echo \"$rustflags\"\n");
-    for (shares, profile, omits) in [
-        ("0", "release", true),
-        ("1", "release", false),
-        ("0", "web", true),
-        ("1", "web", false),
-        ("0", "host-dev", false),
-    ] {
-        let output = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .envs([("has_native_views", "1"), ("has_local_calls", "1")])
-            .envs([("profile", profile), ("shared_streams", shares)])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let flags = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            flags.contains("exact_no_shared_streams"),
-            omits,
-            "{shares} {profile}"
-        );
-    }
-}
-
-/// Requests of `app.ts` use the queue of module calls, and the bridge only when a module does.
-#[cfg(unix)]
-#[test]
-fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
-    let script = include_str!("../build.sh");
-    let block = &script[script
-        .find("if [ \"$has_local_calls$has_app_http\" != 00 ]")
-        .unwrap()..];
-    let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
-    let probe = format!("set -eu\nrustflags=\n{block}echo $rustflags\n");
-    for (calls, http, upload, download, flags) in [
-        ("0", "0", "0", "0", ""),
-        ("1", "0", "0", "0", "--cfg exact_local_calls"),
-        (
-            "0",
-            "1",
-            "0",
-            "0",
-            "--cfg exact_app_http --cfg exact_no_module_calls --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "0",
-            "0",
-            "--cfg exact_app_http --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "1",
-            "0",
-            "--cfg exact_app_upload --cfg exact_app_http --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "0",
-            "1",
-            "--cfg exact_app_download --cfg exact_app_http --cfg exact_local_calls",
-        ),
-    ] {
-        let output = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .envs([
-                ("has_local_calls", calls),
-                ("has_app_http", http),
-                ("has_app_upload", upload),
-                ("has_app_download", download),
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), flags);
     }
 }
 
@@ -1203,7 +1162,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app
+rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_canvas_capture=0
 {questions}
 {flags}
 done
@@ -1221,11 +1180,17 @@ printf '%s' "$rustflags""#
         "--has-sizing-titles",
         "--has-select",
         "--has-live-options",
+        "--has-option-groups",
+        "--has-option-lines",
         "--has-toggles",
         "--has-slider",
         "--has-pull-refresh",
+        "--has-scroll-zoom",
+        "--has-reveal-results",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-selection-events",
+        "--has-text-groups",
         "--has-resize",
         "",
     ]
@@ -1237,11 +1202,17 @@ printf '%s' "$rustflags""#
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
             "--cfg exact_live_options ",
+            "--cfg exact_option_groups ",
+            "--cfg exact_option_lines ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
+            "--cfg exact_scroll_zoom ",
+            "--cfg exact_reveal_results ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_selection_events ",
+            "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""
         ]
@@ -1335,37 +1306,84 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
-/// The script of `package-apk.sh` that packages what `assets` in `app.json` lists.
+/// The markers of a map take their pictures from the APK, also in an app without an `image`.
 #[cfg(unix)]
 #[test]
-fn the_build_stages_the_files_that_an_app_lists() {
+fn a_map_with_markers_packages_the_pictures() {
     let script = include_str!("../package-apk.sh");
-    let (_, listed) = script
+    let (_, pictures) = script.split_once("has_pictures=$has_images\n").unwrap();
+    let (pictures, _) = pictures
         .split_once("# The files that `assets` in app.json lists")
         .unwrap();
-    let (listed, _) = listed.split_once("delivery_assets\n").unwrap();
-    let root = std::env::temp_dir().join(format!("exact-listed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = tempfile::tempdir().unwrap();
     let probe = format!(
-        r#"set -e
-app_dir=$1/app stage=$1/stage
-mkdir -p "$app_dir/assets/words/nl" "$stage/assets"
-cd "$app_dir/assets"
-for file in words/en.wav words/nl/een.txt words/.note one.json draft.json; do echo data > $file; done
-echo '{{"assets":["assets/words","assets/one.json"]}}' > ../app.json
-#{listed}
-cd "$stage/assets"
-test "$(find . -type f | sort | tr '\n' ' ')" = "./app_assets/one.json ./app_assets/words/en.wav ./app_assets/words/nl/een.txt "
-rm -r app_assets "$app_dir/app.json"
-#{listed}
-test ! -e app_assets
+        r#"set -eu
+app_dir=$1/app stage=$1/stage nv_stage=$1/nv
+has_images=0 has_video=0 has_audio=0 has_fonts=0 has_sounds=0 has_background_playback=0 has_media_artwork=0
+mkdir -p "$app_dir/assets" "$nv_stage/src"
+touch "$app_dir/assets/shop.png" "$app_dir/assets/notes.txt"
+has_pictures=$has_images
+{pictures}
+test ! -e "$stage"
+touch "$nv_stage/src/MapLayers.kt"
+{pictures}
+test "$(ls "$stage/assets/app_assets")" = shop.png
 "#
     );
     let status = std::process::Command::new("/bin/sh")
         .args(["-c", &probe, "sh"])
-        .arg(&root)
+        .arg(root.path())
         .status()
         .unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
     assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_development_host_has_features_that_the_plan_does_not_use() {
+    let build = include_str!("../build.sh");
+    let (_, take) = build.split_once("app_ibc=$has_ibc").unwrap();
+    let (take, _) = take
+        .split_once(". \"$root/android/hybrid/sounds.sh\"")
+        .unwrap();
+    let probe = format!(
+        r#"set -eu
+all_features=$1 profile=$2 tier=$3 root=$4 installed=0 drawn= export_kit=
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+app_dir='app with spaces'
+plan_answers() {{
+    for arg do
+        case "$arg" in
+            --tier2-text) echo "$tier" ;;
+            --*) printf '0 ' ;;
+        esac
+    done
+}}
+. "$root/android/hybrid/plan-features.sh"
+app_ibc=$has_ibc{take}
+set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
+    );
+    let taken = |all: &str, profile: &str, tier2: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe, "sh", all, profile, tier2, root])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let every = taken("1", "host-dev", "0");
+    let has = |feature: &str| every.lines().any(|line| line == feature);
+    for feature in ["has_haptics", "has_ibc", "has_keyboard", "has_transforms"] {
+        assert!(has(feature), "{feature} is missing: {every}");
+    }
+    // These change the manifest, which the plan alone decides.
+    assert!(!has("has_share") && !has("has_background_playback"));
+    assert_eq!(taken("0", "host-dev", "0"), "");
+    assert_eq!(taken("1", "release", "0"), "");
+    assert_eq!(taken("1", "host-dev", "1"), "has_tier2\n");
 }

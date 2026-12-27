@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // before exposing any of it to Contract. Never put a provider URL in an event.
 struct PickedFiles: Sendable {
   let directory: URL
-  let paths: [String]
+  let paths: [(path: String, suffix: String)]
   let payload: String
 
   #if DEVELOPMENT
@@ -13,20 +13,23 @@ struct PickedFiles: Sendable {
   #endif
 
   @MainActor static func types(_ accept: String, owner: AnyObject? = nil) -> [UTType] {
-    let types: [UTType] = accept.split(separator: ",").compactMap { part in
+    let types: [UTType] = accept.split(separator: ",").flatMap { part -> [UTType] in
       let token = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       switch token {
-      case "*/*": return .data
-      case "image/*": return .image
-      case "video/*": return .movie
-      case "audio/*": return .audio
+      case "*/*": return [.data]
+      case "image/*": return [.image]
+      case "video/*": return [.movie]
+      case "audio/*": return [.audio]
       default:
-        guard !token.isEmpty else { return nil }
-        let type =
-          token.hasPrefix(".")
-          ? UTType(filenameExtension: String(token.dropFirst())) : UTType(mimeType: token)
-        // An unknown tag can produce a dynamic identifier instead of nil.
-        if let type, !type.isDynamic { return type }
+        guard !token.isEmpty else { return [] }
+        if token.hasPrefix(".") {
+          let matches = UTType.types(
+            tag: String(token.dropFirst()), tagClass: .filenameExtension, conformingTo: .data
+          ).filter(\.isDeclared)
+          if !matches.isEmpty { return matches }
+        } else if let type = UTType(mimeType: token), !type.isDynamic {
+          return [type]
+        }
         #if DEVELOPMENT
           if let owner {
             let key = UnsafeRawPointer(Unmanaged.passUnretained(warnings).toOpaque())
@@ -38,10 +41,11 @@ struct PickedFiles: Sendable {
             }
           }
         #endif
-        return nil
+        return []
       }
     }
-    return types.isEmpty ? [.data] : types
+    var seen = Set<UTType>()
+    return types.isEmpty ? [.data] : types.filter { seen.insert($0).inserted }
   }
 
   /// A new place for the copies of one selection.
@@ -59,7 +63,7 @@ struct PickedFiles: Sendable {
     let key = directory.lastPathComponent
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
     do {
-      var paths: [String] = []
+      var paths: [(path: String, suffix: String)] = []
       var fields: [String] = []
       for (index, url) in urls.enumerated() {
         let attributes = try url.resourceValues(forKeys: [
@@ -73,8 +77,9 @@ struct PickedFiles: Sendable {
         let stored = try destination.resourceValues(forKeys: [.fileSizeKey])
         guard let size = stored.fileSize else { throw CocoaError(.fileReadUnknown) }
         let mime = attributes.contentType?.preferredMIMEType ?? "application/octet-stream"
-        paths.append("app:/tmp/picked/\(key)/\(index)")
-        fields += [paths[index], url.lastPathComponent, mime, String(size)]
+        let path = "app:/tmp/picked/\(key)/\(index)"
+        paths.append((path, url.pathExtension))
+        fields += [path, url.lastPathComponent, mime, String(size)]
       }
       return Self(directory: directory, paths: paths, payload: fields.joined(separator: "\0"))
     } catch {

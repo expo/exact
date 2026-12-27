@@ -42,7 +42,7 @@ fn a_pan_without_styles_selects_input_and_the_uikit_scroll_policy() {
         "component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    view pan=shift\n",
     )
     .unwrap();
-    crate::build::resident::admit(&plan, &map, &app, &app, None).unwrap();
+    crate::build::resident::admit(&plan, &map, &app, &app, None, false).unwrap();
     assert!(crate::selection::uses_box_transforms(&plan));
     assert!(super::super::plan_uses_gesture_commits(&plan));
     assert!(!exact_apple_stamp::gesture::needs_gesture_bridge(&plan));
@@ -233,4 +233,32 @@ fn check_pan_links(view: &str, axis: bool, selection: bool) {
         pan && !selection,
         "{view}"
     );
+}
+
+#[test]
+fn layout_pan_selects_the_condition_reader() {
+    use crate::build::{core_archive_recipe, CoreArchivePlan};
+    for pan in ["", "pan=shift", "pan=(x > 0 ? none : shift)"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    column {pan}:\n      text x.toString()\n"
+        )).unwrap();
+        let mut archive = CoreArchivePlan {
+            target: "aarch64-apple-ios".into(),
+            catalogue: "rust-native".into(),
+            piece: "session".into(),
+            ..Default::default()
+        };
+        archive
+            .emit_links(&plan, false, Some(true), &mut Default::default())
+            .unwrap();
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|s| s.contains("exact_layout_pan")),
+            pan.contains('?')
+        );
+        assert_eq!(
+            crate::build::origin_product::target_flags(&archive).contains(&"exact_layout_pan"),
+            pan.contains('?')
+        );
+    }
 }

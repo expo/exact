@@ -9,7 +9,9 @@ use base64::Engine;
 use exact_kernel_style::PropId;
 use exact_plan::{ActionsId, Code, StrId};
 use exact_plan_kernel_helpers::{bridge, decorations};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
@@ -46,6 +48,9 @@ var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
 [data-exact-line=rule]{--exact-rule:linear-gradient(currentColor,currentColor)}\
 [data-exact-line=rule]>span{color:transparent}}";
 
+/// Every projection of a publication adds to one table, also from another thread.
+pub(crate) type ReaderFiles = Arc<Mutex<BTreeMap<String, &'static [u8]>>>;
+
 #[derive(Default, Clone)]
 pub(crate) struct Replies {
     pub live: bool,
@@ -64,6 +69,9 @@ pub(crate) struct Replies {
     sends: bool,
     // Baking an earlier app resource can change the request index of a stream.
     streams: BTreeMap<StrId, contract::ResolvedStream>,
+    /// The Wasm readers that the documents of a site share, by their published paths. Without
+    /// it, each script contains its reader.
+    pub files: Option<ReaderFiles>,
 }
 fn callbacks(stream: &contract::ResolvedStream) -> [Option<ActionsId>; 3] {
     [Some(stream.on_event), stream.on_open, stream.on_end]
@@ -166,6 +174,10 @@ impl Replies {
     pub fn has_streams(&self) -> bool {
         !self.streams.is_empty()
     }
+    /// Whether a stream reads a value from each line.
+    fn reads_ndjson(&self) -> bool {
+        self.streams.values().any(|s| s.ndjson)
+    }
     /// The first resource that follows a stream.
     pub fn stream(&self) -> Option<StrId> {
         self.streams.keys().next().copied()
@@ -261,29 +273,7 @@ impl Replies {
         result.sends = sends(plan);
         for (name, spec) in map.event_streams()? {
             let stream = spec.resolve(plan, name)?;
-            if let Some(url) = stream.socket_url {
-                let url = url::Url::parse(plan.str(url)).map_err(|e| e.to_string())?;
-                let loopback = match url.host() {
-                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-                    host => host == Some(url::Host::Domain("localhost")),
-                };
-                if url.scheme() == "ws" && !(development && loopback) {
-                    return Err(format!(
-                        "{name} needs wss:// outside a loopback development build"
-                    ));
-                }
-                let grants = crate::modules::grant_lines(manifest)
-                    .filter(|g| g.split_whitespace().next() == Some("net.websocket"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if exact_data_seam::grants::admitting(&grants, None, url.as_str()).is_none() {
-                    return Err(format!(
-                        "Add `net.websocket {}` to grants in app.json for `{name}`",
-                        url.origin().ascii_serialization()
-                    ));
-                }
-            }
+            stream.check_socket(plan, manifest, development)?;
             result.streams.insert(stream.resource, stream);
         }
         Ok(result)
@@ -374,6 +364,7 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
     let mut js = String::new();
     let replies = &plan.facts.replies;
     if !replies.streams.is_empty() {
+        let ndjson = replies.reads_ndjson();
         js.push_str("const eventStreams={");
         for (index, row) in plan.resources.iter().enumerate() {
             let Some(stream) = replies.streams.get(&row.name) else {
@@ -393,9 +384,15 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
                 })
             });
             js.push_str(&format!(
-                "{index}:{{{}{}idle:{},event:{event},open:{open},end:{end}}},",
+                "{index}:{{{}{}{}idle:{},event:{event},open:{open},end:{end}}},",
                 crate::control_emission::pick(stream.socket_url.is_some(), "socket:true,"),
                 crate::control_emission::pick(stream.reconnect, "reconnect:true,"),
+                if ndjson && stream.socket_url.is_none() {
+                    let lines = crate::control_emission::pick(stream.ndjson, "ndjson:true,");
+                    format!("{lines}media:{},", quote(stream.media()))
+                } else {
+                    String::new()
+                },
                 stream.idle
             ));
         }
@@ -450,8 +447,28 @@ fn sections(plan: &Plan, script: &str) -> String {
 /// The script that tells whether the value of a resource is current.
 pub(crate) fn current(plan: &Plan) -> String {
     let source = include_str!("current.js");
+    // A module's stream has a current value only while its open call has answered.
+    let reads = &crate::resource::sources::failures(plan).current;
+    let calls: Vec<_> = (reads.iter())
+        .filter(|id| {
+            let source = plan.str(plan.resources[**id].source);
+            plan.module_named(source).is_some_and(|row| row.live)
+        })
+        .collect();
+    let source = &select_template(source, "calls", !calls.is_empty())
+        .replace("/*calls*/[]", &format!("{calls:?}"));
     let source = select_template(source, "shared", shares_answers(plan));
     select_template(&source, "stream", reads_current(plan))
+}
+
+/// Whether an atom at this site can have a colour for each scheme. No style holds it, so the text of
+/// the plan tells.
+pub(crate) fn pairs_face_colors(plan: &Plan, site: usize) -> bool {
+    let pair = |text: &str| {
+        text.trim_start().starts_with("light-dark(")
+            && decorations::face_color(text.trim()).is_some()
+    };
+    props::has_prop(plan, site, PropId::Atoms) && plan.strings.iter().any(pair)
 }
 
 /// The entries of an object from the name of each theme colour to its CSS. A face that arrives in
@@ -470,7 +487,20 @@ fn theme_colors(plan: &Plan) -> String {
     out
 }
 
-pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
+/// Asks for the shared reader in the head of a document whose script loads it, because a page
+/// can start that script as late as its first input.
+pub(crate) fn preload(plan: &Plan, script: &str) -> Option<String> {
+    let files = plan.facts.replies.files.as_ref()?.lock().unwrap();
+    // The script can also contain text of the app, so only a published path counts.
+    let path = files
+        .keys()
+        .find(|path| script.contains(&format!("fetch('/{path}'")))?;
+    Some(format!(
+        r#"<link rel="preload" as="fetch" href="/{path}" crossorigin>"#
+    ))
+}
+
+pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
         js.push_str(callbacks);
@@ -491,13 +521,17 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
         }
         // These sections lie inside the others, so they are chosen first.
         let reconnects = replies.streams.values().any(|s| s.reconnect);
-        let select = |script| select_template(&sections(plan, script), "reconnect", reconnects);
+        let select = |script| {
+            let script = select_template(script, "development", development);
+            select_template(&sections(plan, &script), "reconnect", reconnects)
+        };
         if sockets {
             let socket = select(include_str!("socket.js"));
             js.push_str(&select_template(&socket, "send", replies.sends));
         }
         let events = select(include_str!("event_stream.js"));
         let events = select_template(&events, "socket", sockets);
+        let events = select_template(&events, "ndjson", replies.reads_ndjson());
         js.push_str(&select_template(
             &events,
             "sse",
@@ -511,7 +545,7 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let read = replies.reads_atoms();
         let mapped = preview && !replies.editor;
-        let module: &[u8] = if replies.editor {
+        let module: &'static [u8] = if replies.editor {
             let select = |source: &str| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
                 let proposes = plan
@@ -534,6 +568,7 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
                 "format",
                 replies.markdown_editor,
             ));
+            js.push_str(include_str!("replace-editor.js"));
             let moves = crate::commands::selected(plan).block_moves.get();
             if moves || replies.handles() {
                 js.push_str(&select_template(
@@ -541,7 +576,10 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
                     "commands",
                     moves,
                 ));
-                js.push_if(replies.handles(), include_str!("block-handles.js"));
+                if replies.handles() {
+                    let inert = crate::control::Inert::for_plan(plan);
+                    js.push_str(&inert.guard(include_str!("block-handles.js")));
+                }
             }
             if !replies.markdown_editor && replies.sites.is_empty() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/plain.wasm"))
@@ -571,36 +609,47 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
-        // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
-        let ink = if read {
+        let colors = if read || replies.atoms {
             theme_colors(plan)
         } else {
             String::new()
         };
-        let reader = select_template(include_str!("live_markdown.js"), "theme", !ink.is_empty());
-        let reader = select_template(&reader.replace("/*ink*/", &ink), "atoms", read);
+        let themed = !colors.is_empty();
+        if themed {
+            js.push_str(&format!(
+                "function atomColor(color){{return {{{colors}}}[color?.trim()]??color}}\n"
+            ));
+        }
+        // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
+        let reader = select_template(include_str!("live_markdown.js"), "theme", themed);
+        let reader = select_template(&reader, "atoms", read);
         let reader = select_template(&reader, "editor", replies.editor);
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);
         let reader = select_template(&reader, "ranges", mapped || replies.editor);
-        js.push_str(&reader.replace(
-            "/*reader*/",
-            &base64::engine::general_purpose::STANDARD.encode(module),
-        ));
+        let reader = select_template(&reader, "file", replies.files.is_some());
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        if let Some(files) = &replies.files {
+            let digest = Sha256::digest(module);
+            let path = format!("assets/reader.{}.wasm", &format!("{digest:x}")[..12]);
+            let reader = reader.replace("/*path*/", &path);
+            js.push_str(&reader.replace("/*integrity*/", &encode(&digest)));
+            files.lock().unwrap().insert(path, module);
+        } else {
+            js.push_str(&reader.replace("/*reader*/", &encode(module)));
+        }
         if replies.upgrades() {
             let selector = match (replies.atoms, replies.handles()) {
                 (true, true) => "textarea[data-exact-atoms],textarea[data-exact-block-handles]",
                 (_, true) => "textarea[data-exact-block-handles]",
                 _ => "textarea[data-exact-atoms]",
             };
-            js.push_str(&include_str!("upgrade-editor.js").replace("/*fields*/", selector));
+            let upgrade = select_template(include_str!("upgrade-editor.js"), "picks", picks);
+            js.push_str(&upgrade.replace("/*fields*/", selector));
         }
         if replies.atoms {
-            js.push_str(&select_template(
-                include_str!("atoms.js"),
-                "press",
-                replies.field_press,
-            ));
+            let atoms = select_template(include_str!("atoms.js"), "theme", themed);
+            js.push_str(&select_template(&atoms, "press", replies.field_press));
         }
     }
 }

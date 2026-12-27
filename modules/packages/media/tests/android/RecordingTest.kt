@@ -7,10 +7,11 @@ import android.os.Looper
 import android.view.Choreographer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.*
 
-internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
+internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>
 
 internal interface OwnerGate {
     fun post(block: Runnable): Boolean
@@ -52,6 +53,12 @@ fun main() {
         call("audioLevel")
         Handler.step()
         frame(0.0)
+
+        var outcome: Result<ByteArray>? = null
+        context.permission = { false }
+        call(start) { outcome = it }
+        check(outcome?.exceptionOrNull() is ExactPermissionDenied) { "denied: $outcome" }
+        check(MediaRecorder.preparing.count == 1L)
 
         var permission: Continuation<Boolean>? = null
         context.permission = { suspendCoroutine { permission = it } }
@@ -115,6 +122,15 @@ fun main() {
         Handler.tick()
         frame(0.0)
         check(Handler.timers.isEmpty())
+        call(stop)
+        Handler.step()
+        Handler.step()
+
+        val broken = IOException("No microphone")
+        MediaRecorder.failure = broken
+        call(start) { outcome = it }
+        Handler.step()
+        check(outcome?.exceptionOrNull() === broken) { "failed to prepare: $outcome" }
         context.close()
     }
 }

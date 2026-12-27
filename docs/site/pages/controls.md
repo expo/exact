@@ -1,6 +1,6 @@
 # Controls on each host
 
-Write a control in Contract with its HTML name, such as `button`, `select` or `input type="range"`. Add an ARIA role where needed, such as `role="tablist"`. A host can accept a control before it can draw it. The table shows both results for the six hosts that `exact check <host>` supports. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
+Write a control in Contract with its HTML name, such as `button`, `select` or `input type="range"`. Add an ARIA role where needed, such as `role="tablist"`. For each control it lists, the table shows which of the six hosts that `exact check <host>` supports draw it and which refuse it. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
 
 ## Which control each host draws
 
@@ -18,23 +18,25 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Time (`input type="time"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Yes | Yes | Yes | Refused | Refused |
-| Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Not yet | Refused |
+| Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Yes | Refused |
 | File (`input type="file"`) | Refused | Yes | Yes | Refused | Yes | Refused |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
 
-"Refused" means `exact check` refuses the control, and "Not yet" means `exact check` accepts it without drawing a native widget yet. Each host draws these controls where the table says "Yes":
+"Refused" means `exact check` refuses the control. Each host draws these controls where the table says "Yes":
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) covers the controls marked "Not yet".
-- **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
+- **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
 ## Buttons
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
+
+A default button that is wider than its caption centers it. On the web, iOS, macOS and Android, `text-align` on the button moves the caption to a side: `button "Continue" press=next width="100%" text-align="start"`. A symbol beside the caption moves with it, except on macOS, where it stays at the button's edge.
 
 A plain box lays out its children as a CSS block does, on every host. Its text is centered on a line of its own, so an `svg` or `image` before it stands above it, at the left edge on the native hosts. To put an icon beside a label, make the button a flex container:
 
@@ -83,7 +85,28 @@ On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
 
-On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
+On iOS and macOS, `-exact-corner-style="circle"` gives a native button with a single symbol a natural size that is as wide as it is high:
+
+```contract
+component App:
+  state open = true
+  action close:
+    open = false
+  view:
+    button buttonStyle="bordered" aria-label="Close" -exact-corner-style="circle" press=close:
+      image "symbol:close"
+```
+
+- A `column` stretches the button to its own width by default. Add `align-self="flex-start"` to the button there.
+- `exact check` refuses `-exact-corner-style="circle"` on a button with a `text`, without a single symbol `image` or `progress`, or in a `header` or a bottom toolbar (`lower-button-style-attr`).
+- The web, Android, Linux and Windows refuse it too. For a round button there, write `button appearance="none" aria-label="Close" display="flex" align-items="center" justify-content="center" width=44 height=44 border-radius=22`, with a `background-color` and the same `image` inside.
+- An app for both groups of hosts can keep the two buttons in [a file for each platform](contract.md#use-another-file-on-one-platform).
+
+On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption.
+
+On Linux, `filled`, `bordered-prominent`, `prominent-glass` and `prominent-clear-glass` fill GTK's button with the nearest `accent-color`, with a contrasting label. Without an `accent-color`, the button takes the [`suggested-action`](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html) look of the system. A disabled one is GTK's disabled button, without the accent, and one with `destructive=true` takes GTK's [`destructive-action`](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html) look. `plain` and `borderless` hide the face until the pointer is over it, and the other styles are GTK's plain button.
+
+On Android, to use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
 
 On the web, iOS and macOS, `flex-direction="column"` puts the second `text` of a native button under the first:
 
@@ -122,9 +145,37 @@ component App:
 - In a navigation bar or a toolbar, the spinner stands alone, as a symbol does there, and the title names the button.
 - Android, Linux and Windows refuse it. Put the `progress` beside the button there.
 
+A native button without a width is as wide as its title. In a narrower one, the title takes more lines or ends with an ellipsis:
+
+| Host | A title that is wider than the button |
+| --- | --- |
+| Web, iOS | It wraps, and the button grows to hold every line, at every text size. |
+| macOS | It keeps one line, as an [AppKit push button](https://developer.apple.com/documentation/appkit/nsbutton/bezelstyle-swift.enum/push) does, and ends with an ellipsis. With `white-space="normal"` on the button, it wraps and the button grows. |
+| Android, Linux, Windows | It keeps one line. Android and Linux end it with an ellipsis. |
+
+A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android, Linux and Windows. For one line on iOS too, write `line-clamp=1` or `white-space="nowrap"`. A `height` of your own stays as it is and can cut the title off. For a title that wraps on every host, use `appearance="none"`.
+
+On iOS and macOS, `text-fit` lets a title of one line shrink before it ends with an ellipsis. The button needs a `buttonStyle` or `appearance="auto"`, and a literal `white-space="nowrap"`:
+
+```contract
+component App:
+  state shown = false
+  action show:
+    shown = true
+  view:
+    column padding=16:
+      button "Japanese dictionary" press=show buttonStyle="bordered" width=150 white-space="nowrap" text-fit="shrink 75%"
+```
+
+The title takes the largest size that fits, down to 75% of its font size. It returns to full size when the button widens. The button’s height and the size of a symbol beside the title stay the same.
+
+Two texts in a row share one title. You can set `white-space="nowrap"` and `text-fit` on the button or on the first `text`. If the first text can be blank, set both on the button so the remaining text can shrink too. A symbol above or below the title also works when an `if` or `match` chooses the title. On iOS and macOS, `exact check` refuses a shrinking title with a subtitle. On Android, Linux and Windows, put a `text` with `text-fit` in a `button appearance="none"`.
+
+In a browser that supports `text-fit`, a title without a symbol shrinks too. Past the limit it runs over the edge of the button, and the button loses a little height as the title shrinks. A title beside a symbol keeps its size.
+
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
-Linux refuses `buttonStyle`. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
 ## Text fields
 
@@ -146,11 +197,52 @@ component App:
 
 `exact check ios` warns [`lower-field-invisible`](../../@main/diag/REFERENCE.md#lower-field-invisible) about a field that starts empty with neither. A field in a grouped list, a card or a bar gets no warning.
 
+A border needs a style. As in CSS, `border-width=1 border-color="-exact-separator"` alone draws nothing on any platform, and `exact check` warns [`lower-border-no-style`](../../@main/contract/reference/DIAGNOSTICS.md#lower-border-no-style). Add `border-style="solid"`, or write the whole `border`.
+
+On macOS a field without a `height` is as tall as AppKit draws it, with its border: 24 points at the default size, and more with a larger font. A `textarea` has room for its `rows` inside its border. A `padding` above or below a field shares the room of the border, so a small one changes nothing. With a look of its own, a field is as tall as its line and its padding.
+
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
+
+On iOS, write `-exact-keyboard-accessory="done"` on a `textarea` to put a Done button above the keyboard. Return still inserts a line break. Done ends editing. With `keyboardDismissMode="interactive"`, the button follows the keyboard as you drag and stays if you reverse the drag. A field without the attribute does not inherit the button.
 
 iOS and macOS can turn a typed straight quote into a curly one and two hyphens into a dash. Where the text must stay as typed, as in a tag, a code or a search, write `-exact-smart-quotes=false` or `-exact-smart-dashes=false` on the `input` or `textarea`. With `markup="markdown"` both are off unless you write `true`. On macOS, `-exact-text-replacement=false` also keeps the person's own text replacements out of the field. iOS cannot turn these off for one field and ignores that attribute. On the web, the browser decides.
 
-A browser can offer to finish a sentence as a person types. Where the words must be their own, as in an answer to a question, write HTML's [`writingsuggestions=false`](https://html.spec.whatwg.org/multipage/interaction.html#writing-suggestions) on the `input` or `textarea`. It changes that field only and leaves spelling, correction and smart punctuation as they are. A field without it follows the page around it, and then the browser. Only the web takes it so far: `exact check` refuses it for iOS, macOS, Android, Linux and Windows.
+iOS and macOS also add spaces around a pasted word and take the extra space away with a cut one. Where each character counts, as in an answer that is compared or annotated by position, write `-exact-smart-insert-delete=false` on the `input` or `textarea`. That field then inserts exactly what was copied and removes exactly what was selected. Its smart quotes, dashes and correction stay as they are. On the web, the browser decides. Android ignores the attribute, Linux accepts only `false`, and `exact check` refuses it for Windows.
+
+A browser, iOS and macOS can offer to finish a sentence as a person types. Where the words must be their own, as in an answer to a question, write HTML's [`writingsuggestions=false`](https://html.spec.whatwg.org/multipage/interaction.html#writing-suggestions) on the `input` or `textarea`. It changes that field only and leaves spelling, correction and smart punctuation as they are. On the web, a field without it follows the page around it, and then the browser. On iOS and macOS it turns off inline predictions and Writing Tools, and the words above the iOS keyboard stay. `exact check` refuses it for Android, Linux and Windows.
+
+### Show a long value on several lines
+
+An `input` shows one line, so a long web address runs out of view. On Android, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
+
+```contract
+component App:
+  state address = ""
+  state applied = ""
+  action apply:
+    applied = address
+  view:
+    column gap=12 padding=16:
+      input bind=address -exact-text-axis="vertical" field-sizing="content" width="100%" max-height="5rem" enterkeyhint="done" submit=apply placeholder="Feed address" aria-label="Feed address"
+      text applied width="100%" overflow-wrap="break-word"
+```
+
+It needs `field-sizing="content"` and works with `type="text"`, `"url"` and `"email"`. `exact check` refuses it for the web, iOS, macOS, Linux and Windows so far. There, show the whole value below an ordinary field:
+
+```contract
+component App:
+  state address = ""
+  state applied = ""
+  action apply:
+    applied = address
+  view:
+    column gap=12 padding=16:
+      input bind=address enterkeyhint="done" submit=apply placeholder="Feed address" aria-label="Feed address"
+      text address width="100%" overflow-wrap="break-word"
+      text applied width="100%" overflow-wrap="break-word"
+```
+
+For text that has line breaks of its own, use a `textarea`.
 
 ### Choose the keyboard type
 
@@ -219,6 +311,46 @@ test "an amount is read as one sum or refused":
 - Change the text only when the person leaves the field, if at all. A change while they type moves the caret.
 - For a budget that can be 0, write `n >= 0`. For a currency without cents, such as the yen, do not multiply by 100, and refuse a fraction.
 
+### Offer suggestions under a field
+
+On the web, iOS and macOS, a text or search field can offer suggestions while a person types. The field takes any other text too:
+
+```contract
+component App:
+  state fruit = ""
+  view:
+    column gap=12 padding=16:
+      input list="fruits" bind=fruit placeholder="Fruit" aria-label="Fruit" testId="fruit"
+      datalist id="fruits":
+        option "Apple"
+        option "Pear"
+        option "Plum"
+      text `You chose ${fruit}`
+```
+
+The options can come from state or a `resource` through a `for`. Give an `option` a `value` when the field should hold something else than its text. A field with `type="password"` takes no `list`.
+
+On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and choose the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. On iOS, an app with a `canvas` drawn by `data/` offers no field suggestions. On macOS, Escape dismisses the list and keeps the draft. Disabled options remain visible and cannot be chosen. The browser chooses how to show suggestions on the web.
+
+On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Android, Linux and Windows refuse `list` on a text or date field. macOS also refuses it on a date field. Show a `button` for each suggestion below the field there.
+
+On iOS, `list` on a date input puts a dot under each suggested day. To let someone open only days with a reading session, add `-exact-list-only=true` to the date input.
+
+```contract
+component App:
+  state day = "2026-03-12"
+  state history: string[] = ["2026-03-08", "2026-03-12"]
+  view:
+    column:
+      input type="date" list="sessions" -exact-list-only=true bind=day aria-label="Reading history"
+      datalist id="sessions":
+        for d in history key=d:
+          option value=d
+      text `Reading on ${day}`
+```
+
+Each value is a local calendar day in `YYYY-MM-DD` form. Disabled options, invalid dates and days outside `min` and `max` get no dot. Updating `history` while the calendar is open keeps the visible month and selected day and sends no `input` or `change`. Omit `-exact-list-only` to allow any day in range. Only iOS supports this restriction.
+
 ## Edit a record field
 
 Use `bind=draft.front` on an input to edit one field of a record in the current component's state. For a reusable control, declare which prop supplies its value and which action accepts an edit. Both inputs below update the same draft.
@@ -266,7 +398,7 @@ component App:
       text `Plan: ${plan}`
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` and `optgroup` elements, and each `option` belongs in one of them (`lower-option-parent`).
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` and `optgroup` elements, and each `option` belongs in one of them or in a `datalist` (`lower-option-parent`).
 
 On the web, iOS, macOS and Android, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these four hosts, the picker stays blank until an option matches the bound value.
 
@@ -288,7 +420,7 @@ On Linux and Windows, use fixed options and bind a value that matches one of the
 
 ### Group options under headings
 
-On the web, put options in an `optgroup` to show them under a heading in the menu:
+Put options in an `optgroup` to show them under a heading in the menu:
 
 ```contract
 component App:
@@ -308,9 +440,86 @@ component App:
       button "Go offline" press=goOffline
 ```
 
-`label` is required, and it can change while the app runs. `disabled` disables every option in the group. A group holds options, directly or through `for`, `if` and `match`, and no other group. Options can also stand before, between and after the groups. The bound value finds its option in any group, so the choice stays when an option moves to another one. The browser draws the heading, which nobody can choose.
+`label` is required, and it can change while the app runs. `disabled` disables every option in the group. A group holds options, directly or through `for`, `if` and `match`, and no other group. Options can also stand before, between and after the groups. The bound value finds its option in any group, so the choice stays when an option moves to another one. The platform draws the heading, which nobody can choose. A native menu leaves out the heading of a group without options.
 
-`exact check` refuses a group on iOS, macOS, Android, Linux and Windows (`select.optgroup`). For those hosts, put the options directly in the `select`.
+This app passes `exact check` on the web, iOS, macOS and Android. Linux and Windows show the same headings and take no `for`, `if` or `match` among the options (`select.options`), so write each option out there.
+
+### Explain an option under its title
+
+A second `text` in an option explains it in the menu:
+
+```contract
+component App:
+  state choice = "listening"
+  view:
+    column padding=16:
+      select bind=choice aria-label="Note type":
+        option "Basic" value="basic"
+        option value="listening":
+          text "Listening"
+          text "Audio on front, transcript on back"
+        option value="reading":
+          text "Listening"
+          text "Transcript on front, audio on back"
+```
+
+An option holds a string, one `text`, or two (`lower-option-text`). The menu draws both texts, so they take no attributes. An option with two needs a `value` (`lower-option-value`). The closed control shows the title only. A screen reader reads both in the menu.
+
+The explanation stands under the title. Windows shows it in a column beside the titles, and macOS before 14.4 as the option's tooltip.
+
+On the web, such a `select` is a [customizable select](https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Forms/Customizable_select): the page draws the menu, in its light or dark scheme, and a phone shows it in place of the system's picker. The closed control keeps the border, padding, font and colours that you write, and it is as wide as the chosen title unless you give it a `width`. A browser without customizable selects, such as Firefox 159, and a `select multiple` show both texts on one line with a space between them.
+
+### Choose several values on the web
+
+Write `select multiple` for a list in which a person can choose more than one option. Each `option` says with `selected` whether it is chosen, and `change` hands its action the values of all chosen options as a `string[]`, in the order they are written.
+
+```contract
+type Filter = { id: string, label: string, active: bool }
+
+component App:
+  state filters = [Filter(id="deck-1", label="Study", active=true), Filter(id="deck-2", label="Study", active=false), Filter(id="verbs", label="Verbs", active=false)]
+  action choose(ids: string[]):
+    filters = filters.map(f => f with { active: ids.includes(f.id) })
+  view:
+    column padding=16:
+      select multiple change=choose aria-label="Filters":
+        for f in filters key=f.id:
+          option f.label value=f.id selected=f.active
+```
+
+Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. On the web, a `select` without `value` or `bind` starts at its first enabled option and keeps what a person chooses, also when the action changes something else. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
+
+`exact check` refuses `select multiple` on every host but the web. There, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
+
+### Open a long list of choices as a page
+
+On iOS, a `select` opens a menu. When the choices are too many for a menu, write `navigationPresentation="push"` on the `select`. Its row then opens the choices as a page of the navigation stack, with a checkmark on the current one:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state voice = "Aria"
+  state voices = ["Aria", "Bruno", "Clara", "Daniel", "Elena", "Felix"]
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            text "Reading" role="heading" aria-level=1
+          list listStyle="grouped" flex=1 min-height=0:
+            section:
+              label:
+                text "Voice"
+                select bind=voice navigationPresentation="push":
+                  for name in voices key=name:
+                    option name value=name
+```
+
+Choosing a voice delivers `change` once and returns to the form. The headings of `optgroup`s and the second lines of options show on the page as they do in the menu. Back returns without a `change`. The page also closes when its `select` leaves the page, turns `disabled` or `inert`, or the app itself goes to another page. In a system tab bar it stays open while the person looks at another tab. The page is no route, so it has no URL and the router's stack does not include it.
+
+The attribute takes only the literal `"push"` (`lower-attr-value`). The `select` keeps its menu where it is outside a navigation stack, such as in a dialog, and on the web, macOS, Linux and Windows. Android refuses a labelled `select`, with or without the attribute. Linux and Windows take fixed options only, so write out each `option` there.
 
 ### Choose one entity by its ID
 
@@ -389,13 +598,15 @@ The iOS wheel shows 00, 15, 30 and 45. On macOS an arrow key goes to the next or
 
 Android's clock shows every minute and has no limits. When you confirm a time outside `min` and `max` or between two steps, the state gets the nearest time they allow, or the later of two as near. A value between two steps opens at that time too. Steps count from `min`, or from midnight without one, and a `step` above one day (`86400`) on a time input is ignored. The clock has no seconds.
 
-The iOS and macOS pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. They offer every day of a date input. `exact check` refuses any other step (`host.ios.time-step`, `host.ios.date-step` and the same keys for `macos`). For Mondays only, use a `select` with those days, or check the day in the action.
+The iOS and macOS pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. `exact check` refuses any other step (`host.ios.time-step`, `host.macos.time-step`).
 
-A browser accepts a typed time between two steps, so check the value in the action there. Linux offers every minute.
+The iOS, macOS and Android pickers offer every day of a date input. `exact check` refuses a date `step` other than `"1"` there (`host.ios.date-step`, `host.macos.date-step`, `host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
+
+A browser accepts a typed time between two steps, so check the value in the action there. The Linux picker lists every minute and every day, names the step above them, and lets a person apply only a time or a date on a step. It takes a date `step` in days, so `min="2026-12-07" step="7"` allows Mondays. Without a `min`, the days count from 1970-01-01.
 
 ### Choose a colour
 
-`input type="color"` shows a colour and opens the system's colour picker. Its value is text such as `"#336699"`: a `#`, six lower-case hex digits and no opacity. This app shows each colour in the preview while you try it, and saves the one you keep:
+`input type="color"` shows a colour and opens the system's colour picker. A choice gives you a `#` and six lower-case hex digits, such as `"#336699"`, with no opacity. This app previews the colour on `input` and saves it on `change`.
 
 ```contract
 component App:
@@ -414,9 +625,13 @@ component App:
       button "Reset" press=reset
 ```
 
-`input` runs for each colour that you try. `change` runs once, when the picker closes on another colour than it opened on. When the app writes another colour in between, the control and the open picker show it. As in a browser, a value that is not written `#rrggbb` shows black.
+On iOS and macOS, `input` runs for each colour you try. `change` runs once when the picker closes on a different colour. If the app writes a colour while the picker is open, both the control and the picker show it. A missing or malformed value shows black.
 
-On iOS the picker is a sheet on an iPhone and a popover on an iPad. On macOS it is the system's colour panel, which closes the choice when you close the panel or open it for another control. VoiceOver reads the `aria-label` and the colour. Android and Windows refuse the control, and Linux shows a text field. There, offer the colours as buttons or in a `select`.
+On iOS the picker is a sheet on an iPhone and a popover on an iPad. On macOS it is the system's colour panel, which closes the choice when you close the panel or open it for another control. VoiceOver reads the `aria-label` and the colour.
+
+On Linux the button opens GTK's colour dialog. It reads hex digits in either case and shows black for an empty or malformed value. Select sends `input` and then `change` once if the result differs from the stored text. For example, confirming black in an empty field gives `#000000`. Cancel and a new value from the app both close the dialog without sending a choice.
+
+Android and Windows refuse the control. There, offer the colours as buttons or in a `select`.
 
 ### State-bound attributes on the web
 
@@ -451,9 +666,9 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
 
-## Toolbars and grids on the web
+## Toolbars and grids
 
-On the web, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. Your app writes no key handling.
+On the web and macOS, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. Your app writes no key handling.
 
 ```contract
 component App:
@@ -478,15 +693,17 @@ component App:
 
 - In a toolbar, Left and Right move between its buttons, links and checkboxes, and go around at the ends. With `aria-orientation="vertical"`, Up and Down do. Home and End reach the first and the last.
 - In a grid, put the cells of each line in a `role="row"`. A cell is a `gridcell`, `columnheader` or `rowheader`. The arrows move by one cell and stop at the edges. Home and End reach the ends of the row, and Control with Home or End the first and the last cell. In a virtualized list these are cells of the rows that are loaded.
-- A cell with buttons or links gives the focus to them, one after another. A cell of plain text takes the focus itself.
-- If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. A cell that fills several columns is a `td` or `th` with `colspan`.
+- A cell with buttons or links gives the focus to them, one after another. On the web, a cell of plain text takes the focus itself. On macOS, the arrows skip a cell without a control.
+- If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. macOS goes by where the cells stand and needs no `aria-colindex`. A cell that fills several columns is a `td` or `th` with `colspan`.
 - Tab returns to the control that had the focus last, or in a grid to the cell with `aria-selected=true`.
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus.
+A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus.
 
-macOS, Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. iOS refuses the two roles in either case. A toolbar with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom) is a native bar and needs no keys. For an app that ships on the web and on another host, write `role=(page.platform == "web" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
+
+Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
 
@@ -523,6 +740,32 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 `progress` with a `value` is a bar, and without one a spinner. `max` is 1 unless it is a number above 0, and `value` is 0 unless you give one, held between 0 and `max`. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
 
+For a compact playback control on iOS 26 or later, set `appearance="-exact-thumbless"`. You can still scrub the track and adjust the value with VoiceOver. Switch back to `"auto"` to show the thumb at the same position. If you switch during a drag, the new appearance takes effect when the drag ends. The switch sends no `input` or `change`. Earlier iOS versions keep the thumb. Other hosts refuse `"-exact-thumbless"`, so use it in the iOS entry.
+
+```contract
+component App:
+  state seconds = 30
+  state compact = true
+  action toggle:
+    compact = !compact
+  view:
+    column:
+      input type="range" min=0 max=120 step=1 bind=seconds aria-label="Playback" appearance=(compact ? "-exact-thumbless" : "auto")
+      button "Toggle" press=toggle
+```
+
+On iOS and macOS, use `-exact-enabled-min` and `-exact-enabled-max` to limit what a person can select. For example, keep a ten-minute track visible while the first three minutes are available.
+
+```contract
+component Player:
+  state position = 120
+  state available = 180
+  view:
+    input type="range" min=0 max=600 bind=position -exact-enabled-max=available aria-label="Position in seconds"
+```
+
+At 120 seconds the thumb sits one fifth of the way across. Raising `available` to 240 leaves it there and sends no `input` or `change`. Omit either limit to use that end of the track. Only steps inside the limits are selectable. If none fit, the slider keeps its value. Other hosts refuse these attributes.
+
 On iOS and macOS 26, a slider can fill from a value inside its range. `-exact-neutral-value=1` on a playback speed from 0.5 to 2 fills from 1 to the speed on either side, and shows no fill at 1. The bounds, the steps and what VoiceOver reads stay the same. Earlier versions of iOS and macOS fill from `min`. The web, Android, Linux and Windows refuse the attribute, so put such a slider in the app's iOS or macOS entry.
 
 ```contract
@@ -534,9 +777,58 @@ component App:
       text `${speed}×`
 ```
 
-`appearance="-exact-stepper"` draws a range as the platform's stepper on iOS and macOS: two buttons that move the value by `step` and repeat while held. The bounds, the value and the events are the slider's: the action hears `input` for each step and `change` once, when the button is let go. The stepper shows no number, so write it in the text beside. `contract vocab native-stepper` has an example. `contract vocab stepper` shows plus and minus buttons for every host.
+On the web, Linux and Windows, a slider can mark suggested values along its track. Put them in a `datalist` in the same component and name it with `list`:
 
-On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. The action hears `input` for each new value and `change` when the finger lifts. If the system takes the touch back, the slider returns to the value it had, with one more `input` and no `change`.
+```contract
+component App:
+  state goal = 15
+  view:
+    column gap=12 padding=16:
+      input type="range" min=5 max=25 step=5 list="goals" bind=goal height=40 aria-label="Minutes" testId="goal"
+      datalist id="goals":
+        option "5" value="5"
+        option "10" value="10"
+        option "15" value="15"
+        option "20" value="20"
+        option "25" value="25"
+      text `Daily goal: ${goal} min`
+```
+
+A mark changes no value: `min`, `max` and `step` decide what the slider can hold. An `option` that is `disabled`, is outside `min` and `max` or falls between two steps has no mark. Linux and Windows show no marks while two of them would be closer than 8 pixels. A browser decides for itself what to draw, and draws none on a slider with your own track or thumb. iOS, macOS and Android refuse `list`. The slider moves by `step` there without it.
+
+On the web, on Windows and in a GTK window on Linux, a drag sends `input` for each new value, and `change` once if it ends at another value. To show a preview only while the person holds the slider, use the pointer events of the range. They also run when the drag ends at the value it began from, which sends no `change`:
+
+```contract
+component App:
+  state page = 2
+  state saved = 2
+  state previewing = false
+  action begin:
+    previewing = true
+  action preview(n: number):
+    page = n
+  action commit(n: number):
+    saved = n
+  action finish:
+    previewing = false
+  action cancel:
+    previewing = false
+    page = saved
+  view:
+    column gap=12 padding=16:
+      input type="range" min=1 max=5 value=page pointerdown=begin pointerup=finish pointercancel=cancel input=preview change=commit aria-label="Page"
+      if previewing:
+        text `Preview of page ${page}`
+      text `Page ${saved}`
+```
+
+`pointerup` comes before `change`. `pointercancel` comes instead of `pointerup` when the system takes the pointer, and no `change` follows. A key sends `input` and `change` and no pointer event. The web, Android, Linux and Windows accept all three events. On Android, Linux and Windows, a slider that the app disables or hides with `display="none"` during a drag also sends `pointercancel`. A slider that an `if` removes sends nothing more, so end the preview in the action that removes it. For the other hosts, show the preview while `page != saved`.
+
+`appearance="-exact-stepper"` draws a range as the platform's stepper on iOS and macOS. It uses the same bounds and value as a slider. Its two buttons move the value by `step` and repeat while held. Each step sends `input`. Releasing the button sends one `change` if the value differs from the starting value. The stepper shows no number, so add a label beside it to show the value. `contract vocab native-stepper` has an example. `contract vocab stepper` shows plus and minus buttons for every host.
+
+On iOS and Android, use `input` to preview each new value and `change` to save it on release. On iOS, lifting outside the slider track or stepper button still commits a changed value. If the system cancels a drag or a hold, the control returns to its starting value and sends no `change`. If the preview has changed, one last `input` carries the starting value.
+
+On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. Tab reaches the slider, and the arrow keys, Page Up, Page Down, Home and End move it. Each key sends `input` and `change`. [`::slider-track`, `::slider-fill` and `::slider-thumb`](styles.md#parts) colour its parts and set the height of the track and the width of the thumb, which is then round. A part without a style keeps the Material look, and a disabled slider keeps only the colour of its track.
 
 ```contract
 component App:
@@ -573,16 +865,18 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 
 | Roles | Refused on |
 | --- | --- |
-| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `log`, `region`, `slider`, `timer`, `treegrid`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `complementary`, `dialog`, `grid`, `gridcell`, `listbox`, `main`, `meter`, `navigation`, `note`, `row`, `search`, `table`, `toolbar`, `tooltip`, `tree`, and `option` or `treeitem` on a button | iOS |
+| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, `treegrid`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
+| `article`, `complementary`, `gridcell`, `main`, `meter`, `navigation`, `note`, `row`, `table`, `toolbar`, `tooltip`, `tree` and `treeitem` | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
 | `img` | macOS |
 
-These roles pass on every host: `alert`, `group`, `heading`, `list`, `listitem`, `progressbar`, `radiogroup`, `separator`, `status`, `tablist` and `tabpanel`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`.
+These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `list`, `listbox`, `listitem`, `log`, `progressbar`, `radiogroup`, `search`, `separator`, `status`, `tablist` and `tabpanel`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`. `searchbox` passes on an `input` on every host.
 
 ## Accent colour on controls
 
 An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host.
+
+Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. `AccentColorText` is then black or white, whichever has more contrast with it.
 
 ```contract
 component App:
@@ -596,6 +890,8 @@ component App:
 ```
 
 With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. Plain `exact check` and `exact check macos` warn that macOS draws the switch and the slider in the system accent. Without the `host` keys, `exact check` does not warn.
+
+`caret-color` colours the insertion point in the text fields of an element, on the web, iOS, macOS, Android and Linux. On iOS the selection, its handles and the button above the keyboard take the same colour, because UIKit draws them all in the tint of the field.
 
 ## Content helpers
 
@@ -617,24 +913,24 @@ component App:
         text (count == 1 ? "1 habit" : `${count} habits`)
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. `EmptyState` draws a centred symbol, a title and a message, with the `button` you indent under it.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. `EmptyState` draws a centred symbol, a title and a message, with the `button` you indent under it.
 
 ### Props of the other parts
 
-Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column says on which of the web, iOS, Android, macOS and Linux a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
+Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column says on which hosts a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
 
 | Part | Props | Passes `exact check` on |
 | --- | --- | --- |
-| `Badge` | `label: string`, `tint: string?`, `ink: string? = none` | All five |
+| `Badge` | `label: string`, `tint: string?`, `ink: string? = none` | All six |
 | `Count` | `value: number` | Web, Android; [only in a `link` of a grouped list](interactions.md#show-a-count-on-a-link) |
-| `RowText` | `title: string`, `detail: string`, `value: string?` | Web, Android, macOS, Linux |
+| `RowText` | `title: string`, `detail: string`, `value: string?` | Web, Android, macOS, Linux, Windows |
 | `StatBar` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, Android, macOS |
-| `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS |
+| `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS, Windows |
 | `RoundButton` | `label: string`, `tint: string?`, `press: action`, `disabled: bool`, `testId: string` | iOS, Android, macOS |
-| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | Web, iOS, Android, macOS |
-| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, iOS |
-| `DoneMark` | `caption: string`, `done: bool` | Web, iOS, Android, Linux |
+| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | Web, iOS, Android, macOS, Windows |
+| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | iOS |
+| `DoneMark` | `caption: string`, `done: bool` | Web, iOS, Android, Linux, Windows |
 
 - **`fraction` and `progress`** run from 0 to 1.
 - **`status`** is `"idle"`, `"selected"`, `"correct"`, `"wrong"`, `"dimmed"` or `"chosen"`.
-- **`ink`** sets the label colour of a `Badge`. iOS accepts `none` and refuses a `some(...)` value.
+- **`ink`** sets the label colour of a `Badge`.

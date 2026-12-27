@@ -451,7 +451,7 @@ fn prepare_window(
 pub use exact_core_engine::HostCommand;
 
 /// The bytes of a text, four to a word of the first kind, then their count in the last.
-#[cfg(any(exact_mac_text_export, exact_mac_frames))]
+#[cfg(any(exact_mac_text_export, exact_document_commands))]
 fn text_words(parts: &mut Vec<(u32, u32)>, kinds: RangeInclusive<u32>, text: &str) {
     parts.reserve(text.len().div_ceil(4) + 1);
     for chunk in text.as_bytes().chunks(4) {
@@ -490,6 +490,8 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::SetPageZoom(bits) => fixed(74..=75, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         HostCommand::RevealTicket(ticket, target) => (kind_at(100..=101, target as u32), ticket),
+        #[cfg(exact_motion_results)]
+        HostCommand::AwaitMotion(..) => unreachable!("no Apple host admits `then=` of `motion`"),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => {
             fixed(80..=82, node, &[bits as u32, (bits >> 32) as u32])
@@ -512,13 +514,14 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
             text_words(&mut parts, 78..=79, &text);
             (76, token)
         }
-        #[cfg(exact_mac_frames)]
+        #[cfg(exact_document_commands)]
         HostCommand::Frame(node, command) => match command {
             exact_core_engine::FrameCommand::Post(text) => {
                 text_words(&mut parts, 87..=88, &text);
                 (86, node)
             }
             exact_core_engine::FrameCommand::Reload => (89, node),
+            exact_core_engine::FrameCommand::Find => (103, node),
         },
         HostCommand::SetScheme(v) => (1, u32::from(v)),
         HostCommand::Focus(node) => (2, node),
@@ -576,6 +579,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         // Kind 4 releases a context menu request on the worker.
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),
+        HostCommand::CloseWindow => (99, 0),
         HostCommand::SetWindowOpacity(bits) => (7, bits),
         HostCommand::Fullscreen(on) => (8, u32::from(on)),
         // Kind 9 releases a worker shortcut. Keep the full node id in the second word.

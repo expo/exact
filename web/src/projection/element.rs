@@ -167,6 +167,8 @@ pub(super) fn open(
         ("svg", nodes::SVG)
     } else if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
+    } else if let Some(why) = nodes::undrawn(plan, &authored) {
+        return Err(needs(why).into());
     } else {
         nodes::element(kind, node.props).map_err(needs)?
     };
@@ -208,7 +210,8 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    page.media.hear(plan, &authored, node.props, census);
+    page.media
+        .hear(plan, (site.0 as usize, &authored), node.props, census);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()
@@ -246,13 +249,23 @@ pub(super) fn open(
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
     page.cold.press |= records_press;
     page.cold.control_press |= records_press && control_press;
-    page.cold.pressed |= records_press
+    let labelled = tag == "label" && enabled && handles(exact_plan::EventKind::Press);
+    let queued = (records_press || labelled)
         && !census.split_regions
         && census.literal_window.is_none()
         && crate::control::admission::outside(plan)
         && crate::control::large_presses::presses(plan)
             .kept
             .contains(&(site.0 as usize));
+    page.cold.pressed |= queued;
+    page.cold.labelled |= queued && labelled;
+    if enabled && kind == 1 && reader {
+        let own_script = !census.split_regions && census.literal_window.is_none();
+        if own_script && crate::control::admission::outside(plan) {
+            let kept = crate::control::large_presses::picks(plan, &authored);
+            page.cold.picked = page.cold.picked.or(kept);
+        }
+    }
     let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
     let default_css =
         nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));
@@ -285,7 +298,8 @@ pub(super) fn open(
         site.0,
         plan,
         census,
-        (census.literal_window.is_some() || share_mode).then_some(runner),
+        (census.literal_window.is_some() || share_mode || crate::dial::enabled(plan))
+            .then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
     let (css, prefix_split) = if census.development {
@@ -304,12 +318,11 @@ pub(super) fn open(
         )
     };
     page.autofocus |= node.props.bool(PropId::Autofocus) == Some(true);
-    page.paired_paint |= node
-        .style
-        .mask
-        .iter()
-        .any(|id| styles::paired_value(node.style.get(id)));
-    if *live && !page.paired_paint && crate::bindings::styles::has_live_shadow(plan, site) {
+    for id in node.style.mask.iter() {
+        page.sides |= styles::row_sides(node.style, id, node.style.written.has(id));
+    }
+    page.sides.pair |= crate::live_replies::pairs_face_colors(plan, site.0 as usize);
+    if *live && !page.sides.pair && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }
     if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
@@ -322,6 +335,10 @@ pub(super) fn open(
         page.region_site(site, &suffix);
     }
     let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
+    attrs.push_if(
+        crate::text_fit::wraps(plan, site.0 as usize, &plan.node(site)),
+        &props::html_attribute(crate::text_fit::ATTRIBUTE, ""),
+    );
     let part = grouped::part(plan, site.0 as usize);
     let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
     if styles::svg_region(node.node_type) {
@@ -351,12 +368,15 @@ pub(super) fn open(
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
     }
+    if plan.facts.motion.scopes_drags(plan, site) {
+        attrs.push_str(" data-exact-scope");
+    }
     let transitions = &node.style.rare.layout_transition;
     if let Some(mark) = plan.facts.motion.layout_mark(site.0 as usize, transitions) {
         attrs.push_str(&format!(" {}{mark}\"", crate::motion::LAYOUT_MARK));
     }
     if let Some((name, paint)) = census.pointer.marker(site.0) {
-        page.paired_paint |= paint.paired;
+        page.sides |= paint.sides;
         page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
@@ -373,7 +393,7 @@ pub(super) fn open(
         .any(|id| plan.reads_mouse_offsets(&plan.handler(id)))
     {
         attrs.push_str(" data-exact-point");
-        page.cold.press_point |= records_press;
+        page.cold.press_point |= records_press || queued;
     }
     if records_press && control_press && !crate::control::admission::outside(plan) {
         crate::control::admission::writer();
@@ -421,7 +441,7 @@ pub(super) fn open(
         (NodeType::TextInput, _) => Some("textbox"),
         (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
         (NodeType::Control, "progress") => Some("progressbar"),
-        (NodeType::Control, "select") => Some(nodes::SELECT_ROLE),
+        (NodeType::Control, "select") => Some(nodes::select_role(plan, site.0 as usize)),
         (NodeType::Control, _) => Some("button"),
         _ => None,
     };
@@ -592,6 +612,10 @@ pub(super) fn open(
                     crate::scroll_start::opens_at_end(plan, site.0 as usize, &plan.node(site)),
                     &props::html_attribute(crate::scroll_start::ATTRIBUTE, ""),
                 ),
+                PropId::ScrollClipMargin => attrs.push_if(
+                    crate::scroll_clip::margin(plan, &plan.node(site)).is_some(),
+                    &props::html_attribute(crate::scroll_clip::ATTRIBUTE, &site.0.to_string()),
+                ),
                 PropId::Target if tag == "a" && namespace == nodes::HTML => {
                     let raw = value.as_str().unwrap_or("");
                     let win_mode = props::exact_link_window(raw);
@@ -617,6 +641,12 @@ pub(super) fn open(
                         attrs.push_str(&attribute()?);
                     }
                 }
+                // The page's script starts a video that plays one part of its file, since the
+                // browser would start it at the beginning of the file.
+                PropId::Autoplay
+                    if [PropId::StartTime, PropId::EndTime]
+                        .iter()
+                        .any(|id| node.props.contains(*id)) => {}
                 PropId::Type if pressable => {}
                 PropId::Type
                     if node.node_type == NodeType::Control
@@ -785,9 +815,13 @@ pub(super) fn open(
             *live,
         ));
     }
-    if tag == "select" {
+    if tag == "select" && !nodes::several(plan, site.0 as usize) {
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
+        if crate::option_lines::has(plan, site.0 as usize) {
+            page.html
+                .push_str(&crate::option_lines::button(site, &suffix));
+        }
         page.html.push_str(&format!(
             "<option data-k=\"b{}{suffix}\" data-control-blank role=\"none\" hidden disabled{}></option>",
             site.0,
@@ -820,8 +854,13 @@ pub(super) fn open(
             node.node_type,
             NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
         ) {
-            page.html
-                .push_str(&escape(node.props.str(PropId::Text).unwrap_or("")));
+            let text = escape(node.props.str(PropId::Text).unwrap_or(""));
+            if crate::option_lines::has(plan, site.0 as usize) {
+                page.html
+                    .push_str(&crate::option_lines::markup(site, &suffix, &text));
+            } else {
+                page.html.push_str(&text);
+            }
         }
     }
     Ok(Some(OpenElement {

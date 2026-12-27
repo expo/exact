@@ -1,6 +1,6 @@
 //! Account packages bind one application, login configuration and origin (LLP 1231.000 D24).
 use super::*;
-pub use exact_auth_oauth::AuthConfig;
+pub use exact_auth_oauth::{AuthConfig, Grant};
 use exact_auth_oauth::{
     AuthError, HttpsTokenTransport, LoopbackHttpTransport, TokenResponse, TokenTransport,
 };
@@ -102,7 +102,8 @@ impl Account {
         Ok(format!("org.exact3.{role}.p{:x}.{id}", scope.finalize()))
     }
 
-    fn plan(&self) -> Result<Plan, String> {
+    /// `streams` holds the declared streams, a line for each.
+    fn plan(&self, streams: &str) -> Result<Plan, String> {
         let envelope = CollectionPlan::decode_with_account(
             &self.envelope,
             Admission::Open,
@@ -122,20 +123,41 @@ impl Account {
         let auth = &self.auth;
         auth.validate()
             .map_err(|_| "Invalid sign-in configuration")?;
-        if auth.callback_uri != format!("{}:/oauth", plan.app_id) {
+        let code = auth.grant == Grant::Code;
+        if code && auth.callback_uri != format!("{}:/oauth", plan.app_id) {
             return Err("Set auth.callback to the app ID followed by :/oauth".into());
         }
         let issuer = &auth.issuer;
         Transport::for_issuer(issuer)?;
-        if auth.authorization_endpoint != format!("{issuer}/oauth/authorize")
-            || auth.token_endpoint != format!("{issuer}/oauth/token")
-            || auth.scopes.is_empty()
+        if auth.token_endpoint != format!("{issuer}/oauth/token") {
+            return Err("Set auth.tokenEndpoint to /oauth/token at the issuer.".into());
+        }
+        if code
+            && (auth.authorization_endpoint != format!("{issuer}/oauth/authorize")
+                || auth.scopes.is_empty())
         {
-            return Err("Set auth endpoints to /oauth/authorize and /oauth/token at the issuer and declare scopes.".into());
+            return Err("Set auth.authorizationEndpoint to /oauth/authorize at the issuer and declare scopes.".into());
+        }
+        if let Some(name) = super::streams::socket_names(streams).next() {
+            return Err(format!(
+                "Linux account apps cannot open WebSocket stream `{name}`. Use an HTTP stream with server-sent events or NDJSON."
+            ));
         }
         let profile = format!("{issuer}/api/me");
         let bearer = format!("Bearer {{secret:{}}}", auth.access_secret);
         for request in &plan.fetches {
+            if super::read_url(plan.str(request.url))
+                && super::streams::opened(streams, plan, &request)
+            {
+                let kept = format!("{{secret:{}}}", auth.access_secret);
+                let secret = |value: &str| value.contains("{secret:");
+                let mut values = plan.fetch_parts(request.headers).map(|(_, value)| value);
+                let home = plan.str(request.url).starts_with(&format!("{issuer}/"));
+                if values.any(|v| secret(v) && !home || secret(&v.replace(&kept, ""))) {
+                    return Err("A Linux stream sends only auth.secret, and only to an address at the declared issuer.".into());
+                }
+                continue;
+            }
             if plan.str(request.method) != "GET"
                 || plan.str(request.url) != profile
                 || !plan.str(request.body).is_empty()
@@ -163,7 +185,8 @@ impl Account {
             {
                 continue;
             }
-            let native = exact_plan::is_account_source(name) || name == "exactTime";
+            let native = exact_plan::is_account_source(name)
+                || matches!(name, "exactTime" | "exactViewport");
             let requests = plan
                 .fetches
                 .iter()
@@ -208,6 +231,7 @@ pub fn describe(
         dev,
         #[cfg(feature = "script")]
         None,
+        "",
     )
 }
 
@@ -217,6 +241,7 @@ pub fn prepare(
     auth: AuthConfig,
     dev: bool,
     #[cfg(feature = "script")] module: Option<Vec<u8>>,
+    streams: &str,
 ) -> Result<(App, Plan), String> {
     let project = if dev {
         let path = root.canonicalize().map_err(|e| e.to_string())?;
@@ -234,8 +259,9 @@ pub fn prepare(
         #[cfg(feature = "script")]
         module,
     };
-    let plan = account.plan()?;
-    let app = describe_inner(root, &plan, dev, Some(Payload::Account(Box::new(account))))?;
+    let plan = account.plan(streams)?;
+    let mut app = describe_inner(root, &plan, dev, Some(Payload::Account(Box::new(account))))?;
+    app.streams = streams.into();
     check(&app, get(&app)?.project.as_deref())?;
     Ok((app, plan))
 }
@@ -272,7 +298,7 @@ pub fn decode_with_plan(bytes: &[u8]) -> Result<(App, Plan), String> {
         bytes
     };
     account.envelope = bytes.to_vec();
-    let plan = account.plan()?;
+    let plan = account.plan(&header.app.streams)?;
     check(&header.app, account.project.as_deref())?;
     header.app.payload = Some(Payload::Account(Box::new(account)));
     let app = validate_header::<false, false>(header, &plan)?;

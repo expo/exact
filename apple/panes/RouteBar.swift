@@ -1,7 +1,7 @@
 import UIKit
 
 // Custom containers forward to UIKit's own tab and navigation controllers.
-class WindowScreen: LaunchScreen {
+class WindowScreen: ClockScreen {
   @available(iOS 27.1, *)
   override var childForPreferredVerticalBarBehavior: UIViewController? {
     children.first { $0 is UITabBarController } ?? children.first { $0 is UINavigationController }

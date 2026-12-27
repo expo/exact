@@ -17,10 +17,19 @@ use windows_core::{Interface, Result, BSTR, HSTRING};
 #[path = "support/bounds.rs"]
 mod bounds;
 #[cfg(feature = "standard")]
+#[path = "support/fonts.rs"]
+mod fonts;
+#[cfg(feature = "standard")]
 #[path = "support/hints.rs"]
 mod hints;
 #[path = "../../tests/desktop/isolated.rs"]
 mod isolated;
+#[cfg(feature = "standard")]
+#[path = "support/keyboard.rs"]
+mod keyboard_events;
+#[cfg(feature = "standard")]
+#[path = "support/pointers.rs"]
+mod pointers;
 #[path = "../../tests/desktop/process.rs"]
 mod process;
 #[cfg(feature = "standard")]
@@ -247,8 +256,19 @@ fn installed_from(
     window: exact_windows_api::Window,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
-    let folder = tempfile::tempdir().unwrap();
     let plan = contract::compile(source).unwrap();
+    installed_plan(root, program, source, plan, window, check)
+}
+
+fn installed_plan(
+    root: &Path,
+    program: &str,
+    source: &str,
+    plan: exact_plan::Plan,
+    window: exact_windows_api::Window,
+    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
+) -> Result<()> {
+    let folder = tempfile::tempdir().unwrap();
     let mut app = App {
         id: format!("test.exact.desktop{}", std::process::id()),
         window,

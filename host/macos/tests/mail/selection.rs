@@ -248,6 +248,45 @@ fn inline_pills_on_appkit() {
 }
 
 #[test]
+#[ignore = "composes text in AppKit editors that hear its start on both owners"]
+fn a_composition_tells_appkit_its_start_once() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "CompositionStart",
+            include_str!("../../../../apple/tool/tests/fields/composition-start.contract"),
+            include_str!("CompositionStartWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "disables a toolbar search from the start of a composition on both owners"]
+fn a_search_that_its_start_disables_tells_the_end() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "SearchStart",
+            include_str!("search-start.contract"),
+            include_str!("SearchStartWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "draws and reads texts whose language changes in an AppKit window on both owners"]
+fn a_text_is_drawn_and_spoken_in_its_language() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Languages",
+            include_str!("../../../../apple/tool/tests/fields/languages.contract"),
+            include_str!("LanguagesWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "draws shrunk paragraphs in an AppKit window on both session owners"]
 fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() {
     let app = include_str!("../../../../apple/tool/tests/fields/fitting.contract");
@@ -269,5 +308,16 @@ fn a_shaped_line_draws_each_run_in_its_own_light_and_dark_ink() {
         "Inks",
         include_str!("../../../../apple/tool/tests/appearance/glyph-inks.contract"),
         include_str!("InksWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "clicks a wrapped button inside a shaped paragraph in an AppKit window"]
+fn a_shaped_paragraph_keeps_the_button_among_its_words() {
+    super::exercise_list_fixture(
+        false,
+        "ShapedLinks",
+        include_str!("shaped-links.contract"),
+        include_str!("ShapedLinksWindow.swift"),
     );
 }

@@ -23,6 +23,7 @@ pub mod photos;
 mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
+mod streams;
 pub mod surfaces;
 pub use metadata::{check_dataset, check_dataset_for};
 #[cfg(feature = "queries")]
@@ -46,15 +47,20 @@ use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
-    png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
+    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still,
+    packaged_sources, png, png_pixels, raster, sources as image_sources, still, Images, Raster,
+    Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
+pub use remote::{invalid_socket_url, read_url, socket_url, web_link};
 use remote::{network, window_sources};
-pub use remote::{read_url, web_link};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
+pub use streams::{
+    declared_url, sends_headers, socket_message, sockets, SOCKETS, SOCKETS_REPAIR, STREAMS,
+    STREAMS_REPAIR,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +72,13 @@ pub struct App {
     pub world: Option<World>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surfaces: Option<surfaces::Surfaces>,
+    /// A line for each stream that `event_streams` declares. It starts with the resource. The build
+    /// replaces it with the row that the engine reads (LLP 1016.000 D11).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub streams: String,
+    /// The `fs.read` lines of app.ts, for the app files that a link drags out.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub drag_reads: String,
     /// Restored only by the linked registry after matching the package schema.
     #[serde(skip)]
     pub regions: Option<regions::Profile>,
@@ -152,6 +165,9 @@ pub enum Provider {
     Origin,
     #[cfg(feature = "script")]
     OriginScript,
+    /// As `OriginScript`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    OriginScriptHttp,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
@@ -197,7 +213,11 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
-            Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
+            Some(Type) => {
+                collection_commands |= b
+                    .direct_text(plan)
+                    .is_some_and(|name| name == "color" || command_control(name))
+            }
             _ => {}
         }
     }
@@ -228,8 +248,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, READER,
-    READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    clock, context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, CLOCK,
+    CLOCK_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -304,6 +324,8 @@ fn describe_inner(
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
+        streams: streams::names(&json, plan),
+        drag_reads: String::new(),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan)?,
         vectors,
@@ -542,13 +564,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "transfers")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
+    streams::admit(app, presenter)?;
+    if cfg!(not(feature = "wall-clock")) && clock(app, p) {
+        return Err(CLOCK_REPAIR.into());
+    }
     if exact_core_plan::native_tables::plan_uses_transfers(p) {
         #[cfg(not(feature = "transfers"))]
         return Err("Linux transfers need a transfer presenter".into());
         #[cfg(feature = "transfers")]
         {
             if !presenter.transfers() {
-                return Err("Linux transfers need a compatible window without gestures, transitions, animations or transforms".into());
+                return Err("Linux transfers need a window without gestures, transitions, animations or transforms. An app with app.ts can have them only if app.ts uses `exact:http`".into());
             }
             transfers::validate(p)?;
         }
@@ -626,6 +652,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         {
             return Err("a Linux game needs a self-contained Contract HUD".into());
         }
+        presenter::refuse_close(p)?;
         world.descriptor().admit(p)?;
     }
     #[cfg(feature = "providers")]
@@ -684,7 +711,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut panes = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
-    // Linux shows the resting style, so it draws no row of a hover or focus look.
+    // The style sheet of a widget draws a hover look. No look needs a row checked here: Linux
+    // draws none for the focus, and leaves out a property that it cannot draw.
     let looks = p.looks.iter().flat_map(|l| l.bindings.iter());
     let mut checked_bindings: std::collections::BTreeSet<_> = looks.map(|id| id.0).collect();
     for (site, n) in p.nodes.iter().enumerate() {
@@ -871,6 +899,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 .then_some(id.0)
             }));
         }
+        if control == Some("range") {
+            let list = |id: &exact_plan::BindingsId| {
+                let b = p.binding(*id);
+                b.kind == BindingKind::Prop && b.id == PropId::List as u16
+            };
+            checked_bindings.extend(n.bindings.iter().filter(list).map(|id| id.0));
+        }
         let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(app, kind, &p.binding(*id));
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
@@ -930,6 +965,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if roots != app.vectors.len() {
         return Err("unexpected Linux vector record".into());
     }
+    // The compiler marks an option with two texts by its rows. A `textarea` is refused them.
+    checked_bindings.extend(
+        exact_core_plan::option_lines(p)
+            .flat_map(|id| p.node(id).bindings.iter())
+            .filter(|&id| exact_core_plan::BindingKey::is_prop(&p.binding(id), PropId::Rows))
+            .map(|id| id.0),
+    );
     for (index, b) in p.bindings.iter().enumerate() {
         if checked_bindings.contains(&(index as u32)) {
             continue;
@@ -1021,6 +1063,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | SafeArea
                         | BoxSizing
                         | BackgroundColor
+                        | PressBackgroundColor
+                        | PressOpacity
+                        | PressOpacityTo
+                        | PressScale
                         | FontSize
                         | FontFamily
                         | FontStyle
@@ -1126,7 +1172,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     }
                     continue;
                 }
-                if matches!(prop, SmartQuotes | SmartDashes | TextReplacement) {
+                if matches!(
+                    prop,
+                    SmartQuotes | SmartDashes | SmartInsertDelete | TextReplacement
+                ) {
                     if exact_core_plan::binding_literal_value(p, &b)
                         != Some(exact_plan::Value::Bool(false))
                     {
@@ -1180,6 +1229,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
+                        | AccessibilityDetails
                         | Interestfor
                         | AccessibilityHeadingLevel
                         | SemanticTag
@@ -1221,6 +1271,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Closedby
                         | AlertPart
                         | Destructive
+                        | ButtonStyle
                         | TextReservation
                         | GlassGroup
                         | Autocorrect
@@ -1305,7 +1356,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if !DATA || !presenter.is_facts() {
             return Err("wrong Linux facts presenter".into());
         }
-        return delivery::standalone(p, installed.as_ref(), presenter != Provider::Facts);
+        #[cfg(not(feature = "wall-clock"))]
+        let timed = false;
+        // A window that reports its focus has a presenter of its own.
+        let page = presenter != Provider::Facts;
+        return delivery::standalone(p, installed.as_ref(), timed, page);
     }
     #[cfg(feature = "queries")]
     if let Some(Payload::Queries(receipt)) = &app.payload {

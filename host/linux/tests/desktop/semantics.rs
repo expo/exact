@@ -118,6 +118,19 @@ fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
     native
 }
 
+/// Waits for a frame with the keyboard focus. Wayland can map a window before it gives it the focus.
+pub(super) fn wait_for_focus(window: &Window) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    composition::wait_for_editor_frame(window);
+    while !window.is_active() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "window did not activate"
+        );
+        composition::wait_for_editor_frame(window);
+    }
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_desktop_roles_keep_native_control_semantics() {
@@ -156,7 +169,7 @@ fn seeded_text_takes_the_size_the_engine_measured() {
     let mut native = mount(home);
     let label = native.widget.clone().downcast::<gtk4::Label>().unwrap();
     for (w, h) in [(wide, tall), (wide / 2, tall + 20), (wide + 30, tall / 2)] {
-        (home.rect.w, home.rect.h) = (w, h);
+        (home.rect.w, home.rect.h, home.span) = (w, h, w as f32);
         native.apply(home, 0, &mut Default::default());
         assert_eq!(label.measure(Horizontal, -1).1, w);
         assert_eq!(label.measure(Vertical, w).1, h);
@@ -300,15 +313,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
         .build();
     let _editors = native::Editors::watch(&window, tx);
     window.present();
-    // Wayland can map the window before granting keyboard focus.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !window.is_active() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "window did not activate"
-        );
-        composition::wait_for_editor_frame(&window);
-    }
+    wait_for_focus(&window);
     let axis = scroll.window.vadjustment();
     let settle = || {
         while glib::MainContext::default().iteration(false) {}
@@ -422,6 +427,8 @@ fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Empty));
     let font = text::Font {
         row: 22.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
@@ -443,6 +450,8 @@ fn seeded_opening_size_stops_at_the_first_non_resize() {
             start(
                 text::Font {
                     row: 22.,
+                    edges: 0.,
+                    slider: 0.,
                     round: true,
                     theme: Some(pango::FontDescription::from_string("Sans 11")),
                 },
@@ -1126,6 +1135,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         body: gtk4::ScrolledWindow::new(),
         card: Rc::new(native::DialogSlot::new(&root)),
         card_background: Default::default(),
+        veil: Default::default(),
         mounts: Default::default(),
         return_to: None,
         back: None,
@@ -1134,6 +1144,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         widgets: HashMap::new(),
         spare: None,
         parked: Default::default(),
+        details: Default::default(),
         sources: Default::default(),
         #[cfg(feature = "providers")]
         views: Default::default(),
@@ -1344,6 +1355,8 @@ fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
     ];
     let font = text::Font {
         row: 22.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: None,
     };

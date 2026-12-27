@@ -195,8 +195,9 @@ final class SessionView: UIView {
       #if VIEWPORT
         if viewportCover { root = nil }
       #endif
-      var ground = UIColor.systemBackground
-      if let root, let paint = layers[root] ?? views[root]?.layer,
+      let page = stackGround(self)
+      var ground = page ?? UIColor.systemBackground
+      if page == nil, let root, let paint = layers[root] ?? views[root]?.layer,
         paint.superlayer === layer, !paint.isHidden, paint.opacity == 1,
         paint.mask == nil, paint.cornerRadius == 0,
         paint.frame.insetBy(dx: -0.5, dy: -0.5).contains(bounds),
@@ -205,7 +206,10 @@ final class SessionView: UIView {
       {
         ground = fill
       }
-      if host.backgroundColor != ground { host.backgroundColor = ground }
+      syncClock(screen, self, over: page)
+      guard host.backgroundColor != ground else { return }
+      host.backgroundColor = ground
+      updateStatusBar(self)
     }
     var objectIDs: Set<UInt32> { Set(views.keys).union(layers.keys) }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -291,6 +295,12 @@ final class SessionView: UIView {
   #endif
   #if FIELD
     let textAreaSelections = TextAreaSelections()
+    var leavingField: LeavingField?
+    override func willMove(toWindow newWindow: UIWindow?) {
+      if newWindow == nil { endLeavingField() }
+      super.willMove(toWindow: newWindow)
+      moveContextClick(self, to: newWindow)
+    }
     var fieldValues: [UInt32: String] = [:]
     enum FieldUpdate { case input, assignment, composition }
     var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -463,7 +473,8 @@ final class SessionView: UIView {
         return image
       }
     #endif
-    return key.isEmpty ? nil : UIImage(systemName: key, compatibleWith: traitCollection)
+    if key.isEmpty { return nil }
+    return symbolNamed(key) { UIImage(systemName: $0, compatibleWith: traitCollection) }
   }
   #if IMAGES
     let imageLoader = ImageLoader()
@@ -582,6 +593,7 @@ final class SessionView: UIView {
           }
         #endif
         (session, committed) = (raw, true)
+        followActivities(self)
         attachWorkerHost(self, raw)
         attachRangeReader(self, raw)
         runTier2BenchIfNeeded(raw)
@@ -606,6 +618,7 @@ final class SessionView: UIView {
             try Self.requireSession(raw, installAppInputs(raw))
             session = raw
             committed = true
+            followActivities(self)
             attachRangeReader(self, raw)
             #if !VIEWPORT
               take()
@@ -849,6 +862,8 @@ final class SessionView: UIView {
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    disposeSuggestions(self)
+    closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
@@ -901,6 +916,7 @@ final class SessionView: UIView {
   private func disposeTail() {
     closeLinkedHosts(self)
     #if FIELD
+      endLeavingField()
       for case (let id, let input as TextInputView) in views {
         input.textInputRetireDelegate()
         retireField(id, input)
@@ -946,6 +962,14 @@ final class SessionView: UIView {
       (interactiveReconcileOutlets, interactiveReconcileModals) = ([:], [:])
       (interactiveDivergedNavs, interactiveChromeCoords) = ([:], [:])
     #endif
+  }
+  /// A list, or another box or scroller whose role adds no stop. UIKit looks inside a view that is
+  /// no element, so VoiceOver would read the rows once in the view and once after it.
+  func isStructure(_ id: UInt32) -> Bool {
+    guard let view = views[id], !view.isAccessibilityElement, let node = snapshot?.node(id) else {
+      return false
+    }
+    return node.kind == SceneKind.box.rawValue || node.kind == SceneKind.scroll.rawValue
   }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
     #if ACCESSIBILITY
@@ -1007,6 +1031,27 @@ final class SessionView: UIView {
     parent.insertSublayer(layer, below: upper)
   }
   #if SCROLL || NOTES
+    func scrollPort(_ view: UIView?) -> UIScrollView? {
+      guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
+      return scroll
+    }
+    func scrollAncestor(_ id: UInt32) -> UInt32? {
+      guard let snapshot else { return nil }
+      var at = snapshot.parent(id)
+      while at >= 0 {
+        if scrollPort(views[UInt32(at)]) != nil { return UInt32(at) }
+        at = snapshot.parent(at)
+      }
+      return nil
+    }
+
+    func readingPosition(_ extent: ExactSceneScrollExtent) -> ReadingPosition? {
+      guard let scroll = scrollPort(views[extent.node]), extent.height > 0,
+        CGFloat(extent.height) - 2 * scrollBorder(scroll) != scroll.contentSize.height
+      else { return nil }
+      return readingPosition(extent.node, resizing: false)
+    }
+
     func preGrowScrollExtents<S: Sequence>(
       _ extents: S, frameSet: Set<UInt32>, scrolls: inout Set<UInt32>,
       resize: (UIScrollView, UInt32, CGSize) -> Void
@@ -1162,6 +1207,16 @@ final class SessionView: UIView {
 private func followKeyboardDrag<T: UIScrollView>(_: T) {}
 
 #if SCROLL && VIEWPORT
+  @MainActor func rememberWidthReaders(_ host: SessionView) {
+    for id in host.scrollInsets.routes.keys {
+      _ = host.readingPosition(id, resizing: true)
+    }
+  }
+
+  @MainActor func cancelWidthReader(_ scroll: UIScrollView) {
+    SessionView.ReadingPosition.saved(on: scroll)?.cancel()
+  }
+
   @MainActor func refitScrollWidth(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32) {
     guard let snap = view.snapshot,
       (snap.row(id, .scrollextent) as ExactSceneScrollExtent?)?.width ?? 0 == 0,
@@ -1182,6 +1237,7 @@ private func initialPublication<T: UIView>(_: T.Type)
   (0, false, nil)
 }
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
+private func updateStatusBar(_: some UIView) {}
 
 // Concrete hooks in Links.swift outrank these fallbacks. Only selected hosts need storage.
 private func prepareDeliveryHost(_: some UIView) {}
@@ -1260,11 +1316,15 @@ private func attachTabBarControllerHook(_: some UIView, _: UIViewController) {}
 private func prepareCustomFontsHook(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
+private func stackGround(_: some UIView) -> UIColor? { nil }
+private func syncClock(_: some UIViewController, _: some UIView, over _: UIColor?) {}
 
 @MainActor private func updateScreenWindow(_: some UIView) {}
 private func refreshMountedOwners(_: some UIView) {}
 @MainActor private func isFixedCoverViewport(_: some UIView) -> Bool { false }
 private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UIFont { f }
+/// `ContextClick` replaces this for an app that handles `contextmenu`.
+@inline(__always) private func moveContextClick(_: some UIView, to _: UIWindow?) {}
 @inline(__always) private func bodyTextFont<T: UIView>(_: T, _ body: UIFont, _ size: Float)
   -> UIFont
 {
@@ -1276,5 +1336,9 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
   (.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), nil)
 }
 
+@MainActor private func followActivities(_: some UIView) {}
+@MainActor private func closeActivities(_: some UIView) {}
 private func moveIntersections(_: some UIView, _: UInt32?) {}
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
+
+@inline(__always) private func disposeSuggestions<T>(_: T) {}

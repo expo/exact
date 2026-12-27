@@ -12,6 +12,7 @@ internal object FrameTabsTest {
     private const val PAY = "https://pay.example.com"
 
     @JvmStatic
+    @Suppress("UNCHECKED_CAST")
     fun mount(canvas: ExactCanvasView) {
         val scene = canvas.scene
         val root = android.widget.FrameLayout(canvas.context)
@@ -34,11 +35,12 @@ internal object FrameTabsTest {
             putInt(0x52575845).putInt(3).put(kind.toByte()).putInt(delta).text(text)
         }
         // Reports failures, runs scripts and has settings of a tab.
-        fun show(partition: String, origins: String): android.webkit.WebView? {
+        fun show(partition: String, origins: String, opens: Boolean = false): android.webkit.WebView? {
             records {
                 putInt(0x46575845).putInt(3).put((1 or 32 or 64).toByte()).text(PAGE)
                 text(partition)
                 text(origins)
+                put(if (opens) 1 else 0)
             }
             return (root.getChildAt(0) as? android.widget.FrameLayout)?.getChildAt(0) as? android.webkit.WebView
         }
@@ -55,6 +57,73 @@ internal object FrameTabsTest {
         val home = show("home", "")!!
         check(cookies.hasCookies())
         check(home !== work && work.url == null && WebViewCompat.profile == "exact.home")
+
+        // Only the storage of this partition goes, and the page loads again once it has gone.
+        val storage = android.webkit.WebStorage.getInstance()
+        // The compiler knows the classes of the platform, not these fields of the doubles.
+        fun Any.field(name: String): Any? = javaClass.getField(name).get(this)
+        fun Any.count(name: String) = field(name) as Int
+        fun gone() = (cookies.field("removedForTest") as android.webkit.ValueCallback<Boolean>).onReceiveValue(true)
+        androidx.webkit.Profile.asked = null
+        command(5)
+        check(androidx.webkit.Profile.asked == "exact.home" && storage.count("deletedForTest") == 1 && home.count("reloadsForTest") == 0)
+        gone()
+        check(cookies.hasCookies() && home.count("reloadsForTest") == 1)
+        // A page that left before that does not load.
+        command(5)
+        val away = show("away", "")!!
+        gone()
+        check(home.count("reloadsForTest") == 1 && away.count("reloadsForTest") == 0)
+        // A name that is none loads nothing and has no storage.
+        taken()
+        val nameless = show("?", "")!!
+        command(5)
+        check(nameless.url == null && storage.count("deletedForTest") == 2 && "exact.?" !in ProfileStore.profiles)
+        check(taken().count { "\nNotSupportedError\n" in it.second && "persist:" in it.second } == 2)
+        show("home", "")
+
+        // The app opens a window of the tab, which stays where it is.
+        val tab = show("home", "", opens = true)!!
+        tab.loadUrl("https://example.com/inbox")
+        check(tab.settings.supportMultipleWindows())
+        fun ask(dialog: Boolean = false, gesture: Boolean = true): android.webkit.WebView? {
+            val asked = android.os.Message().apply { obj = tab.WebViewTransport() }
+            WebViewCompat.profile = null
+            val opened = tab.webChromeClient!!.onCreateWindow(tab, dialog, gesture, asked)
+            val window = (asked.obj as android.webkit.WebView.WebViewTransport).webView
+            check(opened == (window != null))
+            return window
+        }
+        fun go(window: android.webkit.WebView, url: String) =
+            check(window.webViewClient.shouldOverrideUrlLoading(window, request(url)))
+        taken()
+        for ((dialog, disposition) in listOf(false to "foreground-tab", true to "new-window")) {
+            val window = ask(dialog)!!
+            check(WebViewCompat.profile == "exact.home" && window.settings.blockNetworkLoads)
+            repeat(2) { go(window, "https://example.com/letter") }
+            val lines = taken().single().second.split("\n")
+            check(lines[0] == "5" && lines[2] == "https://example.com/inbox") { lines }
+            check(lines[3] == "https://example.com/letter" && lines[6] == disposition && lines[7] == PAGE) { lines }
+            check(window.field("destroyedForTest") == true)
+        }
+        check(tab.url == "https://example.com/inbox" && tab.canGoBack())
+        // Neither a script without a press nor another scheme opens anything.
+        check(ask(gesture = false) == null)
+        val mail = ask()!!
+        go(mail, "mailto:a@example.com")
+        check(taken().isEmpty() && mail.field("destroyedForTest") == true)
+        // A page can open an empty window and give it the address later.
+        val later = ask()!!
+        go(later, "about:blank")
+        check(later.field("destroyedForTest") == false)
+        go(later, "https://example.com/later")
+        check("https://example.com/later" in taken().single().second)
+        // A window that never goes anywhere leaves when the page asks for another, or with its tab.
+        val idle = ask()!!
+        val next = ask()!!
+        check(idle.field("destroyedForTest") == true && next.field("destroyedForTest") == false)
+        show("home", "")
+        check(next.field("destroyedForTest") == true)
 
         // A WebView without a feature loads nothing, now or on command, and says why for each page asked for.
         for ((feature, partition, origins) in listOf(
@@ -80,6 +149,8 @@ internal object FrameTabsTest {
         val web = show("", "$PAY  https://b.example.com")!!
         check(WebViewCompat.profile == "exact.home" && !web.settings.domStorageEnabled)
         check(web.settings.supportMultipleWindows())
+        command(5)
+        check(storage.count("deletedForTest") == 2 && "needs an iframe with a partition" in taken().single().second)
         check(WebViewCompat.origins == setOf(PAY, "https://b.example.com"))
         check(WebViewCompat.scripted == WebViewCompat.origins)
         val answers = mutableListOf<String>()
@@ -124,5 +195,14 @@ internal object FrameTabsTest {
         check(taken().isEmpty() && answers.size == 2)
         scene.nodes.remove(node.id)
         host.sync()
+    }
+
+    private fun request(url: String) = object : android.webkit.WebResourceRequest {
+        override fun getUrl() = android.net.Uri.parse(url)
+        override fun isForMainFrame() = true
+        override fun isRedirect() = false
+        override fun hasGesture() = true
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders() = emptyMap<String, String>()
     }
 }

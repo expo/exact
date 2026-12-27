@@ -1,6 +1,7 @@
 //! The cold flex path's entry: which questions it takes, and the container's own sizes.
 use super::*;
 use core::cell::OnceCell;
+use exact_sort::SmallSort;
 
 #[inline(never)]
 pub(crate) fn try_answer_simple_flex(
@@ -277,7 +278,7 @@ fn children_in_order(tree: &dyn LayoutTree, kids: &[NodeKey]) -> Option<Vec<Node
     };
     kids.iter().find(|ch| place(ch).1 != 0)?;
     let mut kids = kids.to_vec();
-    kids.sort_by_key(place);
+    kids.small_sort_by_key(place);
     Some(kids)
 }
 
@@ -337,7 +338,7 @@ fn height_sets_lines(
         // Without a maximum there is a single line, but the height it finds can break it.
         None => {
             own.is_none()
-                && info.style.max_size[1] == LengthValue::Auto
+                && info.style.max_size[1].is_auto()
                 && !percentages_shorten_items(tree, info.children)
         }
     }

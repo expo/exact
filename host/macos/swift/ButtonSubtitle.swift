@@ -40,6 +40,7 @@ private let macLineBreak: Character = "\u{2029}"
           packedNSColor(macAppearanceIsDark($0) ? ink.dark : ink.light)
         }
       }
+      markLanguage(&attributes, snapshot, id)
       let text = id == texts[0] ? "\(line)\(macLineBreak)" : String(line)
       lines.append(NSAttributedString(string: text, attributes: attributes))
     }
@@ -50,10 +51,10 @@ private let macLineBreak: Character = "\u{2029}"
   }
 }
 
-func newMacButtonCell() -> NSButtonCell { MacStackCell(textCell: "") }
+typealias MacTitleCell = MacStackCell
 
 /// AppKit leaves the second line out of a cell that is a point too short for both.
-private final class MacStackCell: NSButtonCell {
+class MacStackCell: NSButtonCell {
   override func drawTitle(
     _ title: NSAttributedString, withFrame frame: NSRect, in view: NSView
   ) -> NSRect {
@@ -77,3 +78,6 @@ func fitMacStack(_ cell: NSButtonCell) -> Bool {
   cell.bezelStyle = .flexiblePush
   return true
 }
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}

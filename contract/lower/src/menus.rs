@@ -11,11 +11,18 @@ use exact_kernel_style::StyleId;
 
 /// LLP 1253.001 D1. Spaces inside a menu title belong to that title. The answer names the menu
 /// of the app's icon `dock`, the word that the hosts read (LLP 1133.023 D1).
-pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError> {
+///
+/// AppKit alone hides a command until Option is held (`NSMenuItem.isAlternate`), and only the Mac
+/// draws no button for `only` in a menu of the bar. The other hosts get neither word.
+pub(crate) fn menu_placement(
+    tag: &str,
+    attr: &Attr,
+    host: Option<&str>,
+) -> Result<Attr, LowerError> {
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
             attr.span,
         )
     };
@@ -33,6 +40,8 @@ pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError>
     let mut destination = None;
     let mut icon = false;
     let mut separator = false;
+    let mut alternate = false;
+    let mut only = false;
     let mut words = Vec::new();
     while !rest.is_empty() {
         let end = if rest.starts_with("menu(") {
@@ -48,8 +57,15 @@ pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError>
             return invalid();
         }
         rest = tail.trim_start();
-        words.push(if id == "icon" { "dock" } else { id });
+        if !matches!(id, "alternate" | "only") {
+            words.push(if id == "icon" { "dock" } else { id });
+        }
         match id {
+            "status" if !link && contract_syntax::menu_words(value).1.contains(&"only") => return err(
+                "lower-menu-placement",
+                "`status` already takes the button out of the window. Use `status` alone and remove `only`",
+                attr.span,
+            ),
             "status" if !link => return err(
                 "lower-menu-status",
                 "`-exact-menu=\"status\"` stands alone because a status item takes the button's place",
@@ -57,6 +73,8 @@ pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError>
             ),
             "icon" | "dock" if !icon => icon = true,
             "separator" if !separator => separator = true,
+            "alternate" if !alternate => alternate = true,
+            "only" if !only => only = true,
             _ if destination.is_none() && (id == "search" || menu_destination(id)) => {
                 destination = Some(id)
             }
@@ -66,8 +84,35 @@ pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError>
     if icon && destination == Some("search") || link && destination.is_some() {
         return invalid();
     }
+    if only && matches!(destination, None | Some("none" | "search")) {
+        return err(
+            "lower-menu-placement",
+            "`only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu=\"view only\"`. To show the button in the window, remove `only`",
+            attr.span,
+        );
+    }
+    // Their menu bars repeat a button that the window shows.
+    if only && matches!(host, Some("linux" | "windows")) {
+        return err(
+            "lower-menu-placement",
+            "`only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == \"macos\":`, with `page` from `exactPage()`",
+            attr.span,
+        );
+    }
+    if alternate && (separator || icon || matches!(destination, None | Some("none" | "search"))) {
+        return err(
+            "lower-menu-placement",
+            "An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`",
+            attr.span,
+        );
+    }
     if separator && matches!(destination, None | Some("none")) {
         return invalid();
+    }
+    if host == Some("macos") {
+        // Last, so that a host reads them without parsing the title.
+        words.extend(alternate.then_some("alternate"));
+        words.extend(only.then_some("only"));
     }
     Ok(Attr {
         value: Expr::Str(words.join(" "), *span),
@@ -152,15 +197,14 @@ fn gamepad(chord: &str, host: Option<&str>) -> Option<String> {
         ));
     }
     let name = match host? {
-        "web" | "ios" | "macos" => return None,
+        "web" | "ios" | "macos" | "linux" => return None,
         "android" => "Android",
-        "linux" => "Linux",
         "windows" => "Windows",
         "tvos" => "tvOS",
         _ => "A terminal",
     };
     Some(format!(
-        "cannot use `{key}` here. {name} does not press a button from a game controller. The web, iOS and macOS do. Keep `{key}` out of this build with a file for the platform (`use … by platform`)"
+        "cannot use `{key}` here. {name} does not press a button from a game controller. The web, iOS, macOS and Linux do. Keep `{key}` out of this build with a file for the platform (`use … by platform`)"
     ))
 }
 
@@ -572,22 +616,33 @@ pub(crate) fn implied_closedby(
 }
 
 /// With `only` the menu item takes the button's place, and the page draws none (LLP 1253.001 D1).
+/// A menu of the bar does so on the Mac alone.
 pub(crate) fn menu_only(
     tag: &str,
     attrs: &[Attr],
     span: Span,
+    host: Option<&str>,
 ) -> Result<Option<Vec<Attr>>, LowerError> {
-    if tag != "button" || literal(attrs, "-exact-menu") != Some("selection only") {
+    let placement = literal(attrs, "-exact-menu").filter(|_| tag == "button");
+    let Some(placement) = placement.filter(|placement| {
+        let (_, words) = contract_syntax::menu_words(placement);
+        words.contains(&"only") && (words.contains(&"selection") || host == Some("macos"))
+    }) else {
         return Ok(None);
-    }
-    if let Some(display) = attrs.iter().find(|a| a.name == "display") {
+    };
+    let mut attrs = attrs.to_vec();
+    if placement != "selection only" {
+        // The other hosts draw the button, so its styles can say how.
+        for display in attrs.iter_mut().filter(|a| a.name == "display") {
+            display.value = Expr::Str("none".into(), display.span);
+        }
+    } else if let Some(display) = attrs.iter().find(|a| a.name == "display") {
         return err(
             "lower-menu-placement",
-            "a button with `-exact-menu=\"selection only\"` has no box, so `display` has no effect. Remove it, and put the button inside `if` to take the action away",
+            "a button with `-exact-menu=\"selection only\"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`",
             display.span,
         );
     }
-    let mut attrs = attrs.to_vec();
     attrs.push(Attr {
         name: "display".into(),
         value: Expr::Str("none".into(), span),
@@ -738,7 +793,7 @@ pub(crate) fn check_button_role(
 impl Lowerer<'_> {
     /// `hr` is void; a popover or `dialog` whose role is `alertdialog` is a
     /// confirmation, which an Apple host presents as the platform's sheet.
-    /// Its rows are text, an optional prompt field and suppression checkbox,
+    /// Its rows are text, an optional picture, prompt field and suppression checkbox,
     /// actions (a `button` with `press` that hides it) and at most one
     /// cancel (a `button` without `press` that hides it), with at least one
     /// action unless it is an alert with no field: text and its one
@@ -892,6 +947,21 @@ impl Lowerer<'_> {
                 sites.alert_checkboxes.insert(row.span);
             }
         }
+        let mut icons: Vec<&Row> = Vec::new();
+        let pictures = rows.iter().filter(|r| r.tag == "image");
+        for row in pictures.filter(|_| alert && dialog) {
+            if row.repeats || icons.iter().any(|earlier| !earlier.exclusive(row)) {
+                return err(
+                    "lower-alertdialog",
+                    "An alert has room for one `image`, outside `for`. Remove this one, or use a plain `dialog`.",
+                    row.span,
+                );
+            }
+            icons.push(row);
+            if let Some(sites) = &mut self.sites {
+                sites.alert_icon.get_or_insert(row.span);
+            }
+        }
         let mut defaults: Vec<&Row> = Vec::new();
         for row in rows
             .iter()
@@ -988,7 +1058,7 @@ impl Lowerer<'_> {
         let refuse = |row: &Row, why: String| {
             err(
                 "lower-alertdialog",
-                format!("alertdialog `{id}` cannot be presented as a native confirmation: {why}. Its rows are text, text fields (`input`), actions (a `button` with `press` and {how}) and at most one cancel (a `button` without `press`, with {how})"),
+                format!("alertdialog `{id}` cannot be presented as a native confirmation: {why}. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and {how}) and at most one cancel (a `button` without `press`, with {how})"),
                 row.span,
             )
         };
@@ -997,6 +1067,7 @@ impl Lowerer<'_> {
         for row in &rows {
             match row.tag {
                 "text" => {}
+                "image" if alert && dialog => {}
                 // A prompt (a rename's): the alert with a text field, whose
                 // edits are the field's `input` as typing in place is.
                 "input" if text_field(row) || row.checkbox() => {}

@@ -38,6 +38,40 @@ impl Steps {
     }
 }
 
+impl Dial {
+    /// The default, the range and the step of a dial that changes while the
+    /// app runs; none where the checker refuses its line.
+    pub fn while_running(&self) -> Option<RunningDial> {
+        if !self.runtime || refusal(self).is_some() {
+            return None;
+        }
+        let (low, high) = self.range.as_ref()?;
+        let [initial, low, high] =
+            [self.value.value.trim(), low, high].map(|text| number(text, self.kind));
+        let (initial, low, high) = (initial?, low?, high?);
+        (low <= initial && initial <= high).then_some(())?;
+        Some(RunningDial {
+            initial,
+            low,
+            high,
+            step: step(self)?,
+        })
+    }
+}
+
+/// The numbers of a run-time dial's line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunningDial {
+    /// The default.
+    pub initial: f64,
+    /// The least value.
+    pub low: f64,
+    /// The greatest value.
+    pub high: f64,
+    /// The distance between two values.
+    pub step: f64,
+}
+
 fn step(d: &Dial) -> Option<f64> {
     let (_, text) = d.meta.iter().find(|(k, _)| k == "step")?;
     number(text, DialKind::Number)
@@ -156,7 +190,7 @@ impl Checker<'_> {
                 format!("`{reader}` reads `{hue}`, which changes while the app runs. Only a colour can follow it")
             }
             Some(other) => two(reader, name(dial.min(other)), name(dial.max(other))),
-            None if mixed => format!("`{reader}` mixes `{hue}` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C {hue})`"),
+            None if mixed => format!("`{reader}` mixes `{hue}` in with `color-mix()`, in a form that the hosts do not compute. Mix two colours that are each fixed or `oklch(L C {hue})`, with a share above 0%"),
             None => format!("`{reader}` uses `{hue}` in a form that the hosts do not compute. Write `oklch(L C {hue})`, with `calc(c0 + c1 * pow(max(0, cos(({hue} - peak) * 1deg)), n))` for a chroma that depends on it"),
         };
         FoldError { id: ID, message }

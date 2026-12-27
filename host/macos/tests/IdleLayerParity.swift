@@ -100,6 +100,7 @@ enum NativeGradient {
 }
 
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLanguage: Hashable {}
 extension SceneTextView {
   func drawPills(
     _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
@@ -128,6 +129,7 @@ typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
+let macosIsCanonical = false
 let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
 let macosHasScroll = false
@@ -137,6 +139,10 @@ extension SceneTextView {
 }
 
 func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int? { nil }
+struct MacKeyGroups {
+  func asked(_: UInt32, _: Snapshot) -> Bool? { nil }
+  static func move(_: NSEvent, _: SessionView?, in _: NSWindow?) -> Bool { false }
+}
 func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func focusMacList(_ row: SceneControlView) {}
 func forwardBoxWheelToScrollOwner(_ view: NSView, _ event: NSEvent) -> Bool { false }
@@ -146,6 +152,13 @@ func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 func macHitsEveryBox() -> Bool { false }
+enum MacWindowRegion {
+  case around
+  var hits: Bool { false }
+}
+func clearMacAccessValue(_ box: SceneBoxView) {}
+func hasMacButtonSpinner(_ face: MacButtonFace?) -> Bool { false }
+func macMovesWindow(_ hit: NSView?, unless taker: NSView? = nil) -> Bool? { nil }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
 func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }
 func newMacButtonCell() -> NSButtonCell { NSButtonCell(textCell: "") }
@@ -180,6 +193,7 @@ final class SessionView: NSView {
   var editorData: SessionView { self }
   weak var glyphAnchor: MacGlyphTextView?
   var snapshot: Snapshot? = Snapshot()
+  var keyGroups = MacKeyGroups()
   var views: [UInt32: NSView] = [:]
   var blocked = false
   func acceptsMacEditor(_ node: ExactSceneNode, _ scene: Snapshot) -> Bool { !blocked }

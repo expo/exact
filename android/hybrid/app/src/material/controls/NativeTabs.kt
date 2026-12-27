@@ -163,6 +163,8 @@ internal class NativeTabs(
         for (item in items) {
             bar.setItemOnTouchListener(item.id) { v, event -> track(v, item, event) }
             bar.findViewById<View>(item.id).apply {
+                // FocusPairs names the tab by it.
+                tag = item.id
                 identify { scene.nodes[item.id] }
                 setOnLongClickListener {
                     interrupt()

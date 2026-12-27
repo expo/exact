@@ -1,7 +1,46 @@
 //! The rows that a pending delta updates, projected against the last projection.
 use super::*;
+use exact_core::SmallSort;
 
 impl<const SELECT: u32> Sites<SELECT> {
+    /// The transforms of the nodes that only moved, each with its new offset. A node joins the
+    /// updated rows if its transform is more than an offset or another row reads the offset.
+    #[cfg(exact_native)]
+    pub(crate) fn moves(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        last: &Projection,
+        change: &mut exact_core::scene_delta::PendingChange,
+    ) -> exact_scene::Sides {
+        let mut moves = exact_scene::Sides::default();
+        let held = &last.tables.sides;
+        let updated = change.updated.len();
+        core.table_work()
+            .count(|c| c.entries_compared += change.moved.len() as u64);
+        for row in change.moved.drain(..) {
+            let key = u64::from(row.number);
+            let [from, to] = [row.from, row.to].map(|pair| pair.map(f32::from_bits));
+            let transform = held.transforms.get(&key).filter(|(t, _)| {
+                [t.tx, t.ty] == from
+                    && [t.scale, t.scale_y] == [1.; 2]
+                    && to != [0.; 2]
+                    && to.iter().all(|n| n.is_finite())
+                    && !held.gestures.contains_key(&key)
+            });
+            if let Some((held, _)) = transform {
+                let mut next = held.clone();
+                [next.tx, next.ty] = to;
+                side(&mut moves, next);
+            } else {
+                change.updated.extend(core.reader().get(row.id));
+            }
+        }
+        if change.updated.len() != updated {
+            change.updated.small_sort_by_key(|row| row.id);
+        }
+        moves
+    }
+
     /// The last projection with only the rows the pending delta updates in place rebuilt.
     #[cfg(exact_native)]
     pub(crate) fn update(
@@ -211,7 +250,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         // The comparison's order: items in preorder, removals by table, then key.
-        staged.items.sort_by_key(|(at, _)| *at);
+        staged.items.small_sort_by_key(|(at, _)| *at);
         helpers::sort_removals(&mut staged.removals);
         Ok(Some(staged))
     }

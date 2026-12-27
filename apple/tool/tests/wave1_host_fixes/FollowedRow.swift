@@ -1,10 +1,5 @@
 import UIKit
 
-// Shadows UIKit's, so the probe decides.
-final class UIAccessibility {
-  class var isReduceMotionEnabled: Bool { UserDefaults.standard.bool(forKey: "still") }
-}
-
 @main struct FollowedRow {
   @MainActor static func main() {
     let host = SessionView()
@@ -127,6 +122,17 @@ final class UIAccessibility {
       for _ in 0..<4 { frame() }
       write()
       precondition(!endRevealActive(scroll) && frame() == 0, "overrode a later scroll")
+    }
+    // A page that a dialog covers has come to rest.
+    let page = scroll.superview!
+    for leave in [{ scroll.isHidden = true }, { scroll.removeFromSuperview() }] {
+      reveal()
+      for _ in 0..<4 { frame() }
+      leave()
+      host.flushReports()
+      precondition(host.ends == [Double(scroll.contentOffset.y)], "never came to rest")
+      scroll.isHidden = false
+      page.addSubview(scroll)
     }
     reveal()
     for _ in 0..<4 { frame() }

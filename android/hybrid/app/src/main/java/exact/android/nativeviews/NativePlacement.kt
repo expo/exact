@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -16,8 +17,42 @@ import android.widget.FrameLayout
 import java.util.IdentityHashMap
 import kotlin.math.roundToInt
 
+/** How far rounding can put an edge from the side of a box that it lies on, in dp. */
+private const val EDGE_DP = 1e-3f
+
 private val OUTSIDE = object : ViewOutlineProvider() {
     override fun getOutline(view: View, outline: Outline) = outline.setRect(-2, -2, -1, -1)
+}
+
+/**
+ * The canvas clears its ground along with the page where a native view shows through. Put the
+ * same colour below the entire stack so a transparent pixel can still show a lower view.
+ */
+internal class NativeGround(private val root: FrameLayout, private val page: ExactCanvasView) :
+    ViewTreeObserver.OnPreDrawListener {
+    // Padding the safe area gives the root its own background. A plain setBackgroundColor
+    // would let the insets code recolour our drawable in place and lose track of who owns it.
+    private val fill = GradientDrawable()
+    private var color = 0
+
+    init {
+        root.viewTreeObserver.addOnPreDrawListener(this)
+    }
+
+    override fun onPreDraw(): Boolean {
+        val next = page.primitives.themeState.surfaceArgb(page.isDarkMode)
+        if (next != color) {
+            fill.setColor(next)
+            color = next
+        }
+        if (root.background == null) root.background = fill
+        return true
+    }
+
+    fun detach() {
+        root.viewTreeObserver.removeOnPreDrawListener(this)
+        if (root.background === fill) root.background = null
+    }
 }
 
 // ViewRootImpl draws the focus outline of a real view using its ancestors' layout
@@ -135,7 +170,7 @@ internal class NativeHandoff(private val scene: SceneState, private val canvas: 
             return 0
         }
         if (LAYOUT_PANS && hasLayoutPan(scene, id, root, dx, dy)) return HANDOFF_PAN
-        return scrollableAncestorAxes(scene, id, root)
+        return scrollableAncestorAxes(scene, id, root, down = dy > 0f)
     }
 }
 
@@ -151,6 +186,13 @@ internal class NativeBinding(
     var tag: String = ""
     var lastPropsJson: String = ""
     var instance: ExactNativeInstance? = null
+        set(value) {
+            field = value
+            colours = null
+        }
+
+    /** What the instance was last told. */
+    var colours: NativeColours? = null
     var mountedView: View? = null
     var nonce: Long = 0L
     var shown: NativeViewProjection? = null
@@ -158,10 +200,7 @@ internal class NativeBinding(
     var topPx: Int = Int.MIN_VALUE
     var widthPx: Int = -1
     var heightPx: Int = -1
-    var rTLPx: Float = -1f
-    var rTRPx: Float = -1f
-    var rBRPx: Float = -1f
-    var rBLPx: Float = -1f
+    var radiiPx: FloatArray? = null
     var alpha: Float = 1f
     var scale: Float = 1f
     var scaleY: Float = 1f
@@ -193,6 +232,83 @@ internal class NativeBinding(
         }
     }
 
+    val isOverlay get() = instance is ExactNativeInstance.WindowOverlay
+
+    /** Whether the view lies behind the canvas, which leaves a hole for it. */
+    val showsThroughCanvas get() = !isHidden && instance != null && !isOverlay
+
+    /**
+     * Move [canvas] from the fractional box of the node to the whole pixels of this view, so that its
+     * hole shows neither the window beside the view nor the canvas over it, and cut out the boxes in
+     * front. Returns a count to restore, or a negative number without one.
+     */
+    fun fitHole(canvas: Canvas, density: Float, scratch: BackdropClipOutScratch): Int {
+        val box = shown ?: return -1
+        val dx = leftPx - box.leftDp * density
+        val dy = topPx - box.topDp * density
+        val sx = widthPx / (box.widthDp * density)
+        val sy = heightPx / (box.heightDp * density)
+        val clip = if (box.isUpright()) clipRect else null
+        val fits = !box.isUpright() || clip == null && dx == 0f && dy == 0f && sx == 1f && sy == 1f
+        val save = if (fits) -1 else canvas.save()
+        if (!fits) canvas.translate(dx, dy)
+        // A fractional ancestor clip can clear part of a pixel outside the native viewport.
+        if (clip != null) {
+            canvas.clipRect(clip.left.toFloat(), clip.top.toFloat(), clip.right.toFloat(), clip.bottom.toFloat())
+        }
+        val clipped = scratch.clipOutAll(canvas, canvasPunchExclusions, density, widthPx.toFloat(), heightPx.toFloat())
+        if (fits) return clipped
+        canvas.scale(sx, sy)
+        return save
+    }
+
+    /**
+     * Where an edge [at] dp into the layout box falls in the placed view, in pixels. The canvas rounds
+     * it in the window. An edge that reaches a side of the box reaches that side of the view.
+     */
+    private fun edge(at: Float, size: Float, sizePx: Int, origin: Float, originPx: Int, density: Float, upright: Boolean): Int {
+        val px = if (upright) ((origin + at) * density).roundToInt() - originPx else (at * density).roundToInt()
+        return if (at >= size - EDGE_DP) maxOf(px, sizePx) else if (at <= EDGE_DP) minOf(px, 0) else px
+    }
+
+    private fun NativeViewProjection.edgeX(at: Float, density: Float) = edge(at, widthDp, widthPx, leftDp, leftPx, density, isUpright())
+
+    private fun NativeViewProjection.edgeY(at: Float, density: Float) = edge(at, heightDp, heightPx, topDp, topPx, density, isUpright())
+
+    /** The part of the placed view that the clips of [box] leave, or null for all of it. */
+    fun clipOf(box: NativeViewProjection, density: Float): Rect? {
+        val l = box.edgeX(box.localClipLeftDp, density).coerceIn(0, widthPx)
+        val t = box.edgeY(box.localClipTopDp, density).coerceIn(0, heightPx)
+        val r = box.edgeX(box.localClipRightDp, density).coerceIn(l, widthPx)
+        val b = box.edgeY(box.localClipBottomDp, density).coerceIn(t, heightPx)
+        return if (l > 0 || t > 0 || r < widthPx || b < heightPx) Rect(l, t, r, b) else null
+    }
+
+    /** [covers], the boxes in front of the layout box [box], as they lie over the placed view. */
+    fun fitCovers(
+        box: NativeViewProjection, covers: List<NativeViewProjection.BackdropLayer>, density: Float,
+    ): List<NativeViewProjection.BackdropLayer> {
+        if (covers.isEmpty() || !box.isUpright()) return covers
+        fun x(at: Float) = box.edgeX(at, density) / density
+        fun y(at: Float) = box.edgeY(at, density) / density
+        return covers.map { cover ->
+            val turned = cover.relMatrix?.copyOf()?.also {
+                it[2] += box.leftDp - leftPx / density
+                it[5] += box.topDp - topPx / density
+            }
+            NativeViewProjection.BackdropLayer(
+                fullCoverage = false,
+                leftDp = if (turned == null) x(cover.leftDp) else cover.leftDp,
+                topDp = if (turned == null) y(cover.topDp) else cover.topDp,
+                rightDp = if (turned == null) x(cover.rightDp) else cover.rightDp,
+                bottomDp = if (turned == null) y(cover.bottomDp) else cover.bottomDp,
+                radiiDp = cover.radiiDp,
+                relMatrix = turned,
+                clipRectDp = cover.clipRectDp?.let { floatArrayOf(x(it[0]), y(it[1]), x(it[2]), y(it[3])) },
+            )
+        }
+    }
+
     /** Whether [over] shows through the canvas above a visible part of this view. */
     fun liesUnder(over: NativeBinding): Boolean {
         val own = shown ?: return false
@@ -208,8 +324,8 @@ internal class NativeBinding(
         val h = heightPx.toFloat()
         val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
         val save = if (alpha < 255) canvas.saveLayerAlpha(0f, 0f, w, h, alpha) else canvas.save()
-        if (maxOf(rTLPx, rTRPx, rBRPx, rBLPx) > 0.5f) {
-            val radii = floatArrayOf(rTLPx, rTLPx, rTRPx, rTRPx, rBRPx, rBRPx, rBLPx, rBLPx)
+        val radii = radiiPx
+        if (radii != null) {
             canvas.clipPath(Path().apply { addRoundRect(0f, 0f, w, h, radii, Path.Direction.CW) })
         } else {
             canvas.clipRect(0f, 0f, w, h)
@@ -240,9 +356,13 @@ internal class NativeBinding(
     }
 }
 
+/** Whether the view is only moved and cut to a rectangle. */
+internal fun NativeViewProjection.isUpright() =
+    scale == 1f && scaleY == 1f && rotationDeg == 0f && localClipQuadDp == null
+
 /** A separate opaque Android surface can translate and receive rectangular clipping. */
 internal fun NativeViewProjection.supportsSeparateSurface() =
-    alpha == 1f && scale == 1f && scaleY == 1f && rotationDeg == 0f && localClipQuadDp == null
+    alpha == 1f && isUpright()
 
 internal class FailedPresentation(
     context: Context,
@@ -312,5 +432,19 @@ internal fun NativeViewHostSlot.observeNativeUpdates(
     shared.onIntrinsicSize = { rev, node, gen, width, height, baseline ->
         val size = NativeSize(node, gen, width, height, baseline)
         measure { handle -> shared.sizes.send(handle, rev, size) }
+    }
+}
+
+/**
+ * Assign strictly increasing negative z-order behind the canvas (z == 0f) in the scene's one paint
+ * order of videos and native views. Overlapping underlays then stack consistently without a surface
+ * being detached or lifted above the canvas or a field. Window overlays keep the same order above all.
+ */
+internal fun Map<Int, Float>.stack(visibleIds: List<Int>, bindings: Map<Int, NativeBinding>) {
+    for (id in visibleIds) {
+        val binding = bindings[id] ?: continue
+        val underlayZ = this[id] ?: continue
+        val targetZ = if (binding.isOverlay) underlayZ + size + 1f else underlayZ
+        if (binding.viewport.z != targetZ) binding.viewport.z = targetZ
     }
 }

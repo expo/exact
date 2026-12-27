@@ -22,7 +22,7 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
         (BuildAction::Compile, Some(&canvas), false, false),
         (BuildAction::Compile, Some(&canvas_calls), false, false),
         (
-            BuildAction::ModuleHost(std::path::Path::new("kit")),
+            BuildAction::ModuleHost(std::path::Path::new("kit"), false),
             None,
             true,
             true,
@@ -338,7 +338,7 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
         );
         assert!(
             links.contains(&format!(
-                "applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer"
+                "let paint = host.{paint} ?? host.views[id]?.layer ?? comingPaint(host, id)"
             )),
             "{opacity}"
         );
@@ -346,17 +346,19 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
 }
 
 #[test]
-fn every_sheet_route_continues_its_page_colour_and_only_a_bar_follows_it() {
-    for (modal_sheets, appearance, chrome_badges, grouped_rows) in [
-        (true, true, true, true),
-        (true, true, true, false),
-        (true, true, false, false),
-        (true, false, false, false),
-        (false, true, true, false),
+fn every_page_continues_its_colour_and_only_a_bar_follows_it() {
+    for (modal_sheets, page_grounds, appearance, chrome_badges, grouped_rows) in [
+        (true, true, true, true, true),
+        (true, false, true, true, false),
+        (true, false, true, false, false),
+        (true, true, false, false, false),
+        (false, true, true, true, false),
+        (false, false, true, true, false),
     ] {
         let hooks = SwiftHooks {
             window_host: true,
             modal_sheets,
+            page_grounds,
             appearance,
             chrome_badges,
             grouped_rows,
@@ -365,14 +367,25 @@ fn every_sheet_route_continues_its_page_colour_and_only_a_bar_follows_it() {
         };
         let mut output = String::new();
         hooks.emit(&mut output);
-        let painted = modal_sheets && appearance;
+        let sheets = modal_sheets && appearance;
+        let pages = page_grounds && appearance;
+        let painted = sheets || pages;
         assert_eq!(output.contains("func applyFitSheetGround"), painted);
+        assert_eq!(output.contains("func routeGround(_ host"), painted);
+        assert_eq!(output.contains("func stackGround(_ host"), pages);
+        assert_eq!(output.contains("func syncClock(_ screen"), pages);
+        assert_eq!(output.contains("class ClockScreen: LaunchScreen"), pages);
+        assert_eq!(
+            output.contains("func barInk("),
+            pages || (sheets && chrome_badges)
+        );
+        assert_eq!(output.contains("if entry.modal_group == 0"), pages);
         assert_eq!(
             output.contains("root.presentation != ScenePresentation.inspector.rawValue\n  else"),
-            painted
+            sheets
         );
         assert_eq!(
-            output.contains("width: host.entryContent(entry).width"),
+            output.contains("var area = host.entryContent(entry)"),
             painted
         );
         assert_eq!(output.contains("func barGround("), painted && chrome_badges);
@@ -381,7 +394,7 @@ fn every_sheet_route_continues_its_page_colour_and_only_a_bar_follows_it() {
             painted && chrome_badges
         );
         assert_eq!(
-            output.contains("base: groupedSheetGround(host, id)"),
+            output.contains("(entry.modal_group == 0 ? nil : groupedSheetGround(host, id))"),
             painted && grouped_rows
         );
     }
@@ -600,15 +613,59 @@ fn only_alpha_shadows_link_filter_layers() {
 }
 
 #[test]
-fn only_an_app_with_a_percent_knee_measures_its_boxes() {
+fn gestures_select_measurement_and_feedback_independently() {
     use crate::build::{
         core_product::{Own, Selected},
         BuildAction,
     };
-    for (gesture, measures) in [
-        (r#""swipe(left, knee=25%, commit=200)""#, true),
-        (r#""swipe(left, knee=64)" swipeleft=act"#, false),
-        (r#""tap(taps=2)" dblclick=act"#, false),
+    for (gesture, measures, plays, changes) in [
+        (r#""swipe(left, knee=25%, commit=200)""#, true, true, false),
+        (
+            r#""swipe(left, knee=64)" swipeleft=act"#,
+            false,
+            true,
+            false,
+        ),
+        (r#""swipe(left, haptic=none)""#, false, false, false),
+        (r#""swipe(left, haptic=both)""#, false, true, false),
+        (
+            r#""tap(taps=2)" data-help="haptic=both""#,
+            false,
+            false,
+            false,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left)" : "swipe(right)") data-help="haptic=both""#,
+            false,
+            true,
+            false,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(left, haptic=none)")"#,
+            false,
+            true,
+            true,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(right, haptic=both)")"#,
+            false,
+            true,
+            false,
+        ),
+        (
+            r#"`swipe(left, haptic=${n == 1 ? "both" : "none"})`"#,
+            false,
+            true,
+            true,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both), swipe(right, haptic=both)" : "swipe(left, haptic=both), swipe(right, haptic=none)")"#,
+            false,
+            true,
+            true,
+        ),
+        (r#""tap(taps=2)" dblclick=act"#, false, false, false),
+        (r#""long-press""#, false, true, false),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state n = 0\n  action act:\n    n = 1\n  view:\n    box gesture={gesture}\n"
@@ -619,6 +676,16 @@ fn only_an_app_with_a_percent_knee_measures_its_boxes() {
         let mut links = String::new();
         hooks.emit(&mut links);
         assert!(links.contains("func measureKnee("));
+        assert_eq!(
+            links.contains("HapticFeedback.forSession"),
+            plays,
+            "{gesture}"
+        );
+        assert_eq!(
+            links.contains("let changesSwipeCues = true"),
+            changes,
+            "{gesture}"
+        );
         assert_eq!(
             links.contains("exact_gesture_measure("),
             measures,

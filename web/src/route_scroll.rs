@@ -513,7 +513,7 @@ pub(crate) fn scroll_session(
     };
     let carry = split && task && carry;
     let offsets = !kinds.is_empty()
-        && (crate::projection::props::offsets(plan) || crate::scroll_start::selected(plan));
+        && (crate::projection::props::offsets(plan) || crate::scroll_start::SCRIPT.selected(plan));
     let runtime = select_template(&runtime, "bound-offsets", offsets);
     let runtime = select_template(&runtime, "no-parts", !names_parts(plan));
     let runtime = crate::page_scroll::session(plan, &runtime);
@@ -578,6 +578,9 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let claims = crate::commands::selected(plan).claims_focus;
     let source = select_template(&source, "focus-claim", claims);
     let source = select_template(&source, "shell-travel", shell_travel);
+    // `navigate(url)` of an embedded app is a link of the page around it.
+    let opened = shell_travel || plan.facts.route_options.embedded;
+    let source = select_template(&source, "opened", opened);
     let source = select_template(&source, "route-scroll", !kinds.is_empty());
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
     let source = select_template(&source, "wide-lookup", single && repeats);

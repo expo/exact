@@ -74,8 +74,10 @@ function instantiateReveal(scrollBehavior = 'auto') {
     dataset: { k: `n1[[2,"${i}:0"]]` },
     scrollIntoView: ({ behavior }) => scroll(i * 50, behavior),
   }));
-  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n');
-  const seek = new Function('focusById', `${source}\nreturn seek;`)((id, key, run) => run(node));
+  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n')
+    // The page windows no list.
+    .replace(/\/\*windows\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}windows\*\//, '$1');
+  const seek = new Function('focusById', 'beginReveal', `${source}\nreturn seek;`)((id, key, run) => run(node), () => {});
   return (behavior, offset) => {
     node.scrollTop = 0;
     pending = null;
@@ -284,6 +286,30 @@ test('modules.js drops a queued call that its caller gave up on, and passes the 
   await kept;
   expect(ran).toEqual([['kept', false]]);
   host.destroy();
+});
+
+for (const loading of [false, true]) test(`a call cancelled ${loading ? 'while its package loads' : 'in the queue'} gives up its turn`, async () => {
+  let answer, loads = 0;
+  const host = modules({}, {
+    slow: async () => ({implementation: () => ({ask: () => new Promise(done => { answer = done; })})}),
+    never: () => (loads++, new Promise(() => {})),
+    ready: async () => ({implementation: () => ({ask: () => 'ready'})}),
+  });
+  const first = host.call('slow', 'ask');
+  const lease = new AbortController();
+  const cancelled = host.call('never', 'ask', [], lease.signal).catch(e => e.name);
+  const last = host.call('ready', 'ask');
+  while (!answer) await Bun.sleep(0);
+  if (!loading) lease.abort();
+  answer('slow');
+  expect(await first).toBe('slow');
+  if (loading) {
+    while (!loads) await Bun.sleep(0);
+    lease.abort();
+  }
+  expect(await Promise.race([last, Bun.sleep(1000)])).toBe('ready');
+  if (!loading) expect(await Promise.race([cancelled, Bun.sleep(1000)])).toBe('AbortError');
+  expect(loads).toBe(loading ? 1 : 0);
 });
 
 test('modules.js command tells its caller that a loader rejects permanently (REQ-L3-14.1)', async () => {

@@ -188,6 +188,13 @@ pub(crate) fn check_prop_value(
             return err("lower-attr-value", why, span);
         }
     }
+    if let (PropId::TransferEffect, PropSyntax::Words(allowed, why)) = (prop, syntax) {
+        let mut words = Vec::new();
+        string_leaves(value, &mut words);
+        if let Some((_, at)) = words.into_iter().find(|(word, _)| !allowed.contains(word)) {
+            return err("lower-attr-value", why, at);
+        }
+    }
     // @ref LLP 1053.000 D4 — a material is a name in the schema's table, or
     // `none`, no material; each string a computed value can take is one.
     if syntax == PropSyntax::Material {
@@ -201,6 +208,19 @@ pub(crate) fn check_prop_value(
                         "`backgroundMaterial=\"{name}\"` is not a material; materials: {}, or `none` for no material",
                         exact_kernel_style::generated::MATERIALS.join(", ")
                     ),
+                    if matches!(value, Expr::Str(..)) { span } else { at },
+                );
+            }
+        }
+    }
+    if prop == PropId::AccessibilityActivationPoint {
+        let mut leaves = Vec::new();
+        string_leaves(value, &mut leaves);
+        for (point, at) in leaves {
+            if exact_kernel_style::activation_point::parse(point).is_none() {
+                return err(
+                    "lower-attr-value",
+                    format!("`{name}=\"{point}\"` is not a point. Write a distance from the left edge and one from the top edge, such as \"80% 50%\"."),
                     if matches!(value, Expr::Str(..)) { span } else { at },
                 );
             }

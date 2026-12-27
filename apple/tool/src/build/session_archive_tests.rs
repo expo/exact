@@ -146,7 +146,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..524288 {
+    // The last bit joins only the first 12, so that it does not double the loop.
+    for mask in (1..524288).chain(524288..528384) {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -162,6 +163,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
+            app_secrets: mask & 524288 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
@@ -169,13 +171,18 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
             live_options: false,
+            suggestions: false,
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
             context_events: mask & 4096 != 0,
             shortcuts: false,
             button_hints: false,
+            access_options: false,
+            access_focus: false,
             press_detail: mask & 2048 != 0,
+            apple_backdrop: false,
+            modal_panels: false,
             popover_side: false,
             popover_anchor: false,
             background_layers: false,
@@ -211,6 +218,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
         assert_eq!(flags.contains("exact_app_download"), selected.app_download);
+        assert_eq!(flags.contains("exact_app_secrets"), selected.app_secrets);
         assert!(flags.contains("exact_literal_timers"), "{flags}");
         assert_eq!(flags.contains("exact_no_functions"), !selected.functions);
         assert_eq!(flags.contains("exact_no_count_scalars"), !selected.scalars);
@@ -353,9 +361,12 @@ fn resident_rust_flags_match_the_uikit_host() {
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert!(flags.contains("exact_apple_markdown"));
+            assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
             assert!(flags.contains("exact_popover_anchor"));
+            assert!(flags.contains("exact_popovers"));
             assert!(flags.contains("exact_advisory"));
+            assert!(flags.contains("exact_access_focus"));
             assert_eq!(flags.contains("exact_ios_development"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
             assert_eq!(
@@ -369,6 +380,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             );
             assert_eq!(flags.contains("'exact_switch_control'"), !kind.draws());
             assert_eq!(flags.contains("'exact_live_options'"), !kind.draws());
+            assert_eq!(flags.contains("'exact_suggestions'"), !kind.draws());
             assert_eq!(flags.contains("'exact_grouped_rows'"), !kind.draws());
             assert_eq!(
                 flags.contains("'exact_select_control'"),
@@ -568,6 +580,36 @@ fn markdown_labels_select_native_run_records_and_the_reader() {
 }
 
 #[test]
+fn only_a_dialog_with_popover_selects_modal_state() {
+    use crate::build::{core_product::Selected, swift_link, BuildAction};
+    let app = crate::root().join("apps/hello");
+    for (tag, selected) in [("column", false), ("dialog", true)] {
+        let source = format!("component App:\n  view:\n    {tag} popover=\"manual\" id=\"panel\":\n      text \"Review\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut sources = Vec::new();
+        swift_link::select_opt_in_hosts(&plan, &app, false, false, false, &mut sources, &own)
+            .unwrap();
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ModalPanels.swift")),
+            selected,
+            "{tag}"
+        );
+        for flag in ["exact_popovers", "-modal-panels"] {
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                selected,
+                "{tag} {flag}"
+            );
+        }
+    }
+}
+
+#[test]
 fn popover_side_selects_the_session_publisher() {
     let named = r#"position-anchor="--word""#;
     for (area, selected) in [
@@ -685,5 +727,26 @@ fn a_context_click_links_only_what_the_app_reads() {
             .map(|path| path.file_stem().unwrap().to_str().unwrap())
             .collect();
         assert_eq!(names, expected, "{view}");
+    }
+}
+
+#[test]
+fn focus_listener_selects_a_session_archive() {
+    for (source, listens) in [
+        ("component App:\n  view:\n    text \"Page\"\n", false),
+        (
+            include_str!("../../tests/accessibility/access-focus.contract"),
+            true,
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for catalogue in ["rust-native", "rust-admission"] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_access_focus")),
+                listens
+            );
+        }
     }
 }

@@ -16,7 +16,10 @@ import kotlin.math.max
 
 /** Platform view type exposed to app-owned Kotlin native views (`LLP 1024`). */
 typealias ExactNativeView = View
-typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> Unit
+typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> Any?
+
+/** No single visible view has the ID that a command names, or that view left before its delivery. */
+internal class ExactTargetGone : IllegalStateException("View command target is gone")
 
 /** Entry point generated in the app's isolated Kotlin module (`-module-name exact-app-modules`). */
 interface ExactModuleEntry {
@@ -148,6 +151,19 @@ class ExactTicket internal constructor(onStop: () -> Unit) {
 
 /** Frame tick delivered to [ExactModuleContext.frames]. */
 data class ExactFrameTick(val now: Double, val dt: Double)
+
+/** The person refused a permission. The app reads the code `PermissionDenied`. [message] stays private. */
+class ExactPermissionDenied(message: String) : SecurityException(message)
+
+/**
+ * A failure that the app can tell from others. The app reads [code], which is 1 to 64 printable ASCII
+ * characters without a space, and [reason]. Put no token, address or text of a library in either.
+ */
+class ExactCallFailure(val code: String, val reason: String, cause: Throwable? = null) : Exception(reason, cause) {
+    init {
+        require(code.length in 1..64 && code.all { it in '!'..'~' }) { "A failure code has 1 to 64 printable ASCII characters" }
+    }
+}
 
 /**
  * Session-scoped timing and scheduling surface passed to [ExactModule] (`P12`: zero
@@ -509,9 +525,9 @@ class ExactModuleContext internal constructor(
         return ticket
     }
 
-    internal fun ifCurrent(id: Long, leases: Map<Long, ExactModuleContext>, deliver: () -> Unit) {
+    internal fun <T> ifCurrent(id: Long, leases: Map<Long, ExactModuleContext>, deliver: () -> T): T {
         check(leases[id] === this) { "Call retired" }
-        deliver()
+        return deliver()
     }
 
     internal fun postMain(block: () -> Unit) {
@@ -690,11 +706,28 @@ class ExactNativeEvents internal constructor(
 
 /** Base class for an app-owned Android native view instance (`modules/<slug>/android/`). */
 abstract class ExactNativeInstance(val events: ExactNativeEvents) {
+    /**
+     * Marks an instance that draws above everything Exact draws in its window. Text, images and
+     * controls show through its transparent parts. Use it only for a view with nothing after it
+     * on the page, because it also covers what comes later.
+     */
+    interface WindowOverlay
+
     abstract val view: ExactNativeView
     abstract fun setProps(props: Map<String, String>)
 
-    /** Called on the main thread for this accepted mount only. */
-    open fun command(name: String, arguments: Map<String, Any?>) {
+    /**
+     * The colours that the page gives this view: whether its `color-scheme` is dark, and its
+     * `accent-color`, or null where the app sets none and the accent is that of the system.
+     * Called on the main thread before the view is first shown and after every change of either.
+     */
+    open fun setColors(dark: Boolean, accent: Int?) {}
+
+    /**
+     * Called on the main thread for this accepted mount only. Return the value of the type that
+     * module.contract gives after `->`. The result of any other command is ignored.
+     */
+    open fun command(name: String, arguments: Map<String, Any?>): Any? {
         throw UnsupportedOperationException("Unimplemented view command")
     }
     open fun destroy() {}

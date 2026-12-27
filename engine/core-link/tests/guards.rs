@@ -554,3 +554,96 @@ fn seeded_android_rotation_checks_the_guard_and_selects_every_moving_arm() {
         assert!(check(&plan).contains_key("value.style.rotate"));
     }
 }
+
+#[test]
+fn android_links_transforms_for_the_percentages_of_a_gesture_box() {
+    for (place, moves) in [
+        (r#"translate="50% 3px""#, true),
+        (r#"translate=(on ? "9px 3px" : "0px 50%")"#, true),
+        ("class=(on ? Share : Plain)", true),
+        ("style=[on ? Place(typed) : none]", true),
+        ("translate=typed", true),
+        ("translate=`${n}% 3px`", true),
+        (r#"translate=(on ? "9px 3px" : "0px 0px")"#, false),
+        ("class=(on ? Pixels : Plain)", false),
+        ("translate=chosen", false),
+        ("translate=`${n}px ${n}px`", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r##"style Share:
+  translate="50% 3px"
+style Pixels:
+  translate="9px 3px"
+style Plain:
+  color="#ffffff"
+style Place(at: string):
+  translate=at
+
+component App:
+  state on = true
+  state n = 5
+  state typed = "0px 0px"
+  state chosen = "0px 0px"
+  action write(text: string):
+    typed = text
+  action flip:
+    on = !on
+    n = n + 1
+    chosen = "9px 3px"
+  view:
+    column:
+      input value=typed input=write aria-label="Place"
+      button "Flip" press=flip
+      view gesture="pan" {place}
+"##
+        ))
+        .unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_android_transforms(&plan),
+            moves,
+            "{place}"
+        );
+    }
+}
+
+/// A store can return a word that the app never writes, and the turn that reads it would fail.
+#[test]
+fn a_saved_word_cannot_choose_a_clip_or_hide_a_block_text() {
+    for (style, on, off) in [
+        ("text \"Note\" display=", "block", "none"),
+        ("view height=20 overflow=", "hidden", "visible"),
+        ("view height=20 overflow-y=", "hidden", "visible"),
+    ] {
+        let app = |saved: &str, value: &str| {
+            let source = format!(
+                "component App:\n  state word = \"{on}\"{saved}\n  state shown = true{saved}\n  derive alias = word\n  action flip:\n    word = \"{off}\"\n    shown = !shown\n  view:\n    column:\n      button \"Flip\" press=flip\n      {style}{value}\n"
+            );
+            contract::compile(&source).unwrap()
+        };
+        let part = |saved| {
+            let source = format!(
+                "component App:\n  state word = \"{on}\"{saved}\n  action flip:\n    word = \"{off}\"\n  view:\n    column:\n      button \"Flip\" press=flip\n      Part(word=word)\ncomponent Part(word: string):\n  view:\n    column:\n      {style}word\n"
+            );
+            contract::compile(&source).unwrap()
+        };
+        let choice = format!("(shown ? \"{on}\" : \"{off}\")");
+        for (plan, linked) in [
+            (app("", "word"), true),
+            (app("", "alias"), true),
+            (part(""), true),
+            (app(" persist", &choice), true),
+            (app(" persist", "word"), false),
+            (app(" persist", "alias"), false),
+            (part(" persist"), false),
+        ] {
+            for links in [
+                exact_core_link::emit(&plan),
+                exact_core_link::emit_android(&plan),
+                exact_core_link::emit_uikit(&plan, false, false, true, false),
+                exact_core_link::emit_appkit(&plan, false, false, true, false),
+            ] {
+                assert_eq!(links.is_ok(), linked, "{style}: {links:?}");
+            }
+        }
+    }
+}

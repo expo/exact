@@ -39,6 +39,8 @@ fn probe(runner: api::Runner, release: bool) -> Result<PathBuf, String> {
             api::Runner::Standard => " --features standard",
             api::Runner::Script => " --features script",
             api::Runner::Web => " --features web",
+            api::Runner::Streams => " --features streams",
+            api::Runner::Sockets => " --features sockets",
         };
         format!("In the Exact source, run `cargo build --release -p exact-windows-app --bin {program}{features}` and copy the program to {}.", path.display())
     };
@@ -69,6 +71,11 @@ pub(super) fn setup() -> Result<Option<String>, String> {
     Ok(providers::cargo(api::Runner::Standard).err())
 }
 
+/// The streams that the app declares, as its package holds them.
+fn streams(root: &Path, plan: &Plan, dev: bool) -> Result<String, String> {
+    contract::Manifest::read(root)?.native_streams(plan, true, dev)
+}
+
 pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: &mut Plan) {
     let app = api::describe(root, false).unwrap_or_default();
     map.select_scroll_views(plan, |plan| api::scrolling(plan, &app));
@@ -84,6 +91,7 @@ pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
+    let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let mut refusals = match api::admit(plan, &app) {
         Ok(_) => {
             let script = exact_core_plan::has_app_sources(plan);
@@ -95,13 +103,13 @@ pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<
         Err(refusals) => refusals,
     };
     refusals.extend(api::Art::collect(root, plan).err().unwrap_or_default());
-    refusals.extend(unnamed.map(api::Refusal::from));
+    refusals.extend(unnamed.or(streams.err()).map(api::Refusal::from));
     refusals
 }
 
-struct Package {
-    app: api::App,
-    runner: api::Runner,
+pub(super) struct Package {
+    pub(super) app: api::App,
+    pub(super) runner: api::Runner,
     /// It has a folder, which one process holds at a time.
     keeps: bool,
     bytes: Vec<u8>,
@@ -146,7 +154,7 @@ impl Package {
     }
 }
 
-fn compile(root: &Path, dev: bool) -> Result<Package, String> {
+pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
@@ -159,6 +167,7 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         all.join("\n")
     };
     let mut app = api::describe(root, dev)?;
+    app.streams = streams(root, &plan, dev)?;
     // The check also reads what a literal argument left out of the plan.
     if let Some((full, map)) = map.unpruned() {
         let mut full = full.clone();
@@ -402,11 +411,15 @@ fn zip(folder: &Path) -> Result<PathBuf, String> {
 
 pub(super) fn build(request: &Request) -> Outcome {
     build_inner(request).unwrap_or_else(|error| {
-        Outcome::refused(vec![Diagnostic::new(
-            ids::CHECK_FINDING,
-            format!("Windows build: {error}"),
+        Outcome::refused(vec![crate::module_error(
+            &request.cwd,
+            &error,
+            &request.argv,
         )
-        .lost("No package was produced.")])
+        .unwrap_or_else(|| {
+            Diagnostic::new(ids::CHECK_FINDING, format!("Windows build: {error}"))
+                .lost("No package was produced.")
+        })])
     })
 }
 
@@ -514,7 +527,8 @@ pub(super) fn dev(request: &Request) -> Outcome {
                 |p| format!("Run {}", p.display()),
             ),
         ),
-        Err(e) => Outcome::refused(vec![Diagnostic::new(ids::DEV_REFUSED, e)]),
+        Err(e) => Outcome::refused(vec![crate::module_error(&request.cwd, &e, &request.argv)
+            .unwrap_or_else(|| Diagnostic::new(ids::DEV_REFUSED, e))]),
     }
 }
 

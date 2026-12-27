@@ -23,7 +23,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     }
     if selected.imports_files() || selected.archive_plan.paste {
         swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
-@discardableResult @MainActor func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String]) -> Bool {
+@discardableResult @MainActor func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool {
   let host = AppModuleHost.owned(by: view)
   let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
   host.services = services
@@ -33,7 +33,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
 @MainActor func forgetPickedFiles(_ view: SessionView, _ directory: URL) {
   (AppModuleHost.attached(to: view)?.services as? ExactSDKHost)?.forgetPickedFiles(directory)
 }
-"#] else r#"@discardableResult @inline(__always) func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String]) -> Bool { false }
+"#] else r#"@discardableResult @inline(__always) func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool { false }
 @inline(__always) func forgetPickedFiles(_ view: SessionView, _ directory: URL) {}
 "#);
     }
@@ -53,7 +53,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
         offers && selected.archive_plan.images => [include_str!("../swift/ImageOriginal.swift")];
         !offers && selected.archive_plan.images => [r#"
 struct MacImageOriginal {
-  @inline(__always) mutating func source(_ files: ExactAppFiles, _ name: String) throws -> CGImageSource? { try files.source(name) }
+  @inline(__always) mutating func keep(_ files: ExactAppFiles, _ name: String, _ file: AppImageFile?) {}
   @inline(__always) func read(_ name: String) -> Data? { nil }
 }
 "#];
@@ -65,15 +65,7 @@ struct MacImageOriginal {
   finish: @escaping (NSMenuItem?) -> Void
 ) -> Bool { false }
 "#];
-        controls && offers => [include_str!("../swift/SelectButton.swift")];
-        controls && !offers => [if selected.keyboard_navigation {
-            r#"final class MacSelectButton: NSPopUpButton {
-  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
-}
-"#
-        } else {
-            "typealias MacSelectButton = NSPopUpButton\n"
-        }];
+        controls => [include_str!("../swift/SelectButton.swift")];
         modules => [notice(selected.archive_plan.development)];
         !modules => ["@inline(__always) func activateNativeModules(_ view: SessionView) {}\n",
             if selected.native_views { VIEW_ONLY_ACK } else { "@inline(__always) func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {}\n" }];

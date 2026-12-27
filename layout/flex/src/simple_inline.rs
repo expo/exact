@@ -15,6 +15,7 @@ mod support;
 use crate::alignment::{share_prefix, Packing};
 use crate::distribution::factor;
 use crate::geometry::*;
+use crate::item::keeps_width_at_a_height;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -109,7 +110,7 @@ fn solve_simple_flex_items(
             let mut am = 0u8;
             let mut m = [ZERO; 4];
             for side in 0..4 {
-                if cs.margin[side] == LengthValue::Auto {
+                if cs.margin[side].is_auto() {
                     am |= 1 << side;
                 } else {
                     m[side] = mv[side].unwrap_or(ZERO);
@@ -123,7 +124,7 @@ fn solve_simple_flex_items(
             (auto_margin & ((1 << 0) | (1 << 2))) != 0
         };
         let stretch = matches!(item_align, AlignItems::Stretch | AlignItems::Normal)
-            && cs.size[b] == LengthValue::Auto
+            && cs.size[b].is_auto()
             && !cross_auto;
         if !stretch && item_align == AlignItems::Baseline {
             cold_path();
@@ -168,7 +169,7 @@ fn solve_simple_flex_items(
         it.grow = cs.flex_grow;
         it.shrink = cs.flex_shrink;
 
-        let explicit = if cs.flex_basis == LengthValue::Auto {
+        let explicit = if cs.flex_basis.is_auto() {
             None
         } else {
             resolve_length(cs.flex_basis, item_basis[a], calc)
@@ -203,6 +204,9 @@ fn solve_simple_flex_items(
                     .map(|min_w| {
                         it.set_takes_widest(false);
                         it.set_takes_offer(min_w <= offer);
+                        if min_w > offer {
+                            it.nat_min_w = min_w - edges[0];
+                        }
                         it.clamp(0, min_w.max(offer))
                     }),
                     None => {
@@ -224,15 +228,12 @@ fn solve_simple_flex_items(
         it.cross_known = OptU::from_opt(cross_known);
         // A percentage basis that does not resolve is `content`, which leaves the item's own
         // size out (CSS Flexbox 1 §7.2.3).
-        if explicit.is_none() && cs.flex_basis != LengthValue::Auto && size[a].is_some() {
+        if explicit.is_none() && !cs.flex_basis.is_auto() && size[a].is_some() {
             cold_path();
             return None;
         }
-        let mut opt_base = explicit.or_else(|| {
-            (cs.flex_basis == LengthValue::Auto)
-                .then_some(specified)
-                .flatten()
-        });
+        let mut opt_base =
+            explicit.or_else(|| (cs.flex_basis.is_auto()).then_some(specified).flatten());
         if opt_base.is_none() {
             if let (Some(r), Some(tc)) = (pref_ratio, cross_known) {
                 cold_path();
@@ -278,14 +279,16 @@ fn solve_simple_flex_items(
                     ratio_minimum(r, cs, edges, a, cross_known, min[b], max, size[a]);
             }
             // A height given to the row later gives the box its width, or its least width.
-            proved &= a != 0 || !stretch || opt_base.is_some() && !automatic_min;
+            proved &= a != 0 || !stretch || keeps_width_at_a_height(cs, false, opt_base.is_some());
         }
         it.set_needs_auto_min(
             automatic_min && (has_kids || (leaf_src.is_some() && opt_base.is_some())),
         );
 
-        // Sole flexible item skips intrinsic/base measurement altogether.
+        // Sole flexible item skips intrinsic/base measurement altogether. A column as wide as its
+        // content reads the natural width of an image.
         let is_sole_flex = sole_flex == Some(ch)
+            && !(col_max_content && cs.leaf_sizing.is_replaced())
             && opt_base.is_none()
             && !automatic_min
             && pref_ratio.is_none()
@@ -301,7 +304,10 @@ fn solve_simple_flex_items(
                 if cs.leaf_sizing.is_replaced() {
                     return None;
                 }
-                let grows = single_line && factor(cs.flex_grow) > 0. && c_inner[a].is_some();
+                // Beside other items, the minimum counts where a wrapping line breaks. For a
+                // container, each edit inside would compare the widths of all it holds.
+                let one_line = single_line || a == 0 && !has_kids && kids.len() == 1;
+                let grows = one_line && factor(cs.flex_grow) > 0. && c_inner[a].is_some();
                 if grows {
                     lines[0].unmeasured = true;
                 }
@@ -360,8 +366,8 @@ fn solve_simple_flex_items(
                         epoch: cinfo.epoch,
                         env: space.env,
                         percent_basis: item_basis,
-                        ignore_inline_bounds: cs.min_size[0] != LengthValue::Auto
-                            || cs.max_size[0] != LengthValue::Auto,
+                        ignore_inline_bounds: !cs.min_size[0].is_auto()
+                            || !cs.max_size[0].is_auto(),
                         max_content_only: true,
                         ..Default::default()
                     };
@@ -393,7 +399,7 @@ fn solve_simple_flex_items(
                 if a == 0
                     && (cs.flex_grow > 0.
                         || !cs.size[0].is_auto_or_intrinsic()
-                        || !(px_min || cs.min_size[0] == LengthValue::Auto))
+                        || !(px_min || cs.min_size[0].is_auto()))
                 {
                     return None;
                 }
@@ -403,7 +409,7 @@ fn solve_simple_flex_items(
                     && (max[0].is_some()
                         || px_min
                         || cdeps.percentage[0] != 0
-                        || cs.size[0] != LengthValue::Auto
+                        || !cs.size[0].is_auto()
                         || (cs.display == Display::Block
                             && !crate::item::natural_width_item(tree, ctx.arena, ch, cs)))
                     && cdeps.calc[0] == 0
@@ -455,7 +461,7 @@ fn solve_simple_flex_items(
                     if let Some(cb) = cross_known {
                         probe_space.fixed[b] = Some((cb, Definite(true)));
                         probe_space.available[b] = Available::Definite(cb);
-                    } else if let Some(v) = offer {
+                    } else if let Some(v) = offer.filter(|_| b == 0 || c_definite[1]) {
                         // A non-stretched column item needs its fitted width before layout.
                         if b == 0 && !stretch {
                             return None;
@@ -733,7 +739,7 @@ fn solve_simple_flex_items(
             if it.is_container() {
                 let reuse = guard.ids[idx].is_some()
                     && it.prebuilt_size[a] == main_border
-                    && stands_at_its_size(it, a, m, ctx, cold)
+                    && stands_at_its_size(it, guard.ids[idx], a, m, ctx, cold)
                     && !reads_main(it, a, ctx, cold)
                     || settled == Some(idx);
                 if reuse {
@@ -872,13 +878,14 @@ fn solve_simple_flex_items(
                 b,
                 unit(i64::from(final_line_cross.raw()) - it.margin_sum(b)),
             );
-            let became_definite = |it: &SimpleItem| {
+            let became_definite = |it: &SimpleItem, cold: &ColdContext<'_>| {
                 !it.cross_known.is_some()
                     && reads_incoming_percent(ctx, cold, it.node, b, b == 1 && !it.max[1].is_some())
             };
             if final_cross == it.prebuilt_size[b]
-                && (it.cross_known.is_some() || stands_at_its_size(it, b, m, ctx, cold))
-                && !became_definite(it)
+                && (it.cross_known.is_some()
+                    || stands_at_its_size(it, guard.ids[idx], b, m, ctx, cold))
+                && !became_definite(it, cold)
             {
                 continue;
             }
@@ -892,7 +899,7 @@ fn solve_simple_flex_items(
                 && it.prebuilt_size[1] == it.target + it.edges[1];
             let reads_height = content_height
                 && (reads_main(it, a, ctx, cold)
-                    || c_definite[1] && !stands_at_its_size(it, 1, m, ctx, cold));
+                    || c_definite[1] && !stands_at_its_size(it, guard.ids[idx], 1, m, ctx, cold));
             let relines = || b == 0 && !single_line && breaks_at_new_width(it, ctx, cold);
             if reads_height || relines() {
                 return None;

@@ -133,7 +133,8 @@ pub enum WindowIntent {
         reuse: bool,
         issued_epoch: u64,
     },
-    /// Internal-only close request (emitted on secondary guarded windows when auth-fence fires).
+    /// Closes this window. An action asks with `close()`. A sign-out in another window asks the
+    /// secondary windows of a guarded app with `force`.
     Close { force: bool, issued_epoch: u64 },
 }
 
@@ -235,6 +236,12 @@ pub enum Event {
     Reveal {
         node: Node,
     },
+    /// Move a scroller's content along both axes, as a finger in an authored test does.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Pan {
+        node: Node,
+        by: [f64; 2],
+    },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
     /// An event that an authored test sends as a native view.
@@ -282,14 +289,20 @@ pub enum TouchPhase {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FieldAction {
-    Focus,
+    /// The node and generation of the element that had the focus, if it is known.
+    Focus(Option<(Node, u32)>),
     Change(String),
-    Blur,
+    /// The node and generation of the element that takes the focus, if there is one.
+    Blur(Option<(Node, u32)>),
     Submit,
     Control(ControlEdit),
+    /// The start or the end of a press on a shown range.
+    #[cfg(feature = "contact-input")]
+    Contact(Box<Contact>),
     Choose(Box<FieldChoice>),
-    /// The session's Picked metadata. Only the presenting window can resolve its handles.
-    Files(String),
+    /// The session's Picked metadata, an empty string when the copy failed, or None when the
+    /// person cancelled. Only the presenting window can resolve the handles.
+    Files(Option<String>),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
     Hover(bool),
@@ -304,7 +317,8 @@ pub struct MouseRelease {
     pub client: [f32; 2],
     /// Present when the host places the control itself, relative to its border box.
     pub border: Option<[f32; 2]>,
-    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta, bits 4 and 5 the [`PointerType`], and
+    /// bits 6 and 7 Caps Lock and Num Lock.
     pub modifiers: u8,
     pub detail: u32,
 }
@@ -319,12 +333,37 @@ impl MouseRelease {
 
     pub fn valid(self) -> bool {
         self.detail > 0
-            && self.modifiers <= 15
+            && self.modifiers >> 4 & 3 <= PointerType::Pen as u8
             && self.client.into_iter().all(f32::is_finite)
             && self
                 .border
                 .is_none_or(|p| p.into_iter().all(f32::is_finite))
     }
+}
+
+/// The start or the end of a press that a host tells an app.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Contact {
+    pub edge: ContactEdge,
+    pub at: MouseRelease,
+    pub pointer: PointerType,
+    /// From 0 to 1.
+    pub pressure: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContactEdge {
+    Down,
+    Up,
+    /// The system or the app ended the press.
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PointerType {
+    Mouse,
+    Touch,
+    Pen,
 }
 
 /// A displayed command button, or a dismissal request addressed to the
@@ -342,7 +381,12 @@ pub struct DialogInput {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ControlEdit {
     Toggle,
-    Adjust { value: f64, commit: bool },
+    Adjust {
+        value: f64,
+        commit: bool,
+    },
+    /// The end of a drag. Its adjustments already sent `input`, so only `change` follows.
+    Commit(f64),
 }
 
 /// The displayed option. Equal titles or values need not identify the same child.
@@ -353,6 +397,16 @@ pub struct FieldChoice {
     pub title: String,
     pub value: String,
     pub enabled: bool,
+}
+
+impl FieldChoice {
+    /// The title and the line under it. The compiler joins the two with a tab and a line break.
+    pub fn lines(&self) -> (&str, Option<&str>) {
+        match self.title.split_once("\t\n") {
+            Some((title, line)) => (title, Some(line)),
+            None => (&self.title, None),
+        }
+    }
 }
 
 /// Milliseconds on the session clock at input admission.
@@ -857,8 +911,9 @@ pub trait Engine {
     /// even if `before` is past it. A reader requesting a forgotten index starts
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
-    /// The next refusal by the step limit that the host has not logged, each value's only once.
-    /// A reply causes most of them, and a refused reply shows nothing but `failed` on the screen.
+    /// The next line for a development log that the host has not logged, each only once: a refusal
+    /// by the step limit, or a `visibleKeys` whose list has keys of another type. A reply causes
+    /// most of the refusals, and a refused reply shows nothing but `failed` on the screen.
     fn next_limit(&mut self) -> Option<String> {
         None
     }
@@ -876,7 +931,9 @@ pub struct Deadline {
     pub at_ms: f64,
     /// The session clock as the last turn left it.
     pub now_ms: f64,
-    /// How late a wake may come: the timers' declared tolerance.
+    /// How late a wake may come: the timers' declared tolerance. An armed frame timer's is
+    /// one frame, once [`Deadlines::present_frames`] has been told how long that is, and the
+    /// host wakes it at the display's first frame from `at_ms` on.
     pub tolerance_ms: f64,
 }
 
@@ -929,6 +986,13 @@ pub struct ClockFiring {
 pub struct LiveClockStep {
     pub cutoff_ms: f64,
     pub samples: Vec<f64>,
+    /// The display's frame that paced the frame timers, or zero for their 60 Hz beat.
+    #[serde(default, skip_serializing_if = "no_frame")]
+    pub frame_ms: f64,
+}
+
+fn no_frame(frame_ms: &f64) -> bool {
+    *frame_ms == 0.
 }
 
 /// The portion of a wake that ran as one turn.
@@ -1044,6 +1108,10 @@ pub trait Deadlines: Engine {
     /// clock receiver selected holds a clock lent before `open` and uses it from the first
     /// turn. Other sessions refuse a lend before `open`.
     fn live_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Verdict;
+    /// Pace `every(frame)` by the host's display, whose frames are `interval_ms` apart. The host
+    /// calls it again when that changes. Zero means that no display presents the session: its
+    /// frame timers beat at 60 Hz, as they do before the first call.
+    fn present_frames(&mut self, interval_ms: f64) -> Verdict;
     /// Timing query for display and tooling. A callback carries [`ArmedDeadline`].
     fn deadline(&self) -> Option<Deadline>;
     /// Read the current arm, or `None` when no wake may be armed or the engine has no captured
@@ -1237,7 +1305,8 @@ pub trait KeptAnswers: Engine {
     /// `Refusal` (fix: call `open`).
     fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal>;
     /// The whole image to store in place of the last, once a committed turn since the last
-    /// take changed a kept answer; `None` otherwise. Never per frame.
+    /// take changed a kept answer; `None` otherwise. Never per frame. No bytes mean that nothing
+    /// is kept any more: the host stores them for every window, and an image only for the primary one.
     fn take_kept(&mut self) -> Option<Vec<u8>>;
 }
 

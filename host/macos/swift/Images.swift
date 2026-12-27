@@ -91,6 +91,8 @@ private func fittedSize(_ natural: CGSize, in box: CGSize, fit: UInt32) -> CGSiz
 
 final class MacLoadedImage {
   var original = MacImageOriginal()
+  /// For an `app:/` picture whose file nothing wrote to during the read.
+  var file: AppImageFile?
   let cgImage: CGImage
   let natural: CGSize
   let decodedOnMain = Thread.isMainThread
@@ -653,9 +655,15 @@ final class MacImageLoader {
     done: @escaping (Result<MacLoadedImage, Error>) -> Void
   ) {
     let appFile = relPath.utf8.starts(with: "app:/".utf8)
+    let kept = CacheKey(relPath, pixels, fit, bundled: true)
+    // The app can write to its own file or replace it. The pixels of one count only while the
+    // file they were read from is still there, unchanged.
+    if let cached = cachedImage(kept) {
+      if cached.file?.isCurrent != false { return done(.success(cached)) }
+      if let old = decoded[kept] { evict(old) }
+    }
     // A file can change while another request for the same path is in flight.
-    let key = CacheKey(appFile ? "app:/\(UUID())" : relPath, pixels, fit, bundled: true)
-    if !appFile, let cached = cachedImage(key) { return done(.success(cached)) }
+    let key = appFile ? CacheKey("app:/\(UUID())", pixels, fit, bundled: true) : kept
     assetWaiters[key, default: []].append(done)
     guard assetWaiters[key]?.count == 1 else { return }
     let queue = appFile ? diskQueue : decodeQueue
@@ -663,9 +671,12 @@ final class MacImageLoader {
       guard let self else { return }
       let result = Result {
         let source: CGImageSource?
-        var original = MacImageOriginal()
+        var (original, file) = (MacImageOriginal(), nil as AppImageFile?)
         if appFile {
-          source = try original.source(self.appFiles, relPath)
+          let (bytes, read) = try self.appFiles.imageBytes(relPath)
+          file = read
+          original.keep(self.appFiles, relPath, read)
+          source = ImagePixels.source(bytes)
         } else {
           guard let dir = Bundle.main.resourceURL else { throw CocoaError(.fileNoSuchFile) }
           let svg = relPath.suffix(4).lowercased() == ".svg"
@@ -683,12 +694,15 @@ final class MacImageLoader {
               Data(contentsOf: dir.appendingPathComponent(relPath), options: .mappedIfSafe))
         }
         let loaded = try Self.decodeCGImage(source, pixels: pixels, fit: fit)
-        loaded.original = original
+        (loaded.original, loaded.file) = (original, file)
         return loaded
       }
       DispatchQueue.main.async {
         let waiters = self.assetWaiters.removeValue(forKey: key) ?? []
-        if !appFile, case .success(let img) = result { self.remember(img, key) }
+        // No later view could use the pixels of a file that has changed since its read.
+        if case .success(let img) = result, !appFile || img.file?.isCurrent == true {
+          self.remember(img, kept)
+        }
         for waiter in waiters { waiter(result) }
       }
     }
@@ -892,7 +906,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let pixels = CGSize(
       width: ceil(max(64, size.width > 0 ? size.width : 256) * displayScale),
       height: ceil(max(64, size.height > 0 ? size.height : 256) * displayScale))
-    let target = RasterTarget(pixels: pixels, fit: fit)
+    // The canonical renderer resamples every picture from its own pixels, which `fit: none` keeps.
+    let target = RasterTarget(pixels: pixels, fit: macosIsCanonical ? 4 : fit)
     guard target != rasterTarget else { return }
     rasterTarget = target
     loadRaster()
@@ -995,7 +1010,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let icon = macTemplateIcon(name, drawing.pointSize)
     guard
       let img = icon
-        ?? NSImage(systemSymbolName: symbolName, accessibilityDescription: axLabel)?
+        ?? symbolNamed(
+          symbolName, { NSImage(systemSymbolName: $0, accessibilityDescription: axLabel) })?
         .withSymbolConfiguration(cfg)
     else {
       if currentImage == nil { onNatural?(nil) }
@@ -1064,6 +1080,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
 
   func applyBoxChrome(_ paint: ExactScenePaint?, dark: Bool) {
+    if macosIsCanonical { return }
     applySurfacePaint(paint, dark: dark, curve: .circular)
     updateClip()
   }
@@ -1091,7 +1108,16 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     }
   }
 
+  /// Gives the canonical renderer the decoded picture, once this view is on a page.
+  func givePicture() {
+    guard kind != 2, let currentImage else { return }
+    let above = sequence(first: self as NSView, next: \.superview)
+    guard let host = above.first(where: { $0 is SessionView }) as? SessionView else { return }
+    giveMacCanonical(host, source, currentImage)
+  }
+
   private func applyImageLayer() {
+    if macosIsCanonical { return givePicture() }
     if imageLayer.frame != bounds { imageLayer.frame = bounds }
     // The layer already holds the tinted pixels. Layout only changes how they fit.
     if let cg = currentImage, kind != 2, let tint = tintColor?.cgColor {

@@ -1,10 +1,13 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
-use exact_plan_analysis::device::ICLOUD_GRANTS;
+pub use exact_plan_analysis::device::ICLOUD_DOCUMENTS;
+pub use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "../../packages/background/src/identity.rs"]
+pub mod background;
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
 #[path = "../../packages/clipboard/src/identity.rs"]
@@ -29,11 +32,11 @@ pub mod test_permission;
 mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
-    ios_calls_requested, ios_entitlements, requests_background_audio, signs_entitlements,
-    AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
+    ios_calls_requested, ios_entitlements, refused_background_modes, requests_background_audio,
+    signs_entitlements, AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 mod info_keys;
-pub use info_keys::info_keys;
+pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
 pub mod install;
 pub mod linked;
 mod linux;
@@ -213,6 +216,9 @@ pub fn approves(manifest: &Value, name: &str) -> bool {
     if name == local_network::GRANT {
         return service_types(manifest).next().is_some();
     }
+    if name == PROCESS_RUN {
+        return programs(manifest).next().is_some();
+    }
     grant_lines(manifest).any(|line| {
         line == name
             || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
@@ -224,6 +230,20 @@ pub fn service_types(manifest: &Value) -> impl Iterator<Item = &str> {
     grant_lines(manifest)
         .filter_map(|line| line.strip_prefix(local_network::GRANT)?.strip_prefix(' '))
         .filter(|ty| exact_grants::is_service_type(ty))
+}
+
+/// Lets a module start the programs that the app's grant names, as in `process.run git node`.
+pub const PROCESS_RUN: &str = "process.run";
+/// The module of `exact module install process`.
+pub const PROCESS: &str = "local/process";
+/// The argument that says which program a call starts.
+pub const PROGRAM: &str = "command";
+
+/// The names and absolute paths of the programs that the app may start.
+pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
+    grant_lines(manifest)
+        .filter_map(|line| line.strip_prefix(PROCESS_RUN)?.strip_prefix(' '))
+        .flat_map(str::split_whitespace)
 }
 
 fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
@@ -319,255 +339,8 @@ pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     Ok(alias)
 }
 
-fn tree_inputs(
-    dir: &Path,
-    name: &str,
-    consulted: &mut BTreeSet<PathBuf>,
-    depth: u8,
-    target: Target,
-) -> Result<(), String> {
-    let generated = match target {
-        Target::Android => depth == 1 && matches!(name, "build" | ".gradle" | ".kotlin"),
-        Target::Web => name == "node_modules",
-        _ => matches!(name, ".build" | ".swiftpm"),
-    };
-    if name == ".git" || generated {
-        return Ok(());
-    }
-    if depth >= 64 {
-        return Err(format!(
-            "provider input path is too deep under {}",
-            dir.display()
-        ));
-    }
-    let candidate = dir.join(name);
-    if target == Target::Macos && matches!(depth, 3 | 4) && candidate.is_symlink() {
-        let framework = if depth == 3 {
-            dir
-        } else {
-            dir.parent().unwrap_or(dir)
-        };
-        if framework
-            .parent()
-            .is_some_and(|p| p.ends_with("macos/Frameworks/macosx"))
-        {
-            mac_framework_alias(&candidate)?;
-            consulted.insert(candidate);
-            return Ok(());
-        }
-    }
-    let path = child(dir, name)?;
-    if path.is_file() {
-        consulted.insert(path);
-        return Ok(());
-    }
-    for entry in path.read_dir().map_err(|e| e.to_string())? {
-        let name = entry
-            .map_err(|e| e.to_string())?
-            .file_name()
-            .into_string()
-            .map_err(|_| "non-UTF-8 provider file")?;
-        tree_inputs(&path, &name, consulted, depth + 1, target)?;
-    }
-    Ok(())
-}
-
-fn source_files(
-    root: &Path,
-    target: Target,
-    consulted: &mut BTreeSet<PathBuf>,
-) -> Result<Vec<String>, String> {
-    let mut paths = provider_files(root, target, target.as_str(), consulted)?;
-    if matches!(target, Target::Ios | Target::Macos) {
-        paths.extend(provider_files(root, target, "apple", consulted)?);
-        let mut names = BTreeSet::new();
-        for source in &paths {
-            if !names.insert(Path::new(source).file_name()) {
-                return Err(format!(
-                    "duplicate Swift filename {source:?} in shared and platform sources"
-                ));
-            }
-        }
-        let modules = root.parent().ok_or("missing modules directory")?;
-        if !paths.is_empty() && modules.join("Package.resolved").exists() {
-            consulted.insert(child(modules, "Package.resolved")?);
-        }
-    }
-    // A provider in the host's own folder comes first, so each host can have its own language.
-    if paths.is_empty() && !matches!(target, Target::Tvos | Target::Web) {
-        let library = rust::inputs(root)?;
-        if !library.is_empty() {
-            consulted.extend(library.into_iter().filter(|path| path.is_file()));
-            paths.push(rust::ENTRY.into());
-        }
-    }
-    paths.sort();
-    Ok(paths)
-}
-
-fn provider_files(
-    root: &Path,
-    target: Target,
-    folder: &str,
-    consulted: &mut BTreeSet<PathBuf>,
-) -> Result<Vec<String>, String> {
-    if !root.join(folder).try_exists().map_err(|e| e.to_string())? {
-        return Ok(vec![]);
-    }
-    let dir = child(root, folder)?;
-    let mut paths = vec![];
-    for entry in dir
-        .read_dir()
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-    {
-        let file = entry.map_err(|e| e.to_string())?;
-        let name = file
-            .file_name()
-            .into_string()
-            .map_err(|_| "provider file name must be UTF-8")?;
-        let pick = match target {
-            Target::Web => matches!(name.as_str(), "index.js" | "index.mjs" | "index.ts"),
-            Target::Android => name.ends_with(".kt"),
-            Target::Linux | Target::Windows if name == "lib.rs" => true,
-            Target::Linux | Target::Windows => {
-                return Err(format!(
-                    "{}: a provider written in Rust is one lib.rs, found {name:?}",
-                    dir.display()
-                ));
-            }
-            Target::Tvos => false,
-            _ => name.ends_with(".swift"),
-        };
-        if (folder != "apple"
-            && matches!(target, Target::Ios | Target::Macos)
-            && matches!(
-                name.as_str(),
-                "SDK" | "Frameworks" | "Resources" | "Package.resolved"
-            ))
-            || target == Target::Web
-            || (target == Target::Android && name == "SDK")
-        {
-            tree_inputs(&dir, &name, consulted, 0, target)?;
-        }
-        if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
-            let path = child(&dir, &name)?;
-            if !path.is_file() {
-                return Err(format!("invalid Metal input {name:?}"));
-            }
-            consulted.insert(path);
-        }
-        if target == Target::Android
-            && (name == "AndroidManifest.xml" || name.ends_with(".aar") || name.ends_with(".jar"))
-        {
-            let path = child(&dir, &name)?;
-            if !path.is_file() {
-                return Err(format!("invalid Android input {name:?}"));
-            }
-            consulted.insert(path);
-        }
-        if pick {
-            if !child(&dir, &name)?.is_file() || name.contains(['\n', '\r', '\\']) {
-                return Err(format!("invalid provider source {name:?}"));
-            }
-            paths.push(format!("{folder}/{name}"));
-        }
-    }
-    if target == Target::Web && paths.len() > 1 {
-        return Err(format!("{}: select one web entry file", dir.display()));
-    }
-    Ok(paths)
-}
-
-fn add_sources(
-    root: &Path,
-    targets: &[Target],
-    schema: &mut ModuleSchema,
-    consulted: &mut BTreeSet<PathBuf>,
-) -> Result<(), String> {
-    let provider = &mut schema.providers[0];
-    for target in Target::ALL {
-        let mut refusal = None;
-        // A declaration lists every host. Preserve a broken adapter's
-        // diagnostic there until the corresponding target is selected.
-        // The adapters of Linux and tvOS do not read them.
-        let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
-        let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
-        let files = if let Some(st) = keyed {
-            let remedy = match target {
-                Target::Linux => {
-                    "Linux has no streams, so declare a keyed `read` and refresh its resource"
-                }
-                _ => "Replace it with a parameterless revision stream and a keyed `read`",
-            };
-            refusal = Some(format!(
-                "`{}` cannot take stream arguments on {}. {remedy}.",
-                st.name,
-                target.as_str()
-            ));
-            vec![]
-        } else if targets.contains(&target) {
-            match apple::check_background_requirements(&schema.slices[0].grants, target)
-                .and_then(|_| source_files(root, target, consulted))
-            {
-                Ok(files) => files,
-                Err(reason) if targets.len() > 1 => {
-                    refusal = Some(reason);
-                    vec![]
-                }
-                Err(reason) => return Err(reason),
-            }
-        } else {
-            vec![]
-        };
-        let binding = files.first().cloned();
-        let supported = binding.is_some();
-        provider.targets.push(TargetSupport {
-            target,
-            supported,
-            min_os: None,
-            binding,
-            refusal_reason: refusal.or_else(|| {
-                (!supported).then(|| {
-                    let slug = &schema.package_id[6..];
-                    let places = schema.operations.iter().any(|op| op.name == "setBounds");
-                    if slug == "desktop-window" && places && target == Target::Linux {
-                        return "Wayland does not let an app place its window.".into();
-                    }
-                    let file = match target {
-                        Target::Tvos | Target::Web => String::new(),
-                        Target::Linux | Target::Windows => {
-                            format!("lib.rs or modules/{slug}/{}", rust::ENTRY)
-                        }
-                        _ => format!(" or modules/{slug}/{}", rust::ENTRY),
-                    };
-                    let mut reason = format!(
-                        "{} needs a {} implementation under modules/{slug}/{}/{file}",
-                        schema.package_id,
-                        target.as_str(),
-                        target.as_str()
-                    );
-                    if schema.views.iter().any(|view| view.name == "reading-text") {
-                        reason += ". `exact module install` has one for the web. On this host, show the sentence in a `text` without its readings.";
-                    }
-                    reason
-                })
-            }),
-            predicates: vec![],
-            receipt_class: ReceiptClass::Unattended,
-        });
-        if supported {
-            provider.default_for_targets.push(target);
-            consulted.extend(files.iter().map(|name| root.join(name)));
-            schema.slices[0]
-                .contributions
-                .push(BundleContribution::AdapterSources {
-                    target,
-                    paths: files,
-                });
-        }
-    }
-    Ok(())
-}
+mod provider_sources;
+use provider_sources::add_sources;
 
 struct Workspace {
     app: PathBuf,
@@ -797,6 +570,32 @@ pub fn android_permissions(
     Ok(names)
 }
 
+/// Whether an Android module records the location after the user leaves the app. The app grants
+/// that as it does on iOS.
+pub fn records_location(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[apple::RECORDING, "geolocation"])
+}
+
+/// Whether an Android module runs at each start of the process. The app grants that as on iOS.
+pub fn launches(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[LAUNCH])
+}
+
+/// Whether the module requires the first of these capabilities. The app must then approve each one
+/// that the module requires.
+fn approved_together(app: &Path, schema: &ModuleSchema, names: &[&str]) -> Result<bool, String> {
+    let grants = &schema.slices[0].grants;
+    let named = |grant: &GrantSpec, names: &[&str]| matches!(grant, GrantSpec::Capability { name } if names.contains(&name.as_str()));
+    if !grants.iter().any(|grant| named(grant, &names[..1])) {
+        return Ok(false);
+    }
+    let manifest = release::read_manifest(app)?;
+    for grant in grants.iter().filter(|grant| named(grant, names)) {
+        approved_capability(&manifest, &schema.package_id, grant)?;
+    }
+    Ok(true)
+}
+
 /// The archive entries that the app approves in `android.contributions`: each with the Maven
 /// coordinate of its library, or the library's path in its module.
 pub fn android_contributions(app: &Path) -> Result<BTreeSet<(String, String)>, String> {
@@ -918,17 +717,70 @@ pub fn vapid_encoding(key: &str) -> bool {
 }
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
+
+impl ModuleSchema {
+    /// Use a slice-specific remedy when a target excludes several different features.
+    pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
+        let reason = row.refusal_for_slice(slice)?;
+        if self.package_id != local::NOTIFICATIONS || !row.supported {
+            return Some(reason);
+        }
+        Some(match slice {
+            "settings" => "Remove notificationSettings() or use iOS or macOS.",
+            "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
+            "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
+            "badge" => "Use iOS, macOS or the web to set the number on an icon.",
+            "push" => "Use iOS, Android or the web for push registration.",
+            "events" => "Remove pushEvents() or use Android or the web.",
+            _ => return Some(reason),
+        }.into())
+    }
+}
+
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
+/// The clipboard writes' options that only some hosts take. The compiler records their presence.
+pub const CLIPBOARD_OPTIONS: [&str; 2] = [clipboard::SENSITIVE, clipboard::EXPIRES_IN];
+
+/// Whether only some hosts take this option of a package's calls, so that target admission needs
+/// its presence even when the app computes the value.
+pub fn records_presence(package: &str, option: &str) -> bool {
+    match package {
+        clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
+        media::PACKAGE_ID => media::VIDEO_OPTIONS.contains(&option),
+        NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
+        _ => false,
+    }
+}
+
+/// Whether a call that built this substitute passes an option whose presence the compiler records.
+pub fn passes(substitute: &str, option: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(substitute)
+        .is_ok_and(|v| v["declared"][option][0] == true)
+}
+
+/// The substitute of a clipboard write whose record is the text alone. It keeps which options the
+/// calls pass, for target admission.
+pub fn without_clipboard_options(substitute: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(substitute) else {
+        return substitute.into();
+    };
+    for part in ["bounds", "schemaWire"] {
+        if let Some(fields) = value.get_mut(part).and_then(|v| v.as_object_mut()) {
+            fields.retain(|name, _| !CLIPBOARD_OPTIONS.contains(&name.as_str()));
+        }
+    }
+    value.to_string()
+}
+
 /// Whether a call of the plan passes this option of `scheduleLocal`.
 pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     plan.modules.iter().any(|m| {
         provider_interface(plan.str(m.package)) == NOTIFICATIONS
-            && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
-                .is_ok_and(|v| v["declared"][option][0] == true)
+            && passes(plan.str(m.substitute), option)
     })
 }
 
@@ -940,6 +792,7 @@ pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
+const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
 
 /// A scoped name after `local/` is reserved for a linked provider.
@@ -952,6 +805,7 @@ pub fn provider_interface(id: &str) -> &str {
             | NOTIFICATIONS
             | MAPS
             | webview::PACKAGE_ID
+            | background::PACKAGE_ID
             | browser::PACKAGE_ID
             | clipboard::PACKAGE_ID
             | contacts::PACKAGE_ID
@@ -979,7 +833,8 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID
+            background::PACKAGE_ID
+            | browser::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
@@ -991,6 +846,11 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name) || name == media::PLAYBACK_LEVEL =>
+            {
+                Some((name, id))
+            }
+            clipboard::PACKAGE_ID
+                if matches!(name, clipboard::READ_TEXT | clipboard::HAS_WEB_URL) =>
             {
                 Some((name, id))
             }
@@ -1016,10 +876,10 @@ pub fn standalone_ios_refusals(
 
 /// Send a standard package's call to its linked provider.
 pub fn bind_provider(m: &mut contract_syntax::ModuleDecl) {
-    // The host writes the clipboard itself. A plan keeps one package for each extension, so the
-    // reader needs its own.
+    // The host writes plain text itself. A plan keeps one package for each extension, so the
+    // provider needs its own.
     if m.package == clipboard::PACKAGE_ID {
-        m.extension = "clipboard-read".into();
+        m.extension = "clipboard-calls".into();
     }
     m.package.insert_str(0, "local/");
 }
@@ -1027,7 +887,12 @@ pub fn bind_provider(m: &mut contract_syntax::ModuleDecl) {
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
     for m in &mut file.modules {
         let slice = request_slice(&m.request);
-        if slice.is_some_and(|slice| links_call(&m.package, slice, &m.declared, target)) {
+        // The compiler leaves a write of the text alone to the host.
+        let host_write = (m.package.as_str(), m.declared.as_str(), m.options.len())
+            == (clipboard::PACKAGE_ID, clipboard::WRITE_TEXT, 1);
+        if !host_write
+            && slice.is_some_and(|slice| links_call(&m.package, slice, &m.declared, target))
+        {
             bind_provider(m);
         }
     }
@@ -1039,28 +904,46 @@ pub fn request_slice(request: &str) -> Option<&str> {
     Some(slice)
 }
 
+/// Whether this call reads how loud an `audio` plays.
+pub fn reads_level(package: &str, declared: &str) -> bool {
+    provider_interface(package) == media::PACKAGE_ID && declared == media::PLAYBACK_LEVEL
+}
+
 /// Whether the target's host links a provider for this call of a standard package.
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
-        (media::PACKAGE_ID, media::VIDEO, name) => {
-            target == "ios" && media::VIDEO_CALLS.contains(&name)
+        (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
+        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
+        (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
+        | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
+            matches!(target, "ios" | "android")
         }
-        (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => target == "ios",
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-        | (local_network::PACKAGE_ID, local_network::CORE, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
+        }
+        (local_network::PACKAGE_ID, local_network::CORE, _) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
+        }
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT | clipboard::WRITE_PNG) => {
+            target == "android"
+        }
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
             matches!(target, "android" | "linux")
         }
+        (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
+        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => target == "linux",
+        (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
@@ -1073,6 +956,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => matches!(target, "ios" | "macos"),
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
             matches!(target, "ios" | "macos")
         }
@@ -1103,6 +988,20 @@ fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>)
         .collect();
 }
 
+pub fn background_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(background::SYNC, background::CALLS)],
+        include_bytes!("../../registry/declarations/background.json"),
+    )
+}
+
 pub fn browser_provider(
     plan: &exact_plan::Plan,
     id: &str,
@@ -1117,22 +1016,70 @@ pub fn browser_provider(
     )
 }
 
-/// The operation carries the grant, because the other operations of its slice write.
+/// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
+/// native sanitizer.
+pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
+    plan.modules.iter().any(|m| {
+        let id = plan.str(m.package);
+        id.starts_with("local/")
+            && provider_interface(id) == clipboard::PACKAGE_ID
+            && plan.str(m.declared) == call
+    })
+}
+
+/// Keeps only the calls of the plan. Each carries its own grant, because the calls of one slice
+/// need different ones.
 pub fn clipboard_provider(
     plan: &exact_plan::Plan,
     id: &str,
     schema: ModuleSchema,
+    target: Target,
 ) -> Result<ModuleSchema, String> {
+    use clipboard::*;
+    let calls = [
+        (CORE, READ_TEXT),
+        (CORE, WRITE_TEXT),
+        (CORE, WRITE_HTML),
+        (CORE, WRITE_PNG),
+        (LINK, WRITE_URL),
+        (KINDS, CHANGES),
+        (DETECT, HAS_WEB_URL),
+    ];
+    let rows = || plan.modules.iter().filter(|m| plan.str(m.package) == id);
+    let called = |slice| -> Vec<&str> {
+        let linked = calls.into_iter().filter(|(of, name)| {
+            *of == slice
+                && links_call(PACKAGE_ID, slice, name, target.as_str())
+                && rows().any(|m| plan.str(m.declared) == *name)
+        });
+        linked.map(|(_, name)| name).collect()
+    };
+    let (core, link, kinds) = (called(CORE), called(LINK), called(KINDS));
+    let detect = called(DETECT);
     let mut schema = linked_slice(
         plan,
         id,
         schema,
-        &[(clipboard::CORE, &[clipboard::READ_TEXT])],
+        &[
+            (CORE, &core),
+            (LINK, &link),
+            (KINDS, &kinds),
+            (DETECT, &detect),
+        ],
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
-    schema.slices[0].grants = schema.operations[0].grants.clone();
-    // A read changes nothing that another read must wait for.
-    schema.operations[0].resources.clear();
+    for slice in &mut schema.slices {
+        let calls = schema.operations.iter().filter(|op| op.slice == slice.name);
+        let grants: BTreeSet<_> = calls.flat_map(|op| op.grants.iter().cloned()).collect();
+        slice.grants = grants.into_iter().collect();
+    }
+    // Each call reads or replaces the whole clipboard at once, so none waits for another. Android's
+    // calls run on a pool, so its writes do.
+    for op in &mut schema.operations {
+        if target != Target::Android || op.name == READ_TEXT {
+            op.resources.clear();
+        }
+    }
     Ok(schema)
 }
 
@@ -1243,6 +1190,7 @@ pub fn reminder_provider(
             ("local", &[SCHEDULE]),
             ("dismiss", &[CANCEL]),
             ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
+            ("events", &[PUSH_EVENTS]),
         ],
         include_bytes!("../../registry/declarations/notifications.json"),
     )
@@ -1256,8 +1204,12 @@ pub fn recording_schema(
 ) -> Result<ModuleSchema, String> {
     let mut allowed: Vec<(&str, &[&str])> =
         vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
-    if target == Target::Ios {
-        allowed.push((media::VIDEO, media::VIDEO_CALLS));
+    match target {
+        Target::Ios => allowed.push((media::VIDEO, media::VIDEO_CALLS)),
+        Target::Android => allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO])),
+        _ => {}
+    }
+    if matches!(target, Target::Ios | Target::Android) {
         allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));
     }
     linked_slice(

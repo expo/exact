@@ -10,10 +10,10 @@ use exact_core_plan::native_tables::{
     is_alertdialog_role, is_popover_command, is_popover_hide_action, is_show_modal_command,
     panel_commands, uikit_admits_popover_close, uikit_refuses_popover_root,
 };
-use exact_core_plan::{closed_string_words, BindingKey, Mounts};
+use exact_core_plan::{binding_literal_value, closed_string_words, BindingKey, Mounts};
 use exact_plan::{
-    ArmsId, BindingsRow, ComponentDefsId, NodesId, NodesRow, Opcode, Plan, RegionKind, Stdlib,
-    StrId,
+    ArmsId, BindingsId, BindingsRow, ComponentDefsId, NodesId, NodesRow, Opcode, Plan, RegionKind,
+    Stdlib, StrId,
 };
 use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -525,18 +525,23 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             && word(id, AccessibilityRole).as_deref() == Some("link")
             && handles(&n, EventKind::Contextmenu)
     };
-    // A button's tap runs its action, and a hold opens its menu.
+    // A button's tap runs its action, and a hold opens its menu. A tab can also run a `contextmenu`
+    // action first.
+    let tab = |id| word(id, AccessibilityRole).as_deref() == Some("tab");
     let holds = |id: NodesId| {
         let n = plan.node(id);
         let face = n.node_type == NodeType::Pressable as u8
-            && word(id, AccessibilityRole).as_deref() == Some("button");
+            && matches!(
+                word(id, AccessibilityRole).as_deref(),
+                Some("button" | "tab")
+            );
         (is_button(plan, &n) || face)
             && has(id, ContextPopover)
             && [Commandfor, Command, Popover, Popovertarget, Href]
                 .iter()
                 .all(|&key| !has(id, key))
             && handles(&n, EventKind::Press)
-            && !handles(&n, EventKind::Contextmenu)
+            && (tab(id) || !handles(&n, EventKind::Contextmenu))
     };
     let contexts: Vec<_> = ids()
         .filter(|&id| {
@@ -702,6 +707,8 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 child_ids(route).contains(&p)
                     && !drawn(p)
                     && (has(p, ToolbarPlacement)
+                        // A tablist asks for a sidebar with this word, and not for a toolbar.
+                        && word(p, AccessibilityRole).as_deref() != Some("tablist")
                         || bar
                             && prop(p, SemanticTag)
                                 .is_some_and(|b| !all_closed_words(plan, &b, |s| s != "header")))
@@ -863,7 +870,8 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 let button = || {
                     names(id, key(id))
                         && opens(id)
-                        && word(id, AccessibilityRole).as_deref() == Some("button")
+                        && (tab(id) && holds(id)
+                            || word(id, AccessibilityRole).as_deref() == Some("button"))
                         && !mounts.ancestors(&plan.node(id)).into_iter().any(menu)
                 };
                 !in_bar(id) && (link() || button()) && mounted_with(id)
@@ -1289,6 +1297,44 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
         refused,
         invalid_command,
     }
+}
+
+/// The image names that a menu drops. UIKit names a row by its texts, or by its `aria-label`.
+pub fn unread_image_names(
+    plan: &Plan,
+    inactive_site: fn(&Plan, NodesId) -> bool,
+) -> Vec<(NodesId, BindingsId)> {
+    use PropId::*;
+    if !uses_any_prop(plan, &[Popover]) {
+        return Vec::new();
+    }
+    let mut built = Default::default();
+    let mounts = Mounts::new(plan, &mut built);
+    let menus = menu_nodes(&mounts, inactive_site);
+    let is_menu =
+        |id: NodesId| menus.contains(&id) && last_prop(plan, &plan.node(id), Popover).is_some();
+    let named = |node: &NodesRow, id: BindingsId| {
+        let b = plan.binding(id);
+        let hidden = last_prop(plan, node, AccessibilityElementsHidden).is_some_and(|b| {
+            binding_literal_value(plan, &b) == Some(exact_plan::Value::Bool(true))
+        });
+        b.is_prop(AccessibilityLabel) && !hidden && !all_closed_words(plan, &b, str::is_empty)
+    };
+    let mut names = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let row = node
+            .parent
+            .filter(|row| node.node_type == NodeType::Image as u8 && menus.contains(row))
+            .map(|row| plan.node(row));
+        if row.is_some_and(|row| {
+            last_prop(plan, &row, AccessibilityLabel).is_none()
+                && mounts.ancestors(&row).into_iter().any(is_menu)
+        }) {
+            let name = node.bindings.iter().find(|&id| named(&node, id));
+            names.extend(name.map(|name| (NodesId(index as u32), name)));
+        }
+    }
+    names
 }
 
 #[cfg(test)]

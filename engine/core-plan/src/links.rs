@@ -315,10 +315,13 @@ impl RouteLinks {
 pub struct ClipUnit {
     pub horizontal_ports: Option<fn(&Plan, &[usize]) -> Vec<bool>>,
     pub axes: fn(&Plan, &exact_plan::NodesRow) -> [bool; 2],
+    /// Whether a node chooses between showing and clipping its overflow.
+    pub choice: Option<fn(&Plan, &exact_plan::NodesRow) -> bool>,
 }
 pub const CLIPS: &ClipUnit = &ClipUnit {
     axes: sites::clip_axes,
     horizontal_ports: None,
+    choice: None,
 };
 
 pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
@@ -326,6 +329,16 @@ pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
         &ClipUnit {
             horizontal_ports: Some(sites::horizontal_ports::<LISTS>),
             ..*CLIPS
+        }
+    }
+}
+
+/// The bound axes of an app that also has a [`sites::clip_choice`].
+pub const fn chosen_clips<const LISTS: bool>() -> &'static ClipUnit {
+    const {
+        &ClipUnit {
+            choice: Some(sites::clip_choice),
+            ..*bound_clips::<LISTS>()
         }
     }
 }
@@ -353,6 +366,13 @@ pub struct KeptLinks {
     pub occurrences: RegionOccurrences,
     pub occurrence: RegionOccurrence,
 }
+
+/// The entries that keep the rows of the root's lists among its other content.
+#[derive(Clone, Copy)]
+pub struct RootLists(pub(crate) &'static state::rows::Fns);
+
+pub(crate) const ROOT_LISTS: RootLists = RootLists(&state::rows::beside::FNS);
+
 pub type RegionOccurrences = fn(
     &dyn Any,
     &Plan,
@@ -429,6 +449,7 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     },
     descriptions: None,
     kept: None,
+    beside: None,
 };
 /// The region link with kept rows, for a plan with a keyed region.
 pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
@@ -442,6 +463,7 @@ pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
             forest(program)?.occurrence(row, scope, live, hook)
         },
     }),
+    beside: Some(ROOT_LISTS),
     ..REGIONS
 };
 /// [`REGIONS`] with the plan's [`crate::unread_rows`] and the bits for

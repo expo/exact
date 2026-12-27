@@ -114,6 +114,7 @@ extension SessionView {
 
     if snapshot == nil { snapshot = Snapshot() }
     guard let snapshot else { return }
+    let heldInGroup = MacKeyGroups.hold(self)
     if !removed.isEmpty { batchRecycleAllowed = rowRecycleAllowed }
     defer { batchRecycleAllowed = nil }
     let recyclePlan = prepareMacRowRecycle(snapshot, revision, removed)
@@ -271,9 +272,12 @@ extension SessionView {
     }
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
+    let rests = SnapRests(self, snapshot, revision)
     captureAppListRows(self, revision)
     let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     accessibilityRoots += try snapshot.apply(revision)
+    applyMacCanonical(self, revision, snapshot)
+    defer { showMacCanonical(self) }
     // A view that changed under another page took its inert state.
     inertRoots += covered.filter { snapshot.node($0) != nil && !snapshot.inert($0) }
     // A delta can leave rows from any earlier revision in the snapshot.
@@ -351,7 +355,7 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = revision.presented
+      let presented = withLanguages(revision.presented, revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -392,7 +396,9 @@ extension SessionView {
       }
       // Listeners and menus still need every descendant. Reparented or resnapped
       // views and owners of changed rows take the full configuration path.
-      if !inertRoots.isEmpty { focusTopologyChanged = true }
+      if !inertRoots.isEmpty || (MacKeyGroups.enabled && !accessibilityRoots.isEmpty) {
+        focusTopologyChanged = true
+      }
       if inertRoots.isEmpty && accessibilityRoots.isEmpty {
         touched = set
       } else {
@@ -472,6 +478,7 @@ extension SessionView {
         (view as? SceneTextView)?.backgroundTransition.active == false
           || (type(of: view) == SceneBoxView.self
             && (view as? SceneBoxView)?.backgroundTransition.active == false),
+        !macPanChanged(view, snapshot, id),
         !view.isHidden, !macScaleCollapsed(snapshot, id)
       {
         continue
@@ -495,6 +502,7 @@ extension SessionView {
       }
       if !fresh || macHasTitle(snapshot, id) { applyMacTitle(view, snapshot, id) }
       if !fresh || macHasPointerTarget(snapshot, id) { applyMacPointerTarget(view, snapshot, id) }
+      applyMacWindowRegion(view, snapshot, id)
       syncMacLeafPad(view, snapshot, id, node)
       if prevZ != nextZ, let parent = view.superview { markDirtyParent(parent) }
     }
@@ -610,7 +618,7 @@ extension SessionView {
     detachDemotedViews()
     placementScale = grid.scale
     if (whole && !firstMount) || snapshot.hasTable(.site) {
-      applyMacGroupedLines(self, snapshot, placementIds)
+      applyMacGroupedLines(self, snapshot, placementIds, revision.sites)
     }
     // List height alone leaves the section slots and the inherited background intact.
     // A placed section or header still invalidates its own list.
@@ -656,6 +664,7 @@ extension SessionView {
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
+    rests.restore(self, snapshot)
     positions.apply(self, revision, touched, mounted: newlyMountedIds)
     followAppNamedBoxes(self, snapshot)
     drainMacWorldCommands(self)
@@ -664,6 +673,7 @@ extension SessionView {
 
     if focusTopologyChanged {
       keyViewLoopDirty = true
+      MacKeyGroups.recover(heldInGroup, self)
       // AppKit moves a focus ring with the frame of its view. An inline link has an empty one.
       if macosHasLinks, MacInlineRuns.enabled,
         let link = macInputWindow(self)?.firstResponder as? SceneLinkTextView, link.bounds.isEmpty
@@ -1079,9 +1089,10 @@ extension SessionView {
         clamp: Int(clampInfo.clamp),
         ellipsis: macTextEllipsis(clampInfo.overflow),
         keepsEnd: macosHasMiddleEllipsis && macTextKeepsEnd(clampInfo.overflow),
+        tightening: tightens(clampInfo.numeric),
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
-        smoothing: MacSmoothing(snapshot, id))
+        smoothing: MacSmoothing(snapshot, id), language: textLanguage(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
@@ -1126,7 +1137,7 @@ extension SessionView {
         let value = authored.flatMap {
           $0.state & macValuedMask != 0 ? Double($0.value) / 1_000_000 : nil
         }
-        progress.configureProgress(value)
+        progress.configureProgress(value, rtl: node.flags & SceneFlag.layoutRtl != 0)
         role = value == nil ? .busyIndicator : .progressIndicator
         subrole = nil
       }
@@ -1170,6 +1181,8 @@ extension SessionView {
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
           stack?.show(face, snapshot, &fonts)
+          if stack == nil { showLanguage(face, snapshot, owner) }
+          shrinkMacTitle(face, snapshot, id)
           tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
@@ -1179,6 +1192,16 @@ extension SessionView {
       if dimBox { view.alphaValue = 0.45 }
     }
     return z
+  }
+
+  func refreshDialogGates(_ root: UInt32, _ snapshot: Snapshot) {
+    var fonts = MacUpdateFonts()
+    do {
+      for id in snapshot.subtree([root]) {
+        guard let view = views[id], let node = snapshot.node(id) else { continue }
+        try configureView(view, id: id, node: node, snapshot: snapshot, fonts: &fonts)
+      }
+    } catch { presentRefusal(String(describing: error)) }
   }
 
   func refreshAllAppearances() {
@@ -1239,7 +1262,7 @@ private let axRoles: [SceneRole: MacAXRole] = [
   .complementary: axGroup("AXLandmarkComplementary"), .search: axGroup("AXLandmarkSearch"),
   .article: axGroup("AXDocumentArticle"), .note: axGroup("AXDocumentNote"),
   .tooltip: axGroup("AXUserInterfaceTooltip"), .application: axGroup("AXWebApplication"),
-  .code: axGroup("AXCodeStyleGroup"),
+  .code: axGroup("AXCodeStyleGroup"), .log: axGroup("AXApplicationLog"),
 ]
 
 // A whole revision resets the system faces. The window resolves custom faces separately.

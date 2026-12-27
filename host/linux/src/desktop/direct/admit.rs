@@ -57,12 +57,27 @@ fn literal(p: &Plan, b: &Binding, expected: &str) -> bool {
     value.as_ref().and_then(|v| v.as_str()) == Some(expected)
 }
 
+/// Whether an element, or a child that it names, changes while it is pressed.
+fn shows_presses(p: &Plan) -> bool {
+    use StyleId::{PressBackgroundColor, PressOpacity, PressOpacityTo, PressScale};
+    p.looks.iter().any(|look| look.held() == 3)
+        || p.bindings.iter().any(|b| {
+            matches!(
+                b.style_id(),
+                Some(PressBackgroundColor | PressOpacity | PressOpacityTo | PressScale)
+            )
+        })
+}
+
 pub(super) fn supports(p: &Plan) -> bool {
     (p.router.is_some() || p.routes.is_empty())
         && p.timers.is_empty()
         && !p.has_live_sources()
         && !p.has_timeouts()
         && p.keyframes.is_empty()
+        && !exact_core_plan::hover_looks(p)
+        && !exact_core_plan::focus_looks(p)
+        && !shows_presses(p)
         && !entry::may_show_dialog(p)
         && !exact_core_plan::any_command(p, |name, _| {
             matches!(name, "requestFullscreen" | "exitFullscreen")

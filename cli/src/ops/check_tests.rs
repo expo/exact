@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn seeked_names_the_unsupported_target_and_its_repair() {
+    let app = tempfile::tempdir().unwrap();
+    for (host, element, key) in [
+        ("ios", "audio", "handlers.seeked-target"),
+        ("ios", "column", "handlers.seeked-target"),
+        ("macos", "column", "handlers.seeked-target"),
+        ("android", "video", "handlers.event.seeked"),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action arrived:\n    n = n + 1\n  view:\n    {element} seeked=arrived\n"
+        );
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host} {element}: {:?}", out.findings)
+        };
+        assert_eq!(issue.actual.as_deref(), Some(key), "{issue:?}");
+        assert_eq!(issue.range.as_ref().unwrap().line, 6);
+        assert!(issue.expected.as_deref().unwrap().contains("`seeked`"));
+    }
+}
+
+#[test]
+fn a_buffering_handler_gets_one_repair_on_each_unsupported_target() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    for (host, element, key) in [
+        ("ios", "video", "handlers.audio-target"),
+        ("android", "column", "handlers.event.waiting"),
+        ("macos", "video", "handlers.event.waiting"),
+        ("macos", "audio", "node.Audio"),
+    ] {
+        let source = format!(
+            "component App:\n  state busy = false\n  action wait:\n    busy = true\n  view:\n    {element} waiting=wait\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host} {element}: {:?}", out.findings)
+        };
+        assert_eq!(issue.actual.as_deref(), Some(key), "{issue:?}");
+        assert_eq!(issue.range.as_ref().unwrap().line, 6);
+        if key != "node.Audio" {
+            assert_eq!(issue.expected.as_deref(), Some(ios::AUDIO_BUFFER_HINT));
+        }
+    }
+}
+
+#[test]
 fn an_unattached_filter_does_not_borrow_a_valid_siblings_range() {
     let source = r#"component App:
   view:
@@ -231,6 +280,169 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
     assert!(findings.iter().any(named), "{findings:?}");
 }
 
+const REST: &str = r#"component Rest
+  props
+    set: string
+  view
+    view slot="lockScreen"
+      text set
+    view slot="compactLeading"
+      text set
+    view slot="compactTrailing"
+      text set
+    view slot="minimal"
+      text set
+    view slot="expanded"
+      view slot="leading"
+        text set
+      view slot="trailing"
+        text set
+      view slot="center"
+        text set
+      view slot="bottom"
+        text set
+"#;
+
+#[test]
+fn an_empty_widget_bundle_is_refused_by_the_check() {
+    let app = tempfile::TempDir::new().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app": {"id": "org.example.gym", "name": "Gym"}, "host": {"ios": {"widgetBundle": "ios"}}}"#,
+    );
+    write("app.contract", "component Gym\n  view\n    text \"Gym\"\n");
+    let args = ["check", "ios"].map(str::to_string);
+    let findings = crate::run(&args, app.path()).findings;
+    assert!(
+        matches!(&findings[..], [one] if one.message.contains("`ios`, which holds no Swift file")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it() {
+    let app = tempfile::TempDir::new().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app": {"id": "org.example.gym", "name": "Gym"},
+            "widgets": [{"kind": "next", "component": "Next", "props": "NextProps", "refresh": "next",
+                "families": ["systemSmall"], "preview": {"set": "Set 1"}}]}"#,
+    );
+    let source = |next: &str, view: &str| {
+        let text = format!(
+            "type NextProps = {{ set: string }}\ntype Entry = {{ date: number, props: NextProps }}\ncomponent Gym\n  state set = \"Set 1\"\n  {next}\n  view\n    text set\ncomponent Next\n  props\n    set: string\n  view\n    {view}\n"
+        );
+        write("app.contract", &text);
+    };
+    let run = |cmd: &str| {
+        let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
+        crate::run(&args, app.path()).findings
+    };
+    write(
+        "app.contract",
+        r#"type Placement = { family: string }
+type Placed = { readAt: number?, placements: Placement[] }
+component Gym:
+  resource placed = placedWidgets(kind="next") as shape Placed
+  view:
+    text "${placed.placements.length}"
+"#,
+    );
+    for host in ["android", "web", "macos", "linux", "windows"] {
+        let findings = run(&format!("check {host}"));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("`placedWidgets` is unavailable")),
+            "{host}: {findings:?}"
+        );
+    }
+    let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
+    source(next, "text set");
+    let findings = run("check ios --strict");
+    assert!(findings.is_empty(), "{findings:?}");
+    for (cmd, said) in [
+        (
+            "check android",
+            "no effect on android. An iPhone app has them: run `exact build ios`",
+        ),
+        (
+            "check web",
+            "no effect on web. An iPhone app has them: run `exact build ios`",
+        ),
+        (
+            "build ios --sdk device --sign-identity me --provisioning-profile gym",
+            "widgets needs a standalone iOS development build",
+        ),
+    ] {
+        let findings = run(cmd);
+        let named = findings.iter().any(|f| f.message.contains(said));
+        assert!(named, "{cmd}: {findings:?}");
+    }
+    for (next, said) in [
+        ("derive other = 1", "it shows only the app's name"),
+        (
+            "derive next = set",
+            "`{ date: number, props: NextProps }[]`",
+        ),
+    ] {
+        source(next, "text set");
+        let findings = run("check ios");
+        assert!(
+            matches!(&findings[..], [one] if one.message.contains(said)),
+            "{next}: {findings:?}"
+        );
+    }
+    // These two products link another session, which saves nothing.
+    let warned = |collection| {
+        let manifest = contract::Manifest::read(app.path()).unwrap();
+        let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+        let findings = widgets(app.path(), &manifest, &plan, collection).unwrap();
+        findings.into_iter().map(|f| f.message).collect::<String>()
+    };
+    source(next, "text set");
+    assert_eq!(warned(false), "");
+    assert!(warned(true).contains("An app with a collection"));
+    std::fs::create_dir(app.path().join("data")).unwrap();
+    write("data/Cargo.toml", "");
+    assert_eq!(warned(false), "");
+    let text = std::fs::read_to_string(app.path().join("app.contract")).unwrap();
+    let canvas = text.replacen(
+        "    text set\n",
+        "    canvas surface=tile width=40 height=40\n",
+        1,
+    );
+    write("app.contract", &canvas);
+    assert!(warned(false).contains("An app with canvas drawers"));
+    // An activity needs the same build, and takes the extension's rules.
+    let activity = r#"{"app": {"id": "org.example.gym", "name": "Gym"},
+        "live_activities": [{"kind": "rest", "component": "Rest", "state": "NextProps",
+            "preview": {"set": "Set 1"}}]}"#;
+    let widgets_json = std::fs::read_to_string(app.path().join("app.json")).unwrap();
+    write("app.json", activity);
+    write("app.contract", &(text + REST));
+    let findings = run("check ios --strict");
+    assert!(findings.is_empty(), "{findings:?}");
+    assert!(warned(true).contains("live activity rest: an iPhone app with a collection"));
+    let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    let said = "live_activities needs a standalone iOS development build";
+    assert!(
+        findings.iter().any(|f| f.message.contains(said)),
+        "{findings:?}"
+    );
+    write("app.json", &widgets_json);
+    source(next, "video \"set.mp4\"");
+    let findings = run("check ios");
+    let range = findings[0].range.as_ref().unwrap();
+    assert_eq!(
+        (range.file.as_str(), range.line),
+        ("app.contract", 12),
+        "{findings:?}"
+    );
+}
+
 #[test]
 fn region_repairs_distinguish_leaf_parents_from_paragraph_runs() {
     use exact_schema::NodeType::*;
@@ -285,4 +497,122 @@ fn region_repairs_distinguish_leaf_parents_from_paragraph_runs() {
         )
     });
     assert_eq!(repairs, [(8, false), (8, false), (8, false), (9, true)]);
+}
+
+/// A collection's session hears the person's languages on Linux, and on a Mac unless it signs in.
+#[test]
+fn a_translated_collection_is_warned_where_it_cannot_follow_the_person() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir(app.path().join("strings")).unwrap();
+    let said = |host: &str| {
+        let args = ["check".to_string(), host.to_string()];
+        let out = crate::run(&args, app.path());
+        assert_eq!(out.result["ok"], true, "{host}: {:?}", out.findings);
+        let findings = out.findings.into_iter().map(|f| {
+            let file = f.range.map(|range| range.file).unwrap_or_default();
+            format!("{file}: {}", f.message)
+        });
+        findings.collect::<Vec<_>>().join("\n")
+    };
+    // Each sample with the hosts that open it, and whether they warn about the second table.
+    for (sample, hosts) in [
+        ("fixtures/local", &[("macos", false), ("linux", false)][..]),
+        (
+            "release",
+            &[("ios", true), ("macos", true), ("linux", false)],
+        ),
+    ] {
+        let read = |name: &str| std::fs::read_to_string(samples.join(sample).join(name)).unwrap();
+        let source = read("app.contract");
+        let title = |text: &str| {
+            let (before, view) = source.split_once("  view:\n    column gap=8:\n").unwrap();
+            format!("{before}{text}  view:\n    column gap=8:\n      text t(\"title\")\n{view}")
+        };
+        write("app.json", &read("app.json"));
+        write("app.contract", &title(""));
+        write("strings/en.json", r#"{"title":"Notes"}"#);
+        write("strings/de.json", r#"{"title":"Notizen"}"#);
+        for (host, warned) in hosts {
+            let findings = said(host);
+            if *warned {
+                assert!(findings.starts_with("strings/"), "{sample}: {findings}");
+                assert!(findings.contains("`setLocale` works there"), "{findings}");
+                // The warning names a file that exists wherever the check runs.
+                let parent = app.path().parent().unwrap();
+                let path = app.path().join("app.contract").display().to_string();
+                let out = crate::run(&["check".into(), host.to_string(), path], parent);
+                let file = &out.findings[0].range.as_ref().unwrap().file;
+                assert!(parent.join(file).is_file(), "{file}");
+            } else {
+                assert_eq!(findings, "", "{sample} on {host}");
+            }
+        }
+        let picker = title("  action german:\n    setLocale(\"de\")\n");
+        let button = "      button \"Deutsch\" press=german\n";
+        let heading = "      text t(\"title\")\n";
+        write(
+            "app.contract",
+            &picker.replacen(heading, &format!("{heading}{button}"), 1),
+        );
+        for (host, _) in hosts {
+            assert_eq!(said(host), "", "{sample} with a picker on {host}");
+        }
+        write("app.contract", &title(""));
+        std::fs::remove_file(app.path().join("strings/de.json")).unwrap();
+        for (host, _) in hosts {
+            assert_eq!(said(host), "", "{sample} with one table on {host}");
+        }
+    }
+}
+
+/// Whether `exact check <host>` warns about `key` of this `app.json`, or without one.
+fn warns(host: &str, key: &str, manifest: Option<Value>) -> bool {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  state units = \"metric\" persist\n  action flip:\n    units = \"imperial\"\n  view:\n    button units press=flip\n";
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    if let Some(manifest) = manifest {
+        std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    }
+    let argv = ["check", host].map(String::from);
+    let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
+    let mut findings = (op.handler)(&request).findings.into_iter();
+    findings.any(|d| d.actual.as_deref() == Some(key))
+}
+
+#[test]
+fn a_saved_state_without_an_app_id_is_named_on_macos() {
+    let manifest = json!({"app": {"id": "org.example.units", "name": "Units"}});
+    assert!(warns("macos", "app.id", None));
+    assert!(!warns("macos", "app.id", Some(manifest)));
+}
+
+#[test]
+fn an_icon_that_ios_does_not_take_is_named() {
+    let app = json!({"id": "org.example.units", "name": "Units"});
+    let warns = |icons: Value| warns("ios", "icons", Some(json!({"app": app, "icons": icons})));
+    let sized = json!({"src": "icon.png", "sizes": "1024x1024"});
+    assert!(warns(json!([{"src": "icon.png"}])));
+    assert!(warns(json!([{"src": "icon.svg", "sizes": "1024x1024"}])));
+    // A picture that cannot be read is the build's to refuse.
+    assert!(!warns(json!([{"src": "icon.svg"}, sized])));
+    assert!(!warns(json!([])));
+}
+
+#[test]
+fn a_strict_build_skipping_target_checks_keeps_ellipsis_advisory() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App
+  view
+    text "Title" white-space="nowrap" text-overflow="ellipsis"
+"#,
+    )
+    .unwrap();
+    let argv = ["build", "macos", "--strict"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
+    let warnings = build_source_warnings(&request);
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

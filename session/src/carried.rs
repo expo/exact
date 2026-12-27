@@ -700,7 +700,7 @@ fn compile_module(
         .then(|| -> Result<_, String> {
             Ok(crate::cli::ReservedSecrets {
                 auth: contract::Manifest::read(app)?.auth()?.map(|a| a.secret),
-                headers: header_secrets(plan),
+                headers: exact_core_plan::secret_header_names(plan),
             })
         })
         .transpose()?;
@@ -725,21 +725,6 @@ fn compile_module(
 fn actor(map: &contract::SourceMap) -> Vec<String> {
     map.admitted_manifest()
         .map_or_else(Vec::new, |(manifest, _)| manifest.data_actor())
-}
-
-/// Every name a `{secret:name}` header of the plan's requests uses.
-fn header_secrets(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
-    let mut names = std::collections::BTreeSet::new();
-    for row in &plan.fetches {
-        for (_, value) in plan.fetch_parts(row.headers) {
-            for rest in value.split("{secret:").skip(1) {
-                if let Some((name, _)) = rest.split_once('}') {
-                    names.insert(name.to_owned());
-                }
-            }
-        }
-    }
-    names
 }
 
 /// Answers a call, or gives nothing where the reply to its HTTP request is withheld.
@@ -801,11 +786,21 @@ impl crate::startup::SuiteBuild {
         app: &Path,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
-        faults: Option<&Faults>,
-        mode: CompileMode,
+        native: Option<crate::test_driver::NativeAnswers>,
     ) -> Result<Option<ModuleWorker>, String> {
-        let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
-        answers(module, plan, faults, mode)
+        let mode = CompileMode::Verification;
+        let module = self.module(app, plan, map, keeps_secrets(None, mode), mode)?;
+        match (module, native) {
+            (module, None) => answers(module, plan, None, mode),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            (Module::TypeScript(bytes), Some(provider)) => Ok(Some(
+                script(plan, bytes, None, Some(provider))?.withholding(),
+            )),
+            _ => Err(
+                "a provider answers package calls from app.ts, and this app's calls run elsewhere"
+                    .into(),
+            ),
+        }
     }
 
     /// Answer calls on the session's thread, which also answers their requests to a server.
@@ -820,13 +815,18 @@ impl crate::startup::SuiteBuild {
     ) -> Result<Option<Hostless>, String> {
         let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if !matches!(mode, CompileMode::Verification) {
-            if let Module::TypeScript(bytes) = module {
-                let script = script(plan, bytes, faults)?;
+        if let Module::TypeScript(bytes) = module {
+            let script = script(plan, bytes, faults, self.native.as_ref().map(|open| open()))?;
+            if !matches!(mode, CompileMode::Verification) {
                 let actor = actor(map);
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
                 return Ok(Some(inline_carrier(run, tell)));
             }
+            let worker = script.withholding();
+            return Ok(Some(inline_carrier(
+                |hear| Running::Inline(worker, hear),
+                tell,
+            )));
         }
         let worker = answers(module, plan, faults, mode)?;
         Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
@@ -868,7 +868,7 @@ fn script_worker(
 ) -> Result<ModuleWorker, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if matches!(_mode, CompileMode::Verification) {
-        return Ok(script(plan, bytes, _faults)?.withholding());
+        return Ok(script(plan, bytes, _faults, None)?.withholding());
     }
     let config = exact_js_api::EngineConfig::default();
     let worker =
@@ -878,12 +878,13 @@ fn script_worker(
     }))
 }
 
-/// A test's `faults` answer the module operations a function calls. Nothing else does.
+/// Authored tests supply reply tables. A verifier can run a provider instead.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn script(
     plan: &exact_plan::Plan,
     bytes: Vec<u8>,
     faults: Option<&Faults>,
+    native: Option<crate::test_driver::NativeAnswers>,
 ) -> Result<crate::scripts::Script, String> {
     let mut names = HashMap::new();
     for m in crate::test_faults::imported_modules(plan) {
@@ -900,12 +901,18 @@ fn script(
             let name = names.get(&key).ok_or_else(|| {
                 CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
             })?;
-            let Some(table) = &table else {
+            if let Some(table) = &table {
+                if let Some(reply) = table.lock().local_reply(name, native.is_some()) {
+                    return reply;
+                }
+            }
+            if let Some(provider) = &native {
                 let (package, operation) = key;
-                let why = format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host");
-                return Err(CallFailure::new(CallFailureKind::Unavailable, why));
-            };
-            table.lock().local_reply(name)
+                return provider(exact_js_ibex::LocalRequest { package, operation, ..request });
+            }
+            let (package, operation) = key;
+            let why = format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host");
+            Err(CallFailure::new(CallFailureKind::Unavailable, why))
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());

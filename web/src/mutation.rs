@@ -140,6 +140,7 @@ pub(crate) fn script(
     );
     controls.continuation = census.split_regions;
     controls.presses = page.cold.ordered();
+    controls.picks = page.cold.picks.is_some();
     controls.cold_ime = page.cold.reader;
     controls.persisted_text = page.cold.persisted_text;
     if !census.split_regions && !plan.facts.tx_split {
@@ -492,6 +493,11 @@ pub(crate) fn script(
     let scoped = crate::bindings::scoped(plan) && !root_only;
     let mut head = std::mem::take(&mut js);
     let bare = delivery && crate::tx_opt::no_resources(plan, development);
+    let split_reads = if data_module {
+        crate::routes::requests::split_reads(plan)
+    } else {
+        vec![]
+    };
     let transport = crate::routes::requests::Transport {
         startup,
         eager: page.request_head.eager,
@@ -505,8 +511,11 @@ pub(crate) fn script(
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
+        command_answers: crate::modules::command_answers(plan),
         shares: crate::commands::sends_share(plan),
+        ranges: crate::text_ranges::commits(plan),
         timeouts: plan.has_timeouts(),
+        split_reads: &split_reads,
     };
     if transport.mutations {
         stages::mutation_tables(plan, &mut js);
@@ -565,6 +574,10 @@ pub(crate) fn script(
         let template = reply_recovery(&template, reply_source, reply_cause)?;
         let template = crate::resource::request_mount(&template, plan)?;
         let template = crate::commands::turn_template(plan, &template, popovers)?;
+        let mut template = template;
+        if transport.ranges {
+            template.before("/*persist.commit*/", "seeRanges();")?;
+        }
         let template = crate::web_persist::wire_commit(!persisted_slots.is_empty(), &template)?;
         let template = checkpoint(
             &template,
@@ -589,6 +602,9 @@ pub(crate) fn script(
         )?;
         if transport.shares {
             runtime.push_str(&crate::outbound::script(plan));
+        }
+        if transport.ranges {
+            runtime.push_str(&crate::text_ranges::script(plan));
         }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), runtime)?
     };
@@ -643,9 +659,11 @@ pub(crate) fn script(
         && !module_url
         && !census.split_regions
         && !shapes.selected()
-        && page.drag_style.is_empty();
+        && page.drag_style.is_empty()
+        && !crate::projection::nodes::shows_several(plan);
     page.boot.early_actions = page.cold.actions();
-    page.boot.queued = page.cold.queued;
+    page.boot.early_choices = page.cold.picks.is_some();
+    page.boot.queued = page.cold.queued || page.boot.early_choices;
     // Deferred activation can open a different history entry before adoption.
     let fast_adopt = cold_rows && viewport_lists && !startup;
     // The projected spans belong to the editor and have no authored child rows.
@@ -787,7 +805,8 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
-    crate::live_replies::emit(plan, &callbacks, &mut js);
+    let picks = page.cold.picks.is_some();
+    crate::live_replies::emit(plan, picks, &callbacks, development, &mut js);
     crate::decorations::emit(plan, &mut js);
     // Timers and stream callbacks can be the only callers of a field command.
     let commands = crate::commands::selected(plan);
@@ -909,7 +928,7 @@ pub(crate) fn script(
                 let guard = crate::tx_patch::repeated_key_guard(plan);
                 (guard, crate::tx_patch::frame_step(plan))
             }),
-            plan.facts.tx_split && plan.facts.live_rows.borrow().has_artwork(),
+            plan.facts.live_rows.borrow().has_artwork(),
             plan.facts.fixed_buttons.get(),
             row_hooks.mount,
             row_hooks.placement(),
@@ -945,6 +964,15 @@ pub(crate) fn script(
     let unbound = !cold_patch && !deferred_local && !sheet && !retire;
     if unbound && !census.list_windows.enabled() {
         dom = crate::resource::range_rows::unbound_dom(plan, dom)?;
+    }
+    // A route continuation can mount a whole template at once (LLP 1177.022 §4.3).
+    // Index the keys without allocating pairs. Only a reused element needs to leave the map.
+    if census.split_regions && !cold && dom.contains(crate::control_emission::CLAIM_ROWS) {
+        dom.patch(
+            "new Map(rows.map(row=>[row.key,0]));",
+            "new Map;for(const row of rows)old.set(row.key,0);",
+        )?;
+        dom.before("old.delete(row.key);", "if(node)")?;
     }
     if plan.facts.binding_graph.get() && crate::leaf_updates::text_preview(plan) {
         js.extend(include_str!("preview-text.js").lines().map(str::trim_start));
@@ -999,6 +1027,7 @@ pub(crate) fn script(
         js.push_str(&crate::mode::child_runtime(window_pins));
     }
 
+    js.push_str(&crate::dial::runtime(plan, census)?);
     js.push_str(&window_mode::runtime(
         plan,
         &page.root_mode,

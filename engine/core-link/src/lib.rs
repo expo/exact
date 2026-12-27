@@ -20,6 +20,9 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
+// A host made for one app links this crate too, without the readers of features it lacks.
+#[cfg(any(not(exact_core_product), exact_core_dynamic))]
+pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
 pub use decorations::check_decorations;
@@ -53,7 +56,7 @@ pub use native::{
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
     ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED,
-    FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    FILTER_VALUE, MOTION_REPAIR, MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -64,13 +67,14 @@ pub use reach::{instruction, kinds, Reach};
 pub mod reader;
 mod style;
 mod style_entries;
-pub use style::{app_accent, font_stack, loaded_input};
+pub use style::{app_accent, font_stack, loaded_input, record_texts};
 use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
 
 pub use development::{
-    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+    apple_development, apple_window, development, dynamic_window, split_readers,
+    DATA as DEVELOPMENT_SOURCES,
 };
 pub use fonts::*;
 pub use predicates::*;
@@ -112,6 +116,11 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     links
 }
 
+/// Whether the design has an axis, or a dial that changes while the app runs.
+fn changes_colours(plan: &Plan) -> bool {
+    !plan.axes.is_empty() || plan.has_dials()
+}
+
 /// The code storage and evaluator features an archive needs for this plan.
 pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
     exact_plan::code_links::Archive {
@@ -133,7 +142,9 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
-        theme_modes: !plan.axes.is_empty(),
+        accent_roles: predicates::follows_accent(plan),
+        theme_modes: changes_colours(plan),
+        dials: plan.has_dials(),
     }
 }
 
@@ -332,15 +343,33 @@ fn link_product<const EMIT: bool>(
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
+    if any
+        || has("style.font_variant_caps")
+        || has("style.symbol_variant")
+        || has("style.allows_tightening")
+    {
+        out.push_str(exact_plan::code_links::FACE_OPTIONS);
+    }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
-    if any || !p.axes.is_empty() {
+    if any || changes_colours(p) {
         out.push_str(exact_plan::code_links::THEME_MODES);
+    }
+    if p.has_dials() {
+        out.push_str(exact_plan::code_links::DIALS);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
+    }
+    // Rows that no timer moves change once for each event, which a whole render can afford.
+    let paced = !p.timers.is_empty();
+    if any || paced && exact_core_plan::lists::refreshes_rows(p) {
+        out.push_str(exact_plan::code_links::LIST_REFRESH);
+    }
+    if any || paced && exact_core_plan::computes_translate(p) {
+        out.push_str(exact_plan::code_links::MOVED_ROWS);
     }
     if any || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
@@ -406,13 +435,16 @@ fn link_product<const EMIT: bool>(
     };
     let run = selected(session, "Some(exact_core_eval::run)");
     let (used_overflows, list_port) = exact_core_plan::bound_overflows(p);
-    let clips = match (!used_overflows.is_empty(), list_port) {
-        (true, true) => "Some(exact_core_plan::bound_clips::<true>())",
-        (true, false) => "Some(exact_core_plan::bound_clips::<false>())",
-        (false, _) => selected(
+    let clips = if used_overflows.is_empty() {
+        selected(
             p.nodes.iter().any(|n| exact_core_plan::needs_clips(p, &n)),
             "Some(exact_core_plan::CLIPS)",
-        ),
+        )
+        .into()
+    } else {
+        let chosen = p.nodes.iter().any(|n| exact_core_plan::clip_choice(p, &n));
+        let link = if chosen { "chosen" } else { "bound" };
+        format!("Some(exact_core_plan::{link}_clips::<{list_port}>())")
     };
     // Kept rows serve a keyed region; a plan whose regions are all conditional links none.
     // A navigation tab's panel beside a carried property is made by the panel link.
@@ -463,6 +495,9 @@ fn link_product<const EMIT: bool>(
         Some("regions_with")
     };
     let mut options = String::new();
+    if exact_core_plan::rows_beside(p) {
+        options.push_str(".with_rows_beside()");
+    }
     if regions.is_some() && exact_core_plan::needs_conditional_descriptions(p) {
         options.push_str(".with_descriptions()");
     }
@@ -551,6 +586,7 @@ fn link_product<const EMIT: bool>(
         if has("resource.exactTime")
             || has("resource.exactDelivery")
             || has("resource.exactActivities")
+            || has("resource.placedWidgets")
             || (!terminal_surface && has("resource.exactSurface"))
             || activity
         {
@@ -658,7 +694,9 @@ fn link_product<const EMIT: bool>(
     );
     let edges: Vec<_> = edges.into_iter().collect();
     let clipboard = native::clipboard_admission_link(p);
-    use exact_plan::EventKind::{Scroll, Scrolldragend, Scrolldragstart, Scrollend};
+    use exact_plan::EventKind::{
+        Scroll, Scrolldragend, Scrolldragstart, Scrollend, Scrollsnapchange,
+    };
     let mut property_mask =
         layout_mask | (choices & KEYWORDS) | providers | rows | plan::native_bar(p) | plan::tabs(p);
     let mut select = |bit, needed| {
@@ -675,7 +713,7 @@ fn link_product<const EMIT: bool>(
         p.handlers.iter().any(|h| {
             matches!(
                 h.event,
-                Scroll | Scrollend | Scrolldragstart | Scrolldragend
+                Scroll | Scrollend | Scrolldragstart | Scrolldragend | Scrollsnapchange
             )
         }) || plan::presentation::has_swipe_toggles(p),
     );
@@ -694,18 +732,18 @@ fn link_product<const EMIT: bool>(
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
-                && (plan_uses_element_scroll(p) || leaves_app || has("command.fastSeek"))
-            || apple
-                && [
-                    "command.requestPictureInPicture",
-                    "command.exitPictureInPicture",
-                    "send.commitTextRange",
-                ]
-                .into_iter()
-                .any(has)
+                && (plan_uses_element_scroll(p)
+                    || leaves_app
+                    || has("command.fastSeek")
+                    || has("command.captureScreenshot")
+                    || has("command.motion")
+                    || has("command.requestPictureInPicture")
+                    || has("command.exitPictureInPicture"))
+            || apple && has("send.commitTextRange")
+            || apple && plan::document_commands_required(p)
             || host == AdmissionHost::AppKit
                 && (has("command.saveFile.text")
-                    || plan::document_commands_required(p)
+                    || plan_closes_window(p)
                     || plan::lists::uses_selection(p)),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
@@ -713,6 +751,9 @@ fn link_product<const EMIT: bool>(
     if reach == Reach::Expressions {
         let own = exact_core_plan::kinds(p, used).join(" ");
         write!(decoder, "{}{own:?})", exact_plan::code_links::KINDS).unwrap();
+    }
+    if reach == Reach::Development || styles.contains(style_entries::ACCENT_READER) {
+        out.push_str(exact_plan::code_links::ACCENT_ROLES);
     }
     writeln!(
         out,

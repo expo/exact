@@ -36,7 +36,7 @@ pub(crate) fn link_color(plan: &Plan, b: &exact_plan::BindingsRow, tag: &str) ->
 pub(crate) fn live(plan: &Plan, snapshot: bool) -> bool {
     !snapshot
         && (independent_live(plan)
-            || crate::window_mode::enabled(plan)
+            || crate::window_mode::repaints(plan)
             || extended_events(plan) && !active::form(plan)
             || active::needs_turns(plan))
 }
@@ -127,7 +127,7 @@ fn transactional_fact(plan: &Plan) -> bool {
     independent_turns(plan)
         || crate::height_drag::releases(plan)
         || plan.facts.local_turn()
-        || crate::window_mode::enabled(plan)
+        || crate::window_mode::repaints(plan)
         || extended_events(plan)
         // A live page without turns gets the resource script, which has no writer for a control.
         // A list with `virtualized` makes a page live on its own.
@@ -145,6 +145,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         // Two reads with fixed arguments trade an answer when a gate opens.
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
+        || sources::failures(plan).message
         || plan
             .resources
             .iter()
@@ -285,6 +286,7 @@ impl<'a> NodeContext<'a> {
         crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
+        census.sides.pair |= crate::live_replies::pairs_face_colors(plan, id);
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
         let mut style_parts = crate::bindings::styles::Parts::default();
         let (mut split_key, mut split_width, mut split_ask) = (None, None, String::new());
@@ -299,7 +301,7 @@ impl<'a> NodeContext<'a> {
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
         if let Some((name, paint)) = census.pointer.marker(id as u32) {
-            census.paired_paint |= paint.paired;
+            census.sides |= paint.sides;
             attrs.push(format!("'{name}':{}", site_expr()));
         }
         let mut pin = String::new();
@@ -420,6 +422,12 @@ impl<'a> NodeContext<'a> {
         };
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
+        }
+        if crate::text_fit::wraps(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::text_fit::ATTRIBUTE));
+        }
+        if crate::scroll_clip::margin(plan, &node).is_some() {
+            attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
         }
         let label = range_rows::plain_label(plan, node_id, tag);
         for id in node.bindings.iter().chain(label.map(|l| l.text)) {
@@ -556,10 +564,13 @@ impl<'a> NodeContext<'a> {
                     let value = match (shape, prop) {
                         (_, PropId::AccessibilityRole) if tag == "select" => {
                             use crate::projection::nodes;
+                            let implicit = nodes::select_role(plan, node_site);
                             match split::literal_value(plan, b.expr) {
-                                Some(nodes::SELECT_ROLE) => return Ok(()),
+                                Some(role) if role == implicit => return Ok(()),
                                 Some(_) => read(census),
-                                None => nodes::live_select_role(plan, b.expr, inner_scope)?,
+                                None => {
+                                    nodes::live_select_role(plan, b.expr, implicit, inner_scope)?
+                                }
                             }
                         }
                         (Some(_), PropId::TestId) => "s[4]".into(),
@@ -605,6 +616,14 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
+                        if split::asks_over_loops(plan, node_site)
+                            && (!split || plan.route_splits.is_empty())
+                        {
+                            // The key can be another text than the visit's id, such as its URL.
+                            let entry = split::visit_entry(plan, scope, node.arm);
+                            let id = entry.map_or_else(|| key.into(), |item| format!("{item}[0]"));
+                            attrs.push(format!("'data-exact-visit':{id}"));
+                        }
                         let covered = format!("{key}!=={top}");
                         inert = format!(",inert:{covered}");
                         always_shown = outlet_literal
@@ -777,6 +796,9 @@ impl<'a> NodeContext<'a> {
                 &mut attrs,
             );
         }
+        if plan.facts.motion.scopes_drags(plan, node_id) {
+            attrs.push("'data-exact-scope':''".into());
+        }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
         let mut within = String::new();
@@ -825,6 +847,9 @@ impl<'a> NodeContext<'a> {
                     census.media.recorded.player_event(event)
                 }
                 Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
+                Ok(event) if crate::projection::nodes::several(plan, node_site) => {
+                    events::on_control(event, "select multiple")
+                }
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)
@@ -851,8 +876,17 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                capture = props::idref::field::read_authored(plan, &early);
-                body = props::idref::field::read_authored(plan, &prefix) + &body;
+                let authored = props::idref::field::authored(plan);
+                capture = props::idref::field::read_authored(authored.clone(), &early);
+                body = props::idref::field::read_authored(authored, &prefix) + &body;
+            }
+            if h.event == EventKind::Press {
+                let label = crate::press_keys::label(plan, &node);
+                if shape.is_some() {
+                    body.insert_str(0, label);
+                } else {
+                    capture.insert_str(0, label);
+                }
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
@@ -941,6 +975,9 @@ impl<'a> NodeContext<'a> {
         } else if let Some(markup) = crate::static_pages::live_node_markup(plan, id, census)? {
             census.layout_defaults.markdown.include(&markup);
             Some(format!("children:{}", markup.rows(id)))
+        } else if crate::option_lines::has(plan, id) && tag != "select" {
+            plan.facts.live_rows.borrow_mut().lines = true;
+            text.map(|t| format!("...{}('{id}'+k,{t})", crate::option_lines::ROW))
         } else {
             text.map(|t| crate::live_replies::content(plan, id, t))
         };
@@ -952,9 +989,14 @@ impl<'a> NodeContext<'a> {
                 Content::Children(children) => {
                     let children =
                         crate::drawing::children(plan, &node, id, scope, census, children);
-                    let children = if tag == "select" {
+                    let blank = tag == "select" && !crate::projection::nodes::several(plan, id);
+                    let children = if blank {
+                        let button = crate::control_emission::optional(
+                            crate::option_lines::has(plan, id),
+                            || crate::option_lines::button_row(id) + ",",
+                        );
                         format!(
-                            "[{{tag:'option',key:'b{id}'+k,attrs:{{'data-control-blank':'',role:'none',hidden:'',disabled:''}},text:''}},...{children}]"
+                            "[{button}{{tag:'option',key:'b{id}'+k,attrs:{{'data-control-blank':'',role:'none',hidden:'',disabled:''}},text:''}},...{children}]"
                         )
                     } else {
                         children
@@ -1242,7 +1284,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         .iter()
         .map(|r| {
             plan.fetch_named(plan.str(r.source))
-                .ok_or("resource needs a declared source")
+                .ok_or(sources::UNDECLARED)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let simple_get = fetches.iter().all(|f| {
@@ -1343,6 +1385,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         page.cold.sent() + crate::preview::attached(plan),
         crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
+        page.cold.inert,
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     if plan

@@ -40,7 +40,8 @@ pub(super) fn try_answer_cold_block_intrinsic(
         || s.writing != Writing::default()
         || s.block.is_some()
         || s.uses_ratio()
-        || s.uses_intrinsic_keyword(0)
+        || s.has_intrinsic_bounds(0)
+        || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || info.has_text
         || info.has_leaf
         || info.deps.nan_lengths != 0
@@ -101,7 +102,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
             || cs.writing != Writing::default()
             || cs.part == Some(BoxPart::RenderedLegend)
             || cs.display == Display::Table
-            || cs.uses_intrinsic_keyword(0)
+            || cs.uses_intrinsic_keyword(0) && (cinfo.children.is_empty() || !cs.fits_content())
             || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
@@ -162,14 +163,18 @@ pub(super) fn try_answer_cold_block_intrinsic(
             if cinfo.has_leaf {
                 return None;
             }
+            // At `max-content` its minimum is that width too.
+            let widest = cs.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent);
+            let enough = if widest { LayoutUnit::MAX } else { enough };
+            let widest = widest || inp.max_content_only;
             let child_inp = IntrinsicInput {
                 percent_basis: child_ask_sp
                     .normalize_for(cinfo.deps, cinfo.hints)
                     .percent_basis,
-                max_content_only: inp.max_content_only,
+                max_content_only: widest,
                 ..child_ask_sp.intrinsic_input(cinfo.epoch)
             };
-            let v = match cs.display {
+            let mut find = |cold: &mut ColdContext<'_>| match cs.display {
                 Display::Block => try_answer_cold_block_intrinsic(
                     ch,
                     &child_inp,
@@ -178,7 +183,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     cold,
                     budget,
                     depth + 1,
-                )?,
+                ),
                 Display::Flex | Display::Grid | Display::GridLanes => cold.try_widths(
                     cs.display,
                     child_inp,
@@ -186,8 +191,16 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     &ctx.cold_child(ch),
                     depth,
                     budget,
-                )?,
-                _ => return None,
+                ),
+                _ => None,
+            };
+            let v = if child_inp.percent_basis == [None; 2] && cold.edits() {
+                cold.kept_widths(ch, enough, widest, find)?
+            } else {
+                match find(cold)? {
+                    sizes if widest => MinMaxSizes::fixed(sizes.max_content),
+                    sizes => sizes,
+                }
             };
             cm.inline_contribution(MinMaxSizes {
                 min_content: v.min_content - cm.edges[0],

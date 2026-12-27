@@ -244,15 +244,17 @@ pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
     format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
 }
 
+/// A page that another one hides. A modal leaves its immediate presenter inert but visible. A retained
+/// modal in another tab is itself inert and must reveal nothing.
+pub(crate) const COVERED_UNDER_MODALS: &str = r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#;
+
 // Normal declarations in the first layer yield to authored table collapse.
 // Important declarations there keep later layers from delaying the clip.
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
-        // A modal leaves its immediate presenter inert but visible. A retained
-        // modal in another tab is itself inert and must reveal nothing.
         let overlay = has_overlay(plan);
         let covered = if overlay {
-            r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#
+            COVERED_UNDER_MODALS
         } else {
             r#"[data-route-pane=""][inert]"#
         };
@@ -593,7 +595,9 @@ pub(crate) fn publish_recorded(
         }
     }
     let check_replaceable = || match &receipt {
-        _ if !out.exists() => Ok(None),
+        _ if !out.exists() || out.read_dir().is_ok_and(|mut files| files.next().is_none()) => {
+            Ok(None)
+        }
         Some(receipt) => receipt.check_replaceable(out).map(Some),
         None => Err("This build keeps no record".into()),
     };
@@ -725,6 +729,8 @@ pub(crate) fn publish_recorded(
         }
         let _ = std::fs::remove_file(record);
     } else {
+        // A rename does not replace a folder on every system. This removes only an empty one.
+        let _ = std::fs::remove_dir(out);
         std::fs::rename(stage.path(), out).map_err(publish_error())?;
     }
     stage.disable_cleanup(true);

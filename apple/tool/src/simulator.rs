@@ -2,7 +2,7 @@ use crate::{build::Product, root, run, sdk_tool, strings, tool_command, Failure,
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
-    fs,
+    fs::{self, File},
     io::{BufRead, BufReader, Read, Seek},
     path::PathBuf,
     process::{Child, Command, ExitStatus, Output, Stdio},
@@ -68,6 +68,9 @@ impl Drop for Events {
     }
 }
 
+/// A boot that reports for this long does not end.
+const BOOT_LIMIT: Duration = Duration::from_secs(20 * 60);
+
 /// The simulator commands used by a lease must end even when CoreSimulator stalls.
 pub fn simctl(args: &[&str]) -> Result<String> {
     let booting = args.starts_with(&["bootstatus"]);
@@ -98,7 +101,7 @@ fn simctl_until(mut command: Command, stage: &str, limit: Duration) -> Result<Ou
         .map_err(|e| {
             Failure::environment(format!("cannot start simctl {stage}: {e}; check Xcode"))
         })?;
-    let mut status = wait_for_simctl(&mut child, stage, limit);
+    let mut status = wait_simctl(&mut child, stage, limit, &stdout);
     let read = |file: &mut fs::File| {
         let mut bytes = Vec::new();
         file.rewind()
@@ -110,6 +113,7 @@ fn simctl_until(mut command: Command, stage: &str, limit: Duration) -> Result<Ou
     let stderr = read(&mut stderr)?;
     if let Err(Failure::Environment(message)) = &mut status {
         for (name, bytes) in [("stdout", &stdout), ("stderr", &stderr)] {
+            let bytes = &bytes[bytes.len().saturating_sub(2000)..];
             if !bytes.is_empty() {
                 message.push_str(&format!("\n{name}:\n{}", String::from_utf8_lossy(bytes)));
             }
@@ -122,9 +126,16 @@ fn simctl_until(mut command: Command, stage: &str, limit: Duration) -> Result<Ou
     })
 }
 
-fn wait_for_simctl(child: &mut Child, stage: &str, limit: Duration) -> Result<ExitStatus> {
-    let until = Instant::now() + limit;
+/// The first start of a simulator moves the data of the system, which can take minutes.
+/// `bootstatus` prints a line each second meanwhile, so its limit counts from the last one.
+fn wait_simctl(child: &mut Child, stage: &str, limit: Duration, out: &File) -> Result<ExitStatus> {
+    let written = || out.metadata().map_or(0, |file| file.len());
+    let last = Instant::now() + limit.max(BOOT_LIMIT);
+    let (mut until, mut seen) = (Instant::now() + limit, 0);
     loop {
+        if stage.starts_with("bootstatus") && written() > seen {
+            (until, seen) = (last.min(Instant::now() + limit), written());
+        }
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),

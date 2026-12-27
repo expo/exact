@@ -70,7 +70,7 @@ impl AbsoluteParent {
         if !all_zero_edges(&style.inset) || !all_zero_edges(&style.margin) {
             insets = resolve_lengths(style.inset, [height, width, height, width], calc).ok()?;
             margin = resolve_signed_edges(&style.margin, width, calc).ok()?;
-            auto_margin = style.margin.map(|m| m == LengthValue::Auto);
+            auto_margin = style.margin.map(|m| m.is_auto());
             room = simple_positioned_room(cb, insets, margin);
         }
         let (padding, edges) = pad_and_edges(&style.padding, style.border, width, calc).ok()?;
@@ -88,7 +88,7 @@ impl AbsoluteParent {
                     let offer = static_entry.static_offer(axis, origin, extent).max(U::ZERO);
                     room[axis] = (offer - margin[low] - margin[high]).max(U::ZERO);
                 }
-                (Some(_), Some(_)) if style.size[axis] == LengthValue::Auto => {
+                (Some(_), Some(_)) if style.size[axis].is_auto() => {
                     let [min, max] = space.border_limits(style, axis, edges[axis], calc).ok()?;
                     let size = room[axis].min(max).max(min);
                     space.fixed[axis] = Some((size, Definite(true)));
@@ -98,7 +98,7 @@ impl AbsoluteParent {
         }
         space.available = room.map(Available::Definite);
         Some(AbsoluteBox {
-            shrinks: style.size[0] == LengthValue::Auto && space.fixed[0].is_none(),
+            shrinks: style.size[0].is_auto() && space.fixed[0].is_none(),
             space,
             room,
             insets,
@@ -184,12 +184,8 @@ impl ColdContext<'_> {
         let mut out = ChildSummary::default();
         if info.has_leaf {
             let source = tree.leaf_source(node).flatten()?.as_ref();
-            // Its natural size and ratio decide nothing, whatever its limits are.
-            let sized_image = style.leaf_sizing.is_replaced()
-                && style.size.iter().all(|size| size.is_nonneg_finite_px())
-                && !source.text_can_overflow();
             // The baseline of any other leaf can follow a height that its style sets.
-            if !sized_image && !is_simple_leaf(style, source) {
+            if !is_simple_leaf(style, source) && !is_absolute_image_of_given_size(style, source) {
                 return None;
             }
             let memos = &mut *self.leaf_memos;

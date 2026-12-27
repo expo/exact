@@ -1,6 +1,6 @@
 //! A frame can inspect the engine. Only its backend can drive a turn.
 use super::*;
-use crate::{navigation::Navigation, paint::View, Host, Key, Painted};
+use crate::{host::WindowFacts, navigation::Navigation, paint::View, Host, Key, Painted};
 use exact_core_engine::CoreEngine;
 use exact_image_api::ImageSize;
 
@@ -60,13 +60,17 @@ pub(super) trait Backend {
     fn take_ask(&mut self) -> Option<tray::Ask> {
         None
     }
+    /// Whether an action called `close()`. A game and a drawing admit no such action.
+    fn take_close(&mut self) -> bool {
+        false
+    }
     /// Whether the app asked for the full screen or for its window back. A game and a drawing
     /// admit neither command.
     fn take_screen(&mut self) -> Option<bool> {
         None
     }
-    /// Tell the app whether its window fills the display. Only the app of a [`Host`] can read it.
-    fn follow_screen(&mut self, _full: bool) -> Result<(), String> {
+    /// Tell the app what its window reports. A game and a drawing cannot read it.
+    fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())
     }
     /// What actions asked of the page in an `iframe`, by its node.
@@ -95,10 +99,6 @@ pub(super) trait Backend {
     fn appearance(&mut self, _dark: bool, _accent: Option<u32>) -> Result<(), String> {
         Ok(())
     }
-    /// `prefers-reduced-motion`, from the desktop's own setting.
-    fn reduce_motion(&mut self, _reduced: bool) -> Result<(), String> {
-        Ok(())
-    }
     fn advance_height(&mut self, _ms: f64) -> Result<(), String> {
         Ok(())
     }
@@ -124,7 +124,7 @@ pub(super) trait Backend {
     }
     fn settle(&mut self) -> Result<(), String>;
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String>;
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String>;
     #[cfg(feature = "commands")]
     fn revoke_files(&self) {}
     #[cfg(feature = "script-http")]
@@ -200,9 +200,6 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     #[cfg(feature = "tray")]
     fn take_ask(&mut self) -> Option<tray::Ask> {
-        if self.take_close() {
-            return Some(tray::Ask::Close);
-        }
         let shows = self.take_window()?;
         Some(if shows {
             tray::Ask::Show
@@ -210,11 +207,14 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             tray::Ask::Hide
         })
     }
+    fn take_close(&mut self) -> bool {
+        self.take_close()
+    }
     fn take_screen(&mut self) -> Option<bool> {
         self.take_screen()
     }
-    fn follow_screen(&mut self, full: bool) -> Result<(), String> {
-        self.follow_screen(full)
+    fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        self.follow_window(facts)
     }
     #[cfg(feature = "reader")]
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
@@ -276,14 +276,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             self.settle()
         }
     }
-    fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
-        self.reduce_motion(reduced)
-    }
     fn advance_height(&mut self, ms: f64) -> Result<(), String> {
         self.advance_height(ms)
     }
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         let delivered = self.engine.pick_files(target.node, wire)?;
         if delivered {
             self.settle()?;
@@ -338,7 +335,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
                 reminders::open(&mut self.engine, &url);
-                self.settle()
+                self.finish_link(url.split_once('#').map(|(_, part)| part.to_owned()))
             }
             #[cfg(feature = "commands")]
             Action::Open(_, url) => {
@@ -408,6 +405,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             #[cfg(feature = "commands")]
+            Action::Contact(t, contact) => {
+                self.engine.contact(t.node, &contact)?;
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
             Action::Pick(t, _, text) => {
                 use exact_engine_api::Engine;
                 self.engine
@@ -420,13 +422,14 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             Action::Submit(t, _) => self.submit(t.node),
-            Action::Editor(t, serial, entered) => self.editor_focus(
+            Action::Editor(t, serial, entered, other) => self.editor_focus(
                 crate::host::Editor {
                     node: t.node,
                     generation: t.generation,
                     serial,
                 },
                 entered,
+                other,
             ),
             Action::Edit(t, _, text) => self.enter(t.node, text),
             _ => unreachable!(),

@@ -969,8 +969,8 @@ fn engine_back_transitions_run_without_the_android_toolchain() {
 #[ignore = "compiles stub, dialog-only, routed-without-dialogs, and full Android hybrid Kotlin graphs against Android SDK and executes PredictiveBackTest with real-engine P11 wire parity on JVM"]
 fn android_predictive_back_jvm_compile_and_regressions() {
     assert!(
-        cfg!(all(exact_native, exact_dialogs, exact_back_fence)),
-        "run with RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence' so CoreEngine back-guard and fence enforcement are compiled"
+        cfg!(all(exact_native, exact_dialogs, exact_back_fence, exact_android_canvas, exact_layout_motion)),
+        "run with RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence --cfg exact_android_canvas --cfg exact_layout_motion' so CoreEngine back-guard and fence enforcement and layout transitions are compiled"
     );
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let jdk = tools::Jdk::resolve(&["java", "javac"]);
@@ -1043,7 +1043,7 @@ for f in "$java_dir"/*.kt; do
         LayoutPanStub.kt|ChildOrderStub.kt|ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
         Tier2HostStub.kt|DeadlineWakeStub.kt|ExactVideoHostStub.kt|ExactFontRegistryStub.kt|\
         ExactDialogHostStub.kt|ExactPredictiveBackStub.kt|LayoutMotionStub.kt|RouteZoomStub.kt|\
-        SharedElementsStub.kt)
+        SharedElementsStub.kt|MotionTransactionStub.kt)
             continue
             ;;
     esac
@@ -1054,6 +1054,8 @@ full_sources+=(
     "$java_dir/layout/LayoutMotion.kt"
     "$java_dir/motion/RouteZoom.kt"
     "$java_dir/motion/SharedElements.kt"
+    "$java_dir/motion/InView.kt"
+    "$java_dir/motion/MotionTransaction.kt"
     "$java_dir/clock/DeadlineWake.kt"
     "$java_dir/media/MediaSource.kt"
     "$java_dir/order/ChildOrder.kt"
@@ -1071,7 +1073,7 @@ full_sources+=(
 for f in "$java_dir/predictiveback/"*.kt "$java_dir/images/"*.kt "$java_dir/tier2/"*.kt; do
     full_sources+=("$f")
 done
-full_sources+=("$hybrid_root/tests/jvm/PredictiveBackTest.kt" "$hybrid_root/tests/jvm/RouteZoomTest.kt" "$hybrid_root/tests/jvm/SharedElementsTest.kt")
+full_sources+=("$hybrid_root/tests/jvm/PredictiveBackTest.kt" "$hybrid_root/tests/jvm/RouteZoomTest.kt" "$hybrid_root/tests/jvm/PageSlideTest.kt" "$hybrid_root/tests/jvm/SharedElementsTest.kt")
 run_kotlinc "$stage/full-classes" "${full_sources[@]}"
 
 mkdir -p "$stage/jvm-stubs"
@@ -1125,6 +1127,13 @@ javac -source 17 -target 17 -cp "$android_jar" -d "$stage/flight-stubs" \
             stage.path(),
             "RouteZoomTest",
             zoom::fixture(),
+        );
+        check_changes(
+            &jdk,
+            &classpath,
+            stage.path(),
+            "PageSlideTest",
+            slide::fixture(),
         );
         let stubs = stage.path().join("flight-stubs").into_os_string();
         let paths =

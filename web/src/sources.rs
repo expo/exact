@@ -10,6 +10,9 @@ use crate::plan::Plan;
 use crate::routes::select_template;
 use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 
+#[path = "sources_failures.rs"]
+mod failure_reads;
+pub(crate) use failure_reads::{engine_words, failures, has_messages, misfit, Failures};
 #[path = "sources_pages.rs"]
 mod pages;
 #[path = "sources_platform.rs"]
@@ -90,29 +93,73 @@ pub(crate) fn extended(plan: &Plan) -> bool {
         || plan.mutations.iter().any(|m| rich(plan, m.ty))
         || has_pointers(plan)
 }
-pub(crate) fn has_record(plan: &Plan) -> bool {
-    let record = |mut ty| {
-        for _ in 0..=64 {
-            let row = plan.type_(ty);
-            match (form(row.kind), row.elem) {
-                (Form::Record, _) => return true,
-                (Form::Option | Form::List, Some(elem)) => ty = elem,
-                _ => break,
-            }
+fn holds_record(plan: &Plan, mut ty: TypesId) -> bool {
+    for _ in 0..=64 {
+        let row = plan.type_(ty);
+        match (form(row.kind), row.elem) {
+            (Form::Record, _) => return true,
+            (Form::Option | Form::List, Some(elem)) => ty = elem,
+            _ => break,
         }
-        false
-    };
+    }
+    false
+}
+pub(crate) fn has_record(plan: &Plan) -> bool {
     plan.resources
         .iter()
-        .any(|r| !platform(plan, r) && record(r.ty))
-        || plan.mutations.iter().any(|m| record(m.ty))
+        .any(|r| !platform(plan, r) && holds_record(plan, r.ty))
+        || plan.mutations.iter().any(|m| holds_record(plan, m.ty))
 }
 pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) -> Checked<String> {
     // The compiler's private unit receiver commits an effect without a result slot.
     if path == Some("@local/effects") && plan.type_(ty).kind == TypeKind::Unit {
         return Ok("null".into());
     }
-    decode_reply(plan, ty, value, path, false)
+    decode_reply(plan, ty, value, path, false, None)
+}
+/// Decode a reply that can hold objects of app.ts. `app` is the script's test for one.
+pub(crate) fn decode_app(
+    plan: &Plan,
+    ty: TypesId,
+    path: &str,
+    app: Option<&str>,
+) -> Checked<String> {
+    if app.is_none() {
+        return decode(plan, ty, "v", Some(path));
+    }
+    decode_reply(plan, ty, "v", Some(path), false, app)
+}
+/// `$fields` reads the records of app.ts as a native app does, in the order of their type. Only a
+/// field with a default must be the record's own. JSON has no other fields: a name that every
+/// object inherits, such as `constructor`, is missing from it.
+pub(crate) const APP_FIELDS: &str = "function $fields(value,fields,app){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return fields.map(([n,decode,kind])=>{const v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(!app&&v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
+
+/// The test for a resource that app.ts answers. A package operation answers with JSON.
+pub(crate) fn app_reply(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<&'static str> {
+    (crate::app_data::esm::resource(plan, row) && plan.module_named(plan.str(row.source)).is_none())
+        .then_some("1")
+}
+
+/// Whether a mutation sends to a function of app.ts.
+pub(crate) fn sends_app(plan: &Plan, mutation: usize) -> bool {
+    let bytes = plan.code_bytes();
+    let answers =
+        |name: &str| plan.facts.app_module.has_source(name) && plan.module_named(name).is_none();
+    let mut ops = exact_plan::bytecode::instructions(&bytes).flatten();
+    ops.any(|op| {
+        op.op == exact_plan::Opcode::Send
+            && op.args[0] as usize == mutation
+            && answers(plan.str(exact_plan::StrId(op.args[1] as u32)))
+    })
+}
+
+/// Whether app.ts can answer a resource or a mutation with a record.
+pub(crate) fn app_records(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| app_reply(plan, r).is_some() && holds_record(plan, r.ty))
+        || (plan.mutations.iter().enumerate())
+            .any(|(i, m)| holds_record(plan, m.ty) && sends_app(plan, i))
 }
 fn decode_reply(
     plan: &Plan,
@@ -120,6 +167,7 @@ fn decode_reply(
     value: &str,
     path: Option<&str>,
     page: bool,
+    app: Option<&str>,
 ) -> Checked<String> {
     fn at(
         plan: &Plan,
@@ -129,11 +177,12 @@ fn decode_reply(
         depth: usize,
         strict: bool,
         page: bool,
+        app: Option<&str>,
     ) -> Checked<String> {
         reject_if(depth > 64, "a shape nests deeper than 64")?;
         let row = plan.type_(ty);
         let child =
-            |ty, v: &str, path: Option<&str>| at(plan, ty, v, path, depth + 1, strict, page);
+            |ty, v: &str, path: Option<&str>| at(plan, ty, v, path, depth + 1, strict, page, app);
         let decoded = match form(row.kind) {
             Form::Scalar("string") if !row.fields.is_empty() => {
                 let words = crate::resource::comma(
@@ -183,15 +232,17 @@ fn decode_reply(
             Form::Record => {
                 let structured =
                     transactional(plan) || plan.facts.development || crate::routes::enabled(plan);
-                if !strict && row.fields.is_empty() {
+                if app.is_none() && !strict && row.fields.is_empty() {
                     return Ok(if structured {
-                        format!("(v=>{{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+(Array.isArray(v)?'an array':v===null?'null':typeof v));return []}})({value})")
+                        const EMPTY: &str = "(value=>{if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return []})";
+                        format!("{}({value})", engine_words(plan, EMPTY.into()))
                     } else {
                         format!("record({value},[])")
                     });
                 }
                 let input = value;
-                let has_defaults = row.fields.iter().any(|id| plan.default_for(id).is_some());
+                let has_defaults =
+                    app.is_none() && row.fields.iter().any(|id| plan.default_for(id).is_some());
                 let value = if has_defaults { "v" } else { input };
                 let mut defaults = String::new();
                 let fields = row
@@ -202,14 +253,19 @@ fn decode_reply(
                         let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
                         let name = quote(plan.str(f.name));
                         let decode = child(f.ty, "v", field.as_deref())?;
-                        let param = if let Some(row) = plan.default_for(id) {
+                        let default = plan.default_for(id);
+                        let param = if let Some(row) = default {
                             let literal = plan.default_value(row).ok_or("invalid field default")?;
                             defaults.push_str(&format!("[{name}]:undefined,"));
                             format!("(v={})", self::value(&literal)?)
                         } else {
                             "v".into()
                         };
-                        Ok(if strict {
+                        Ok(if app.is_some() {
+                            let optional = plan.type_(f.ty).kind == TypeKind::Option;
+                            let kind = if default.is_some() { 2 } else { optional as u8 };
+                            format!("[{name},{param}=>{decode},{kind}]")
+                        } else if strict {
                             let optional = plan.type_(f.ty).kind == TypeKind::Option;
                             format!("[{name},{param}=>{decode},{optional}]")
                         } else if structured {
@@ -220,7 +276,14 @@ fn decode_reply(
                     })
                     .collect::<Checked<Vec<_>>>()?
                     .join(",");
-                let record = if page {
+                let record = if let Some(app) = app {
+                    let record = format!("$fields({value},[{fields}],{app})");
+                    if page {
+                        format!("(charge({}),{record})", row.fields.len)
+                    } else {
+                        record
+                    }
+                } else if page {
                     format!("(charge({}),$record({value},[{fields}]))", row.fields.len)
                 } else if strict {
                     format!("$record({value},[{fields}])")
@@ -258,6 +321,7 @@ fn decode_reply(
         0,
         extended(plan),
         page,
+        app,
     )
 }
 pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> String {
@@ -268,7 +332,7 @@ pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> 
         format!("$pointer({value},{})", quote(pointer))
     }
 }
-const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
+const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',object:'an object',undefined:'undefined'})[typeof v]||'a '+typeof v}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
 const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
@@ -480,58 +544,6 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     let failure = select_template(include_str!("http-failure.js"), "refusal-path", paths);
     runtime.push_str(&select_template(&failure, "refusal", fallback));
     Ok(runtime)
-}
-
-#[derive(Default)]
-pub(crate) struct Failures {
-    payload: bool,
-    head: std::collections::BTreeSet<usize>,
-    /// Resources that `current` reads.
-    pub(crate) current: std::collections::BTreeSet<usize>,
-    tail: std::collections::BTreeSet<usize>,
-}
-
-// A status check observes a failure without requesting its payload.
-// Initial requests and later pages have independent observers.
-pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
-    use exact_plan::Opcode::*;
-    plan.facts.view.failures.get_or_init(|| {
-        let mut readers = Failures {
-            payload: plan.handles_failures() || plan.reads_local_failure(),
-            ..Default::default()
-        };
-        plan.each_code(&mut |body| {
-            for op in exact_plan::bytecode::instructions(&plan.code_at(body)).flatten() {
-                readers.payload |= matches!(
-                    op.op,
-                    FailureResource | FailureMoreResource | FailureMutation
-                );
-                let set = match op.op {
-                    FailedResource | FailureResource => &mut readers.head,
-                    CurrentResource => &mut readers.current,
-                    FailedMoreResource | FailureMoreResource => &mut readers.tail,
-                    _ => continue,
-                };
-                set.insert(op.args[0] as usize);
-            }
-        });
-        readers
-    })
-}
-
-/// Whether a view may read a failure's message. Without writes, pages and streams, a page can
-/// take the resource script, which has none.
-pub(crate) fn has_messages(plan: &Plan) -> bool {
-    !plan.mutations.is_empty()
-        || !plan.resource_pages.is_empty()
-        || plan.facts.replies.has_streams()
-}
-
-/// What the engine says before it names the place where an answer leaves its declared type.
-/// A page that reads no failure has no use for the words.
-pub(crate) fn misfit(plan: &Plan) -> &'static str {
-    let read = failures(plan).payload && has_messages(plan);
-    pick(read, "the answer does not fit its type: ")
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -785,7 +797,7 @@ pub(crate) fn wire(
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
         }
-        return Ok(runtime);
+        return Ok(engine_words(plan, runtime));
     }
     replace_section(&mut runtime, "function scalar(", "function snapshot(", "")?;
     if has_pointers(plan) {
@@ -1222,6 +1234,9 @@ pub(crate) fn family_member(
     Ok(member)
 }
 
+/// `admission` refuses such a resource at its line, as `plan:resource`.
+pub(crate) const UNDECLARED: &str = "resource needs a declared source";
+
 pub(crate) fn fetch_index(plan: &Plan, name: &str) -> Option<usize> {
     plan.fetches
         .iter()
@@ -1247,8 +1262,7 @@ pub(crate) fn scalar_row(
     direct: bool,
 ) -> Checked<String> {
     let initial = resource(plan, row)?;
-    let source =
-        fetch_index(plan, plan.str(row.source)).ok_or("resource needs a declared source")?;
+    let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
     let args = arguments(plan, row)?;
     let request = if !plan.resource_pages.is_empty() {
         format!("inputs:()=>[{args}],request:args=>pageRequest({source},args)")
@@ -1312,8 +1326,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             String::new(),
         )
     } else {
-        let source =
-            fetch_index(plan, plan.str(row.source)).ok_or("resource needs a declared source")?;
+        let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
         if plan.fetches[source].params.len != row.args.len {
             return Err("resource source argument count".into());
         }
@@ -1335,11 +1348,13 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:{gate},args:p0=>[{args}],{carrier},decode:v=>{},source:{}{origin}}}",
         !row.each.is_empty(),
         choose(row.each.is_empty(), initial.as_str(), "[]"),
-        decode(
+        decode_reply(
             plan,
             ty,
             &input,
-            Some(plan.str(row.name))
+            Some(plan.str(row.name)),
+            false,
+            app_reply(plan, row),
         )?,
         quote(plan.str(row.source))
     ))

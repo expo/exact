@@ -5,6 +5,8 @@ use super::{
 };
 use crate::{paint_field::PaintField, Declaration};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
+#[cfg(not(exact_core_product))]
+use exact_core::SmallSort;
 use exact_core::{CoreFault, CoreSession, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
@@ -26,7 +28,7 @@ impl PaintRows {
         // against this design without replaying a row's caller or item scope.
         let old = old.choices.borrow();
         let mut ordered: Vec<_> = old.iter().collect();
-        ordered.sort_unstable_by_key(|(_, index)| **index);
+        ordered.small_sort_by_key(|(_, index)| **index);
         let next = self.filters.get_or_init(Default::default);
         for (text, _) in ordered {
             let op = (self.parse)(plan, &binding, &Value::str(text)).and_then(Op::from);
@@ -284,6 +286,24 @@ impl PaintRows {
         };
         if matches!(value, Value::Option(None)) {
             return clear(turn);
+        }
+        // A refreshed list gives each field its part of a `translate` in numbers.
+        match (kind, value) {
+            _ if !exact_core::keyed::tree::REFRESHES => {}
+            (PaintField::Translate, Value::Record(offset)) => {
+                let [Value::Number(x), Value::Number(y)] = **offset else {
+                    return Err(CoreFault::InvalidPlan);
+                };
+                let pair = [x as f32, y as f32].map(f32::to_bits);
+                return turn.set_style_choice_pair(site, ordinal, pair);
+            }
+            (PaintField::TranslatePercent, Value::Number(n)) => {
+                return turn.set_style_choice_pair(site, ordinal, [(*n as f32).to_bits(); 2]);
+            }
+            (PaintField::TranslateZ, Value::Number(z)) => {
+                return turn.set_style_choice(site, ordinal, (*z as f32).to_bits());
+            }
+            _ => {}
         }
         if let Some(text) = value.as_str() {
             if text

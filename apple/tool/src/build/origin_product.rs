@@ -55,12 +55,6 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
     options.link_standalone("notebook", &source, action)
 }
 
-/// Preferences belong to the app. A collection of a signed-in account would show one account's
-/// values to the next, so it gets none.
-fn keeps_settings(plan: &CoreArchivePlan) -> bool {
-    plan.root_settings && plan.piece != "account-origin"
-}
-
 pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
@@ -71,7 +65,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
-        (keeps_settings(plan), "exact_root_settings"),
+        (plan.root_settings, "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
     ]));
@@ -94,7 +88,12 @@ pub fn build_target_origin_archive_with_options(
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     if !flags.is_empty() || plan.debug_info {
         // Each set of choices has a folder of its own, so a change of plan rebuilds nothing else.
-        let choices = [plan.development, plan.debug_info, plan.app_module_views];
+        let choices = [
+            plan.development,
+            plan.debug_info,
+            plan.app_module_views,
+            plan.account_windows,
+        ];
         let set = format!("{flags:?}{choices:?}");
         let set = exact_apple_stamp::host_manifest::sha256_hex(set.as_bytes());
         directory
@@ -122,6 +121,9 @@ pub fn build_target_origin_archive_with_options(
                 "exact-apple-session/app-module-views",
             ]));
         }
+    }
+    if plan.account_windows {
+        args.extend(strings(&["--features", "windows"]));
     }
     if plan.debug_info {
         args.push("--config".into());
@@ -164,18 +166,7 @@ pub(super) fn product_archive(
         Some(_) => delivery::build_archive(
             target,
             "account-origin",
-            Some(delivery::AccountArchive {
-                catalogue,
-                archive: selected,
-                origin,
-                button_hints: hooks.button_hints,
-                press_detail: hooks.press_detail,
-                context_events: hooks.context_events,
-                popover_side: hooks.popover_side,
-                popover_anchor: hooks.popover_anchor,
-                background_layers: hooks.background_layers,
-                live_options: hooks.live_options,
-            }),
+            Some(account_archive(catalogue, selected, origin, hooks)),
             development,
         ),
         None => archive(
@@ -185,6 +176,29 @@ pub(super) fn product_archive(
             piece,
             (probe, selected, hooks),
         ),
+    }
+}
+
+pub(super) fn account_archive<'a>(
+    catalogue: &'a str,
+    archive: OriginArchive,
+    origin: &'a origin::Origin,
+    hooks: &swift_hooks::SwiftHooks,
+) -> delivery::AccountArchive<'a> {
+    delivery::AccountArchive {
+        catalogue,
+        archive,
+        origin,
+        button_hints: hooks.button_hints,
+        access_options: hooks.access_options,
+        access_focus: hooks.access_focus,
+        press_detail: hooks.press_detail,
+        context_events: hooks.context_events,
+        apple_backdrop: hooks.apple_backdrop,
+        popover_side: hooks.popover_side,
+        popover_anchor: hooks.popover_anchor,
+        background_layers: hooks.background_layers,
+        live_options: hooks.live_options,
     }
 }
 
@@ -208,12 +222,17 @@ pub(super) fn command(
     let mut flags = Vec::new();
     let images = selected.list_selection && hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
-    let supported = if selected.list_selection {
+    let supported = if selected.list_selection
+        || selected.slider_limits
+        || selected.suggestions
+        || hooks.apple_backdrop
+    {
         flags.contains(&"exact_native")
-    } else if hooks.press_detail || hooks.context_events {
+    } else if hooks.press_detail || hooks.context_events || hooks.access_focus {
         catalogue == "rust-native"
-    } else if selected.system_spacing {
+    } else if selected.system_spacing || selected.text_language {
         // A system gap counts on the line height of a text style, which only typography measures.
+        // A text in a language is drawn there too.
         catalogue == "rust-typography"
     } else {
         catalogue == "rust"
@@ -230,6 +249,9 @@ pub(super) fn command(
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
     }
+    if hooks.apple_backdrop {
+        directory.as_mut_os_string().push("-apple-backdrop");
+    }
     if hooks.popover_side {
         directory.as_mut_os_string().push("-popover-side");
     }
@@ -242,6 +264,15 @@ pub(super) fn command(
     if hooks.context_events {
         directory.as_mut_os_string().push("-context");
     }
+    if hooks.button_hints {
+        directory.as_mut_os_string().push("-advisory");
+    }
+    if hooks.access_options {
+        directory.as_mut_os_string().push("-access");
+    }
+    if hooks.access_focus {
+        directory.as_mut_os_string().push("-access-focus");
+    }
     if images {
         directory.as_mut_os_string().push("-img");
     }
@@ -252,6 +283,18 @@ pub(super) fn command(
     }
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
+    }
+    if selected.conditional_pan {
+        directory.as_mut_os_string().push("-conditional-pan");
+    }
+    if selected.slider_limits {
+        directory.as_mut_os_string().push("-slider-limits");
+    }
+    if selected.suggestions {
+        directory.as_mut_os_string().push("-suggestions");
+    }
+    if selected.text_language {
+        directory.as_mut_os_string().push("-language");
     }
     if selected.bundle_version {
         directory.as_mut_os_string().push("-version");
@@ -272,11 +315,19 @@ pub(super) fn command(
     }
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
+        (hooks.apple_backdrop, "exact_apple_backdrop"),
         (hooks.popover_side, "exact_popover_side"),
         (hooks.popover_anchor, "exact_popover_anchor"),
         (hooks.background_layers, "exact_background_layers"),
         (hooks.context_events, "exact_context_events"),
+        (hooks.button_hints, "exact_advisory"),
+        (hooks.access_options, "exact_access_options"),
+        (hooks.access_focus, "exact_access_focus"),
         (selected.localized, "exact_localized"),
+        (selected.text_language, "exact_text_language"),
+        (selected.conditional_pan, "exact_layout_pan"),
+        (selected.slider_limits, "exact_slider_limits"),
+        (selected.suggestions, "exact_suggestions"),
         (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),
@@ -367,10 +418,10 @@ pub(super) fn startup(
     simulator: bool,
     clock: bool,
     probe: Option<Probe<'_>>,
-    account: Option<&str>,
+    account: Option<(&str, bool)>,
 ) {
-    if let Some(record) = account {
-        return super::account_origin::startup(header, swift, sources, record);
+    if let Some((record, windows)) = account {
+        return super::account_origin::startup(header, swift, sources, record, windows);
     }
     origin_session_links(header, swift, clock);
     *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass { OriginStartup.self }

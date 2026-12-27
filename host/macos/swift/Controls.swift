@@ -1,10 +1,20 @@
 import AppKit
 import QuartzCore
 
+// FormControls supplies the overload for native group members.
+@inline(__always) private func macGroupTabStop<T>(_: T) -> Bool { false }
+
 extension NSControl {
+  func setMacInert(_ inert: Bool) {
+    if refusesFirstResponder != inert { refusesFirstResponder = inert }
+    if inert, let window, window.firstResponder === self { window.makeFirstResponder(nil) }
+  }
+
   /// AppKit leaves each control without text to the system's Keyboard Navigation setting.
   var isMacTabStop: Bool {
-    macKeyboardNavigation && isEnabled && window != nil && !isHiddenOrHasHiddenAncestor
+    (macKeyboardNavigation || macGroupTabStop(self)) && isEnabled && !refusesFirstResponder
+      && window != nil
+      && !isHiddenOrHasHiddenAncestor
   }
 }
 
@@ -54,6 +64,7 @@ class SceneBoxView: SceneLayerNode {
   private var paintedBounds = CGRect.null
   var isHoveringNode = false, listensHover = false, listensKey = false, listensContextMenu = false
   var pointerTarget = MacPointerTarget()
+  var windowRegion = MacWindowRegion.around
   var hitSlop = NSEdgeInsets()
 
   var enclosingBox: SceneBoxView? {
@@ -79,16 +90,20 @@ class SceneBoxView: SceneLayerNode {
 
   override var canBecomeKeyView: Bool {
     guard acceptsFirstResponder, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
-    if macHasTabRanks, let snapshot = enclosingSessionView()?.snapshot,
-      let rank = macTabRank(snapshot, nodeId)
-    {
-      return rank >= 0
+    if macHasTabRanks, let host = enclosingSessionView(), let snapshot = host.snapshot {
+      if let asked = host.keyGroups.asked(nodeId, snapshot) {
+        if asked { return true }
+      } else if let rank = macTabRank(snapshot, nodeId) {
+        return rank >= 0
+      }
     }
     guard isPressable, !listensKey else { return listensKey || super.canBecomeKeyView }
     return macKeyboardNavigation || NSApp.isFullKeyboardAccessEnabled
   }
 
   override func keyDown(with event: NSEvent) {
+    // A popover's window does not hand its keys to the session first.
+    if MacKeyGroups.move(event, enclosingSessionView(), in: window) { return }
     // A native control hands on a Tab it does not use.
     let control = window?.firstResponder as? NSControl
     let origin = control?.isMacTabStop == true ? control : acceptsFirstResponder ? self : nil
@@ -102,11 +117,15 @@ class SceneBoxView: SceneLayerNode {
       from: origin, backward: event.modifierFlags.contains(.shift), enclosingSessionView())
   }
 
+  /// A press on the box is its own and does not move the window.
+  var keepsPress: Bool {
+    isPressable || (!isDisabled && (isFocusableNode || pointerTarget.takesDrag))
+  }
+
   // A click on a control in the title bar must reach it without dragging the window.
   override var mouseDownCanMoveWindow: Bool {
-    !sequence(first: self, next: \.enclosingBox).contains {
-      $0.isPressable || (!$0.isDisabled && ($0.isFocusableNode || $0.pointerTarget.takesDrag))
-    }
+    if let moves = macMovesWindow(self) { return moves }
+    return !sequence(first: self, next: \.enclosingBox).contains { $0.keepsPress }
   }
 
   /// Bypass AppKit's sibling-searching `super.scrollWheel` inside scroll documents (`Exact2 Trap 1`).
@@ -130,7 +149,8 @@ class SceneBoxView: SceneLayerNode {
     (pointerEventsNone, isInert, isDisabled) = (false, false, false)
     (isPressable, isFocusableNode) = (false, false)
     (isHoveringNode, listensHover, listensKey, listensContextMenu) = (false, false, false, false)
-    (pointerTarget, hitSlop) = (MacPointerTarget(), NSEdgeInsets())
+    (pointerTarget, windowRegion, hitSlop) = (MacPointerTarget(), .around, NSEdgeInsets())
+    clearMacAccessValue(self)
     syncAccessibility(role: .group, label: "", identifier: "", enabled: true)
     if appearance != nil { appearance = nil }
     removeAppMaterialFromBox(self)
@@ -194,7 +214,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func updateLayer() {
-    guard let layer else { return }
+    guard !macosIsCanonical, let layer else { return }
     let dark = macViewIsDark(self)
     let scale = macRasterScale(
       self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
@@ -288,7 +308,8 @@ class SceneBoxView: SceneLayerNode {
 
   func makeContent() -> MacBoxContent {
     if let childContainer { return childContainer }
-    let content = MacBoxContent(frame: bounds, autoresizes: true)
+    // Translated, its mask would size this box to nothing in a window with Auto Layout.
+    let content = MacBoxContent(frame: bounds)
     content.owner = self
     content.autoresizingMask = [.width, .height]
     childContainer = content
@@ -445,7 +466,11 @@ class SceneBoxView: SceneLayerNode {
     // A disabled button absorbs the click. Its press and focus guards still apply.
     if isPressable { return self }
     if isDisabled { return nil }
-    if isFocusableNode || listensHover || pointerTarget.hits || headerFace.pinned { return self }
+    if isFocusableNode || listensHover || pointerTarget.hits || windowRegion.hits
+      || headerFace.pinned
+    {
+      return self
+    }
     return (listensContextMenu && appContextClick(self)) || isLocalDropHit(self) ? self : nil
   }
 }
@@ -484,6 +509,8 @@ struct MacButtonFaceSpec: Equatable {
   var style: UInt32 = 0
   var bezel: Bezel { macButtonBezel(style) }
   var controlSize: UInt32 = 0
+  var circlePaddingDifference: Float?
+  var circle: Bool { circlePaddingDifference != nil }
   var imagePlacement: UInt32 = 0
   var textAlign: UInt32 = 0
   var lineBreak: UInt32 = 0
@@ -567,6 +594,7 @@ class SceneControlView: MacInterestControl {
   var onPress: ((NSEvent?) -> Void)?
   private var pressed = false
   private var face: MacButtonFace?
+  var showsSpinner: Bool { hasMacButtonSpinner(face) }
   private(set) var choiceSelected = false
   var symbol: NSImage? { face?.cell.image }
 
@@ -586,6 +614,10 @@ class SceneControlView: MacInterestControl {
   override var focusRingMaskBounds: NSRect { bounds }
 
   override func drawFocusRingMask() {
+    if face?.faceSpec.circle == true {
+      NSBezierPath(ovalIn: bounds).fill()
+      return
+    }
     let border = paint.map { MacBoxBorder(p: $0, dark: macViewIsDark(self)) }
     let glass = macBackdropRadius(self)
     // Fill the shape the way updateLayer paints it, so the corners have the same curve.
@@ -685,6 +717,7 @@ class SceneControlView: MacInterestControl {
   }
 
   func clearNativeButton() {
+    if showsSpinner { setAccessibilityValue(nil) }
     face?.removeFromSuperview()
     face = nil
   }
@@ -767,6 +800,7 @@ final class SceneProgressView: SceneBoxView {
   private let trackLayer = CALayer()
   private let fillLayerBar = CALayer()
   private var progressFraction: Double?
+  private var fillsFromRight = false
 
   override init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame)
@@ -782,7 +816,8 @@ final class SceneProgressView: SceneBoxView {
   override func accessibilityMinValue() -> Any? { progressFraction == nil ? nil : 0.0 }
   override func accessibilityMaxValue() -> Any? { progressFraction == nil ? nil : 1.0 }
 
-  func configureProgress(_ fraction: Double?) {
+  func configureProgress(_ fraction: Double?, rtl: Bool) {
+    fillsFromRight = rtl
     let next = fraction.map { max(0, min(1, $0)) }
     if progressFraction != next {
       progressFraction = next
@@ -803,8 +838,9 @@ final class SceneProgressView: SceneBoxView {
       trackLayer.frame = NSRect(
         x: 0, y: max(0, floor((bounds.height - h) * 0.5)), width: bounds.width, height: h)
       trackLayer.cornerRadius = r
+      let filled = max(0, bounds.width * CGFloat(progressFraction))
       fillLayerBar.frame = NSRect(
-        x: 0, y: 0, width: max(0, bounds.width * CGFloat(progressFraction)), height: h)
+        x: fillsFromRight ? bounds.width - filled : 0, y: 0, width: filled, height: h)
       fillLayerBar.cornerRadius = r
       CATransaction.commit()
     } else {

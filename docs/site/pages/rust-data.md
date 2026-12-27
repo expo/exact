@@ -16,7 +16,7 @@ There are two forms, and an app uses one of them:
 
 Android and iOS can pass `exact check` for data that nothing answers there, so build and run the app before you rely on it.
 
-On iOS, macOS and Android, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). On Linux and Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
+On iOS, macOS, Android and Linux, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 
@@ -140,6 +140,8 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 ## Live queries
 
 Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, and on Linux.
+
+On Linux the app can also have [canvases that its own Rust draws](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
 
 ```contract
 type Article = {

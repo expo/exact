@@ -61,30 +61,43 @@ pub(super) fn provider(_plan: &Plan) -> Provider {
     Provider::Queries
 }
 
+/// What draws the canvases of an app with a query worker.
+pub(super) enum Drawers<'a> {
+    /// The presenter links each by its name and the number of its arguments.
+    Linked(&'a [(String, usize)]),
+    /// The library of the app's own types, whose names [`surfaces::admit`] checks.
+    Library,
+}
+impl Drawers<'_> {
+    fn of(surfaces: Option<&surfaces::Surfaces>) -> Self {
+        surfaces.map_or(Self::Linked(&[]), |_| Self::Library)
+    }
+}
+
 /// Each surface has one locally linked provider. Installed query products have none.
 pub fn drawing_services(p: &Plan, providers: &[(String, usize)]) -> Result<(), String> {
-    services(p, providers, false, false, None)
+    services(p, Drawers::Linked(providers), false, false, None)
 }
 
 /// A drawing presenter with a page also checks the files before opening the query worker.
 pub fn drawing_bundle(p: &Plan, providers: &[(String, usize)]) -> Result<(), String> {
     exact_core_link::reader::bundled_entry(p)?;
-    services(p, providers, true, false, None)
+    services(p, Drawers::Linked(providers), true, false, None)
 }
 
 pub(super) fn services(
     p: &Plan,
-    providers: &[(String, usize)],
+    drawers: Drawers,
     bundled_page: bool,
     activities: bool,
     identity: Option<&delivery::Identity>,
 ) -> Result<(), String> {
-    check_services(p, providers, bundled_page, activities, identity, false)
+    check_services(p, drawers, bundled_page, activities, identity, false)
 }
 
 pub(super) fn check_services(
     p: &Plan,
-    providers: &[(String, usize)],
+    drawers: Drawers,
     bundled_page: bool,
     activities: bool,
     identity: Option<&delivery::Identity>,
@@ -104,22 +117,25 @@ pub(super) fn check_services(
         }
         if exact_plan::host_owned_source(name)
             && name != "exactViewport"
+            && !(name == "exactSurface" && matches!(drawers, Drawers::Library))
             && !delivery::status(name, clock)
         {
             missing.insert(name);
         }
     }
-    let mut arities = BTreeMap::new();
-    for (name, arity) in providers {
-        if arities.insert(name.as_str(), *arity).is_some() {
-            return Err(format!("duplicate provider for canvas surface {name}"));
+    if let Drawers::Linked(providers) = drawers {
+        let mut arities = BTreeMap::new();
+        for (name, arity) in providers {
+            if arities.insert(name.as_str(), *arity).is_some() {
+                return Err(format!("duplicate provider for canvas surface {name}"));
+            }
         }
-    }
-    if p.surfaces
-        .iter()
-        .any(|row| arities.get(p.str(row.name)) != Some(&(row.args.len as usize)))
-    {
-        missing.insert("drawing surfaces");
+        if p.surfaces
+            .iter()
+            .any(|row| arities.get(p.str(row.name)) != Some(&(row.args.len as usize)))
+        {
+            missing.insert("drawing surfaces");
+        }
     }
     if !bundled_page && exact_core_link::reader::selected(p) {
         missing.insert("embedded document");
@@ -158,7 +174,8 @@ pub(super) fn validate(app: &App, p: &Plan, r: &Receipt) -> Result<(), String> {
     {
         return Err("Linux live Rust requires one declared module".into());
     }
-    services(p, &[], false, false, r.installed.as_ref())
+    let drawers = Drawers::of(app.surfaces.as_ref());
+    services(p, drawers, false, false, r.installed.as_ref())
 }
 
 pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, String> {
@@ -173,7 +190,9 @@ pub fn product(
     release: Option<delivery::Release<'_>>,
 ) -> Result<App, String> {
     let installed = delivery::read(root, p, release)?;
-    services(p, &[], false, false, installed.as_ref())?;
+    let surfaces = surfaces::Surfaces::declared(&manifest(root)?, p);
+    let drawers = Drawers::of(surfaces.as_ref());
+    services(p, drawers, false, false, installed.as_ref())?;
     let payload = Payload::Queries(Receipt::new(package, installed));
     super::describe_inner(root, p, dev, Some(payload))
 }

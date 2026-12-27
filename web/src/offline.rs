@@ -2,7 +2,9 @@
 //!
 //! `offline.js` allows for these differences between hosts and browsers:
 //! - A host can add a slash to a route, or serve a page only under its file name.
-//! - WebKit plays media only from a 206 answer, so a request for a part of a file asks the server first.
+//! - Browsers load media in parts, and WebKit plays it only from a 206 answer, so the worker cuts a part out of
+//!   the stored file. It does not ask the server first: a browser can begin such an answer from its own HTTP
+//!   cache and break it off without a connection, which stops the player.
 //! - After a restart WebKit starts a waiting version without sending `activate`, and Firefox can lose the
 //!   worker if it quits while `activate` has work to do. So a visit deletes the files of earlier versions,
 //!   once the site still publishes the version that runs. Until then they may belong to an install that
@@ -22,8 +24,8 @@ pub(crate) fn links_worker(files: &BTreeMap<String, Vec<u8>>) -> bool {
     files.contains_key(WORKER) || files.contains_key(crate::modules::PUSH_WORKER)
 }
 
-/// The files and folders of the app that a browser stores only once a page has loaded them. `None`
-/// for a site without a worker.
+/// The files and folders of the app and its packages that a browser stores only once a page has
+/// loaded them. `None` for a site without a worker.
 pub(crate) fn declared(manifest: &serde_json::Value) -> Option<Vec<&str>> {
     let offline = manifest.pointer("/host/web/offline")?;
     let except = offline["except"].as_array();
@@ -77,7 +79,7 @@ fn left_out(
         }
         if !named.iter().any(|(name, _)| within(name)) {
             return Err(format!(
-                "host.web.offline.except lists {entry:?}, but the build publishes no such file or folder of the app"
+                "host.web.offline.except lists {entry:?}, but the build publishes no such file or folder"
             ));
         }
     }

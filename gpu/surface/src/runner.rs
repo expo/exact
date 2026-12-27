@@ -32,6 +32,7 @@ pub struct Runner<S> {
     next: Next,
     due: bool,
     owed: bool,
+    read: bool,
     /// The last sample of each contact that is down.
     contacts: Vec<Pointer>,
     hover: Option<Pointer>,
@@ -49,7 +50,7 @@ impl<S: Surface> Runner<S> {
         glyphs: impl Fn() -> Box<dyn Glyphs> + Send + 'static,
     ) -> Result<Self, Refusal> {
         let mut cx = Cx {
-            waker: Waker::new(signal),
+            waker: Waker::new(signal, link.clone()),
             record: None,
             link,
             glyphs: Box::new(glyphs),
@@ -68,6 +69,7 @@ impl<S: Surface> Runner<S> {
             next: Next::Rest,
             due: true,
             owed: false,
+            read: false,
             contacts: Vec::new(),
             hover: None,
             wheel: None,
@@ -123,6 +125,7 @@ impl<S: Surface> Runner<S> {
                 };
                 self.keys.swap_remove(held);
             }
+            Input::Visibility(visible) => return self.hide(!visible),
             Input::Focus(focused) => {
                 if focused == self.focused {
                     return;
@@ -161,6 +164,9 @@ impl<S: Surface> Runner<S> {
     }
     /// A hidden surface keeps its state and draws nothing.
     pub fn hide(&mut self, hidden: bool) {
+        if self.hidden == hidden {
+            return;
+        }
         if hidden {
             self.release();
             let phase = Phase::Cancel;
@@ -186,6 +192,7 @@ impl<S: Surface> Runner<S> {
             }
         }
         self.hidden = hidden;
+        self.surface.input(Input::Visibility(!hidden), &mut self.cx);
         self.due = true;
     }
     /// The last picture did not reach the display, so the next frame presents it again.
@@ -198,7 +205,8 @@ impl<S: Surface> Runner<S> {
     }
     /// Whether a frame is wanted now, whatever [`Answer::next`] said.
     pub fn wanted(&self) -> bool {
-        !self.hidden && (self.due || self.owed || self.cx.waker.woken())
+        let asked = self.cx.link.is_read(self.read) != self.read;
+        !self.hidden && (self.due || self.owed || asked || self.cx.waker.woken())
     }
     /// The object that the surface published since the last call.
     pub fn record(&mut self) -> Option<String> {
@@ -234,6 +242,8 @@ impl<S: Surface> Runner<S> {
         };
         // The flag clears before the draw, so a wake during it asks for one more.
         let woken = self.cx.waker.take();
+        let read = self.cx.link.take_read(self.read);
+        self.due |= std::mem::replace(&mut self.read, read) != read;
         let mut shows = std::mem::take(&mut self.owed);
         if std::mem::take(&mut self.due) || woken || asked {
             let view = View {
@@ -241,11 +251,15 @@ impl<S: Surface> Runner<S> {
                 scale: self.scale,
                 time,
                 focused: self.focused,
+                read,
             };
             let mut gpu = Gpu::new(gpu, out, S::PIPELINES, Some(self.size));
             self.next = self.surface.draw(&view, &mut gpu)?;
             gpu.finish()?;
             shows |= gpu.drawn;
+            if let Some(rows) = gpu.described {
+                self.cx.link.describe(rows);
+            }
         }
         let target = gpu
             .target

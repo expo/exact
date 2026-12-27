@@ -14,7 +14,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref();
         session.map_or(vec![], |session| session.journal().to_vec())
     }
-    fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
+    pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
         let id = self
             .view
@@ -70,7 +70,7 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     exact_native,
     feature = "form-controls"
 ))]
-fn number(set: &dyn Set, key: PropId) -> Option<f64> {
+pub(super) fn number(set: &dyn Set, key: PropId) -> Option<f64> {
     match set.get(key as u16)? {
         Value::Int(n) => Some(*n as f64),
         Value::Float(bits) => Some(f64::from_bits(*bits)).filter(|n| n.is_finite()),
@@ -125,6 +125,19 @@ impl WidgetFacts {
         };
         (facts != Self::default()).then_some(facts)
     }
+}
+
+/// The role that HTML gives a part of a `table`.
+#[cfg(exact_access_sets)]
+pub(super) fn table_role(tag: &str) -> Option<exact_scene::Role> {
+    use exact_scene::Role;
+    Some(match tag {
+        "table" => Role::Table,
+        "tr" => Role::Row,
+        "th" => Role::Columnheader,
+        "td" => Role::Cell,
+        _ => return None,
+    })
 }
 
 pub(super) fn owned_text(props: &Properties, key: PropId) -> Option<String> {
@@ -253,12 +266,16 @@ pub(super) fn publish_media(
         _ => String::new(),
     };
     let flags = video_flags(set.as_ref(), &src);
+    #[cfg(any(exact_now_playing, exact_video_part))]
+    let (mut src, mut flags) = (src, flags);
     #[cfg(exact_now_playing)]
-    let (src, flags) = {
-        let mut src = src;
-        let extra = append_metadata(&mut src, set.as_ref())?;
-        (src, flags | extra)
-    };
+    {
+        flags |= append_metadata(&mut src, set.as_ref())?;
+    }
+    #[cfg(exact_video_part)]
+    {
+        flags |= append_part(&mut src, set.as_ref());
+    }
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
     crate::publication::insert(sides, media, src);
     Ok(())
@@ -281,6 +298,25 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
         }
     }
     Ok(128)
+}
+
+/// The part of a media file to play: `startTime` and `endTime`, each as the hexadecimal bits
+/// of a double, or empty.
+#[cfg(any(test, exact_video_part))]
+fn append_part(src: &mut String, set: &dyn Set) -> u32 {
+    let times = [PropId::StartTime, PropId::EndTime].map(|id| number(set, id));
+    if times == [None; 2] {
+        return 0;
+    }
+    for time in times {
+        src.push('\0');
+        let Some(time) = time else { continue };
+        for shift in (0..64).step_by(4).rev() {
+            let digit = (time.to_bits() >> shift) as u32 & 15;
+            src.push(char::from_digit(digit, 16).unwrap());
+        }
+    }
+    1 << 10
 }
 
 /// The volume and the speed.
@@ -323,6 +359,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
     let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
+    let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
@@ -331,18 +368,24 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(enabled(PropId::Controls)) << 5)
         | (u32::from(continues) << 6)
         | (u32::from(stays) << 8)
+        | (u32::from(stacked) << 9)
 }
 
 #[cfg(test)]
 mod video_tests;
+
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+mod ranges;
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+pub(super) use ranges::*;
 
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 mod payloads;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 pub(super) use payloads::*;
 
-#[cfg(exact_native)]
-fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
+#[cfg(any(exact_native, not(exact_core_no_std)))]
+pub(super) fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
     set.and_then(|s| column_text(s, key))
         .and_then(|text| text.with_str(|name| names.iter().position(|&s| s == name)))
         .map_or(0, |index| (index + 1) as u32)
@@ -493,7 +536,11 @@ pub(super) fn button_face_row(
             face.image_padding = val;
             face.flags |= 1 << 4;
         }
-        face.corner_style = s.control_corner_style();
+        // Face 6 carries an explicit radius, so the sixth named style uses 7.
+        face.corner_style = match s.control_corner_style() {
+            6 => 7,
+            other => other,
+        };
     }
     let styles = || computed_style.into_iter().chain(caption_style);
     if let Some(s) = styles().find(|s| s.written(P::TEXT_ALIGN)) {
@@ -506,15 +553,10 @@ pub(super) fn button_face_row(
             _ => 0,
         };
     }
-    if let Some(s) = styles().find(|s| s.written(P::LINE_CLAMP) || s.written(P::WHITE_SPACE)) {
-        let clamp = s.written(P::LINE_CLAMP) && s.typography().clamp == 1;
-        let ws = s.written(P::WHITE_SPACE);
-        if clamp || (ws && s.white_space() == 2) {
-            face.line_break = 1;
-        } else if ws && matches!(s.white_space(), 0 | 1 | 3) {
-            face.line_break = 2;
-        }
-    }
+    face.line_break =
+        exact_core::style_ir::ComputedStyle::title_line_break(caption_style, computed_style);
+    face.title_scale =
+        exact_core::style_ir::ComputedStyle::title_scale(caption_style, computed_style);
     if let Some(r) = paint
         .filter(|p| p.corners_written)
         .map(|p| p.corners[0][0])
@@ -587,148 +629,6 @@ pub(super) fn box_shadow_row(
             .ok()
             .map(|wire| (exact_scene::BoxShadow::new(node), wire))
     })?
-}
-
-/// An invalid authored value places the thumb at the nearest step to the midpoint.
-#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
-pub(super) fn shown_range_value(min: f64, max: f64, step: Option<f64>, text: &str) -> f64 {
-    let value = text
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|n| n.is_finite())
-        .unwrap_or(min + (max - min) / 2.0);
-    sanitize_range_value(min, max, step, value)
-}
-
-#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
-fn range_number(set: &dyn Set, id: PropId) -> Option<f64> {
-    match set.get(id as u16)? {
-        Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
-        _ => number(set, id),
-    }
-}
-
-/// Where a slider's fill starts, as a fraction of its track in 22 bits.
-#[cfg(all(exact_native, any(not(exact_core_product), exact_slider_neutral)))]
-fn neutral_flags(properties: &Properties, min: f64, max: f64) -> u32 {
-    let neutral = (max > min)
-        .then(|| range_number(properties.carried()?.as_ref(), PropId::NeutralValue))
-        .flatten();
-    neutral.map_or(0, |at| {
-        let part = ((at - min) / (max - min)).clamp(0.0, 1.0);
-        (1 << 9) | ((part * f64::from((1 << 22) - 1) + 0.5) as u32) << 10
-    })
-}
-
-#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
-pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Option<f64>) {
-    let Some(set) = properties.carried() else {
-        return (0.0, 100.0, Some(1.0));
-    };
-    let num = |id: PropId| range_number(set.as_ref(), id);
-    let min = num(PropId::Min).unwrap_or(0.0);
-    let max = num(PropId::Max).unwrap_or(100.0).max(min);
-    let is_any = column_text(set.as_ref(), PropId::Step)
-        .is_some_and(|s| s.with_str(|t| t.trim().eq_ignore_ascii_case("any")));
-    let step = (!is_any).then(|| num(PropId::Step).filter(|n| *n > 0.0).unwrap_or(1.0));
-    (min, max, step)
-}
-
-/// Sanitize a range value using the HTML `input type="range"` algorithm (`kernel/style/src/control.rs`).
-#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
-pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value: f64) -> f64 {
-    let clamped = value.clamp(min, max);
-    let Some(step) = step else {
-        return clamped;
-    };
-    #[cfg(not(exact_core_no_std))]
-    let (floor, round) = (f64::floor, f64::round);
-    #[cfg(exact_core_no_std)]
-    let (floor, round) = (libm::floor, libm::round);
-    let tidy = |x: f64| round(x * 1e9) / 1e9;
-    // Subtracting a nonzero minimum can put a decimal tie just below half a step.
-    // Limit the correction to a small fraction of one step even at very large offsets.
-    let ticks = (clamped - min) / step;
-    let error = f64::EPSILON * (clamped.abs().max(min.abs()) / step + ticks);
-    let mut snapped = min + floor(ticks + 0.5 + error.min(1e-7)) * step;
-    if snapped > max && (tidy(snapped) != max || tidy(min) != min || tidy(step) != step) {
-        snapped -= step;
-    }
-    tidy(snapped).clamp(min, max)
-}
-
-/// Shared form-control row and authored state for native controls
-/// (`LLP 1258.001` D1, `P11`). Emits nothing for unpresented `Radio`.
-#[cfg(exact_native)]
-pub(super) fn form_control_row(
-    node: u32,
-    kind: exact_scene::Kind,
-    properties: &Properties,
-    authored_state: &mut (u32, u32),
-) -> Option<exact_scene::FormControl> {
-    use exact_scene::{FormControl, Kind};
-    match kind {
-        Kind::Select if crate::native::search_control(properties.carried().as_deref()) => {
-            Some(FormControl::new(node, 1 << 8, 0., 0., 0., 0.))
-        }
-        Kind::Checkbox | Kind::Switch => {
-            let crate::forms::FormState::Toggle { checked, mixed } =
-                crate::forms::FormState::read(kind, properties)?
-            else {
-                return None;
-            };
-            if checked {
-                authored_state.0 |= exact_scene::state::CHECKED;
-            }
-            let flags = u32::from(checked) | (u32::from(mixed) << 1);
-            Some(FormControl::new(node, flags, 0.0, 0.0, 1.0, 1.0))
-        }
-        #[cfg(any(not(exact_core_product), exact_file_input))]
-        Kind::File => {
-            let m = u32::from(properties.flag(PropId::Multiple as u16) == Some(true));
-            Some(FormControl::new(node, m << 5, 0., 0., 0., 0.))
-        }
-        #[cfg(any(not(exact_core_product), exact_date_input))]
-        Kind::Date | Kind::Time | Kind::DateTimeLocal => {
-            use crate::input::controls::{bounds_row, limit};
-            let set = properties.carried()?;
-            bounds_row(node, kind, |id| limit(kind, set.as_ref(), id))
-        }
-        Kind::Range | Kind::Stepper => {
-            let crate::forms::FormState::Range {
-                value,
-                min,
-                max,
-                step,
-            } = crate::forms::FormState::read(kind, properties)?
-            else {
-                return None;
-            };
-            range_position(value, min, max, authored_state);
-            let flags = 1 << 2;
-            #[cfg(any(not(exact_core_product), exact_slider_neutral))]
-            let flags = flags | neutral_flags(properties, min, max);
-            Some(FormControl::new(
-                node,
-                flags,
-                value as f32,
-                min as f32,
-                max as f32,
-                step.unwrap_or(0.0) as f32,
-            ))
-        }
-        _ => None,
-    }
-}
-
-#[cfg(any(exact_native, feature = "painted-range"))]
-pub(super) fn range_position(value: f64, min: f64, max: f64, state: &mut (u32, u32)) {
-    let span = max - min;
-    if span > 0.0 {
-        state.0 |= exact_scene::state::VALUED;
-        state.1 = (((value - min) / span).clamp(0.0, 1.0) * 1e6 + 0.5) as u32;
-    }
 }
 
 /// Carried `PropId::AccessibilityKeyShortcuts` string (`Table::Shortcut`, `LLP 1258.001` D2).
@@ -814,17 +714,31 @@ pub(super) fn transform_row(
             policy.layout = Default::default();
         }
     }
-    if let Some([x, y]) = paint.and_then(|p| p.scale_origin) {
-        // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
-        tx += x * (1. - scale);
-        ty += y * (1. - scale_y);
-        // Recomputing the pivot on resize is not a translate transition.
+    let [mut tx_pct, mut ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
+    let pivot = paint.and_then(|p| p.scale_origin);
+    // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
+    #[cfg(exact_android_canvas)]
+    if let Some(pivot) = pivot {
+        // The canvas resolves percentages in the box that it shows, so only the scale moves the
+        // row. It runs the offset on the clock of the scale.
+        [tx, ty, tx_pct, ty_pct] = pivot_offset(pivot, [scale, scale_y]);
         policy.transitions &= !4;
         if policy.transitions & 1 != 0 {
+            policy.transitions |= 4;
+            policy.timing[2] = policy.timing[0];
+        }
+    }
+    #[cfg(not(exact_android_canvas))]
+    if let Some([x, y]) = pivot.map(|pivot| pivot.at) {
+        tx += x * (1. - scale);
+        ty += y * (1. - scale_y);
+        // Recomputing the pivot on resize is not a translate transition. The pivot follows the
+        // clock of the scale or of the height.
+        policy.transitions &= !4;
+        if policy.transitions & 9 != 0 {
             policy.transitions |= 32;
         }
     }
-    let [tx_pct, ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
     let tz = paint.and_then(|p| p.translate_z).unwrap_or(0.0);
     let [tx, ty, tx_pct, ty_pct, tz] =
         [tx, ty, tx_pct, ty_pct, tz].map(|v| if v.is_finite() { v } else { 0.0 });
@@ -918,6 +832,17 @@ pub(super) fn press_feedback_row(
         .then(|| exact_scene::PressFeedback::new(node, opacity, scale, bg_light, bg_dark, flags))
 }
 
+/// The translation, as lengths and percentages of the box, that keeps `pivot` still at `factors`.
+#[cfg(all(exact_native, exact_android_canvas))]
+fn pivot_offset(
+    pivot: exact_core_plan::paint::ScaleOrigin,
+    [scale, scale_y]: [f32; 2],
+) -> [f32; 4] {
+    let ([x, y], [x_pct, y_pct]) = (pivot.length, pivot.percent);
+    let (by_x, by_y) = (1. - scale, 1. - scale_y);
+    [x * by_x, y * by_y, x_pct * by_x, y_pct * by_y]
+}
+
 /// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
 /// `Table::KeyframeAnim` via the `EXKA` wire format.
 #[cfg(exact_native)]
@@ -989,6 +914,16 @@ pub(super) fn keyframe_anim_row(
                         offset: f32::from_bits(s.offset),
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
+                        // The offset is linear in the scale, so it keeps the pivot still between
+                        // two stops too. Admission refuses a pivot beside a `translate` track.
+                        #[cfg(exact_android_canvas)]
+                        translate: match (paint.scale_origin, s.scale) {
+                            (Some(pivot), Some(factors)) => {
+                                Some(pivot_offset(pivot, factors.map(f32::from_bits)))
+                            }
+                            _ => s.translate.map(|t| t.map(f32::from_bits)),
+                        },
+                        #[cfg(not(exact_android_canvas))]
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
                         scale: s.scale.map(|factors| factors.map(f32::from_bits)),
                         rotate: s.rotate.map(f32::from_bits),
@@ -1007,13 +942,14 @@ pub(super) fn keyframe_anim_row(
     Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
 }
 
-#[cfg(all(exact_native, exact_host_appkit))]
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
 pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
     [
         "style.cursor",
         "handlers.event.pointerdown",
         "handlers.event.pointermove",
         "handlers.event.pointerup",
+        "handlers.event.pointercancel",
         "handlers.event.dblclick",
         "handlers.event.wheel",
         "handlers.event.historyswipe",
@@ -1026,6 +962,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
 pub(super) fn keyboard_hints(
     carried: &dyn Set,
     node: u32,
+    role: u32,
     sides: &mut exact_scene::Sides,
 ) -> Result<(), exact_core::CoreFault> {
     let get = |id: PropId| carried.get(id as u16);
@@ -1044,6 +981,15 @@ pub(super) fn keyboard_hints(
     };
     let search = crate::native::search_control(Some(carried));
     let flags = explicit | (u32::from(search) << 5) | (u32::from(retain) << 1) | (activation << 2);
+    #[cfg(exact_mac_key_groups)]
+    let flags = {
+        let vertical = matches!(get(PropId::AccessibilityOrientation), Some(Value::Str(way))
+            if way.with_str(|way| way.eq_ignore_ascii_case("vertical")));
+        let toolbar = role == exact_scene::Role::Toolbar as u32;
+        flags | (u32::from(vertical && toolbar) << 6)
+    };
+    #[cfg(not(exact_mac_key_groups))]
+    let _ = role;
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
     if let Some(reading) =
@@ -1058,7 +1004,7 @@ pub(super) fn keyboard_hints(
     Ok(())
 }
 
-#[cfg(all(exact_native, exact_host_appkit))]
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
 pub(super) fn pointer_target(
     plan: &exact_plan::Plan,
     site: exact_core_plan::Site,
@@ -1077,9 +1023,9 @@ pub(super) fn pointer_target(
         match plan.handler(id).event {
             EventKind::Pointerdown => flags[0] = 1,
             EventKind::Pointermove => flags[1] = 1,
-            EventKind::Pointerup => flags[2] |= 1,
+            EventKind::Pointerup | EventKind::Pointercancel => flags[2] |= 1,
             // A pressed element hears its double-click after the press.
-            EventKind::Dblclick if !pressable => flags[2] |= 2,
+            EventKind::Dblclick if cfg!(exact_host_appkit) && !pressable => flags[2] |= 2,
             EventKind::Wheel => {
                 let veto = exact_core_plan::wheel_consumption(plan, plan.handler(id).action)
                     .expect("conditional wheel veto refused at admission");
@@ -1265,7 +1211,7 @@ pub(crate) fn image_edges(
     };
     let dir = if row
         .layout
-        .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl)
+        .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl)
     {
         exact_schema::Direction::Rtl
     } else {
@@ -1356,7 +1302,7 @@ pub(super) fn advisory(
     Ok(title)
 }
 
-/// The description of an element. UIKit shows no title.
+/// The description of an element. UIKit and Android show no title.
 #[cfg(all(exact_advisory, not(exact_host_appkit)))]
 pub(super) fn advisory(
     kind: exact_scene::Kind,
@@ -1370,11 +1316,54 @@ pub(super) fn advisory(
     match kind {
         Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
         Kind::NativeView => return Ok(None),
+        _ if cfg!(exact_android_canvas) => {}
         _ if role == Role::Link as u32 || role == Role::Image as u32 => {}
         _ => return Ok(None),
     }
     let hint = hint.try_string()?;
     Ok((!hint.is_empty()).then_some(hint))
+}
+
+#[cfg(all(exact_access_options, not(exact_host_appkit)))]
+pub(super) fn places_touch(set: &dyn Set) -> bool {
+    column_text(set, PropId::AccessibilityActivationPoint).is_some()
+}
+
+/// What a screen reader takes beside the advice, which it follows: the names for Voice
+/// Control, where a touch of VoiceOver starts, then the value of a button. The point is a
+/// share of the width and an offset, then the same of the height. U+0001 stands before each
+/// part. A written value has its part even if it is empty, so that a host clears the last one.
+#[cfg(exact_access_options)]
+pub(super) fn access_options(
+    advice: Option<String>,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    let text = |id| {
+        let text = set.and_then(|s| column_text(s, id));
+        Ok::<_, exact_core::CoreFault>(
+            text.map(|t| t.try_string())
+                .transpose()?
+                .unwrap_or_default(),
+        )
+    };
+    let labels = text(PropId::AccessibilityInputLabels)?;
+    let point = text(PropId::AccessibilityActivationPoint)?;
+    let point = exact_schema::activation_point::parse(&point);
+    let valued = set.is_some_and(|s| column_text(s, PropId::AccessibilityValue).is_some());
+    if labels.is_empty() && point.is_none() && !valued {
+        return Ok(advice);
+    }
+    let mut row = advice.unwrap_or_default() + "\u{1}" + &labels;
+    if let Some([x, y]) = point {
+        row += &format!("\u{1}{} {} {} {}", x.0, x.1, y.0, y.1);
+    } else if valued {
+        row.push('\u{1}');
+    }
+    if valued {
+        row.push('\u{1}');
+        row += &text(PropId::AccessibilityValue)?;
+    }
+    Ok(Some(row))
 }
 
 pub(super) fn display_fields(
@@ -1421,9 +1410,13 @@ pub(super) fn display_fields(
         }
     }
     // The label row of an option carries its value. An accessible name follows it after a NUL.
-    // A product without selects has no option to find under a name.
     if kind == Kind::Text
-        && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
+        && (fields.label.is_none()
+            || cfg!(any(
+                not(exact_core_product),
+                exact_select_control,
+                exact_suggestions
+            )))
         && row
             .properties
             .string(StringProperty::SemanticTag)

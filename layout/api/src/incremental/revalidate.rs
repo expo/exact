@@ -1,5 +1,5 @@
 //! Revalidate the dirty boundaries against their accepted questions.
-use super::observe::ObservedQuestions;
+use super::observe::{Asked, ObservedQuestions};
 use super::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -47,7 +47,8 @@ impl LayoutJob {
     }
 
     /// Whether `node`, or a box around it, no longer stands at its content height, where the parent
-    /// kept that layout at the same height, once definite, and now asks again.
+    /// kept that layout at the same height, once definite, and now asks again; or no longer keeps
+    /// its content width at the height that the parent gave it.
     fn was_kept_at_its_height(&self, mut node: NodeKey) -> bool {
         // A turn of new texts alone leaves what stands. Without the hint nothing in a box follows
         // its height.
@@ -71,14 +72,22 @@ impl LayoutJob {
             // tells the height that it was made for.
             let asked = |obs: &ObservedNode| {
                 obs.questions.iter().any(|q| {
-                    matches!(q, ObservedEntry::Box(_, _, space, id)
-                        if obs.accepted() == Some(*id)
-                            && self.state.arena.space(*space).fixed[1].is_some_and(|f| f.1.0))
+                    matches!(q, ObservedEntry::Box(.., id) if obs.accepted() == Some(*id))
+                        && q.space(&self.state.arena)
+                            .is_some_and(|s| s.fixed[1].is_some_and(|f| f.1 .0))
                 })
             };
+            let obs = self.state.caches.observation(&node);
             if gives
-                && (self.state.caches.observation(&node)).is_some_and(|obs| !asked(obs))
-                && !stands_at_content_height(&self.tree, &self.state.arena, node)
+                && obs.is_some_and(|obs| !asked(obs))
+                && !stands_at_content_height(&self.tree, &self.state.arena, node, false)
+            {
+                return true;
+            }
+            // Asked its width without the height it was given, it would be asked again at that one.
+            if above.display.child_solver() != Solver::Block
+                && obs.is_some_and(|obs| asked(obs) && obs.questions.widths_without_height())
+                && !keeps_content_width(&self.tree, &self.state.arena, node)
             {
                 return true;
             }
@@ -109,8 +118,8 @@ impl LayoutJob {
             && style.max_size[1] == Auto
             && self.state.caches.observation(&above).is_some_and(|obs| {
                 !obs.questions.iter().any(|q| {
-                    matches!(q, ObservedEntry::Box(_, _, space, _)
-                        if self.state.arena.space(*space).fixed[1].is_some())
+                    q.space(&self.state.arena)
+                        .is_some_and(|s| s.fixed[1].is_some())
                 })
             })
     }
@@ -166,6 +175,14 @@ impl LayoutJob {
         let posts =
             !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
         self.state.txn.walked = None;
+        self.state.txn.as_wide = AsWide::No;
+        if !self.state.txn.other_dirty && self.state.txn.dirty.len() == 1 {
+            let leaf = *self.state.txn.dirty.last_mut().expect("one");
+            self.keep_widths_beside(leaf);
+            if slices.unbounded() {
+                self.state.txn.as_wide = AsWide::Ask;
+            }
+        }
         let mut single_root = None;
         let mut resized = false;
         if self.state.txn.dirty.len() == 1 && !posts {
@@ -229,6 +246,7 @@ impl LayoutJob {
             }
         }
         self.state.txn.dirty_set.reclaim(&self.state.arena);
+        self.state.deferred.edits.count(resized);
         let result: Result<(), LayoutRefusal> = async {
             while let Some((depth, node)) =
                 single_root.take().map(|n| (0, n)).or_else(|| heap.pop())
@@ -376,11 +394,11 @@ impl LayoutJob {
                 for ans in updated.answers.iter_mut() {
                     let solver = ans.solver();
                     let qkind = match *ans {
-                        ObservedEntry::Box(CacheKind::Layout, _, space, _) => {
-                            QuestionKind::Layout(self.state.arena.space(space))
+                        ObservedEntry::Box(CacheKind::Layout, ..) => {
+                            QuestionKind::Layout(ans.space(&self.state.arena).unwrap())
                         }
-                        ObservedEntry::Box(_, _, space, _) => {
-                            QuestionKind::Measure(self.state.arena.space(space))
+                        ObservedEntry::Box(..) => {
+                            QuestionKind::Measure(ans.space(&self.state.arena).unwrap())
                         }
                         ObservedEntry::Intrinsic(_, ref old)
                         | ObservedEntry::Allows(_, ref old) => {
@@ -395,7 +413,7 @@ impl LayoutJob {
                     let style = self.tree.style(node);
                     *ans = match (&*ans, new_ans) {
                         (
-                            ObservedEntry::Box(ck, _, space, old_frag),
+                            ObservedEntry::Box(ck, _, asked, old_frag),
                             FrameAnswer::Layout(new_frag),
                         ) => {
                             let layout = *ck == CacheKind::Layout;
@@ -421,14 +439,17 @@ impl LayoutJob {
                                 self.state.arena.release(new_frag);
                                 break;
                             }
-                            self.state.arena.retain_space(*space);
+                            let space = asked.space(&self.state.arena, *old_frag);
+                            let asked = Asked::new(&self.state.arena, space, new_frag);
                             if placed {
                                 layout_diff = Some((*old_frag, new_frag));
                             }
-                            ObservedEntry::Box(*ck, solver, *space, new_frag)
+                            ObservedEntry::Box(*ck, solver, asked, new_frag)
                         }
                         (ObservedEntry::Intrinsic(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
-                            if !old.agrees(new_sizes) {
+                            if !old.agrees(new_sizes)
+                                && !self.reads_only_for_its_widths(node, parent)
+                            {
                                 break;
                             }
                             let mut input = old.input();
@@ -557,6 +578,7 @@ impl LayoutJob {
         self.state.txn.scratch_answers = answers;
         self.state.txn.flushed_since_turn = true;
         self.retire_isolated();
+        out.spent += core::mem::take(&mut self.state.txn.spent_alone);
         result?;
         Ok(out)
     }

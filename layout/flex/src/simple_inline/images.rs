@@ -1,6 +1,7 @@
 //! Images as items: their natural size and ratio give the sizes that their style leaves open.
 use super::support::*;
 use super::*;
+use crate::item::keeps_width_at_a_height;
 
 /// Whether the child is an image whose sizes are given or follow from its natural size and ratio.
 /// Limits to its height do not reach an automatic width here.
@@ -16,7 +17,7 @@ pub(super) fn image_child_is_simple(
 ) -> bool {
     let s = info.style;
     let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
-    let limit = |v: LengthValue| v == LengthValue::Auto || given(v);
+    let limit = |v: LengthValue| v.is_auto() || given(v);
     let align = s.alignment_in(parent);
     s.leaf_sizing.is_replaced()
         && allowed & ALLOW_LEAF != 0
@@ -50,26 +51,10 @@ fn open_sizes_are_simple(
 ) -> bool {
     let unresolved = |v: LengthValue| v.is_percentage() && basis[0].is_none();
     let has_ratio = || src.measure([None; 2]).is_ok_and(|m| m.ratio.is_some());
-    (0..2).all(|a| size[a].is_some() || s.size[a] == LengthValue::Auto)
+    (0..2).all(|a| size[a].is_some() || s.size[a].is_auto())
         && !unresolved(s.min_size[0])
         && !unresolved(s.max_size[0])
         && has_ratio()
-}
-
-/// The answer for an image with an automatic size. The general solver has to find what the natural
-/// size of an image with two sizes decides.
-#[cold]
-#[inline(never)]
-pub(super) fn measure_item_image(
-    s: &BoxStyle,
-    src: &dyn MeasureLeaf,
-    known: [Option<U>; 2],
-) -> Option<(U, U, U, Option<U>)> {
-    if !s.leaf_sizing.is_replaced() || !s.size.contains(&LengthValue::Auto) {
-        return None;
-    }
-    let [w, h] = measure_image(src, known)?;
-    Some((w, w, h, None))
 }
 
 /// Gives the images among the items of a resolved line what a text's box does not need: a width
@@ -93,12 +78,10 @@ pub(super) fn settle_images(
         if !s.leaf_sizing.is_replaced() {
             continue;
         }
-        // The least width of an image that is as wide as its style gives counts only where the
-        // line shrinks it, which the general solver does.
-        let as_given = it.size[0].is_some() && s.flex_basis == LengthValue::Auto;
+        // The general solver lays out a line that shrinks an image as wide as its style gives.
         proved &= m.a != 0
             || !it.stretch()
-            || it.basis_definite() && (as_given || !s.automatic_content_minimum(0));
+            || keeps_width_at_a_height(s, it.size[0].is_some(), it.basis_definite());
         let size = [it.size[0].get(), it.size[1].get()];
         if !size.contains(&None) {
             continue;
@@ -122,7 +105,7 @@ pub(super) fn settle_images(
             continue;
         }
         // A column as wide as its content does not read the width that a flex basis gives.
-        if m.c_inner[0].is_none() && s.flex_basis != LengthValue::Auto {
+        if m.c_inner[0].is_none() && !s.flex_basis.is_auto() {
             return None;
         }
         let natural = it.nat_w + it.edges[0];

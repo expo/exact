@@ -1,5 +1,5 @@
 //! What a bake refuses in an app's `PIPELINES`, by place and line (LLP 1009).
-use exact_gpu_bake::{Call, bake_surface};
+use exact_gpu_bake::{Call, bake_surface, check_surface};
 use exact_gpu_manifest::MetalTarget;
 use exact_gpu_surface::*;
 
@@ -110,6 +110,21 @@ fn a_pipeline_names_the_entries_and_bindings_of_its_shader() {
     assert_eq!(refusal::<WrongStage>(), why);
 }
 
+/// Android's library holds the bundle, and an app holds no WGSL.
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires the pinned SPIR-V validator"]
+fn the_pipelines_of_a_surface_bake_for_vulkan_without_their_wgsl() {
+    let tool = std::env::var("EXACT_SPIRV_VAL").unwrap_or_else(|_| "spirv-val".into());
+    let target = exact_gpu_bake::Spirv(&tool);
+    let bytes = bake_surface::<Cells>("terminal", "terminal_view", target, &[]).unwrap();
+    let bundle = Bundle::decode(&bytes, Cells::PIPELINES.len()).unwrap();
+    assert!(!bundle.manifest.is_empty());
+    let holds = |word: &[u8]| bytes.windows(word.len()).any(|at| at == word);
+    assert!(holds(&0x0723_0203u32.to_le_bytes()), "a SPIR-V module");
+    assert!(!holds(b"@vertex") && !holds(b"@fragment"));
+}
+
 /// `textureLoad` does not filter, and a device takes either kind of texture for it.
 #[test]
 fn a_texture_that_is_read_without_a_filter_can_be_declared_as_either_kind() {
@@ -140,4 +155,21 @@ fn a_grid_of_cells_bakes() {
     for target in [MetalTarget::MacOs, MetalTarget::Ios] {
         bake_surface::<Cells>("terminal", "terminal_view", target, &[]).unwrap();
     }
+}
+
+/// A browser compiles the WGSL itself, so no shader compiler runs here.
+#[test]
+fn a_web_build_refuses_what_a_bake_refuses() {
+    fn check<S: Surface>(calls: &[Call<'_>]) -> Result<(), String> {
+        check_surface::<S>("terminal", "terminal_view", calls)
+    }
+    check::<Copied>(&[]).unwrap();
+    check::<Cells>(&[]).unwrap();
+    check::<Settings>(&[&[("font", "number"), ("frame", "string")]]).unwrap();
+    assert_eq!(
+        check::<Settings>(&[&[("frame", "string")]]).unwrap_err(),
+        "surface terminal takes frame and font. Pass font."
+    );
+    assert_eq!(check::<Broken>(&[]).unwrap_err(), refusal::<Broken>());
+    assert_eq!(check::<Unbound>(&[]).unwrap_err(), refusal::<Unbound>());
 }

@@ -251,7 +251,7 @@ impl Model {
                 if self.frame.folded.contains_key(&edit.target.node) {
                     let _ = self
                         .input
-                        .send(Action::Editor(edit.target, edit.session, false));
+                        .send(Action::Editor(edit.target, edit.session, false, None));
                     edit.leave();
                     self.drafts.insert(edit.target, edit);
                 }
@@ -655,7 +655,9 @@ impl Model {
             return;
         }
         if let Some(mut e) = self.editor.take() {
-            let _ = self.input.send(Action::Editor(e.target, e.session, false));
+            let _ = self
+                .input
+                .send(Action::Editor(e.target, e.session, false, None));
             // Tab can return before the worker has seen the preceding keystroke.
             if e.history.retained()
                 || keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target))
@@ -674,7 +676,7 @@ impl Model {
             return;
         };
         self.serial += 1;
-        let _ = self.input.send(Action::Editor(t, self.serial, true));
+        let _ = self.input.send(Action::Editor(t, self.serial, true, None));
         if let Some(mut saved) = self.drafts.remove(&t) {
             saved.session = self.serial;
             saved.limit = c.meta.maxlength();
@@ -818,7 +820,9 @@ impl Model {
             };
             let keys = self.keyboard.as_ref().map(|k| k.held()).unwrap_or_default();
             let border = [x - p.rect.x as f32, y - p.rect.y as f32];
-            let release = keys.release([x, y], Some(border), self.clicks.count);
+            let mut release = keys.release([x, y], Some(border), self.clicks.count);
+            let locks = self.keyboard.as_ref().map_or(0, |map| map.locks());
+            release.modifiers |= self.clicks.pointer() | locks;
             let _ = self.input.send(Action::Click(t, release));
             return;
         }
@@ -855,6 +859,7 @@ impl Model {
             self.clicks = Default::default();
         }
         self.clicks.begin(target, x, y, Instant::now());
+        self.clicks.touch = self.touch.is_some();
         self.start_selection(x, y);
         if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
             // Pointer focus in a compiled list has no focus ring. A duplicate

@@ -405,6 +405,45 @@ fn the_page_that_a_guard_names_opens_once() {
 }
 
 #[test]
+fn a_refusal_keeps_only_the_same_login_address_and_stacks() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when allowed else redirect login
+  login "/login"
+    ?next: string = ""
+component App:
+  state allowed = true
+  action refuse:
+    allowed = false
+  action allow:
+    allowed = true
+  view:
+    column:
+      button "Refuse" press=refuse testId="refuse"
+      button "Allow" press=allow testId="allow"
+"#;
+    for path in ["/login", "/login?next=old", "/login#part", "/account#part"] {
+        let mut engine = opened(source, path);
+        let router = |engine: &CoreEngine| format!("{:?}", engine.slot_by_name("nav"));
+        let before = router(&engine);
+        press(&mut engine, "refuse");
+        let login = router(&engine);
+        assert_eq!(before == login, path == "/login", "{path}");
+        let expected = if path == "/account#part" {
+            "/login?next=%2Faccount%23part"
+        } else {
+            "/login"
+        };
+        assert_eq!(engine.url(), expected, "{path}");
+        press(&mut engine, "refuse");
+        assert_eq!(router(&engine), login, "{path}");
+        press(&mut engine, "allow");
+        assert_eq!(router(&engine), login, "{path}");
+    }
+}
+
+#[test]
 fn a_tab_that_nobody_was_let_into_moves_nobody() {
     // The guard names a page beside the tabs, the open tab, and a third tab.
     for (target, asked) in [
@@ -485,6 +524,44 @@ component App:
 }
 
 #[test]
+fn cutting_a_background_stack_still_requires_a_reset_for_a_refused_root() {
+    let source = r#"
+routes nav:
+  tab home "/"
+  tab other "/other":
+    secret "/other/secret"
+      when allowed else redirect login
+  tab account "/account"
+    when allowed else redirect login
+  login "/login"
+component App:
+  state allowed = true
+  action visit(url: string):
+    nav = open(nav, url)
+  action refuse:
+    allowed = false
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text `Visit ${top(nav).id}` testId="visit"
+      button "Secret" press=visit("/other/secret") testId="secret"
+      button "Login" press=visit("/login") testId="login"
+      button "Refuse" press=refuse testId="refuse"
+"#;
+    let mut engine = opened(source, "/");
+    press(&mut engine, "secret");
+    assert_eq!(engine.url(), "/other/secret");
+    press(&mut engine, "login");
+    assert_eq!(engine.url(), "/login");
+    let before = engine.navigation_epoch();
+    press(&mut engine, "refuse");
+    assert_eq!(engine.url(), "/login");
+    let reset = engine.navigation_epoch();
+    assert_ne!(reset, before);
+    press(&mut engine, "refuse");
+    assert_eq!(engine.navigation_epoch(), reset);
+}
+
+#[test]
 fn a_refused_tab_keeps_nothing_of_the_last_person() {
     // The view can ask the first guard. The page of the second one stays mounted.
     for guard in [r#"person != """#, r#"person != "" && zero + 1 == 1"#] {
@@ -542,11 +619,14 @@ component Account:
             assert_eq!(router(&engine), first, "nobody has opened the tab");
             // The address that a refused visitor asked for does not wait for the next person.
             press(&mut engine, "find");
-            assert_ne!(engine.url(), "/account?q=private");
-            press(&mut engine, "home");
-            assert!(!router(&engine).contains("private"));
+            assert_eq!(engine.url(), "/login?next=%2Faccount%3Fq%3Dprivate%23part");
             press(&mut engine, "home");
             assert_eq!(engine.url(), "/");
+            let home = router(&engine);
+            assert!(
+                !home.contains("private") && !home.contains("part"),
+                "{home}"
+            );
             press(&mut engine, "ann");
             press(&mut engine, open);
             press(&mut engine, "write");
@@ -695,5 +775,216 @@ fn a_restored_place_that_waits_for_a_guard_is_reset_when_the_guard_refuses() {
         };
         assert_eq!(engine.deliver(&session, answer), Verdict::Accepted);
         assert_eq!(engine.url(), if restores { "/login" } else { "/" });
+    }
+}
+
+const SIGN_OUT: &str = r#"
+type Session = {
+  signedIn: bool,
+}
+source getSession() -> Session:
+  url "https://notes.example/session"
+type Screen = {
+  width: number,
+}
+source leave() -> Session:
+  method "POST"
+  url "https://notes.example/leave"
+routes nav:
+  tab home "/"
+  tab private "/private"
+    when session.signedIn else redirect login
+  tab screen "/screen"
+    when viewport.width > 100 else redirect login
+  login "/login"
+component App:
+  resource session = getSession() as shape Session else empty()
+  resource other = getSession() as shape Session else empty()
+  resource viewport = exactViewport() as shape Screen
+  mutation left as shape Session
+  action out:
+    nav = reset(nav, "/login")
+  action outAndAsk:
+    refresh session
+    nav = reset(nav, "/login")
+  action tell:
+    send left = leave()
+    nav = reset(nav, "/login")
+  action ask:
+    refresh session
+  action pick(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}`:
+      button "Out" press=out testId="out"
+      button "Out and ask" press=outAndAsk testId="outAndAsk"
+      button "Tell" press=tell testId="tell"
+      button "Ask" press=ask testId="ask"
+      button "Private" press=pick("/private") testId="private"
+      button "Screen" press=pick("/screen") testId="screen"
+      button "Home" press=pick("/") testId="home"
+"#;
+
+type Asked = Vec<exact_engine_api::Work<exact_core_engine::Capability>>;
+
+fn targets(work: &Asked) -> Vec<&str> {
+    let mut names: Vec<_> = work.iter().map(|ask| ask.target.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+fn signed(engine: &mut CoreEngine, asked: Asked, signed_in: bool) {
+    for ask in asked {
+        let answer = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: format!(r#"{{"signedIn":{signed_in}}}"#).into_bytes(),
+        };
+        engine.deliver(&ask.capability, answer);
+    }
+}
+
+/// The app at its first page, after the first answers.
+fn signed_in() -> CoreEngine {
+    let mut engine = opened(SIGN_OUT, "/");
+    let first = engine.take_work();
+    signed(&mut engine, first, true);
+    engine
+}
+
+#[test]
+fn a_guard_asks_for_its_answer_again_after_a_reset() {
+    for out in ["out", "outAndAsk"] {
+        let mut engine = signed_in();
+        press(&mut engine, out);
+        press(&mut engine, "private");
+        assert_eq!(find(&mut engine, "ask"), None, "the page waits after {out}");
+        let asked = engine.take_work();
+        assert_eq!(targets(&asked), ["session"], "{out}");
+        signed(&mut engine, asked, true);
+        assert_eq!(engine.url(), "/private", "{out}");
+        assert!(find(&mut engine, "ask").is_some(), "{out}");
+        assert!(engine.take_work().is_empty(), "{out}");
+    }
+}
+
+#[test]
+fn a_guard_keeps_the_readings_of_the_host_after_a_reset() {
+    let source = SIGN_OUT.replace("    when session.signedIn else redirect login\n", "");
+    let mut engine = opened(&source, "/screen");
+    assert!(find(&mut engine, "ask").is_some());
+    engine.take_work();
+    press(&mut engine, "out");
+    press(&mut engine, "screen");
+    assert_eq!(engine.url(), "/screen");
+    assert!(find(&mut engine, "ask").is_some());
+    assert!(engine.take_work().is_empty());
+}
+
+#[test]
+fn a_guard_asks_again_when_the_call_that_signs_out_has_ended() {
+    for fails in [false, true] {
+        let mut engine = signed_in();
+        press(&mut engine, "ask");
+        let early = engine.take_work();
+        press(&mut engine, "tell");
+        let mut call = engine.take_work();
+        assert_eq!(targets(&call), ["left"]);
+        // The server can have answered this one before it heard of the sign-out.
+        signed(&mut engine, early, true);
+        press(&mut engine, "private");
+        assert_eq!(
+            find(&mut engine, "ask"),
+            None,
+            "an answer from before counts"
+        );
+        assert!(engine.take_work().is_empty());
+        if fails {
+            let lost = Reply::Failed {
+                kind: exact_engine_api::FailureKind::Network,
+                message: String::new(),
+            };
+            engine.deliver(&call.remove(0).capability, lost);
+        } else {
+            signed(&mut engine, call, false);
+        }
+        let asked = engine.take_work();
+        assert_eq!(targets(&asked), ["session"], "{fails}");
+        signed(&mut engine, asked, false);
+        assert_eq!(engine.url(), "/login", "{fails}");
+    }
+}
+
+#[test]
+fn a_guard_asks_again_after_the_reset_that_it_started() {
+    let mut engine = signed_in();
+    press(&mut engine, "private");
+    press(&mut engine, "screen");
+    press(&mut engine, "ask");
+    let asked = engine.take_work();
+    signed(&mut engine, asked, false);
+    assert_eq!(engine.url(), "/login");
+    let asked = engine.take_work();
+    assert_eq!(targets(&asked), ["session"]);
+    signed(&mut engine, asked, false);
+    assert!(engine.take_work().is_empty());
+    press(&mut engine, "screen");
+    assert!(find(&mut engine, "ask").is_some());
+    press(&mut engine, "private");
+    assert_eq!(engine.url(), "/login");
+}
+
+#[test]
+fn a_guard_asks_again_after_a_reset_in_another_window() {
+    let plan = contract::compile(SIGN_OUT).unwrap();
+    let app = exact_core_engine::ExactApp::new(&plan);
+    let mut windows = [true, false].map(|first| {
+        let mut engine = signed_in();
+        engine.attach_app(app.clone(), first, || {});
+        engine
+    });
+    let [first, second] = &mut windows;
+    press(first, "out");
+    second.sync_auth_fence();
+    let asked = second.take_work();
+    assert_eq!(targets(&asked), ["session"]);
+    press(second, "private");
+    assert_eq!(
+        find(second, "ask"),
+        None,
+        "the answer from before does not count"
+    );
+    signed(second, asked, true);
+    assert_eq!(second.url(), "/private");
+    assert!(find(second, "ask").is_some());
+}
+
+#[test]
+fn windows_that_ask_again_after_a_sign_out_do_not_reset_each_other() {
+    let plan = contract::compile(SIGN_OUT).unwrap();
+    let app = exact_core_engine::ExactApp::new(&plan);
+    let mut windows = [true, false].map(|first| {
+        let mut engine = signed_in();
+        engine.attach_app(app.clone(), first, || {});
+        press(&mut engine, "private");
+        engine
+    });
+    press(&mut windows[0], "out");
+    // The guarded tab is new in both, so its refusal moves nobody.
+    for window in &mut windows {
+        window.sync_auth_fence();
+        press(window, "home");
+    }
+    for _ in 0..3 {
+        for window in &mut windows {
+            window.sync_auth_fence();
+            let asked = window.take_work();
+            signed(window, asked, false);
+        }
+    }
+    assert_eq!(app.auth_epoch(), 1);
+    for mut window in windows {
+        assert_eq!(window.url(), "/");
+        assert!(window.take_work().is_empty());
     }
 }

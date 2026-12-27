@@ -199,6 +199,40 @@ test('an option in a disabled group is no default choice', async () => {
     expect(await toggle()).toBe('basic');
   });
 });
+async function unboundChoices(e, send) {
+  const read = () => e(`['flat','grouped','silent','controlled','seen'].map(id => (n => n.value ?? n.textContent)(document.querySelector('[data-testid=' + id + ']')))`);
+  const choose = async (id, prefix, value) => {
+    await e(`document.querySelector('[data-testid=${id}]').blur()`);
+    await selectByTyping(e, send, prefix, value, undefined, `[data-testid=${id}]`);
+    return read();
+  };
+  const press = async id => { await pointer(e, send, `[data-testid=${id}]`); return read(); };
+  return [
+    await read(), await choose('flat', 'g', 'good'), await choose('grouped', 'c', 'cloze'), await choose('silent', 'h', 'hard'), await choose('controlled', 'c', 'cloze'),
+    await press('turn'), await press('close'), await press('close'), await press('drop'),
+    await press('add'), await press('restore'), await press('close'),
+  ];
+}
+const unboundRows = [
+  ['again', 'basic', 'again', 'basic', ''],
+  ['good', 'basic', 'again', 'basic', 'good '],
+  ['good', 'cloze', 'again', 'basic', 'good cloze '],
+  // The third select has no action, and its choice is kept all the same.
+  ['good', 'cloze', 'hard', 'basic', 'good cloze '],
+  // The fourth has a value, which its action leaves alone.
+  ...Array(4).fill(['good', 'cloze', 'hard', 'basic', 'good cloze cloze ']),
+  // The choice left with its option and does not come back with it. A disabled select shows no default.
+  ...['hard', 'easy', 'again', ''].map(value => [value, 'cloze', 'hard', 'basic', 'good cloze cloze ']),
+];
+test('a select without a value keeps a choice until its option leaves', async () => {
+  expect(await page('select-unbound', unboundChoices)).toEqual(unboundRows);
+});
+for (const [fault, from, to] of [
+  ['forgets the choice', 'n._picked=n.value', '0'],
+  ['keeps a choice whose option left', 'else n._picked=undefined', ''],
+]) test(`a select that ${fault} fails that check`, async () => {
+  expect(await page('select-unbound', unboundChoices, s => once(s, from, to))).not.toEqual(unboundRows);
+});
 test('a button renames and enables a group on a page with no other control', async () => {
   await page('select-group-heading', async (e, send) => {
     const group = () => e("(({label, disabled, ariaLabel}) => [label, disabled, ariaLabel])(document.querySelector('optgroup'))");
@@ -207,6 +241,34 @@ test('a button renames and enables a group on a page with no other control', asy
     await pointer(e, send, '[data-testid=rename]');
     expect(await group()).toEqual(['For you', false, null]);
   });
+});
+const optionLines = e => e(`(() => {
+  const menu = document.querySelector('select');
+  const options = [...menu.options].filter(option => !option.hasAttribute('data-control-blank'));
+  return {
+    texts: options.map(option => option.text), value: menu.value,
+    attributes: options.flatMap(option => ['label', 'rows'].filter(name => option.hasAttribute(name))),
+  };
+})()`);
+const twoLines = {
+  texts: ['Listening Audio on front, transcript on back', 'Listening Transcript on front'],
+  value: 'listening', attributes: [],
+};
+test('an option with a line under its title keeps one text, with a space between them', async () => {
+  await page('select-lines', async (e, send) => {
+    expect(await optionLines(e)).toEqual(twoLines);
+    await pointer(e, send, '[data-testid=revise]');
+    expect((await optionLines(e)).texts[0]).toBe('Listening Audio on front, picture on back');
+    await e("document.querySelector('select').blur()");
+    await selectByTyping(e, send, 'l', 'reading');
+    expect(await e("document.querySelector('[data-testid=accepted]').textContent")).toBe('reading');
+  });
+});
+test('two texts without a space between them fail that check', async () => {
+  // The page prints the text, and its script writes it again.
+  const joined = s => once(s, 'text:text.slice(0,line)', 'text:text.slice(0,line-2)').replaceAll('\t\n</span>', '</span>');
+  const {texts} = await page('select-lines', optionLines, joined);
+  expect(texts).toEqual(twoLines.texts.map(text => text.replace('Listening ', 'Listening')));
 });
 async function key(send,key,code,number){await send('Input.dispatchKeyEvent',{type:'keyDown',key,code,windowsVirtualKeyCode:number,...(key==='Enter'?{text:'\r'}:{})});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:number})}
 async function pointer(e,send,selector,fraction=0.5){const [x,y]=await e(`(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return [b.x+8+(b.width-16)*${fraction},b.y+b.height/2]})()`);await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1})}
@@ -460,4 +522,209 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
       expect([painted.title, Math.round(painted.width)]).toEqual(['Hide', reveal[0]]);
     } finally { await host.close(); }
   }, 60000);
+}
+/** The filters that a page shows as chosen, and what its action has received. */
+const filters = page => page.evaluate(() => [
+  [...document.querySelector('select').selectedOptions].map(o => o.value).join(),
+  document.querySelector('[data-testid=got]').textContent,
+]);
+/** Clicks the option with this value as a person adds to or takes from a selection. */
+const toggleFilter = async (page, value) => {
+  // WebKit draws an option without a box that a locator could click.
+  const [x, y] = await page.locator(`option[value="${value}"]`).evaluate(option => {
+    const box = option.getBoundingClientRect();
+    return [box.x + 10, box.y + box.height / 2];
+  });
+  await page.keyboard.down('ControlOrMeta');
+  await page.mouse.click(x, y);
+  await page.keyboard.up('ControlOrMeta');
+};
+for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['release', 'development']) {
+  browserTest(`${engine} ${mode} keeps a multiple select on the state of its options`, async () => {
+    const host = await suiteBrowser(engine);
+    const page = await host.newPage({viewport: {width: 400, height: 500}});
+    const press = id => page.locator(`[data-testid=${id}]`).click();
+    try {
+      await page.setContent(readFileSync(resolve(temp, `several-${mode}.html`), 'utf8'));
+      expect(await filters(page)).toEqual(['deck-1,deck-2', '']);
+      expect(await page.locator('select').ariaSnapshot()).toContain('listbox "Filters"');
+      // One of two filters with the same label goes, then a third comes, in the options' order.
+      await toggleFilter(page, 'deck-1');
+      await toggleFilter(page, 'verbs');
+      let got = '[deck-2][deck-2,verbs]';
+      expect(await filters(page)).toEqual(['deck-2,verbs', got]);
+      // A state that refuses the choice sets the browser's selection back.
+      await press('lock');
+      await toggleFilter(page, 'deck-2');
+      got += '[verbs]';
+      expect(await filters(page)).toEqual(['deck-2,verbs', got]);
+      await press('lock');
+      await press('turn');
+      await toggleFilter(page, 'deck-1');
+      got += '[deck-2,verbs,deck-1]';
+      expect(await filters(page)).toEqual(['deck-2,verbs,deck-1', got]);
+      await press('reset');
+      expect(await filters(page)).toEqual(['deck-2', got]);
+    } finally { await page.close(); }
+  }, 30000);
+}
+for (const name of ['several', 'several-large']) browserTest(`${name}: a choice made before the script runs reaches the action before the next press`, async () => {
+  const host = await suiteBrowser();
+  const page = await host.newPage();
+  try {
+    const html = readFileSync(resolve(temp, `${name}-release.html`), 'utf8');
+    // The page adopts its own elements by position, so this script leaves none behind.
+    const early = `<script>document.querySelector("option[value=deck-1]").selected=false;document.currentScript.remove()</script>`;
+    const at = html.indexOf('<script', html.indexOf('</select>'));
+    expect(at).toBeGreaterThan(0);
+    await page.setContent(html.slice(0, at) + early + html.slice(at));
+    await page.locator('[data-testid=lock]').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=got]').textContent);
+    expect(await filters(page)).toEqual(['deck-2', '[deck-2]']);
+  } finally { await page.close(); }
+});
+for (const [name, shown, heard] of [
+  ['several', 'deck-1,deck-2,verbs', '[deck-1,deck-2,verbs]'],
+  // Nobody can choose here until the page lets go of the select again.
+  ['several-inert', 'deck-1,deck-2', ''],
+]) browserTest(`${name}: a choice that the browser restores reaches the action, or goes`, async () => {
+  const host = await suiteBrowser();
+  const page = await host.newPage();
+  try {
+    html = readFileSync(resolve(temp, `${name}-release.html`), 'utf8');
+    await page.goto(server.url.href);
+    if (name !== 'several') await page.locator('[data-testid=lock]').click();
+    await toggleFilter(page, 'verbs');
+    expect(await filters(page)).toEqual(['deck-1,deck-2,verbs', '[deck-1,deck-2,verbs]']);
+    await page.goto(new URL('/leave', server.url).href);
+    // The page's own `pageshow` listener runs before the event that ends this wait.
+    await page.goBack({waitUntil: 'load'});
+    await page.evaluate(() => new Promise(done => setTimeout(done)));
+    expect(await filters(page)).toEqual([shown, heard]);
+  } finally { await page.close(); }
+});
+for (const [name, kept, mutate] of [
+  ['a select without a value keeps the choice that the browser restores', true, s => s],
+  ['a select that only tells its action of a restored choice fails that check', false, s => once(s, 'n._picked=p.value', '0')],
+]) browserTest(name, async () => {
+  const host = await suiteBrowser();
+  const page = await host.newPage();
+  try {
+    html = mutate(readFileSync(resolve(temp, 'select-unbound-release.html'), 'utf8'));
+    await page.goto(server.url.href);
+    await page.getByTestId('flat').selectOption('hard');
+    await page.goto(new URL('/leave', server.url).href);
+    await page.goBack({waitUntil: 'load'});
+    await page.waitForFunction(() => document.querySelector('[data-testid=seen]').textContent);
+    await page.getByTestId('turn').click();
+    expect(await page.getByTestId('seen').textContent()).toBe('hard ');
+    expect(await page.getByTestId('flat').inputValue() === 'hard').toBe(kept);
+  } finally { await page.close(); }
+});
+async function suggestions(e, send) {
+  const chosen = () => e(`document.querySelector('[data-testid=chosen]').textContent`);
+  const offered = id => e(`[...document.querySelector('[data-testid=${id}]').list.options].map(o => o.value)`);
+  const slider = `document.querySelector('[data-testid=goal]')`;
+  // The browser marks each suggestion, so the slider without its list is another picture.
+  const picture = async () => {
+    const clip = await e(`(r => ({x: r.x, y: r.y - 8, width: r.width, height: r.height + 16, scale: 1}))(${slider}.getBoundingClientRect())`);
+    return (await send('Page.captureScreenshot', {clip})).data;
+  };
+  const marked = await picture();
+  await e(`${slider}.removeAttribute('list')`);
+  expect(await picture()).not.toBe(marked);
+  await e(`${slider}.setAttribute('list', document.querySelector('datalist').id)`);
+  expect(await picture()).toBe(marked);
+  expect(await e(`[...document.querySelectorAll('datalist')].map(n => n.getClientRects().length)`)).toEqual([0, 0, 0, 0, 0, 0]);
+  expect(await offered('goal')).toEqual(['5', '10', '15', '20', '25']);
+  // A mark moves nothing: each key moves by the step, and the ends hold.
+  await e(`${slider}.focus()`);
+  for (const [name, code, values] of [['ArrowRight', 39, [20, 25, 25]], ['ArrowLeft', 37, [20, 15, 10, 5, 5]]])
+    for (const value of values) {
+      await key(send, name, name, code);
+      expect(await chosen()).toBe(`${value} minutes, `);
+    }
+  // A field offers its suggestions, follows the state and takes any other text.
+  expect(await offered('fruit')).toEqual(['Apple', 'Pear']);
+  await pointer(e, send, '[data-testid=ripen]');
+  expect(await offered('fruit')).toEqual(['Apple', 'Pear', 'Plum']);
+  expect((await ax(send, '[data-testid=fruit]'))[0]).toMatchObject({role: 'combobox', name: 'Fruit'});
+  await e(`document.querySelector('[data-testid=fruit]').focus()`);
+  await send('Input.insertText', {text: 'Quince'});
+  expect(await chosen()).toBe('5 minutes, Quince');
+  // The browser's own picker offers the values. Its choice reaches the app as a typed one does.
+  for (const [id, type, values] of [
+    ['day', 'date', ['2026-12-24', '2026-12-31']], ['start', 'datetime-local', ['2026-12-24T09:00', '2026-12-31T18:30']], ['time', 'time', ['09:00', '18:30']], ['ink', 'color', ['#112233', '#abcdef']],
+  ]) {
+    const field = `document.querySelector('[data-testid=${id}]')`;
+    expect(await e(`[${field}.type, ${field}.list.id]`)).toEqual([type, id + 's']);
+    expect(await offered(id)).toEqual(values);
+    await e(`(n => { n.value = n.list.options[1].value; for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, {bubbles: true})); })(${field})`);
+    expect(await e(`document.querySelector('[data-testid=${id}s]').textContent`)).toBe(values[1]);
+  }
+}
+test('a slider and a text field offer the suggestions of their datalists', () => page('suggestions', suggestions));
+test('a field that lost its list is refused', () =>
+  expect(page('suggestions', suggestions, s => once(once(s, ' list="fruits"', ''), 'list:"fruits",', ''))).rejects.toThrow(/null/));
+/** What each field offers, as the browser reads it: the text, the value and whether it can be chosen.
+ * Firefox leaves a disabled option out of `list.options`. */
+const offers = page => page.locator('input').evaluateAll(fields =>
+  fields.map(n => [...n.list.querySelectorAll('option')].map(o => [o.label, o.value, !o.disabled])));
+async function offeredValues(page) {
+  const berlin = ['Berlin', '10', false], bergen = ['Bergen', '20', true], bern = ['Bern', '30', true];
+  // Each instance of a component has its own list, although both write one id.
+  const drinks = [[['Best Tea', 'Tea-1', true]], [['Best Milk', 'Milk-1', true]]];
+  expect(await offers(page)).toEqual([[berlin, bergen, bern], ...drinks]);
+  const city = page.getByTestId('city');
+  await city.click();
+  for (const [key, text, cities] of [
+    ['B', 'B', [berlin, bergen, bern]], ['e', 'Be', [berlin, bern]], ['r', 'Ber', [berlin, bergen, bern]],
+  ]) {
+    await page.keyboard.press(key);
+    expect(await offers(page)).toEqual([cities, ...drinks]);
+    expect(await city.evaluate(n => [n === document.activeElement, n.value, n.selectionStart])).toEqual([true, text, text.length]);
+  }
+}
+/** Types into the city field and takes the first suggestion. Only Firefox opens its suggestions without a window. */
+async function firstChoice(page, typed) {
+  const city = page.getByTestId('city');
+  // Nothing tells a page that the suggestions are open, and keys that come before have no effect.
+  for (let wait = 100; wait < 10000; wait *= 2) {
+    await city.fill('');
+    await city.pressSequentially(typed);
+    await page.waitForTimeout(wait);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    if (await city.inputValue() !== typed) break;
+  }
+  return [await city.inputValue(), await page.getByTestId('code').textContent()];
+}
+async function chosenValues(page) {
+  expect(await firstChoice(page, 'B')).toEqual(['20', '20']);
+  expect(await firstChoice(page, 'Be')).toEqual(['30', '30']);
+}
+async function suggestionValues(engine, mode, check, mutate = s => s) {
+  const host = await suiteBrowser(engine);
+  const page = await host.newPage();
+  try {
+    await page.setContent(mutate(readFileSync(resolve(temp, `suggestion-values-${mode}.html`), 'utf8')));
+    await check(page);
+  } finally { await page.close(); }
+}
+const suggestionSeeds = [
+  ['holds its text in place of its value', s => once(once(s, ' value="20"', ''), '{value:"20"}', '{}')],
+  ['can be chosen although it is disabled', s => once(once(s, ' disabled ', ' '), ',disabled:""', '')],
+  ['stays after the state took it away', s => once(s, '...(s1?', '...(true?')],
+];
+const sharedList = ['comes from the list of another instance', s => s.replaceAll('kinds@2.0', 'kinds@1.0')];
+for (const [engine, check, seeds] of [
+  ['chromium', offeredValues, [...suggestionSeeds, sharedList]], ['webkit', offeredValues, []],
+  ['firefox', offeredValues, []], ['firefox', chosenValues, suggestionSeeds],
+]) {
+  const does = check === chosenValues ? 'puts the value of a chosen suggestion into its field' : 'reads the suggestions of the state';
+  for (const mode of ['release', 'development'])
+    browserTest(`${engine} ${mode} ${does}`, () => suggestionValues(engine, mode, check), 60000);
+  for (const [fault, seed] of seeds) browserTest(`${engine} ${does}: a suggestion that ${fault} is refused`, () =>
+    expect(suggestionValues(engine, 'release', check, seed)).rejects.toThrow(/toEqual/), 60000);
 }

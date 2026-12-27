@@ -25,10 +25,12 @@ exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
+exact-pkg-webview = { path = "../../modules/packages/webview" }
 exact-pkg-background = { path = "../../modules/packages/background" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-apple-stamp = { path = "../stamp" }
 exact-toolchain-api = { path = "../../toolchain/api" }
+exact-surface-build = { path = "../../toolchain/surfaces" }
 exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
 exact-schema = { path = "../../kernel/schema" }
@@ -63,6 +65,8 @@ toml = "1"
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
+base64 = "0.23"
+sha1 = "0.10"
 exact-core = { path = "../../engine/core" }
 exact-trust = { path = "../../trust" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
@@ -71,7 +75,7 @@ exact-collection-door = { path = "../../engine/api/collections" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-store-file-host = { path = "../../store/file-host" }
 exact-image-api = { path = "../../engine/api/images" }
-exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["development", "shape-values"] }
 exact-core-layout = { path = "../../engine/core-layout" }
 exact-apple-session = { path = ".." }
 exact-apple-images = { path = "../images" }

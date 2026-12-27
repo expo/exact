@@ -1,7 +1,7 @@
 //! Local documents (LLP 1253.002 D1 and D4 and LLP 1231.000 D20).
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::FRAME_EVENTS;
-use exact_plan::EventKind::{Close, Load, Message, Navigate};
+use exact_plan::EventKind::{Close, Load, Message, Navigate, Newwindow};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
 use std::{fs, path::Path};
 
@@ -142,7 +142,7 @@ pub fn documents(
             }
             continue;
         }
-        if navigates && (sandbox != Some("") || messages || closes) {
+        if navigates && events.contains(&Message) && (sandbox != Some("") || messages || closes) {
             return Err(refuse(
                 r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
             ));
@@ -151,7 +151,15 @@ pub fn documents(
             Some("") if !messages && !closes => {}
             Some("allow-scripts") if messages => {}
             _ if !events.contains(&Message) => {
-                return Err(refuse("requires an explicit empty sandbox"))
+                let scripts = sandbox.is_some_and(|s| {
+                    s.split_ascii_whitespace()
+                        .any(|word| word == "allow-scripts")
+                });
+                return Err(refuse(if scripts {
+                    r#"needs sandbox="" because it runs no scripts. Remove allow-scripts"#
+                } else {
+                    r#"needs sandbox="" for a document without scripts"#
+                }));
             }
             _ => {
                 return Err(format!(
@@ -227,6 +235,14 @@ fn frame<'a>(
                 event.name()
             )));
         }
+        if event == EventKind::Scroll {
+            let handler = plan.handler(id);
+            if plan.action(handler.action).params.len > handler.args.len + 2 {
+                return Err(refuse(
+                    "reports `scroll=` as two numbers. Take `left` and `top` without a `ScrollEvent`",
+                ));
+            }
+        }
         navigates |= event == Navigate;
         messages |= event == Message;
         closes |= event == Close;
@@ -240,6 +256,14 @@ fn frame<'a>(
         match PropId::from_wire(binding.id) {
             Some(PropId::Src) => src = Some(literal(binding.expr)),
             Some(PropId::Sandbox) => sandbox = literal(binding.expr),
+            Some(prop @ (PropId::ScrollLeft | PropId::ScrollTop))
+                if !handlers.contains(&EventKind::Scroll) =>
+            {
+                return Err(refuse(&format!(
+                    "always opens its document at the start. Remove `{}`",
+                    prop.name()
+                )));
+            }
             Some(prop)
                 if [
                     "partition",
@@ -327,14 +351,28 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
             r#"takes `message=` only from the web pages that the app trusts. Name their origins, as in messageOrigins="https://pay.example.com""#,
         ));
     }
-    let events = [&FRAME_EVENTS[..], &[Message]].concat();
+    if partition.is_none() && exact_core_plan::handles(plan, &node, Newwindow) {
+        return Err(refuse(
+            r#"opens no window without storage of its own. Add a `partition`, or remove `newwindow=`"#,
+        ));
+    }
+    let events = [&FRAME_EVENTS[..], &[Message, Newwindow]].concat();
     let page = frame(plan, node, &events, true, refuse)?;
     if page.navigates && vetoes(plan, node) {
         return Err(refuse(FOLLOWS));
     }
-    if partition.is_some_and(|name| !name.is_some_and(kept)) {
+    let mut names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
+    let mut unkept = false;
+    names.any(|b| {
+        binding_closed_values(plan, &b, |name| {
+            unkept |= name.as_str().and_then(kept).is_none();
+            Some(())
+        });
+        unkept
+    });
+    if unkept {
         return Err(refuse(
-            r#"keeps the cookies and storage of a partition across launches. Write its name as a literal after `persist:`, as in partition="persist:work". A name has 1 to 64 of A-Z a-z 0-9 . _ -"#,
+            r#"keeps the cookies and storage of a partition across launches. Write its name after `persist:`, as in partition="persist:work". A name has 1 to 64 of A-Z a-z 0-9 . _ -"#,
         ));
     }
     if let Some(origins) = origins {
@@ -386,9 +424,9 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     Ok(())
 }
 
-/// Whether the partition outlives the app. AndroidX WebKit writes every profile to storage.
-fn kept(partition: &str) -> bool {
-    partition.strip_prefix("persist:").is_some_and(|name| {
+/// The name of a partition that outlives the app. AndroidX WebKit writes every profile to storage.
+pub fn kept(partition: &str) -> Option<&str> {
+    partition.strip_prefix("persist:").filter(|name| {
         matches!(name.len(), 1..=64)
             && name
                 .bytes()

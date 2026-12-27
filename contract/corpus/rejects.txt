@@ -321,6 +321,23 @@ component A:
   view:
     image src="picture.png"
 ---
+== lower-option-text
+component A:
+  view:
+    select aria-label="Type":
+      option value="listening":
+        text "Listening"
+        text "Audio on front"
+        text "Transcript on back"
+---
+== lower-option-value
+component A:
+  view:
+    select aria-label="Type":
+      option:
+        text "Listening"
+        text "Audio on front"
+---
 == lower-one-root
 component A:
   view:
@@ -2153,6 +2170,12 @@ component A:
   view:
     audio "assets/a.mp3" seekforward=skip
 ---
+== lower-media-source
+component A:
+  view:
+    video "assets/a.mp4":
+      source "assets/a.webm" type="video/webm"
+---
 == contract-sequence-body
 component A:
   state on = false
@@ -2433,6 +2456,15 @@ component A
   view
     iframe "https://example.com" id="page" partition="work"
     button "back" press=back
+---
+== lower-frame-command
+# LLP 1020.002 D7: a picture is of an iframe or a canvas.
+component A
+  action snap
+    captureScreenshot("ink", "app:/tmp/ink.png")
+  view
+    column id="ink"
+      button "snap" press=snap
 ---
 == lower-frame-capture-path
 # LLP 1020.002 D7: a capture writes under the app's own roots.
@@ -3707,6 +3739,16 @@ component App:
   view:
     text `${chats.length}`
 ---
+== type-motion
+component App:
+  state x = 0
+  action restore:
+    motion(transition="opacity 200ms")
+    x = 0
+  view:
+    button press=restore:
+      text `${x}`
+---
 == type-refreshes-not-resource
 component App:
   state page = 0
@@ -3812,6 +3854,12 @@ component App:
     column:
       button "Go" press=go
       text "Empty"
+---
+== type-dial
+component App:
+  state name = "hue"
+  view:
+    text `${dial(name)}`
 ---
 == type-set-mode
 component App:
@@ -5124,3 +5172,63 @@ component App:
         saved = none
   view:
     button "Insert" press=insert
+---
+== type-geometry-argument
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", 0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== type-geometry-threshold
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=50) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words") as shape Seen
+  view:
+    column id="words":
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Box = { available: bool }
+component App:
+  resource box = exactGeometry("words", threshold=0.5) as shape Box
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Edges = { top: number }
+type Port = { visibleKeys: string[], adjustedContentInset: Edges? }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words") as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word

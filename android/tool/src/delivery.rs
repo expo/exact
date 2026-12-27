@@ -106,6 +106,18 @@ pub(crate) fn apk_id<'a>(
     encode_hex(id.finalize().into())
 }
 
+/// Adds the files that `assets` in `app.json` lists for Android to `stage`, the `assets` of an APK,
+/// and deletes those that only other hosts list.
+pub fn stage_assets(app: &Path, stage: &Path) -> Result<()> {
+    let manifest = contract::Manifest::read(app)?;
+    for name in manifest.assets(app, "android")? {
+        let to = stage.join(format!("app_{name}"));
+        io(fs::create_dir_all(to.parent().unwrap()), "stage assets")?;
+        io(fs::copy(app.join(&name), to), "stage assets")?;
+    }
+    manifest.omit_assets(app, "android", stage, &Default::default())
+}
+
 /// Writes what a hybrid APK holds for signed updates (LLP 1030.006): `delivery.json`, checked
 /// against the wall clock, with the identity of the APK and the host features it links; and
 /// `delivery-assets.json` with the digest of each embedded file an update can replace.
@@ -126,7 +138,7 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     let cleartext = fact("cleartext")?;
     let unsupported = [
         (fact("open-url")?, "openURL"),
-        (fact("world")?, "a world"),
+        (fact("drawn")?, "a world or surfaces"),
         (
             assets.join("launch.exls").exists(),
             "requests that start at launch",

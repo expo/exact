@@ -185,6 +185,7 @@ pub(crate) fn prepare_for(
         };
         census.check_only = previous.check_only;
         census.offline = previous.offline;
+        census.surfaces = previous.surfaces;
         census.outer_fit = previous.outer_fit;
         census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
@@ -220,7 +221,9 @@ pub(crate) fn prepare_for(
                     let (manifest, _) = map.admitted_manifest().expect("a published manifest");
                     admission::auth::lower(&mut plan, &manifest.json);
                     let auth = contract::web_auth(&manifest.json).ok().flatten();
-                    (Box::new(plan), auth)
+                    let streams = map.event_streams().into_iter().flatten();
+                    let streams = streams.map(|(name, _)| name.to_string()).collect();
+                    (Box::new(plan), auth, streams)
                 });
             }
             Ok(prepared)
@@ -238,6 +241,14 @@ pub(crate) fn prepare_for(
             }
             errors.sort_by(|a, b| {
                 (&a.id, &a.message, &a.actual).cmp(&(&b.id, &b.message, &b.actual))
+            });
+            // Each element that uses a line reports what is wrong with it.
+            let mut told = std::collections::BTreeSet::new();
+            errors.retain(|d| {
+                let place = d.range.as_ref();
+                place.is_none_or(|at| {
+                    told.insert((d.id.clone(), d.message.clone(), at.file.clone(), at.start))
+                })
             });
             Err(errors)
         }

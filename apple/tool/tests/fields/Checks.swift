@@ -25,6 +25,10 @@ final class FieldChecks {
       Task { @MainActor in await checkRanges(host) }
       return
     }
+    if let host, CommandLine.arguments.contains("--composition-start") {
+      Task { @MainActor in await checkStarts(host) }
+      return
+    }
     if let host, CommandLine.arguments.contains("--composition") {
       return checkWord(host, step: 0)
     }
@@ -608,7 +612,7 @@ final class FieldChecks {
       await expect(name) { shows("\(asked) \(answer)") }
     }
     await expect("mount") { host.window?.isKeyWindow == true && shows("none") }
-    guard let note = host.views.values.compactMap({ $0 as? SceneTextArea }).first,
+    guard let note = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
       note.becomeFirstResponder()
     else { return failures.append("missing note") }
     let second = NSRange(location: 2, length: 1)
@@ -618,10 +622,14 @@ final class FieldChecks {
       press("Edit Reading")
       await expect("kept") { shows("2:3") }
     }
-    note.selectedRange = second
-    guard let action = menu(note).last as? UIAction, action.title == "Keep"
-    else { return failures.append("missing action") }
-    UIControl().sendAction(action)
+    func convert(_ selection: NSRange) {
+      note.becomeFirstResponder()
+      note.selectedRange = selection
+      guard let action = menu(note).last as? UIAction, action.title == "Convert to kana"
+      else { return failures.append("missing action") }
+      UIControl().sendAction(action)
+    }
+    convert(second)
     await expect("the menu gives the second occurrence") { shows("2:3") }
     ask("Check")
     await expect("check") { shows("\(asked) current 2:3") }
@@ -680,6 +688,28 @@ final class FieldChecks {
     await put("insert beside a selection", "applied 2:5")
     check(note.selectedRange == NSRange(location: 0, length: 1), "moved \(note.selectedRange)")
 
+    press("Example")
+    await expect("example") { note.text == "今日と今日" }
+    let last = NSRange(location: 4, length: 1)
+    convert(last)
+    await expect("last character") { shows("4:5") }
+    ask("Outside")
+    await expect("must contain the selection") { shows("\(asked) invalid") }
+    check(note.selectedRange == last && note.text == "今日と今日", "changed before conversion")
+    ask("Apply")
+    await expect("whole word") { shows("\(asked) applied 3:6") && note.text == "今日ときょう" }
+    note.undoManager?.undo()
+    await expect("undo conversion") { note.text == "今日と今日" }
+    convert(last)
+    ask("Preview")
+    await expect("fresh request") { shows("\(asked) current 3:5") }
+    note.insertText("月")
+    await expect("intervening edit") { note.text == "今日と今月" }
+    note.undoManager?.undo()
+    await expect("undo intervening edit") { note.text == "今日と今日" }
+    ask("Apply")
+    await expect("stale after undo") { shows("\(asked) stale") && note.text == "今日と今日" }
+
     // Two records with the same text in one place are two fields.
     guard let first = word(), first.becomeFirstResponder() else {
       return failures.append("missing word")
@@ -713,7 +743,7 @@ final class FieldChecks {
     }
     let gone = "unavailable -1 -1"
     await expect("mount") { host.window?.isKeyWindow == true && shows("none") }
-    guard let note = host.views.values.compactMap({ $0 as? SceneTextArea }).first,
+    guard let note = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
       note.becomeFirstResponder()
     else { return failures.append("missing note") }
     await ask("Word", "selected 1 2", "the word")
@@ -767,6 +797,104 @@ final class FieldChecks {
     select(note, kept)
     await ask("Word", gone, "a note under the open dialog")
     check(note.selectedRange == kept, "moved \(note.selectedRange) under a dialog")
+  }
+
+  @MainActor private func checkStarts(_ host: SessionView) async {
+    defer { finish() }
+    var log = "Log:"
+    func hear(_ events: String, _ name: String) async {
+      log += events
+      if failures.isEmpty { await expect("\(name) hears \(events)") { shows(log) } }
+    }
+    await expect("mount") { host.window?.isKeyWindow == true && shows(log) }
+    for name in ["Word", "Notes"] {
+      let editor = host.views.values.compactMap { $0 as? TextInputView }.first {
+        $0.accessibilityLabel == name
+      }
+      guard let editor, editor.becomeFirstResponder() else {
+        return failures.append("missing \(name)")
+      }
+      func mark(_ kana: String) {
+        editor.setMarkedText(kana, selectedRange: NSRange(location: kana.utf16.count, length: 0))
+      }
+      editor.selectedTextRange = editor.textInputRange(
+        NSRange(location: 0, length: editor.textInputText.utf16.count))
+      editor.insertText("one two")
+      await hear("input one two;", name)
+      editor.selectedTextRange = editor.textInputRange(NSRange(location: 4, length: 3))
+      mark("か")
+      await hear("start one two|two;input one か;", "\(name) over a selection")
+      mark("かな")
+      await hear("input one かな;", "\(name) in the same composition")
+      editor.unmarkText()
+      await hear("end one かな|かな;", name)
+      mark("x")
+      await hear("start one かな|;input one かなx;", "\(name) in the next composition")
+      mark("")
+      editor.unmarkText()
+      await hear("input one かな;end one かな|;", "\(name) after a cancel")
+      // The start makes the field disabled, then another time read-only.
+      for word in ["Lock", "Hold"] {
+        press(word)
+        await expect("\(name) has \(word)") { editor.textInputText == word }
+        editor.becomeFirstResponder()
+        editor.selectedTextRange = editor.textInputRange(NSRange(location: 4, length: 0))
+        mark("か")
+        await hear("start \(word)|;end \(word)か|か;", "\(name) in \(word)")
+        if editor.markedTextRange != nil { failures.append("\(name) still composes in \(word)") }
+        log = "Log:"
+        press("Unlock")
+        await expect("unlocked") { shows(log) && editor.textInputIsEnabled }
+      }
+      let session = host.session
+      host.session = nil
+      let heard = host.beginComposition(editor, 0, 0, 8)
+      host.session = session
+      if heard { failures.append("\(name) counted a rejected start") }
+      // A reused view does not keep the text of its former field.
+      editor.selectedTextRange = editor.textInputRange(
+        NSRange(location: 0, length: editor.textInputText.utf16.count))
+      host.forgetMarkedRange(editor)
+      mark("か")
+      await hear("start |;input か;", "\(name) as another field")
+      editor.unmarkText()
+      await hear("end か|か;", "\(name) as another field")
+      if #available(iOS 18.0, *) {
+        let (typing, tools) = (editor.inlinePredictionType, editor.writingToolsBehavior)
+        let off = name == "Word"
+        if (typing == .no) != off || (tools == UIWritingToolsBehavior.none) != off {
+          failures.append(
+            "\(name) has \(typing?.rawValue ?? -9) and \(tools?.rawValue ?? -9)")
+        }
+      }
+    }
+    await checkSpaces(host)
+  }
+
+  /// Pastes a word between two letters and cuts it again, as the field's setting comes and goes.
+  @MainActor private func checkSpaces(_ host: SessionView) async {
+    let field = host.views.values.compactMap { $0 as? UITextField }.first {
+      $0.accessibilityLabel == "Plain"
+    }
+    guard let field, field.becomeFirstResponder() else { return failures.append("missing Plain") }
+    func select(_ start: Int, _ length: Int) {
+      field.selectedTextRange = field.textInputRange(NSRange(location: start, length: length))
+    }
+    for (setting, pasted, cut) in [
+      (UITextSmartInsertDeleteType.default, "x word y", "x y"), (.no, "xwordy", "xy"),
+      (.default, "x word y", "x y"),
+    ] {
+      await expect("Plain takes its spaces") { field.smartInsertDeleteType == setting }
+      field.text = "xy"
+      select(1, 0)
+      UIPasteboard.general.string = "word"
+      field.paste(nil)
+      await expect("Plain pastes \(pasted)") { field.text == pasted }
+      select((pasted as NSString).range(of: "word").location, 4)
+      field.cut(nil)
+      if field.text != cut { failures.append("Plain cut to \(field.text ?? "")") }
+      press("Help")
+    }
   }
 
   private func finish() {

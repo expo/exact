@@ -278,6 +278,8 @@ struct Bar<'a> {
     /// with no heading needs to be the bar.
     placed: bool,
     unplaced: Vec<(Span, String)>,
+    /// What a bar item has for a screen reader and a bar button cannot hold.
+    unspoken: Vec<&'a Attr>,
 }
 
 impl Bar<'_> {
@@ -360,11 +362,21 @@ pub(super) fn route_header<'a>(
         let content: Vec<&Node> = children[1..].iter().chain(after.iter().copied()).collect();
         title::title_twice(title, &content, out);
     }
+    for a in bar.unspoken {
+        out.push(LowerError {
+            id: "lower-header-unplaced",
+            message: format!(
+                "`{}` does nothing on a button in the navigation bar, where iOS and macOS read only the button's name. Put the words into `aria-label`, or move the button below the `header`.",
+                a.name
+            ),
+            span: a.span,
+        });
+    }
     for (span, what) in bar.unplaced {
         out.push(LowerError {
             id: "lower-header-unplaced",
             message: format!(
-                "{what} in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type=\"search\"`, one `role=\"tablist\"`, the buttons that press or are disabled and the readouts (`role=\"status\"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a \"● Live\" beside the title), give it `role=\"status\"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar=\"none\"` on the route's element and draw the row yourself (docs/recipes/chat-header.md; docs/contract-for-agents.md, \"Tabs and stacks\")"
+                "{what} in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type=\"search\"`, one `role=\"tablist\"`, the buttons that press or are disabled and the readouts (`role=\"status\"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a \"● Live\" beside the title), give it `role=\"status\"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar=\"none\"` on the route's element and draw the row yourself (docs/recipes/chat-header.md; docs/site/pages/navigation.md)"
             ),
             span,
         });
@@ -391,12 +403,23 @@ fn walk<'a>(parent: &'a Node, bar: &mut Bar<'a>, styles: &[StyleDecl]) {
             Part::Tablist => bar
                 .unplaced
                 .push((span, "a second `role=\"tablist\"`".into())),
-            // A pressable box around the heading is the title, tapped.
-            Part::Pressable if !bar.tap && has_press(node) && holds_heading(node, styles) => {
-                bar.tap = true;
-                walk(node, bar, styles);
+            Part::Pressable => {
+                // A pressable box around the heading is the title, tapped.
+                if !bar.tap && has_press(node) && holds_heading(node, styles) {
+                    bar.tap = true;
+                    walk(node, bar, styles);
+                } else {
+                    bar.placed = true;
+                }
+                if let Node::Element { attrs, .. } = node {
+                    bar.unspoken.extend(attrs.iter().filter(|a| {
+                        matches!(
+                            a.name.as_str(),
+                            "-exact-accessibility-value" | "-exact-input-labels"
+                        )
+                    }));
+                }
             }
-            Part::Pressable => bar.placed = true,
             Part::Item | Part::MaybeLink if holds_heading(node, styles) => walk(node, bar, styles),
             Part::Doubt | Part::MaybeLink => bar.doubt = true,
             Part::Item => bar.placed = true,

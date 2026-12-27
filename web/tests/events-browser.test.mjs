@@ -1,16 +1,12 @@
 import {afterAll,beforeAll,expect,test} from 'bun:test';
-import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname,join,resolve} from 'node:path';
-import {cdpBrowser,closePage,suiteBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,webPublisher} from './support/browser.mjs';
+import {join,resolve} from 'node:path';
+import {cdpBrowser,closePage} from '../../tools/browser/launch.mjs';
+import {fixtureReady} from './support/browser.mjs';
+import {clipboardOf,dragInput,engine,offersFiles,published,replaceOnce} from './support/event-pages.mjs';
 const root=resolve(import.meta.dir,'../..');
-const engine=process.env.EXACT_EVENTS_BROWSER??'chromium';
 let browser,server,temp,data,html,requests=0,sourcePage=true;
-function replaceOnce(source,from,to){
-  if(source.split(from).length!==2)throw Error(`event seed needs exactly one ${JSON.stringify(from)} hook`);
-  return source.replace(from,to);
-}
 beforeAll(async()=>{
   temp=mkdtempSync(resolve(tmpdir(),'exact-events-'));
   const out=resolve(temp,'cases.json');
@@ -203,66 +199,6 @@ test('wheel actions preserve units and only a mounted, zoomed editor asks before
 
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-/** Publishes the app for release and for development, and checks the page of each.
- * In Chromium the check must refuse the release page with each seeded fault.
- * `host` is a page that embeds the release build. */
-async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = [], host} = {}) {
-  const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
-  let owned;
-  try {
-    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, grants,
-      web_live_markdown: true, web_styled_markdown: true};
-    if (implementation) {
-      mkdirSync(dirname(join(app, module)), {recursive: true});
-      writeFileSync(join(app, module), implementation);
-      manifest.modules = ['app-sources'];
-    }
-    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
-    writeFileSync(join(app, 'app.contract'), contract);
-    writeFileSync(join(app, 'a.pdf'), 'x');
-    owned = await suiteBrowser(engine);
-    const sites = await Promise.all((host ? [['--embed']] : [[], ['--dev']]).map(async flags => {
-      const site = join(app, `site${flags}`);
-      const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags],
-        {stdout: 'pipe', stderr: 'pipe'});
-      const output = await new Response(build.stdout).text() + await new Response(build.stderr).text();
-      expect(await build.exited, output).toBe(0);
-      return site;
-    }));
-    // The pages share one clipboard, so they take turns.
-    const entry = host ? '/index.js' : '/index.html';
-    const visit = async (site, seed) => {
-      const context = await owned.newContext(
-        engine === 'chromium' ? {permissions: ['clipboard-read', 'clipboard-write']} : {});
-      const page = await context.newPage(), errors = [];
-      page.setDefaultTimeout(seed ? 500 : 5000);
-      page.on('pageerror', error => errors.push(String(error)));
-      if (init) await page.addInitScript(init);
-      await page.route('https://app.test/**', route => {
-        const {pathname} = new URL(route.request().url());
-        if (host && pathname === '/') return route.fulfill({contentType: 'text/html', body: host});
-        const name = pathname === '/' ? '/index.html' : pathname, path = join(site, name);
-        if (!seed || name !== entry) return route.fulfill({path});
-        const contentType = host ? 'text/javascript' : 'text/html';
-        return route.fulfill({contentType, body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
-      });
-      try {
-        await page.goto('https://app.test/');
-        await check(page, app, errors);
-        expect(errors).toEqual([]);
-      } finally { await context.close(); }
-    };
-    for (const site of sites) await visit(site);
-    for (const seed of engine === 'chromium' ? seeds : []) {
-      expect(readFileSync(join(sites[0], entry), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
-      expect(await visit(sites[0], seed).then(() => 'accepted', () => 'refused'), seed[0]).toBe('refused');
-    }
-  } finally {
-    await owned?.close();
-    rmSync(app, {recursive: true, force: true});
-  }
-}
-
 test('paste reaches the action before the field, and files stay out of the field', async () => {
   await published(`component App:
   state draft = ""
@@ -367,7 +303,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     log = log + "-" + zone
     over = false
   action receive(zone: string, e: DragEvent):
-    log = log + "!" + zone + e.files.map(f => f.path + " " + f.type + " " + f.size.toString()).join(",")
+    log = log + "!" + zone + e.files.map(f => f.path + " " + f.type + " " + f.size.toString()).join(",") + ":" + e.dropEffect
   action clear:
     log = ""
   view:
@@ -389,17 +325,16 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     await top.goto('https://app.test/frame');
     const page = top.frames()[1];
     await page.getByTestId('edge').waitFor();
-    const client = await top.context().newCDPSession(top);
-    const file = join(app, 'a.pdf');
-    const drag = async (type, id, x, y, data = {items: [], files: [file]}) => {
+    const input = await dragInput(top, page);
+    const drag = async (type, id, x, y, data = {files: [join(app, 'a.pdf')]}) => {
       const box = await (id === 'outside' ? top : page).getByTestId(id).boundingBox();
-      await client.send('Input.dispatchDragEvent',
-        {type, x: box.x + x, y: box.y + y, data: {dragOperationsMask: 1, ...data}});
+      await input(type, box.x + x, box.y + y, data);
     };
     const logged = async pattern => {
       await page.waitForFunction(pattern => new RegExp(`^${pattern}$`).test(
         document.querySelector('[data-testid=log]').textContent), pattern);
-      await page.getByRole('button', {name: 'Clear'}).click();
+      // A real press would end the drag.
+      await page.getByRole('button', {name: 'Clear'}).dispatchEvent('click');
     };
     // The outer element has no drop of its own, so its edge takes no files.
     await drag('dragEnter', 'edge', 5, 5);
@@ -417,14 +352,18 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     for (const id of ['child', 'inner']) {
       await drag('dragOver', id, 5, 5);
       await page.getByText('Drop it here').waitFor();
+      // Firefox does not leave a detached element. It enters the new one at the next move.
+      if (engine === 'firefox') await drag('dragOver', id, 6, 6);
       await drag('dragOver', 'outside', 5, 5);
       await logged(String.raw`\+outer\+inner@\S+F0-inner-outer`);
     }
     await drag('dragOver', 'edge', 5, 5);
     await drag('dragOver', 'child', 5, 5);
     await drag('drop', 'child', 5, 5);
-    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+`);
-    const text = {items: [{mimeType: 'text/plain', data: 'words'}], files: []};
+    // WebKit names no effect that the page has not set.
+    const effect = engine === 'webkit' ? 'none' : 'copy';
+    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+:${effect}`);
+    const text = {texts: [['text/plain', 'words']]};
     await drag('dragEnter', 'child', 5, 5, text);
     await drag('dragOver', 'inner', 12, 150, text);
     await logged('');
@@ -436,7 +375,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     ['n !== taker && ', ''],
     ['drops ? path : []', 'path'],
     ["if (!e.dataTransfer?.types.includes('Files')) return;", ''],
-  ]);
+  ], {init: offersFiles});
 }, 60000);
 
 const named = `export const implementation = () => ({
@@ -579,13 +518,11 @@ test('a file dropped where no target takes it leaves the page open', async () =>
       text "Beside" testId="beside"
       text log testId="log"
 `, async (page, app) => {
-    const client = await page.context().newCDPSession(page);
+    const input = await dragInput(page);
     const drop = async (id, name) => {
       const {x, y} = await page.getByTestId(id).boundingBox();
       writeFileSync(join(app, name), 'x');
-      const data = {items: [], files: [join(app, name)], dragOperationsMask: 1};
-      for (const type of ['dragEnter', 'dragOver', 'drop'])
-        await client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await input(type, x + 5, y + 5, {files: [join(app, name)]});
       await page.waitForTimeout(100);
     };
     for (const [id, name] of [['beside', 'a.png'], ['tables', 'a.png'], ['beside', 'a.csv']]) {
@@ -595,7 +532,7 @@ test('a file dropped where no target takes it leaves the page open', async () =>
     }
     await drop('tables', 'a.csv');
     await page.getByText('a.csv').waitFor();
-  }, named, [["for (const type of ['dragover', 'drop']) ", 'for (const type of []) ']]);
+  }, named, [["for (const type of ['dragover', 'drop']) ", 'for (const type of []) ']], {init: offersFiles});
 }, 60000);
 
 test('a drop that the app cannot take leaves its target', async () => {
@@ -616,8 +553,7 @@ test('a drop that the app cannot take leaves its target', async () => {
       text (over ? "Drop it here" : \`Received \${taken}\`) testId="state"
       textarea dragleave=leave paste=pasted aria-label="Note"
 `, async (page, app, errors) => {
-    const client = await page.context().newCDPSession(page);
-    const data = {items: [], files: [join(app, 'a.pdf')], dragOperationsMask: 1};
+    const input = await dragInput(page);
     const {x, y} = await page.getByTestId('zone').boundingBox();
     const failed = async (...reasons) => {
       for (const reason of reasons) {
@@ -625,7 +561,7 @@ test('a drop that the app cannot take leaves its target', async () => {
       }
       errors.splice(0);
     };
-    const drag = async type => client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+    const drag = type => input(type, x + 5, y + 5, {files: [join(app, 'a.pdf')]});
     const refused = async (...reasons) => {
       for (const type of ['dragEnter', 'dragOver']) await drag(type);
       await page.getByText('Drop it here').waitFor();
@@ -634,31 +570,37 @@ test('a drop that the app cannot take leaves its target', async () => {
       await page.getByText('Received 0').waitFor();
     };
     await refused('too many files');
-    await refused('late', 'pickFiles must return an array');
+    await refused('late');
+    await refused('pickFiles must return an array');
     // A paste that fails says nothing about a drag.
     for (const type of ['dragEnter', 'dragOver']) await drag(type);
     await page.getByText('Drop it here').waitFor();
     await page.getByRole('textbox').evaluate(node => {
       const clipboardData = new DataTransfer();
       clipboardData.items.add(new File(['x'], 'a.pdf'));
-      node.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable: true}));
+      const event = new ClipboardEvent('paste', {cancelable: true});
+      Object.defineProperty(event, 'clipboardData', {value: clipboardData});
+      node.dispatchEvent(event);
     });
     await failed('no paste');
     expect(await page.getByTestId('state').textContent()).toBe('Drop it here');
     await page.route('**/exact-modules.*', route => route.abort());
     await page.reload();
-    await failed('Failed to fetch');
-    await refused('Failed to fetch');
+    const unloaded = {chromium: 'Failed to fetch', firefox: 'error loading dynamically imported module',
+      webkit: 'Importing a module script failed'}[engine];
+    await failed(unloaded);
+    await refused(unloaded);
   }, `let calls = 0;
 export const implementation = () => ({pickFiles() {
   if (++calls === 2) return Promise.reject(Error('late'));
+  if (calls === 3) return Promise.resolve('a.pdf');
   throw Error(calls === 1 ? 'too many files' : 'no paste');
 }});`, [
     ['data.target._drag?.dragleave?.(data);', ''],
-    ["if (!Array.isArray(dropped.picked)) throw Error('pickFiles must return an array');", ''],
+    ["if (!Array.isArray(picked)) throw Error('pickFiles must return an array');", ''],
     ['return function (event) { return (event.files.length ? take : handler).call(this, event); };',
       'return function (event) { return take.call(this, event).catch(error => {event.target._drag.dragleave(event); throw error;}); };'],
-  ]);
+  ], {init: offersFiles});
 }, 60000);
 
 for (const takes of [true, false]) {
@@ -728,7 +670,7 @@ component App:
       button "Open" press=open
       text seen testId="seen"
 `, async page => {
-    const client = await page.context().newCDPSession(page);
+    const {put} = await clipboardOf(page);
     const shows = (label, value, seen) => page.waitForFunction(([label, value, seen]) =>
       document.querySelector(`[aria-label=${label}]`).value === value
       && document.querySelector('[data-testid=seen]').textContent === seen, [label, value, seen]);
@@ -766,16 +708,19 @@ component App:
         await shows(label, 'ab', `history${keys.includes('Shift') ? 'Redo' : 'Undo'}|none|ab|2`);
       }
       for (const [text, value] of [['no', 'ab'], ['cd', 'abcd']]) {
-        await page.evaluate(text => navigator.clipboard.writeText(text), text);
+        await put(text);
         await page.keyboard.press('ControlOrMeta+v');
         await shows(label, value, `insertFromPaste|${text}|ab|2`);
       }
-      // The Edit menu runs this command of the browser. The key itself has no meaning.
       await field.press('End');
       await page.keyboard.type('e');
       await shows(label, 'abcde', 'insertText|e|abcd|4');
       if (!styled) {
-        await client.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'F20', commands: ['undo']});
+        if (engine === 'chromium') {
+          // The Edit menu runs this command of the browser. The key itself has no meaning.
+          const client = await page.context().newCDPSession(page);
+          await client.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'F20', commands: ['undo']});
+        } else await page.keyboard.press('ControlOrMeta+z');
         await shows(label, 'abcde', 'historyUndo|none|abcde|5');
       }
     }
@@ -935,19 +880,7 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
 `, async page => {
     const seen = () => page.getByTestId('seen').textContent();
     const saw = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
-    // A plain page reads and fills the clipboard with the keyboard, which every engine allows.
-    const plain = await page.context().newPage();
-    await plain.setContent('<textarea></textarea>');
-    const onPlain = async (text, key) => {
-      await plain.bringToFront();
-      await plain.locator('textarea').fill(text);
-      await plain.locator('textarea').selectText();
-      await plain.keyboard.press(`ControlOrMeta+${key}`);
-      const value = await plain.locator('textarea').inputValue();
-      await page.bringToFront();
-      return value;
-    };
-    const clipboard = () => onPlain('nothing', 'v'), put = text => onPlain(text, 'c');
+    const {clipboard, put} = await clipboardOf(page);
     const press = key => page.keyboard.press(`ControlOrMeta+${key}`);
     const drag = async id => {
       const box = await page.getByTestId(id).boundingBox(), y = box.y + box.height / 2;
@@ -1053,6 +986,82 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
     ['if (n._clipboard?.[type]) return n;', 'if (n._clipboard?.[type] && n.parentElement === r) return n;'],
     ['if (!n.readOnly && ', 'if ('],
     ["r._copying.clipboardData.setData('text/plain',text)", 'null'],
+  ], {grants: ['clipboard.write']});
+}, 60000);
+
+test('a focused grid cuts once, and selected text and the fields inside it stay with the browser', async () => {
+  await published(`component App:
+  state cell = "42"
+  state draft = "draft"
+  state cuts = 0
+  action removed:
+    preventDefault()
+    copyText(cell)
+    cell = ""
+    cuts = cuts + 1
+  action edit(value: string):
+    draft = value
+  view:
+    column cut=removed:
+      column role="grid" tabindex=0 aria-label="Cells" cut=removed:
+        text cell testId="cell"
+        text "Inside words" testId="inside" user-select="text"
+        input value=draft input=edit aria-label="Cell"
+        input value="fixed" readonly=true aria-label="Fixed"
+      text cuts.toString() testId="cuts"
+`, async page => {
+    const saw = (cell, cuts) => page.waitForFunction(expected =>
+      ['cell', 'cuts'].map(id => document.querySelector(`[data-testid=${id}]`).textContent).join() === expected, `${cell},${cuts}`);
+    const plain = await page.context().newPage();
+    await plain.setContent('<textarea></textarea>');
+    // Reads the clipboard and leaves "none" on it.
+    const clipboard = async () => {
+      await plain.bringToFront();
+      const area = plain.locator('textarea');
+      await area.fill('');
+      await area.press('ControlOrMeta+v');
+      const value = await area.inputValue();
+      await area.fill('none');
+      await area.selectText();
+      await area.press('ControlOrMeta+c');
+      await page.bringToFront();
+      return value;
+    };
+    await clipboard();
+    const cut = () => page.keyboard.press('ControlOrMeta+x');
+    const cells = page.getByRole('grid', {name: 'Cells'}), field = page.getByLabel('Cell', {exact: true});
+    // A person's selection in the text of the grid is not the grid's to remove.
+    await cells.focus();
+    await page.getByTestId('inside').evaluate(node => getSelection().selectAllChildren(node));
+    await cut();
+    await saw('42', 0);
+    expect(await page.getByTestId('inside').textContent()).toBe('Inside words');
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await clipboard();
+    await field.focus();
+    await field.selectText();
+    await cut();
+    await page.waitForFunction(() => document.querySelector('[aria-label=Cell]').value === '');
+    expect(await clipboard()).toBe('draft');
+    await saw('42', 0);
+    // Safari sends the event only after this answer.
+    expect(await cells.evaluate(node => {
+      node.focus();
+      return !document.body.dispatchEvent(new Event('beforecut', {bubbles: true, cancelable: true}));
+    })).toBe(true);
+    await cut();
+    await saw('', 1);
+    expect(await clipboard()).toBe('42');
+    // A read-only field has nothing to cut, so the grid hears the event.
+    await page.getByLabel('Fixed').focus();
+    await page.getByLabel('Fixed').evaluate(node => node.setSelectionRange(1, 1));
+    await cut();
+    await saw('', 2);
+  }, undefined, [
+    ["if (type !== 'paste' && (", 'if (false && ('],
+    ["r._copying.clipboardData.setData('text/plain',text)", 'null'],
+    ["document.addEventListener('beforecut', clipboardReady);", ''],
+    ['if (n._clipboard?.[type]) return n;', 'if (n._clipboard?.[type]) n._clipboard[type](e);'],
   ], {grants: ['clipboard.write']});
 }, 60000);
 
@@ -1221,5 +1230,203 @@ test('a press is told to each element that hears it, and only a drag takes the p
     // An element that is not dragged yet and hears a move that another one took.
     ['if(draggedNode===node&&outside(e))', 'if(outside(e))'],
     ['||e.cancelBubble||!outside(e)', '||!outside(e)'],
+  ]);
+}, 60000);
+
+test('a page preview ends once, and a cancelled drag returns to the saved page', async () => {
+  await published(`component App:
+  state page = 2
+  state saved = 2
+  state previewing = false
+  state log = ""
+  action begin(e: PointerEvent):
+    previewing = true
+    log = log + (e.buttons == 1 ? "begin " : "? ")
+  action preview(n: number):
+    page = n
+    log = log + \`\${n} \`
+  action commit(n: number):
+    saved = n
+    log = log + \`saved \${n} \`
+  action finish:
+    previewing = false
+    log = log + "finish "
+  action cancel(e: PointerEvent):
+    previewing = false
+    page = saved
+    log = log + (e.buttons == 0 ? "cancel " : "? ")
+  action note(name: string):
+    log = log + name + " "
+  view:
+    column width=400 pointerdown=note("down") pointerup=note("up"):
+      input type="range" min=1 max=5 value=page pointerdown=begin pointerup=finish pointercancel=cancel input=preview change=commit aria-label="Page" width=400 height=40 touch-action="none"
+      column pointercancel=note("lone"):
+        view height=40 pointerdown=note("in") pointercancel=note("out") testId="pair"
+      if previewing:
+        text "Preview" testId="preview"
+      text \`\${page}, \${saved}\` testId="pages"
+      text log testId="log"
+`, async page => {
+    const id = name => page.getByTestId(name), slider = page.getByRole('slider');
+    const at = async page => {
+      const box = await slider.boundingBox();
+      return [box.x + 8 + (page - 1) / 4 * (box.width - 16), box.y + box.height / 2];
+    };
+    let before = '';
+    const heard = async words => {
+      const wanted = before + words;
+      await page.waitForFunction(log => document.querySelector('[data-testid=log]').textContent.trim() === log.trim(), wanted)
+        .catch(async () => expect((await id('log').textContent()).slice(before.length)).toBe(words));
+      before = wanted;
+    };
+    const drag = async (...pages) => {
+      await page.mouse.move(...await at(pages[0]));
+      await page.mouse.down();
+      for (const next of pages.slice(1)) await page.mouse.move(...await at(next));
+    };
+
+    await drag(2, 4, 2);
+    await heard('begin down 4 2 ');
+    expect(await id('preview').count()).toBe(1);
+    await page.mouse.up();
+    await heard('finish up ');
+    expect(await id('preview').count()).toBe(0);
+    await drag(2, 3);
+    await page.mouse.up();
+    await heard('begin down 3 finish up saved 3 ');
+
+    const pair = await id('pair').boundingBox();
+    await page.mouse.move(pair.x + 5, pair.y + 5);
+    await page.mouse.down();
+    await page.mouse.up();
+    await heard('in down up ');
+
+    if (engine !== 'chromium') return;
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: points.map(([x, y]) => ({x, y}))});
+    await touch('touchStart', await at(3));
+    await touch('touchMove', await at(4));
+    await heard('begin down 4 ');
+    expect(await id('preview').count()).toBe(1);
+    await touch('touchCancel');
+    await heard('cancel up ');
+    await page.waitForFunction(() => document.querySelector('input').value === '3');
+    expect(await id('preview').count()).toBe(0);
+    expect(await id('pages').textContent()).toBe('3, 3');
+    await touch('touchStart', [pair.x + pair.width / 2, pair.y + 30]);
+    await touch('touchCancel');
+    await heard('in down out up lone ');
+  }, undefined, [
+    // A cancelled press that ends as a lift, and a lift that ends as a cancelled press.
+    ["(e.type!=='pointerup'&&handlers.pointercancel)||", ''],
+    ["(e.type!=='pointerup'&&handlers.pointercancel)", 'handlers.pointercancel'],
+    // A cancelled press for an element that hears no press.
+    ["||type==='pointercancel')return handlers", ')return handlers'],
+  ]);
+}, 60000);
+
+test('a key, a press and a pointer say what they were meant for and what sent them', async () => {
+  await published(`component App:
+  state seen = ""
+  state prevents = true
+  action heard(key: string, e: KeyboardEvent):
+    seen = \`\${key} \${e.target}\${e.defaultPrevented ? " prevented" : ""}\${e.getModifierState("CapsLock") ? " caps" : ""}\${e.getModifierState("Shift") ? " shift" : ""}\`
+  action used(key: string, e: KeyboardEvent):
+    if e.target == "first" && key == "ArrowDown":
+      preventDefault()
+  action pressed(e: MouseEvent):
+    seen = \`press \${e.target}[\${e.pointerType}]\${e.defaultPrevented ? " prevented" : ""}\${e.getModifierState("NumLock") ? " num" : ""}\`
+  action down(e: PointerEvent):
+    seen = \`\${seen}|\${e.target} \${e.isPrimary ? "first" : "other"} \${e.width}x\${e.height}\${e.getModifierState("CapsLock") ? " caps" : ""}\`
+  action clear:
+    seen = ""
+  action moved(e: PointerEvent):
+    seen = \`\${e.movementX},\${e.movementY}\`
+  view:
+    column:
+      column keydown=heard:
+        column keydown=used:
+          input id="first" aria-label="First"
+          input id="second" aria-label="Second"
+          button "Unnamed"
+      button id="save" press=pressed:
+        text "Save" id="label"
+        text "now"
+      button "Clear" press=clear
+      box id="pad" aria-label="Pad" role="group" width=300 height=200 pointerdown=down
+      box aria-label="Track" role="group" width=300 height=100 pointermove=moved
+      text seen testId="seen"
+`, async page => {
+    const seen = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
+    const client = await page.context().newCDPSession(page);
+    const key = (type, name, modifiers = 0) => client.send('Input.dispatchKeyEvent', {type, key: name, code: name, modifiers});
+    await page.getByLabel('First').focus();
+    await page.keyboard.press('ArrowUp');
+    await seen('ArrowUp first');
+    await page.keyboard.press('ArrowDown');
+    await seen('ArrowDown first prevented');
+    await page.getByLabel('Second').focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await seen('ArrowDown second shift');
+    await page.getByRole('button', {name: 'Unnamed'}).focus();
+    await page.keyboard.press('ArrowDown');
+    await seen('ArrowDown ');
+    await page.getByRole('button', {name: 'Save now'}).focus();
+    await page.keyboard.press('Enter');
+    await seen('press save[]');
+    await page.getByText('Save', {exact: true}).click();
+    await seen('press label[mouse]');
+    await page.getByText('now', {exact: true}).click();
+    await seen('press save[mouse]');
+    const touch = (type, points) => client.send('Input.dispatchTouchEvent', {type, touchPoints: points});
+    const at = async label => {
+      const {x, y} = await page.getByLabel(label).boundingBox();
+      return [x, y];
+    };
+    const label = await page.getByText('Save', {exact: true}).boundingBox();
+    const [lx, ly] = [label.x + label.width / 2, label.y + label.height / 2];
+    await touch('touchStart', [{x: lx, y: ly}]);
+    await touch('touchEnd', []);
+    await seen('press label[touch]');
+    await page.getByRole('button', {name: 'Clear'}).click();
+    await seen('');
+    const [x, y] = await at('Pad');
+    const one = {x: x + 40, y: y + 40, id: 1, radiusX: 8, radiusY: 6}, two = {x: x + 160, y: y + 60, id: 2, radiusX: 5, radiusY: 5};
+    await touch('touchStart', [one]);
+    await touch('touchStart', [one, two]);
+    await touch('touchEnd', []);
+    await seen('|pad first 16x12|pad other 10x10');
+    const [tx, ty] = await at('Track');
+    await page.mouse.move(tx + 20, ty + 20);
+    await page.mouse.move(tx + 50, ty + 27);
+    await seen('30,7');
+    // The protocol cannot turn on a lock key.
+    await page.evaluate(() => {
+      const send = (id, event) => document.getElementById(id).dispatchEvent(event);
+      send('second', new KeyboardEvent('keydown', {key: 'a', bubbles: true, modifierCapsLock: true}));
+    });
+    await seen('a second caps');
+    // Other code of the page can answer a click first.
+    await page.evaluate(() => {
+      const save = document.getElementById('save');
+      save.addEventListener('click', e => e.preventDefault(), {capture: true, once: true});
+      save.dispatchEvent(new PointerEvent('click', {bubbles: true, cancelable: true, detail: 1, pointerType: 'pen', modifierNumLock: true}));
+    });
+    await seen('press save[pen] prevented num');
+    // Other code can also send a click to a text node, which has no `closest`.
+    await page.evaluate(() => {
+      const text = document.createTreeWalker(document.getElementById('label'), NodeFilter.SHOW_TEXT).nextNode();
+      text.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+    });
+    await seen('press []');
+  }, undefined, [
+    ['!!e.isPrimary', 'true'],
+    ['if(every&&!e.isPrimary', 'if(false'],
+    ["pointerType??(e.detail?'mouse':'')", "pointerType||'mouse'"],
+    ["closest?.('[id]')?.id??'',e.defaultPrevented", "id??'',e.defaultPrevented"],
+    ['e.width??1', '1'],
+    ['e.height??1', '1'],
+    [',e.movementX', ',0'],
+    [',e.movementY', ',0'],
   ]);
 }, 60000);

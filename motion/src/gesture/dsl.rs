@@ -5,7 +5,7 @@
 //! any host sees the plan (`P13`).
 
 use crate::gesture::arena::GestureArena;
-use crate::gesture::program::{CommitDirection, GestureProgram};
+use crate::gesture::program::{CommitDirection, GestureProgram, SwipeHaptic};
 use crate::gesture::types::{
     EdgeYield, GestureError, GestureId, GestureSpec, PanAxes, Relation, ScrollPolicy, SequenceMode,
 };
@@ -107,7 +107,7 @@ impl GestureDsl {
 /// Clauses are separated by `;` (or top-level commas outside parentheses).
 /// Supported clause forms:
 /// - `swipe(right|left|both [, knee=64] [, resistance=0.2] [, commit=200] [, cancel-press=knee]
-///   [, scroll=...])`
+///   [, haptic=outward|both|none] [, scroll=...])`
 /// - `detents(translate|height, d0, d1, ... [, resistance=0.2] [, scroll=...])`
 /// - `height-drag(min=100, max=500, detents=120 300 480 [, scroll=...])`
 /// - `photo-transform([min-scale=1] [, max-scale=4] [, cx=0] [, cy=0] [, scroll=...])`
@@ -119,7 +119,7 @@ impl GestureDsl {
 /// - Combinators: `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j [, gap=0.25])`,
 ///   `require-failure(i, j)`.
 pub fn parse_gesture_dsl(input: &str) -> Result<GestureDsl, GestureError> {
-    let parsed = parse_clauses(input)?;
+    let parsed = parse_clauses(input, SwipeHaptic::Outward)?;
     if !parsed.relations.is_empty() {
         // Validate combinators against the same recognizer groups the runtime installs.
         super::GestureRuntime::new().register_clauses(1, &parsed)?;
@@ -127,7 +127,10 @@ pub fn parse_gesture_dsl(input: &str) -> Result<GestureDsl, GestureError> {
     Ok(parsed)
 }
 
-pub(super) fn parse_clauses<'a>(input: &'a str) -> Result<GestureDsl, GestureError> {
+pub(super) fn parse_clauses<'a>(
+    input: &'a str,
+    default: SwipeHaptic,
+) -> Result<GestureDsl, GestureError> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(GestureError::InvalidSpec(
@@ -148,7 +151,7 @@ pub(super) fn parse_clauses<'a>(input: &'a str) -> Result<GestureDsl, GestureErr
         }
         let name = split_call_into(item, &mut args)?;
         match name {
-            "swipe" => clauses.push(GestureClause::Program(parse_swipe(&args)?)),
+            "swipe" => clauses.push(GestureClause::Program(parse_swipe(&args, default)?)),
             "detents" => clauses.push(GestureClause::Program(parse_detents(&args)?)),
             "height-drag" => clauses.push(GestureClause::Program(parse_height_drag(&args)?)),
             "photo-transform" => {
@@ -337,7 +340,7 @@ fn with_scroll(mut prog: GestureProgram, scroll: ScrollPolicy) -> GestureProgram
     prog
 }
 
-fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
+fn parse_swipe(args: &[&str], mut haptic: SwipeHaptic) -> Result<GestureProgram, GestureError> {
     let mut dir = CommitDirection::Positive;
     let mut knee = SWIPE_KNEE;
     let mut percent = None;
@@ -357,6 +360,18 @@ fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
                         return Err(GestureError::InvalidSpec("cancel-press takes only knee"));
                     }
                     press_ends_at_knee = true;
+                }
+                "haptic" if cfg!(feature = "swipe-haptic") => {
+                    haptic = match v.trim() {
+                        "outward" => SwipeHaptic::Outward,
+                        "both" => SwipeHaptic::Both,
+                        "none" => SwipeHaptic::None,
+                        _ => {
+                            return Err(GestureError::InvalidSpec(
+                                "haptic must be outward, both, or none",
+                            ))
+                        }
+                    }
                 }
                 "scroll" => scroll = parse_scroll(v.trim())?,
                 _ => return Err(GestureError::InvalidSpec("unknown swipe parameter")),
@@ -382,6 +397,7 @@ fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
     if let GestureProgram::Single(swipe) = &mut program {
         swipe.knee_percent = percent;
         swipe.press_ends_at_knee = press_ends_at_knee;
+        swipe.set_swipe_haptic(haptic);
     }
     Ok(with_scroll(program, scroll))
 }

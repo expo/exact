@@ -516,11 +516,13 @@ component App:
     let kept = format!("{first}{}", again.replace("Count 1", "Count 2"));
     fs::write(dir.join("app.test.contract"), kept).unwrap();
     assert!(findings(dir, &["test"]).is_empty());
-    let verify = Command::new(exact_bin())
-        .args(["verify", ".", "--json"])
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let run = |args: &[&str]| {
+        let mut command = Command::new(exact_bin());
+        command.args(args).current_dir(dir).output().unwrap()
+    };
+    let verify = run(&["verify", ".", "--json"]);
+    // The session that `verify` starts outlives the command and its refusal.
+    assert!(run(&["close"]).status.success());
     let said = String::from_utf8_lossy(&verify.stdout);
     let refusal =
         "app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`";
@@ -552,6 +554,7 @@ fn seeded_data_actor_product_admission() {
         host_target: Target::parse(TARGET).unwrap(),
         host_env: Default::default(),
         development_host: None,
+        keeps_secrets: false,
     })
     .unwrap_err();
     assert!(stamp.message.contains("dataActor"), "{stamp:?}");

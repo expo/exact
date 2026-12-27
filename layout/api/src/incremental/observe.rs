@@ -10,6 +10,8 @@ const MAX_QUESTIONS: usize = 12;
 /// A later turn adds none past this. Each width of a resize adds one or two, and an edit asks
 /// them all again. With fewer, more edits after a resize go on to the parent.
 const MAX_LATER: usize = 6;
+/// The children that a question brings up to date before the box is laid out again instead.
+pub const RENEWED_CHILDREN: usize = 2048;
 const NO_FRAGMENT: FragmentId = FragmentId(u32::MAX);
 
 /// The run of a box's solver that asks a question.
@@ -71,12 +73,40 @@ pub(crate) enum Missed {
     Standing,
 }
 
+/// The space of a recorded question: that of the layout which answered it, or else a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Asked(SpaceName);
+
+impl Asked {
+    const OWN: Self = Self(SpaceName(u32::MAX));
+    /// Holds a reference to the name, if it needs one.
+    #[inline(always)]
+    pub(crate) fn new(arena: &FragmentArena, space: SpaceId, answer: FragmentId) -> Self {
+        if arena.with(answer, |f| f.key.0 == space) {
+            Self::OWN
+        } else {
+            Self(arena.name_space(space))
+        }
+    }
+    #[inline(always)]
+    fn name(self) -> Option<SpaceName> {
+        (self != Self::OWN).then_some(self.0)
+    }
+    #[inline(always)]
+    pub(crate) fn space(self, arena: &FragmentArena, answer: FragmentId) -> SpaceId {
+        match self.name() {
+            None => arena.with(answer, |f| f.key.0),
+            Some(name) => arena.named_space(name),
+        }
+    }
+}
+
 /// One question a parent solver asked a child during the parent's most recent run,
 /// together with the answer the parent observed. Packs `Solver` into the variant so
 /// each entry stays 16 bytes on 64-bit targets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ObservedEntry {
-    Box(CacheKind, Solver, SpaceId, FragmentId),
+    Box(CacheKind, Solver, Asked, FragmentId),
     Intrinsic(Solver, alloc::rc::Rc<IntrinsicAnswer>),
     /// The parent read only that the widths allow one it gave: the sizes are the most the
     /// minimum and the least the maximum can be.
@@ -140,14 +170,18 @@ impl ObservedEntry {
         }
     }
     pub(crate) fn retain(&self, arena: &FragmentArena) {
-        if let Self::Box(_, _, space, fragment) = *self {
-            arena.retain_space(space);
+        if let Self::Box(_, _, asked, fragment) = *self {
+            if let Some(name) = asked.name() {
+                arena.retain_name(name);
+            }
             arena.retain(fragment);
         }
     }
     pub(crate) fn release(&self, arena: &FragmentArena) {
-        if let Self::Box(_, _, space, fragment) = *self {
-            arena.release_space(space);
+        if let Self::Box(_, _, asked, fragment) = *self {
+            if let Some(name) = asked.name() {
+                arena.release_name(name);
+            }
             arena.release(fragment);
         }
     }
@@ -207,6 +241,15 @@ impl ObservedEntry {
         assert!(holds, "{node:?} is over its limits: {self:?} and {new:?}");
     }
 
+    /// The space of a question that a layout answered.
+    #[inline(always)]
+    pub(crate) fn space(&self, arena: &FragmentArena) -> Option<ConstraintSpace> {
+        match *self {
+            Self::Box(_, _, asked, answer) => Some(arena.space(asked.space(arena, answer))),
+            _ => None,
+        }
+    }
+
     /// The layout whose run asked the children, if the answer was one.
     #[inline]
     pub(crate) fn layout(&self) -> Option<FragmentId> {
@@ -263,6 +306,16 @@ impl ObservedQuestions {
     #[inline(always)]
     pub(crate) fn iter(&self) -> core::slice::Iter<'_, ObservedEntry> {
         self.as_slice().iter()
+    }
+    /// Whether the content widths were asked, but at no height.
+    pub(crate) fn widths_without_height(&self) -> bool {
+        let mut widths = (self.iter())
+            .filter_map(|q| match q {
+                ObservedEntry::Box(..) => None,
+                ObservedEntry::Intrinsic(_, held) | ObservedEntry::Allows(_, held) => Some(held),
+            })
+            .peekable();
+        widths.peek().is_some() && widths.all(|held| held.input().definite_block.is_none())
     }
     pub(crate) fn replace_at(&mut self, index: usize, entry: ObservedEntry) -> ObservedEntry {
         match self {
@@ -374,6 +427,7 @@ const MIXED: u8 = 1;
 const GAPS: u8 = 2;
 const NAMELESS: u8 = 4;
 const WIDTHS: u8 = 8;
+const OWN: u8 = 128;
 /// An earlier turn began the record.
 const EARLIER: u8 = 16;
 /// A positioned box may have left since the last run.
@@ -418,14 +472,47 @@ impl ObservedNode {
         self.flags |= GAPS;
     }
     /// Whether a fast run answered one of the questions with widths and recorded nothing of
-    /// the boxes inside. An edit of one of those asks this box again.
+    /// the boxes inside. An edit of one of those asks this box again. It stays set when the
+    /// general solver answers later, which costs such edits a question.
     #[inline(always)]
     pub(crate) fn unrecorded_widths(&self) -> bool {
-        self.flags & WIDTHS != 0
+        self.flags & (WIDTHS | OWN) != 0
+    }
+    /// Whether the last layout read the box's own widths and recorded nothing for them.
+    pub(crate) fn own_widths(&self) -> bool {
+        self.flags & OWN != 0
+    }
+    pub(crate) fn set_own_widths(&mut self, own: bool) {
+        self.flags = self.flags & !OWN | if own { OWN } else { 0 };
     }
     #[inline(always)]
     pub(crate) fn set_unrecorded_widths(&mut self) {
         self.flags |= WIDTHS;
+    }
+    /// The recorded answer to `key`, if nothing in the box has changed since. One with both
+    /// widths answers a question for the wider one, and `key` then names it.
+    pub(crate) fn held_widths(
+        &self,
+        solver: Solver,
+        key: &mut IntrinsicInput,
+    ) -> Option<MinMaxSizes> {
+        let held = |key| {
+            self.questions.iter().find_map(|entry| match entry {
+                ObservedEntry::Intrinsic(_, held) if held.input.matches(solver, key) => {
+                    Some(held.sizes)
+                }
+                _ => None,
+            })
+        };
+        held(*key).or_else(|| {
+            let both = IntrinsicInput {
+                max_content_only: false,
+                ..*key
+            };
+            let sizes = held(both).filter(|_| key.max_content_only)?;
+            *key = both;
+            Some(sizes)
+        })
     }
     #[inline(always)]
     pub(crate) fn parent(&self) -> Option<NodeKey> {
@@ -461,6 +548,15 @@ impl ObservedNode {
             arena.retain(id);
         }
         self.clone()
+    }
+    fn without_questions(&self, arena: &FragmentArena) -> Self {
+        if let Some(id) = self.accepted() {
+            arena.retain(id);
+        }
+        Self {
+            questions: ObservedQuestions::Empty,
+            ..*self
+        }
     }
     pub(crate) fn clear_questions(&mut self, arena: &FragmentArena) {
         self.questions.drain_from(0, arena);
@@ -509,6 +605,21 @@ impl ObservedNode {
     fn made(&self, layout: FragmentId) -> bool {
         self.accepted() == Some(layout) || !self.mixed() && self.layouts().any(|id| id == layout)
     }
+    /// Whether the records of the children cover `layout`, which answered the parent or measured
+    /// a height for it.
+    pub(crate) fn covers(&self, layout: FragmentId) -> bool {
+        let holds = |q: &ObservedEntry| {
+            let measured = match *q {
+                ObservedEntry::Box(CacheKind::Measure, .., id) => Some(id),
+                _ => q.layout(),
+            };
+            measured == Some(layout)
+        };
+        self.run_serial != 0
+            && self.missed == Missed::Nothing
+            && !self.mixed()
+            && (self.accepted() == Some(layout) || self.questions.iter().any(holds))
+    }
     pub(crate) fn layouts(&self) -> impl Iterator<Item = FragmentId> + '_ {
         self.questions.iter().filter_map(ObservedEntry::layout)
     }
@@ -543,8 +654,8 @@ pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) ->
         || b.break_token.is_some();
     // A flex column adds the captions of a table to its flex basis or height. One that changes
     // in content of the same height moves the rows, or itself.
-    let captions_observable = style.display == Display::Table
-        && [style.flex_basis, style.size[1]] != [LengthValue::Auto; 2];
+    let captions_observable =
+        style.display == Display::Table && !(style.flex_basis.is_auto() && style.size[1].is_auto());
     fn offsets(f: &Fragment) -> impl Iterator<Item = LayoutPoint> + '_ {
         f.children.iter().map(|child| child.offset)
     }
@@ -564,7 +675,12 @@ pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) ->
 impl crate::job::JobState {
     /// The serial of the run that made `layout`, if the box saved it or a revalidation
     /// of the box itself asked for it.
-    fn saved_by(&self, tree: &dyn LayoutTree, node: NodeKey, layout: FragmentId) -> Option<u64> {
+    pub(crate) fn saved_by(
+        &self,
+        tree: &dyn LayoutTree,
+        node: NodeKey,
+        layout: FragmentId,
+    ) -> Option<u64> {
         if let Some(mark) = self.bookmarks.get(&node).filter(|m| m.fragment == layout) {
             return Some(mark.serial);
         }
@@ -601,7 +717,7 @@ impl crate::job::JobState {
 
     #[inline(never)]
     fn renew_or_forget(&mut self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
-        let renewed = self.renew_within(tree, node, &mut { 512 });
+        let renewed = self.renew_within(tree, node, &mut { RENEWED_CHILDREN });
         if !renewed && self.caches.observation(&node).unwrap().held == Held::Below {
             self.save_observed_for_txn(node);
             self.caches.observation_mut(&node).unwrap().held = Held::Forgotten;
@@ -625,6 +741,19 @@ impl crate::job::JobState {
         let Some((old, new)) = renewed else {
             return false;
         };
+        self.renew_answers(tree, node, (old, new), left);
+        true
+    }
+
+    /// Puts `new` in place of the accepted layout `old` of `node`, and renews its other answers.
+    #[inline(never)]
+    fn renew_answers(
+        &mut self,
+        tree: &dyn LayoutTree,
+        node: NodeKey,
+        (old, new): (FragmentId, FragmentId),
+        left: &mut usize,
+    ) {
         self.save_observed_for_txn(node);
         let arena = self.arena.clone();
         let cache = self.caches.cache_for(&arena, node);
@@ -635,7 +764,11 @@ impl crate::job::JobState {
             let cache = self.caches.cache_for(&arena, node);
             let obs = cache.observed.as_ref().unwrap();
             let (kind, solver, space, asked) = match obs.questions.as_slice()[i] {
-                ObservedEntry::Box(kind, solver, space, id) => (kind, solver, space, id),
+                ObservedEntry::Box(kind, solver, asked, id) => {
+                    (kind, solver, asked.space(&arena, id), id)
+                }
+                // From the cache, they would be taken for widths with records of the boxes inside.
+                ObservedEntry::Intrinsic(..) if obs.unrecorded_widths() => continue,
                 ObservedEntry::Intrinsic(solver, ref answer) => {
                     let (input, sizes) = (answer.input(), answer.sizes);
                     cache.store_intrinsic(solver, input, sizes);
@@ -660,8 +793,9 @@ impl crate::job::JobState {
                 if measure { kind } else { CacheKind::Layout },
                 answer,
             );
-            let entry = ObservedEntry::Box(kind, solver, space, answer);
-            entry.retain(&arena);
+            let asked = Asked::new(&arena, space, answer);
+            let entry = ObservedEntry::Box(kind, solver, asked, answer);
+            arena.retain(answer);
             let questions = &mut cache.observed.as_mut().unwrap().questions;
             questions.replace_at(i, entry).release(&arena);
             arena.release(answer);
@@ -673,7 +807,6 @@ impl crate::job::JobState {
         if let Some(mark) = self.bookmarks.get_mut(&node).filter(|m| m.fragment == old) {
             mark.fragment = new;
         }
-        true
     }
 
     /// `layout` with what each child now answers to the same question, for the caller to
@@ -685,14 +818,15 @@ impl crate::job::JobState {
         left: &mut usize,
     ) -> Option<FragmentId> {
         let arena = self.arena.clone();
-        *left = left.checked_sub(16 + arena.with(layout, |f| f.children.len()))?;
-        let mut renewed = arena.with(layout, Fragment::clone);
-        if renewed.key.1 != tree.epoch(renewed.node) || renewed.provisional.is_some() {
-            return None;
-        }
+        // Each box inside is renewed in here, on the stack of an app, so the rest is copied after.
+        let mut children = arena.with(layout, |f| {
+            *left = left.checked_sub(16 + f.children.len())?;
+            let stands = f.key.1 == tree.epoch(f.node) && f.provisional.is_none();
+            stands.then(|| f.children.clone())
+        })?;
         let mut changed = false;
-        for i in 0..renewed.children.len() {
-            let placed = *renewed.children.get(i).unwrap();
+        for i in 0..children.len() {
+            let placed = *children.get(i).unwrap();
             let (child, space) = arena.with(placed.fragment, |f| (f.node, f.key.0));
             let Some(obs) = self.caches.observation(&child) else {
                 continue;
@@ -716,11 +850,11 @@ impl crate::job::JobState {
                 changed = true;
                 *left = left.checked_sub(16)?;
                 let placed = PlacedChild { fragment, ..placed };
-                renewed.children.replace(&arena, i, placed);
+                children.replace(&arena, i, placed);
             }
         }
         Some(if changed {
-            arena.insert(renewed)
+            arena.insert_with_children(layout, children)
         } else {
             arena.retain(layout);
             layout
@@ -800,7 +934,11 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                                         CacheInput::Box(ck, space, _),
                                         FrameAnswer::Layout(frag),
                                         ObservedEntry::Box(ok, _, os, of),
-                                    ) => *ok == ck && *os == space && *of == frag,
+                                    ) => {
+                                        *ok == ck
+                                            && *of == frag
+                                            && os.space(&self.state.arena, frag) == space
+                                    }
                                     (
                                         CacheInput::Intrinsic(input),
                                         FrameAnswer::Intrinsic(sizes),
@@ -882,7 +1020,13 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 }
             }
         }
-        let first = self.state.save_observed_for_txn(node);
+        let first = self.state.txn.saves_observed(node);
+        let mut earlier = None;
+        if first {
+            if let Some(obs) = self.state.caches.observation(&node) {
+                earlier = Some(Box::new(obs.without_questions(&self.state.arena)));
+            }
+        }
         let pending = self.state.txn.pending_obs.remove(&node);
         let layout = match (kind, answer) {
             (
@@ -929,6 +1073,24 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
             }
         }
         obs.set_mixed(mixed);
+        if first {
+            if let Some(earlier) = &mut earlier {
+                if left == 0 {
+                    obs.standing = 0;
+                    core::mem::swap(&mut earlier.questions, &mut obs.questions);
+                } else {
+                    for entry in obs.questions.iter() {
+                        entry.retain(arena);
+                    }
+                    earlier.questions = obs.questions.clone();
+                }
+            }
+            let undo = TxnUndo::Observed {
+                key: node,
+                old: earlier,
+            };
+            self.state.txn.undo.push(undo);
+        }
         match caller {
             None => {
                 obs.set_parent(None);
@@ -1003,8 +1165,8 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 };
                 let asked = obs.questions.as_slice();
                 let already = asked.iter().position(|a| match (kind, a) {
-                    (CacheInput::Box(ck, sp, _), ObservedEntry::Box(ak, s, asp, _)) => {
-                        *s == solver && *ak == ck && *asp == sp
+                    (CacheInput::Box(ck, sp, _), ObservedEntry::Box(ak, s, asp, of)) => {
+                        *s == solver && *ak == ck && asp.space(arena, *of) == sp
                     }
                     (CacheInput::Intrinsic(inp), ObservedEntry::Intrinsic(s, ia))
                         if reads == Reads::Answer =>
@@ -1042,7 +1204,8 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 if !unchanged {
                     let entry = match (kind, answer) {
                         (CacheInput::Box(ck, sp, _), FrameAnswer::Layout(f)) => {
-                            ObservedEntry::Box(ck, solver, sp, f)
+                            arena.retain(f);
+                            ObservedEntry::Box(ck, solver, Asked::new(arena, sp, f), f)
                         }
                         (CacheInput::Intrinsic(input), FrameAnswer::Intrinsic(sizes)) => {
                             let answer =
@@ -1054,7 +1217,6 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                         }
                         _ => return,
                     };
-                    entry.retain(arena);
                     if let Some(idx) = already {
                         obs.questions.replace_at(idx, entry).release(arena);
                     } else {

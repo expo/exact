@@ -1,10 +1,10 @@
 # LLP 1009: The GPU canvas
 
 **Type:** RFC
-**Status:** Partly built: the trait, its test stage, the grid of text cells and the iOS, macOS and Linux hosts
-**Systems:** a canvas's drawer (`gpu/surface`); a grid of text cells for one (`gpu/cells`); its adapter to the frame thread (`game/surface`); the build's shader bake (`gpu/bake`); the Apple world table (`apple/world`); the Linux library (`game/surface/linux`) and the GTK window that loads it (`host/linux`)
+**Status:** Partly built: the trait, its test stage, the grid of text cells and the iOS, macOS, Linux and web hosts
+**Systems:** a canvas's drawer (`gpu/surface`); a grid of text cells for one (`gpu/cells`); its adapter to the frame thread (`game/surface`); the build's shader bake (`gpu/bake`); the Apple world table (`apple/world`); the Linux library (`game/surface/linux`) and the GTK window that loads it (`host/linux`); the browser's worker (`gpu/surface/web`)
 **Related:** LLP 1172 (P9, P11, P12); LLP 1183 D0 to D2; LLP 1187.000 A14; LLP 1221.000 D6
-**Governs:** `gpu/surface/`, `gpu/cells/`, `game/surface/`, `gpu/bake/src/surface.rs`, `apple/world/src/surface.rs`, `apple/surface/`, `apple/tool/src/build/surface.rs`, `apple/tool/src/build/surface/linux.rs`, `game/os-text/src/apple_glyphs.rs`, `game/surface/linux/`, `host/linux/api/src/surfaces.rs`, `host/linux/src/desktop/surface.rs`, `cli/src/ops/linux/surface.rs`, `apps/surface-meter/`
+**Governs:** `gpu/surface/`, `gpu/cells/`, `game/surface/`, `gpu/bake/src/surface.rs`, `apple/world/src/surface.rs`, `apple/surface/`, `apple/tool/src/build/surface.rs`, `apple/tool/src/build/surface/`, `contract/cli/src/surfaces.rs`, `cli/src/web_surfaces.rs`, `web/src/world_surface.rs`, `game/os-text/src/apple_glyphs.rs`, `game/surface/linux/`, `host/linux/api/src/surfaces.rs`, `host/linux/src/desktop/surface.rs`, `cli/src/ops/linux/surface.rs`, `apps/surface-meter/`, `apps/surface-terminal/`
 
 ## Properties
 
@@ -17,10 +17,15 @@
 | `1009/wheel-as-one` | Wheel and pinch steps that come before a frame arrive as one of each phase, and take no place from a key (D14). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test surface_link` | holds |
 | `1009/contacts-end` | Every contact that a surface heard go down ends with `Up` or `Cancel` (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
 | `1009/loss-redraws` | After a device loss `device` runs again and the picture is the same (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_surface` | holds |
+| `1009/canvases-apart` | Canvases of one name each get their own arguments and send their own messages, removing one leaves the others, and a fifth is refused by name (D18, D19). | `cargo test -p exact-macos --test surface_panes` | holds |
 | `1009/cells-upload-changes` | A grid uploads its changed rows and no others (D12). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
+| `1009/visible-rows` | A grid sends only the visible text to an active reader, at most once a second, including the last change before rest (D15). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
+| `1009/touch-rows` | On iOS each visible row is an element that stays the same when its text changes, and the rows with the cursor or the selection are marked (D15). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test touch_rows` | holds |
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/glyphs-by-name` | A surface draws in the font that it names: the system's monospaced one, whose ASCII characters are all as wide as its metrics say, or one that the Contract declares (D11). | `cargo test --manifest-path game/Cargo.toml -p exact-game-os-text apple_glyphs` | holds |
-| `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture (D3, D16). | `xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
+| `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture. Four terminals run beside a live Rust query, each with its own lines, size and rest, and a fifth says why it does not (D3, D16, D18). | `xvfb-run -a -s "-screen 0 1280x1024x24" dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
+| `1009/linux-canvas-wayland` | On Wayland, at scales of 1, 1.25, 1.5 and 2, a surface has the monitor's pixels, each drawn in one pixel of the monitor, and hears a press in the pixel under the pointer. After a change of scale or of its place it is right again. At rest and without opacity it draws nothing and asks for no frame. In a minimised window it draws only the single frames that the shell asks for (D3, D16). | `python3 host/linux/trials/gtk/surface_wayland_test.py "$EXACT"` | holds |
+| `1009/web-rests` | In a browser a surface at rest asks for no animation frame, and one without WebGPU tells `error=` once (D17). | `bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
 
 ## Summary
 
@@ -37,8 +42,9 @@ names the type for each canvas surface: `"surfaces": { "meter": "meter_view::Met
 
 **D2. A host mounts it as a `World`.** The adapter `game/surface` implements the interface that a
 game's world has, so `game/mount` paces, sleeps, recovers and presents for both. A second mount
-would repeat the hardest code (P11). `surfaces` and `worlds` share one generated table, and an
-app can have both. The adapter links no game session.
+would repeat the hardest code (P11). `surfaces` and `worlds` share one generated table on iOS and
+macOS, and an app can have both there. The adapter links no game session. `toolchain/surfaces` reads
+`app.json`, checks the canvases and bakes the shaders for every host, as Metal or as SPIR-V.
 
 **D3. Each method has one time to run.**
 
@@ -57,6 +63,8 @@ app can have both. The adapter links no game session.
   uploaded.
 - When the display skips a picture, the adapter presents it again. The author does not see it.
 
+A canvas passes numbers, strings and booleans by name. The build checks each known type against
+`ARGS`. Native hosts and the web worker encode a boolean as one byte, 0 for false or 1 for true.
 The engine evaluates the arguments of each mounted `canvas` after every turn. The mount holds the
 newest set and drops one that equals the last, so a turn that changes none costs the surface
 nothing. The adapter hands a set over at the start of a frame, and before each input, so a message
@@ -68,7 +76,9 @@ has, and the log gets the refusal.
 
 **D4. The app's own thread wakes the surface.** `cx.waker()` is `Send` and `Clone`. `wake()` asks for
 one frame, however often it is called before that frame, and does nothing after the unmount. The
-mount holds one coalesced flag for it, which survives a wake during a draw.
+mount holds one coalesced flag for it, which survives a wake during a draw. `waker.send(text)` sends a
+message from that thread. A title or the end of a connection arrives there, and not with an input, and a
+hidden surface has no draw that could pass it on.
 
 **D5. The mounted surface owns its state, on its own frame thread.** Nothing is process-wide (P12).
 The state lives as long as the `canvas` node. While hidden it stays and draws nothing. A surface has
@@ -99,14 +109,25 @@ heard the second one end goes on with it, so a busy surface finds a few steps.
 
 The moves of a contact keep their places in the queue, since a drawing needs each, and leave the last
 16 free for the ends of presses and keys. A surface that hides or loses its window hears `Cancel` for
-each contact that is down.
+each contact that is down. A surface starts visible. After releasing held input it hears
+`Visibility(false)` once when it hides, then `Visibility(true)` once when every reason for
+hiding clears. The web combines document visibility with viewport intersection. Native mounts
+combine window visibility with app suspension.
 
 A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
 `touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.
 
-**D15. A screen reader meets one element.** Its name is the canvas's `aria-label`, and its value is the
-newest text of `cx.describe`. On iOS a canvas with elements inside it gives those instead, because an
-element hides its children there.
+**D15. The canvas's accessible name is its `aria-label`.** A picture has one value, the newest text of
+`cx.describe`. On iOS a canvas with elements inside it gives those instead, because an element hides
+its children there.
+
+For a grid on iOS and macOS, VoiceOver or Switch Control starting or stopping wakes the surface.
+While either runs, `Grid::upload` describes the visible rows and the selection or cursor. It sends
+at most one update per second. If a change must wait, the grid asks for a frame at the deadline,
+so the last change arrives even if output stops. A reader that stops and starts again gets the
+rows at once. The text uses the same 65,536-byte limit as `cx.describe`. On iOS the canvas groups
+the lines for reading one by one. On macOS a single text element answers line and range queries in
+UTF-16 units.
 
 ## 3. Shaders
 
@@ -119,6 +140,9 @@ generated table. The author runs nothing. The crate must therefore build on the 
 baked bundle gives each pipeline's shader key by the pipeline's place in `PIPELINES`. The list must
 therefore be the same for every target. A bundle baked for a list of another length is refused, and so
 is a shader that `draw` makes from WGSL.
+
+On the web the browser compiles the WGSL, so the module keeps it, and the build checks each shader
+without baking it.
 
 **D10. Render pipelines only.** Compute waits for a user.
 
@@ -143,6 +167,10 @@ On Apple platforms `game/os-text` implements it with Core Text:
   is not imitated, as in the app's text.
 - A character that the font lacks comes from Core Text's fallback fonts. One that no font has gives no
   bitmap, and the grid leaves its cell blank.
+
+In a browser a 2D canvas in the surface's worker draws the text. The worker does not see the page's
+fonts, so it loads the Contract's faces itself before `new`. A browser imitates a style that a family
+lacks, so the worker picks the nearest face by the rule above and asks for that face's own style.
 
 The host hands the source over at run time, so every app with a surface links it, which is 12 KB of code.
 
@@ -174,7 +202,9 @@ no gap between them.
 |---|---|
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
-| Android, web, Windows | `exact check` refuses `surfaces` by name |
+| Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
+| Android | Built from API 30, the level that a game needs. The surface fills the window behind the page, which paints no ground of its own while the surface has a picture. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
+| Windows | `exact check` refuses `surfaces` by name |
 
 **D16. On Linux the surfaces are a library beside the app.** The window's program comes from the
 toolchain and cannot link the app's crate. `exact build linux` therefore compiles the crate and its
@@ -183,5 +213,47 @@ it loads the file. The window and the library meet at a versioned C interface, a
 1231.000 D11). The surface draws on a Vulkan device of its own, on its own thread, and hands the window
 a copy of the pixels in the canvas's physical size. A surface at rest hands over nothing.
 
-Each mounted surface has its own device and thread; sharing a device is deferred (LLP 1221.000 D6). One
-at a time is supported, since two have not been measured.
+An app may have such canvases beside its live Rust queries (LLP 1231.000 D28) or its own modules (LLP
+1231.000 D29). The worker of the queries is a file of its own beside `surface.so`, and the presenter that
+the build links for a module opens `surface.so` as any other does. It uses the system's `dlopen` and no
+crate for that, so such an app needs no other lock file of the SDK.
+
+At a scale such as 1.25 a canvas can start between two pixels of the monitor. The window draws the copy
+from the nearest pixel on and does not resize it, so a line of one pixel stays one. A pointer's place
+counts from there too. The copy can therefore reach up to half a pixel past the canvas, and the window
+cuts it only where the app clips.
+
+**D17. A browser runs a surface in a worker, over `gpu/ring`.** `gpu/surface/web` is a WebAssembly host
+for any `Surface`. It drives `Runner` itself, because the mount of D2 paces a native frame thread and
+would bring the games' session with it.
+
+- `exact build web` links the surfaces of one app into one module, in the order of their names, and a
+  canvas's options say which one it is. The files are published under the digest of their contents.
+- The worker and the module load when the canvas first meets the screen. The worker presents to the
+  canvas through an `OffscreenCanvas`, and asks for no frame while the canvas is off the screen or has
+  no size, or while its page is hidden.
+- `session_new` only allocates. `open` then mounts the surface, because the glue of wasm-bindgen takes
+  the module's exports after it is instantiated, and `new` may call it.
+- The publisher runs no compiler, so the CLI hands it a function that runs Cargo, on a crate that it
+  writes under the app's `target`.
+- A crate that uses wasm-bindgen gets that tool's glue beside the module. Another crate needs no tool.
+- An app that mounts no surface publishes the bytes that it had.
+
+## 6. Several surfaces
+
+**D18. Up to four surfaces run in a session on iOS, macOS and Linux, each with its own device and thread.**
+The view that would be the fifth ends with a reason that names it, and `error=` hears it. It does not
+start when another leaves, as no ended surface does. An ended one leaves its place to another. The host
+counts the running surfaces among the session's views, so nothing is process-wide. On Linux the window
+hears which canvases a turn of the app removed before it mounts the new ones, so a pane can take the place
+of another in one turn. A browser gives each canvas a worker without a limit, where several have not been
+tried. In the iOS simulator each one more adds 3 to 4 MB
+to the app's memory, and about 2 s of CPU time to a minute in which every cell of 200 by 60 changes in
+each frame. Four then draw 3 % fewer frames than one, and at rest none wakes the app (the recipe
+`gpu-module` has the table). A device that they share would save little of that, so it stays deferred
+(LLP 1221.000 D6). A phone with a 120 Hz display is not measured.
+
+**D19. Canvases of one name are apart by their nodes.** Arguments, input, `message=` and `error=` belong to
+the canvas. `postMessage` and `exactSurface` go by the name, because the Contract calls them outside of a
+canvas: every canvas of the name hears the message, and the record is the newest that one of them published.
+An app that wants two records gives the type two names.

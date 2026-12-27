@@ -93,13 +93,29 @@ class EndRevealScroll: EndRevealScrollBase {
     pinnedAt = nil
   }
 
+  // No other offset follows, so this one is the last.
+  private func leaveScreen() {
+    guard link != nil else { return cancelEndReveal() }
+    cancelEndReveal()
+    delegate?.scrollViewDidEndScrollingAnimation?(self)
+  }
+
   override var isHidden: Bool {
-    didSet { if isHidden { cancelEndReveal() } }
+    didSet { if isHidden { leaveScreen() } }
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window == nil { cancelEndReveal() }
+    if window == nil { leaveScreen() }
+  }
+
+  // Taking over the displayed offset must preserve the edge recorded before an append.
+  fileprivate func placeReveal(_ offset: CGPoint) {
+    guard pinnedAt != nil, link == nil else {
+      contentOffset = offset
+      return
+    }
+    super.contentOffset = offset
   }
 
   override var contentOffset: CGPoint {
@@ -129,6 +145,14 @@ extension SessionView {
     guard let scroll = scroll as? EndRevealScroll, scroll.retarget(next) else { return false }
     if scroll.delegate == nil { scroll.delegate = self }
     return true
+  }
+}
+
+@MainActor func placeReveal(_ scroll: UIScrollView, _ offset: CGPoint) {
+  if let end = scroll as? EndRevealScroll {
+    end.placeReveal(offset)
+  } else {
+    scroll.contentOffset = offset
   }
 }
 

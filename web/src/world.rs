@@ -20,7 +20,11 @@ mod bundle;
 mod message;
 #[path = "world_shader.rs"]
 mod shader;
+#[path = "world_surface.rs"]
+mod surface;
 pub(crate) use message::send;
+pub(crate) use surface::Compiler;
+pub use surface::{Compile, Module};
 
 /// Inline style for the world backing canvas inside its positioned wrapper.
 pub(crate) const CANVAS_STYLE: &str =
@@ -34,8 +38,12 @@ pub(crate) struct Worlds {
     bundles: BTreeMap<String, bundle::Delivery>,
     options: BTreeMap<usize, String>,
     scales: BTreeMap<String, exact_plan::Code>,
-    /// A shader's computed arguments, by its surface row.
+    /// The arguments that a mounted canvas is sent, by its surface row.
     live: BTreeMap<u32, Vec<(String, exact_plan::Code)>>,
+    /// The nodes whose own `touch-action` their canvas takes.
+    touch: BTreeSet<usize>,
+    /// Whether a canvas is drawn from a worker of the page's origin.
+    workers: bool,
 }
 
 impl Worlds {
@@ -113,6 +121,7 @@ impl Worlds {
                     plan.facts.worlds.scales.insert(name.clone(), expr);
                 }
                 plan.facts.worlds.names.insert(name.clone());
+                plan.facts.worlds.workers |= bundle.delivery.worker;
                 plan.facts
                     .worlds
                     .bundles
@@ -144,11 +153,15 @@ impl Worlds {
         self.scales.get(name).copied()
     }
 
+    pub(crate) fn has_workers(&self) -> bool {
+        self.workers
+    }
+
     pub(crate) fn has_live_values(&self) -> bool {
         !self.live.is_empty()
     }
 
-    /// A shader's computed arguments, in the order its options list them.
+    /// The arguments that a mounted canvas is sent, in the order its options list them.
     pub(crate) fn live(&self, node: &NodesRow) -> impl Iterator<Item = exact_plan::Code> + '_ {
         let live = node.surface.and_then(|id| self.live.get(&id.0));
         live.into_iter().flatten().map(|(_, code)| *code)
@@ -181,11 +194,13 @@ impl Worlds {
     }
 }
 
-fn canvas_style(name: &str) -> &'static str {
+fn canvas_style(plan: &Plan, name: &str, site: usize) -> String {
     if shader::is(name) {
-        shader::STYLE
+        shader::STYLE.into()
+    } else if plan.facts.worlds.touch.contains(&site) {
+        CANVAS_STYLE.replace("touch-action:none", "touch-action:inherit")
     } else {
-        CANVAS_STYLE
+        CANVAS_STYLE.into()
     }
 }
 
@@ -247,7 +262,7 @@ pub(crate) fn cold_canvas_html(plan: &Plan, node: &NodesRow, site: usize, live: 
     format!(
         "<canvas{key}{attrs}{cursor} data-exact-world=\"{}\" style=\"{}\"></canvas>",
         crate::projection::escape(name),
-        canvas_style(name)
+        canvas_style(plan, name, site)
     )
 }
 
@@ -286,7 +301,7 @@ pub(crate) fn children(
     format!(
         "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}{attrs}{cursor}}},children:[],world:{}{scale}{live}}},...{children}]",
         quote(name),
-        quote(canvas_style(name)),
+        quote(&canvas_style(plan, name, site)),
         quote(name),
     )
 }

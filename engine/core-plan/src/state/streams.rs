@@ -1,4 +1,4 @@
-//! Turns of a subscription in an authored test.
+//! Turns of a declared stream's request (LLP 1016.000 D2, D7, D8).
 use super::actions::Call;
 use super::data::Sample;
 use super::*;
@@ -23,10 +23,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(writes)
     }
 
-    /// A new subscription shows no event of the arguments before it. `None` when there is none.
+    /// Start a subscription, which shows no event of the arguments before it. `None` when there
+    /// is none to clear.
     pub fn clear_stream(&mut self, cap: Capability) -> Result<Option<Vec<SlotsId>>, ActionError> {
         let index = self.stream_index(cap)?;
-        let data = self.data().ok_or(ActionError::MissingRouter)?;
+        let data = self.data_mut().ok_or(ActionError::MissingRouter)?;
+        data.subscribed(index);
         if data.is_current(index) || !data.has_answer(index) {
             return Ok(None);
         }
@@ -35,6 +37,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             data.forget_answer(index);
         }
         Ok(Some(writes))
+    }
+
+    /// Send the messages of later actions to this connection of a WebSocket stream.
+    #[cfg(any(not(exact_core_product), exact_socket_streams))]
+    pub fn connect_stream(&mut self, cap: Capability, id: u64) -> Result<(), ActionError> {
+        let index = self.stream_index(cap)?;
+        let data = self.data_mut().ok_or(ActionError::MissingRouter)?;
+        data.connected(index, id);
+        Ok(())
     }
 
     /// Wait for the next connection of a stream that opens again by itself.

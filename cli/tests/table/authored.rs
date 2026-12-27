@@ -27,7 +27,78 @@ fn android_accepts_both_reveals_and_still_locates_an_unsupported_file_input() {
 }
 
 #[test]
-fn android_rotation_requires_a_leaf_after_mounting() {
+fn linux_and_macos_admit_an_error_action_on_a_file_input() {
+    let source = br#"component App:
+  state problem = ""
+  action loaded(files: Picked[]):
+    problem = ""
+  action failedImport(message: string):
+    problem = message
+  view:
+    column:
+      input type="file" change=loaded error=failedImport aria-label="Import"
+      text problem
+"#;
+    let manifest = br#"{"app":{"id":"example.import","name":"Import"}}"#;
+    let check = |host: &str| {
+        let files: Files = &[("app.contract", source), ("app.json", manifest)];
+        run(&format!("exact check {host}"), files).0
+    };
+    for host in ["linux", "macos"] {
+        let out = check(host);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    }
+    for host in ["ios", "android"] {
+        let out = check(host);
+        let found = finding(&out, "handlers.file-error").expect(host);
+        assert!(found.message.contains("Linux and macOS"), "{found:?}");
+        assert_eq!(
+            finding_sites(&out, "handlers.file-error"),
+            [("app.contract", 9)],
+            "{host}"
+        );
+    }
+}
+
+#[test]
+fn only_finder_drop_targets_admit_import_errors() {
+    let check = |host: &str, attributes: &str| {
+        let source = format!(
+            r#"component App:
+  state result = ""
+  action receive:
+    result = "Done"
+  action failed(message: string):
+    result = message
+  view:
+    column drop=receive {attributes}:
+      link href="/notes" draggable=true dataTransfer=DataTransfer(text="Tea", type="x-exact/card", data="42"):
+        text "Tea"
+      text result
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        )
+        .0
+    };
+    let files = r#"dropAccept="x-exact/file" error=failed"#;
+    let out = check("macos", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["ios", "android", "linux", "macos"] {
+        let local = r#"dropAccept="x-exact/card" error=failed"#;
+        let out = check(host, if host == "macos" { local } else { files });
+        let refusal = finding(&out, "handlers.drop-error").expect(host);
+        assert!(refusal.message.contains("Remove `error`"), "{refusal:?}");
+    }
+    let out = check("macos", "");
+    let refusal = finding(&out, "handlers.drop-target").unwrap();
+    assert!(refusal.message.contains("text/csv,.csv"), "{refusal:?}");
+}
+
+#[test]
+fn android_rotation_refuses_a_field_inside_after_mounting() {
     let source = br#"component App:
   state shown = true
   view:
@@ -245,18 +316,16 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
         };
         admitted("list.window-policy");
         admitted("prop.wakelock");
-        if host == "ios" {
+        if host != "macos" {
             admitted("prop.orientationlock");
         } else {
             refused("prop.orientationlock", "orientationlock", "orientation");
-        }
-        if host == "macos" {
             refused("value.style.resize", "resize", "textarea");
         }
         refused(
             "value.style.field_sizing",
             "field-sizing",
-            "`input` handler",
+            "`-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler",
         );
         assert!(
             finding(&report, "style.control_size").is_none(),
@@ -382,12 +451,12 @@ fn conditional_root_drawing_names_a_parent_that_admits_the_same_shapes() {
     let fixed = format!("{view}    column:\n      svg{inside}\n");
     let accepted = check(&fixed);
     assert_eq!(accepted.exit_code, 0, "{accepted:?}");
-    // An unrelated region failure must not blame the already-parented drawing.
+    // The condition in another drawing must not blame the already-parented one.
     let group = "      svg width=20 height=20:\n        g:\n          if on:\n            circle cx=5 cy=5 r=4\n";
     let alone = check(&format!("{view}    column:\n{group}"));
     assert_eq!(
-        finding_sites(&alone, "regions.container"),
-        [("app.contract", 7)]
+        finding_sites(&alone, "host.ios.vector"),
+        [("app.contract", 8)]
     );
     let nested = check(&format!("{fixed}{group}"));
     assert_ne!(nested.exit_code, 0);

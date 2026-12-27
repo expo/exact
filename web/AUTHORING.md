@@ -2,7 +2,7 @@
 
 # Build a website
 
-A website is an app directory with `app.json` and `app.contract`. Exact builds an HTML document for each route and adds script only where a page needs it. A site can [open without a connection](REFERENCE.md#open-without-a-connection) after one visit: add `"host": {"web": {"offline": true}}` to `app.json`. For a game, see [Package a game and its Contract HUD](#package-a-game-and-its-contract-hud).
+A website is an app directory with `app.json` and `app.contract`. Exact builds an HTML document for each route and adds script only where a page needs it. A site can [open without a connection](REFERENCE.md#open-without-a-connection) after one visit: add `"host": {"web": {"offline": true}}` to `app.json`. For a canvas that your own Rust and shaders draw, follow the [surface recipe](../contract/reference/docs/recipes/gpu-module.md). For a game, see [Package a game and its Contract HUD](#package-a-game-and-its-contract-hud).
 
 To have a coding agent build the site, replace the first line of this prompt with your idea.
 
@@ -17,7 +17,7 @@ Write `app.json` and `app.contract` in a new directory:
 - Link to a page by its route's name, as in `link "About" href=path("about")`.
 - Give each heading and link that a test reads a `testId`.
 
-After each page, run `exact check web` and fix every error. For an example of an error, run `exact explain` with its ID, as in `exact explain type-unknown-name`. On macOS or Linux, add a test to `app.test.contract` that opens the page at its own path (for example, `at "/about"`) and checks its heading, then run `exact test`.
+After each page, run `exact check web` and fix every error. For an example of an error, run `exact explain` with its ID, as in `exact explain type-unknown-name`. Add a test to `app.test.contract` that opens the page at its own path (for example, `at "/about"`) and checks its heading, then run `exact test`.
 
 At the end, run `exact fmt --canonical` (and `exact verify` on macOS or Linux), then `exact --static-web build . --out dist`. To rebuild after you edit the app, run the same build command again. Do not add, change or remove files in `dist`, or the build can refuse. Confirm that each page's HTML in `dist` holds its text, title and description. Report what each command printed, and show me the files to open and edit.
 ```
@@ -122,15 +122,7 @@ component App:
 
 ## Elements and styles
 
-The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS for each Contract spelling. See [text, dates, images and lists](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) for examples. Some properties, values and interactions have further limits. Omit unsupported CSS such as `text-underline-offset`. For build errors, see the [refusal codes](REFERENCE.md#refusals).
-
-### Forms
-
-Use `input type="text"` for one line and `textarea` for several. See [form controls](ELEMENTS-AND-STYLES.md#form-controls) to label fields, bind dates and times, and style color wells and sliders.
-
-### Colors, themes and animation
-
-Use `light-dark(light, dark)` to follow the color scheme. See [themes and animation](ELEMENTS-AND-STYLES.md#themes-and-animation) for theme switches, dialog backdrops, selection and hover colors, font smoothing and keyframes.
+The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS for each Contract spelling. It has examples of [text, dates, images and lists](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), [form controls](ELEMENTS-AND-STYLES.md#form-controls), and [themes and animation](ELEMENTS-AND-STYLES.md#themes-and-animation). Some properties, values and interactions have further limits. Omit unsupported CSS such as `text-underline-offset`. For build errors, see the [refusal codes](REFERENCE.md#refusals).
 
 ### Publish gestures
 
@@ -162,6 +154,7 @@ Put the game’s built directory inside the app and declare the name used by the
 
 - **Subpath hosting (`url_prefix`).** If you serve the publication under `/games/vfx/`, set `"url_prefix": "/games/vfx"` beside `dir`. The canvas loads its module and readiness file from `/games/vfx/worlds/` even on nested routes while the output directory still contains `worlds/`. Omit the prefix for origin-root hosting. Use a leading slash and ASCII segments (`a-z`, `A-Z`, `0-9`, `-`, `_`, `.`, `~`); a trailing slash is optional, while empty segments, `.` and `..` are invalid.
 - **Waiting for a build (`wait_for_bundle`).** To open an editor during a game build, add `"wait_for_bundle": true` beside `dir` and put the declared `bridge.json` there first. When the game finishes, republish to a fresh directory at the same origin (deploying content-addressed files before `worlds/ready/`): an open editor picks up the bundle without a reload unless the manifest’s input shapes or file list changed.
+- **Content policy.** When the build records policies for the app’s pages, for example because `app.json` has `host.web.csp`, a game that lists `worker.mjs` in `bridge.json` adds `worker-src 'self'` to each of them. An app that starts no worker keeps `worker-src 'none'`. `web/serve/static-publication.mjs` then answers 404 for an HTML page inside the game’s bundle, because it has no policy.
 - **Whole-game pages.** A whole-game page may combine `devices: true` and `embed` in `page.mjs` so the game gets device bindings while Contract keeps its shortcuts and HUD. In a development build, listen for the bubbling `exactgameframe` event on the canvas to read `event.detail`.
 
 ```contract

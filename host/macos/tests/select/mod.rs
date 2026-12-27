@@ -43,6 +43,28 @@ fn exercise_types(out: &str, worker: bool, rows: &str) {
     );
 }
 
+#[test]
+#[ignore = "chooses under the headings of a native pop-up button offscreen"]
+fn options_stand_under_headings_with_a_line_under_their_titles() {
+    for (out, rows) in [
+        ("target/macos-groups-window", ""),
+        ("target/macos-worker-groups", ROWS),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let manifest = r#"{"app": {"name": "Groups", "id": "org.example.groups"}}"#;
+        std::fs::write(app.path().join("app.json"), manifest).unwrap();
+        let source = [include_str!("groups.contract"), rows].concat();
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        exercise_window(
+            app.path(),
+            &workspace_root().join(out),
+            "Groups",
+            include_str!("GroupsWindow.swift"),
+            false,
+        );
+    }
+}
+
 /// A virtualized list puts Core on a worker.
 const ROWS: &str = r#"      list virtualized=true height=100:
         for i in range(8) key=`r${i}`:
@@ -64,7 +86,7 @@ fn controls_changed_under_a_page_work_when_it_goes_on_a_worker() {
 
 fn exercise_covered(out: &str, rows: &str) {
     let app = tempfile::tempdir().unwrap();
-    let manifest = r#"{"app": {"name": "Covered", "id": "org.example.covered"}}"#;
+    let manifest = r#"{"app": {"name": "Covered", "id": "org.example.covered"},"host":{"macos":{"keyboardNavigation":true}}}"#;
     std::fs::write(app.path().join("app.json"), manifest).unwrap();
     let source = [include_str!("covered.contract"), rows].concat();
     std::fs::write(app.path().join("app.contract"), source).unwrap();
@@ -106,6 +128,9 @@ fn range_actions_follow_the_authored_step() {
         app.path().join("app.contract"),
         r#"component Level:
   state level = 100
+  state available = 103
+  action extend:
+    available = 200
   state stride = "5"
   state locked = false
   state normal = "100"
@@ -126,7 +151,8 @@ fn range_actions_follow_the_authored_step() {
     locked = !locked
   view:
     column:
-      input type="range" min=50 max=200 step=stride value=level input=preview change=commit disabled=locked -exact-neutral-value=normal aria-label="Level" width=240 height=28
+      input type="range" min=50 max=200 step=stride value=level input=preview change=commit disabled=locked -exact-enabled-max=available -exact-neutral-value=normal aria-label="Level" lang="fr" width=240 height=28
+      button "Extend" press=extend aria-label="Extend"
       button "Refine" press=setStep("0.25") aria-label="Refine"
       button "Any step" press=setStep("any") aria-label="Any step"
       button "Lock" press=lock aria-label="Lock"
@@ -157,6 +183,9 @@ fn stepper_previews_while_held_and_saves_on_release() {
         app.path().join("app.contract"),
         r#"component Deck:
   state perDay = 10
+  state low = 5
+  state high = 32
+  state stride = 5
   state locked = false
   state log = ""
   state previews = 0
@@ -167,10 +196,20 @@ fn stepper_previews_while_held_and_saves_on_release() {
     log = `${log}${n} `
   action lock:
     locked = !locked
+  action range(from: number, to: number, by: number, at: number):
+    low = from
+    high = to
+    stride = by
+    perDay = at
+    log = ""
+    previews = 0
   view:
     column align-items="flex-start":
-      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit disabled=locked aria-label="New cards"
+      input type="range" appearance="-exact-stepper" min=low max=high step=stride value=perDay input=choose change=commit disabled=locked aria-label="New cards"
       button "Lock" press=lock aria-label="Lock"
+      button "Tenths" press=range(0, 0.3, 0.1, 0.3) aria-label="Tenths"
+      button "Below zero" press=range(-0.3, 0, 0.1, 0) aria-label="Below zero"
+      button "Uneven" press=range(0, 19999, 10000, 10000) aria-label="Uneven"
       text `${perDay}: ${log}`
       text `Previews ${previews}`
 "#,
@@ -253,6 +292,36 @@ fn exercise_beside(out: &str, worker: bool, rows: &str) {
         &workspace_root().join(out),
         "Beside",
         include_str!("BesideWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "measures native fields and text areas in an offscreen window"]
+fn a_field_has_the_height_that_appkit_asks_for() {
+    exercise_fields("target/macos-fields-window", false, "");
+}
+
+#[test]
+#[ignore = "measures native fields and text areas, with Core on a worker"]
+fn a_field_has_the_height_that_appkit_asks_for_on_a_worker() {
+    exercise_fields("target/macos-worker-fields", true, ROWS);
+}
+
+fn exercise_fields(out: &str, worker: bool, rows: &str) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"name": "Fields", "id": "org.example.fields"},
+        "host": {"macos": {"workerEngine": worker}},
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let source = [include_str!("fields.contract"), rows].concat();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(out),
+        "Fields",
+        include_str!("FieldsWindow.swift"),
         false,
     );
 }

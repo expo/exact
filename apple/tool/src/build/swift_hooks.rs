@@ -70,9 +70,13 @@ pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 pub use control_hooks::{
-    length_override, standalone_search_hooks, text_input_hints, HEADER_SELECTION,
+    emit_slider_limits, length_override, standalone_search_hooks, text_input_hints,
+    HEADER_SELECTION,
 };
 pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
+#[path = "field_hooks.rs"]
+mod field_hooks;
+pub(super) use field_hooks::FieldScope;
 #[path = "hook_selection.rs"]
 mod hook_selection;
 #[path = "host_hooks.rs"]
@@ -183,9 +187,9 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 #[path = "gesture_hooks.rs"]
 mod gesture_hooks;
 pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
-pub(super) use gesture_hooks::plan_uses_gesture_commits;
 pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
 pub(crate) use gesture_hooks::{bridge_events, is_gesture_commit};
+pub(super) use gesture_hooks::{needs_gesture_cues, plan_uses_gesture_commits};
 
 /// Selects the prebuilt Rust scene catalogue directory name for an Apple build.
 pub fn scene_catalogue(
@@ -219,10 +223,65 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LayoutPan {
     axis: bool,
     selection: bool,
+}
+
+// The alternatives of a region share one position in the parent. A loop can
+// fill its position more than once, even with a single scroll declaration.
+pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{ComponentCache, Mounts};
+    use exact_plan::RegionKind;
+    use exact_schema::NodeType;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let scroll = |id| {
+        matches!(
+            NodeType::from_wire(plan.node(id).node_type),
+            Some(NodeType::ScrollView | NodeType::List)
+        )
+    };
+    let mut first = BTreeMap::new();
+    let mut second = |parent, arm, order| *first.entry((parent, arm)).or_insert(order) != order;
+    let mut found = false;
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    // Placement skips layout-only views. Count their positions too, up to
+    // the enclosing scroll or the controller that owns a navigation entry.
+    let mut panes = BTreeSet::new();
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let id = exact_plan::NodesId(i as u32);
+        if scroll(id) {
+            panes.insert(id);
+            mounts.ancestors_until(node.parent, node.arm, None, |parent, _, _| {
+                let wrapper = plan.node(parent);
+                NodeType::from_wire(wrapper.node_type) != Some(NodeType::View)
+                    || selection::has_prop(plan, &wrapper, PropId::NavigationKey)
+                    || !panes.insert(parent)
+            });
+        }
+    }
+    mounts.visit_child_sites(|child, parent, order| {
+        if found || !panes.contains(&child) || scroll(parent) {
+            return;
+        }
+        found = second(parent, None, order);
+        let node = plan.node(child);
+        let mut position = node.order;
+        let mut scope = node.arm.filter(|_| node.parent.is_none());
+        while let Some(arm) = scope {
+            let region = plan.region(plan.arm(arm).region);
+            found |= region.kind == RegionKind::Each || second(parent, Some(arm), position);
+            if found || region.parent.is_some() {
+                break;
+            }
+            position = region.order;
+            scope = region.arm;
+        }
+    });
+    found
 }
 
 pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
@@ -254,16 +313,19 @@ pub(super) fn fades_disabled(plan: &exact_plan::Plan) -> bool {
 
 /// The engine gives the next far rows of a new page to a take that finds nothing else. One
 /// take a frame lets a transition start, and run, between them. While rows wait, at most one
-/// take in a row finds nothing.
+/// take in a row finds nothing. An acknowledgement can take a part between display ticks,
+/// so only two empty takes at the same revision mean the page is complete.
 const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
   private weak var view: SessionView?
-  private var empty = 0
+  private var emptyAt: UInt64?
   init(_ view: SessionView) { self.view = view }
   @objc func frame(_ link: CADisplayLink) {
-    guard let view, empty < 2 else { return link.invalidate() }
+    guard let view, let revision = view.snapshot?.header.revision else { return link.invalidate() }
     guard view.acknowledgement == nil else { return }
     view.take()
-    empty = view.acknowledgement == nil ? empty + 1 : 0
+    guard view.snapshot?.header.revision == revision else { return }
+    if emptyAt == revision { link.invalidate() }
+    emptyAt = revision
   }
 }
 @MainActor func takeLaterRowsHook(_ view: SessionView, _ revision: Revision) {
@@ -273,6 +335,7 @@ const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
 }
 "#;
 
+#[derive(Debug)]
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -306,6 +369,7 @@ pub(super) struct SwiftHooks {
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
+    pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
@@ -316,9 +380,12 @@ pub(super) struct SwiftHooks {
     /// `host.ios.infoPlist` gives that menu items of its own.
     pub icon_items: bool,
     pub button_hints: bool,
+    pub access_options: bool,
+    pub access_focus: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
+    pub writing_suggestions: bool,
     /// Buttons join the menu of selected text.
     pub selection_actions: bool,
     pub field_decorations: bool,
@@ -333,6 +400,8 @@ pub(super) struct SwiftHooks {
     pub atom_press_checks: bool,
     pub run_checks: bool,
     pub fit_checks: bool,
+    pub leaving_checks: bool,
+    pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
     /// A label can own the selection of its paragraph.
@@ -344,12 +413,15 @@ pub(super) struct SwiftHooks {
     /// The system colours that the drawings name, as their records number them.
     pub vector_colours: std::collections::BTreeSet<u8>,
     pub vector_motion: bool,
+    pub vector_loops: bool,
     /// The system colours that the backgrounds of boxes name.
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
     pub spring_links: bool,
     /// A route names the element that its page grows out of.
     pub route_zoom: bool,
+    /// An element flies between a page and the page beneath it.
+    pub shared_elements: bool,
     pub drag_links: bool,
     pub local_drops: bool,
     pub images: bool,
@@ -360,6 +432,7 @@ pub(super) struct SwiftHooks {
     pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
+    pub reader: Option<super::reader::Reader>,
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
@@ -369,11 +442,18 @@ pub(super) struct SwiftHooks {
     pub menu_interactions: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub option_groups: bool,
+    pub option_lines: bool,
     pub slider: bool,
     pub stepper: bool,
     pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub select_push: bool,
+    pub slider_thumbless: bool,
+    pub slider_limits: bool,
+    pub suggestions: bool,
+    pub date_suggestions: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -396,6 +476,8 @@ pub(super) struct SwiftHooks {
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
+    pub face_options: bool,
+    pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
@@ -436,6 +518,7 @@ pub(super) struct SwiftHooks {
     pub alert_default: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
+    pub frame_timers: bool,
     pub canvas: bool,
     pub worlds: bool,
     pub world_selector: String,
@@ -451,6 +534,8 @@ pub(super) struct SwiftHooks {
     pub notes_acceptance: bool,
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
+    pub review_checks: bool,
+    pub gesture_timing: bool,
     pub appearance_acceptance: bool,
     pub alerts_acceptance: bool,
     pub fields_acceptance: bool,
@@ -479,14 +564,19 @@ pub(super) struct SwiftHooks {
     pub gesture_commits: bool,
     pub tap_positions: bool,
     pub percent_knees: bool,
+    pub swipe_haptics: bool,
+    pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub back_history: bool,
     pub account_view: bool,
+    pub account_windows: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
     pub route_split: bool,
     pub modal_sheets: bool,
+    /// A page of a stack can continue its fill behind the bar and the safe areas.
+    pub page_grounds: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
@@ -582,6 +672,8 @@ impl SwiftHooks {
         suites! {
             tabs_acceptance, "tabs", "TabChecks";
             navigation_acceptance, "navigation", "NavigationChecks";
+            review_checks, "review", "ReviewChecks";
+            gesture_timing, "gesture-timing", "GestureTimingChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";
@@ -590,6 +682,8 @@ impl SwiftHooks {
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
             fit_checks, "fitting", "FitChecks";
+            leaving_checks, "leaving", "LeavingChecks";
+            language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";
             fields_acceptance, "fields", "FieldChecks";
@@ -618,6 +712,11 @@ impl SwiftHooks {
         self.emit_scroll_links(out);
         let universal = self.universal_readers();
         let mut scroll = swift(self.scroll_touch, "SceneTapScroll", "UIScrollView");
+        if self.scroll && !self.canvas && (self.owner.sibling_scrolls || self.owner.reloadable) {
+            let _ = writeln!(out, "typealias ChainScrollBase = {scroll}");
+            out.push_str(include_str!("../../../scroll/ChainScroll.swift"));
+            scroll = "ChainScroll";
+        }
         if self.scroll && self.viewport {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";
@@ -631,6 +730,14 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
+        if self.scroll
+            && self.owner.element_scroll
+            && (self.owner.resize_end || self.owner.reloadable)
+        {
+            let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
+            out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
+            scroll = "ResizeScroll";
+        }
         let row_reveal = self.owner.smooth_row || self.owner.reloadable;
         let end_reveal =
             self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
@@ -641,7 +748,7 @@ impl SwiftHooks {
             scroll = swift(row_reveal, "RowRevealScroll", "EndRevealScroll");
         }
         if !self.row_recycle {
-            if end_reveal {
+            if self.scroll && self.owner.element_scroll {
                 out.push_str(include_str!("../../../swift/ScrollInterruption.swift"));
             } else if self.snap {
                 *out += "extension SessionView: UIScrollViewDelegate {\n";
@@ -809,7 +916,10 @@ struct HistoryPop {
         let transforms = super::motion::presents_transforms(self);
         let plain = "  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.frame != f { v.frame = f } }\n";
         out.push_str(swift(transforms, TRANSFORM_FRAME_VIEW_HOOK, plain));
-        out.push_str(&frame_layer_hook(self.viewport, transforms));
+        out.push_str(&frame_layer_hook(
+            self.viewport || self.growing_textarea,
+            transforms,
+        ));
         self.emit_feature_hooks(out);
         self.emit_acceptance_hooks(out);
         out.push_str("}\n");
@@ -821,7 +931,8 @@ struct HistoryPop {
             self.vectors, "loadVectorsIfNeeded() throws";
             self.vectors, "vectorFace(_ id: UInt32)";
             self.vectors, "addVectorTouched(_ touched: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot)" =>
-                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}  ",
+                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}{}  ",
+                    swift(self.vector_loops, "    touched.formUnion(vectorRoots(revision.nodes.filter { $0.kind == SceneKind.svgpart.rawValue }.map { $0.node }))\n", ""),
                     swift(self.vector_acceptance, "    if seeded(\"vector-extra-work\") { touched.formUnion(vectorRoots(snapshot.all)) }\n", ""));
             self.vector_acceptance, "vectorAccessibilitySeed(_ view: UIView)";
             self.hrefs, "hrefFace(_ id: UInt32)";
@@ -840,15 +951,17 @@ struct HistoryPop {
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
             self.accessibility, "retireAccess(_ id: UInt32)";
-            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" => r"
+            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" =>
+                swift(self.access_options, "accessAdvice(scene, id).hint", r"
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint
-  ", "nil";
-            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+  "), "nil";
+            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" =>
+                swift(self.access_options, "applyAccessAdvice(view, node, scene)", r"
     if node.kind != SceneKind.nativeview.rawValue {
       view.accessibilityHint = controlHint(node.node, scene)
     }
-  ";
+  ");
             self.accessibility && self.button_hints, "applyViewlessHint(_ node: ExactSceneNode, _ scene: Snapshot)" => r"
     if let element = accessObjects[node.node]?.1 { applyControlHint(element, node, scene) }
   ";
@@ -903,7 +1016,11 @@ struct HistoryPop {
                 }
             }
             if self.native_hints {
-                out.push_str(&text_input_hints(self.field_selection, self.smart_typing));
+                out.push_str(&text_input_hints(
+                    self.field_selection,
+                    self.smart_typing,
+                    self.writing_suggestions,
+                ));
             }
             out.when(self.text_styles, TEXT_INPUT_ALIGNMENT);
             out.when(self.typography, TEXT_INPUT_DIRECTION);

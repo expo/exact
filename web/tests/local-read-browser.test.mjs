@@ -462,7 +462,7 @@ test('the host requires the policy of a client shell whose only script is a file
   try {
     writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.exact.shell', name: 'Shell'}, name: 'Shell',
       web_live_markdown: true, web_routes: {client_shell: true}}));
-    // This much markup keeps a page without an editor from recording early presses inline.
+    // The button uses the route, so its press waits for the script and nothing inline records it.
     writeFileSync(join(app, 'app.contract'), `routes nav:
   home "/"
 
@@ -471,19 +471,15 @@ source answer() -> Reply:
   url "https://feed.example/answer"
 
 component App:
-  state n = 0
   state asked = false
   resource reply = answer() when asked as shape Reply else empty()
   action ask:
     asked = true
-  action add:
-    n = n + 1
+    nav = select(nav, "home")
   view:
     column:
-      button \`Add \${n}\` press=add
       button "Ask" press=ask
       text reply.text markup="markdown"
-${Array.from({length: 600}, (_, line) => `      text "Line ${line}"`).join('\n')}
 `);
     const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
     expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
@@ -729,24 +725,24 @@ for (const dev of [false, true]) test('a list and its count share one observatio
     await shows('4', '4');
     await calls(',wren', 6);
 
-    // A refresh opens one call for both.
+    // A refresh opens one call for both. The detail closes until that call sends a value.
     await press('Again');
-    await calls(',wren', 7);
+    await calls('', 7);
     await publish('', 5);
     await shows('5', '5');
-    await calls(',wren', 7);
+    await calls(',wren', 8);
 
     // An error reaches both, and a refresh then opens a call for one.
     await publish('', 0, 'lost');
     await shows('5 failed', '5 failed');
     await press('Again');
-    await page.waitForFunction(() => window.calls.length === 8);
+    await calls('', 9);
     await publish('', 6);
     await shows('6', '5 failed');
 
     // The last reader ends the call.
     await press('Jays');
-    await calls('jay', 9);
+    await calls('jay', 10);
   }), 30000);
 
 // The page refuses a turn in which `odd` holds 3, so each reader takes 3 in a turn of its own. The
@@ -778,6 +774,46 @@ for (const dev of [false, true]) test('a value that opens the gate of a reader a
     await others('4 2 failed');
     await shows('4', '4');
     await calls('', 1);
+  }), 30000);
+
+const readings = {...deck, 'app.contract': `use DeckPage, observeDeck from "local/deck"
+component App:
+  resource page = observeDeck(deck="birds", search="") as shape DeckPage else empty()
+  resource all = observeDeck(deck="birds", search="") as shape DeckPage else empty()
+  action again:
+    refresh page
+  view:
+    column:
+      text \`\${page.count} \${pending(page)} \${failed(page)} \${current(page)}\` testId="page"
+      text \`\${all.count} \${pending(all)} \${failed(all)} \${current(all)}\` testId="all"
+      button "Again" press=again
+`};
+
+// The engine gives the same readings in `a_refresh_and_a_failure_leave_a_stream_without_a_current_value`.
+for (const dev of [false, true]) test('a stream is current only while its open call has answered, dev=' + dev, () =>
+  onDeck(readings, dev, async ({press, calls, publish, shows}) => {
+    await calls('', 1);
+    await shows('0 true false false', '0 true false false');
+    await publish('', 2);
+    await shows('2 false false true', '2 false false true');
+    // The reader that did not ask again keeps its value.
+    await press('Again');
+    await calls('', 2);
+    await shows('2 true false false', '2 false false true');
+    await publish('', 3);
+    await shows('3 false false true', '3 false false true');
+    await publish('', 0, 'lost');
+    await shows('3 false true false', '3 false true false');
+    await press('Again');
+    await calls('', 3);
+    await shows('3 true false false', '3 false true false');
+    await publish('', 4);
+    await shows('4 false false true', '3 false true false');
+    // A call that fails before it answers leaves the last value, which is not current.
+    await press('Again');
+    await calls('', 4);
+    await publish('', 0, 'lost');
+    await shows('4 false true false', '3 false true false');
   }), 30000);
 
 test('a view command reaches the view of the visit that ran it', async () => {
@@ -856,3 +892,124 @@ export const roster = {"viewer-view": {view: class {
     rmSync(root, {recursive: true, force: true});
   }
 }, 60000);
+
+// `hold` leaves the next command waiting, so the test can answer it after another turn.
+const ink = {
+  'app.json': '{"app":{"id":"test.ink","name":"Ink"},"packages":["local/ink"]}',
+  'app.contract': `use UndoResult, ink-canvas from "local/ink"
+component App:
+  state shown = true
+  state strokes = 2
+  mutation undone as shape UndoResult
+  action undo:
+    send undone = ink-canvas.undo(target="a")
+  action toggle:
+    shown = !shown
+  action redraw:
+    strokes = 7
+  view:
+    column:
+      if shown:
+        ink-canvas id="a" strokes=strokes height=60
+      ink-canvas id="b" strokes=5 height=60
+      button "Undo" press=undo
+      button "Toggle" press=toggle
+      button "Redraw" press=redraw
+      match failure(undone):
+        some(lost):
+          text lost.code testId="failure"
+        none:
+          text "Sent"
+      match undone:
+        some(done):
+          text \`\${done.changed} \${done.remaining}\` testId="answer"
+        none:
+          text "No answer" testId="answer"
+`,
+  'modules/ink/module.contract': `type UndoResult = {
+  changed: boolean,
+  remaining: number,
+}
+module:
+  view ink-canvas:
+    prop strokes: number
+    command undo() -> UndoResult once
+`,
+  'modules/ink/web/index.mjs': `export const roster = {"ink-canvas": {view: class {
+  constructor({props}) { this.strokes = props.strokes; }
+  setProps(props) { window.redrawn = props.strokes; }
+  command(name) {
+    (window.undos ??= []).push(this.strokes);
+    const changed = this.strokes > 0;
+    if (changed) this.strokes--;
+    const answer = {changed, remaining: this.strokes};
+    if (window.wrong) return {changed};
+    return window.hold ? new Promise(done => { window.finish = () => done(answer); }) : answer;
+  }
+}}};
+`,
+};
+
+for (const dev of [false, true]) test('a view command answers the mutation that sent it, dev=' + dev, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-command-answer-'));
+  const app = writeApp(root, ink), out = join(root, 'site');
+  let browser, server;
+  try {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
+      ...dev ? ['--dev'] : [], '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    server = serveSite(out);
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [];
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error.message));
+    const shows = (id, text) => page.getByTestId(id).and(page.getByText(text, {exact: true})).waitFor();
+    const press = name => page.getByRole('button', {name, exact: true}).click();
+
+    await page.goto(server.url.href);
+    await press('Undo');
+    await shows('answer', 'true 1');
+    // The view gets new props and is hidden while it works on its answer. The answer still arrives.
+    await page.evaluate(() => { window.hold = true; });
+    await press('Undo');
+    await page.waitForFunction(() => window.finish);
+    await press('Redraw');
+    await page.waitForFunction(() => window.redrawn === 7);
+    const hide = hidden => page.locator('local-s3-ink-ink-canvas').first().evaluate((view, hidden) => { view.hidden = hidden; }, hidden);
+    await hide(true);
+    await page.evaluate(() => { window.finish(); window.finish = null; window.hold = false; });
+    await shows('answer', 'true 0');
+    await hide(false);
+    // An empty canvas answers. It does not fail.
+    await press('Undo');
+    await shows('answer', 'false 0');
+    expect(await page.getByTestId('failure').count()).toBe(0);
+    expect(await page.evaluate(() => window.undos)).toEqual([2, 1, 0]);
+
+    await page.evaluate(() => { window.wrong = true; });
+    await press('Undo');
+    await shows('failure', 'refused');
+    await page.evaluate(() => { window.wrong = false; window.hold = true; });
+
+    // The view that answers was replaced by another one with the same id.
+    await press('Undo');
+    await page.waitForFunction(() => window.finish);
+    await press('Toggle');
+    await press('Toggle');
+    await page.evaluate(() => window.finish());
+    await shows('failure', 'targetGone');
+    await shows('answer', 'false 0');
+
+    await press('Toggle');
+    await page.evaluate(() => { window.hold = false; window.undos = []; });
+    await press('Undo');
+    await shows('failure', 'targetGone');
+    expect(await page.evaluate(() => window.undos)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}, 30000);

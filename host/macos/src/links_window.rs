@@ -136,7 +136,8 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
 }
 @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
   let views = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
-  guard let view = views.first(where: { $0.isPrimaryWindow && !$0.retired }),
+  let live = views.filter { !$0.retired }
+  guard let view = live.first(where: \.isPrimaryWindow) ?? live.first,
     let session = view.session else { return }
   let opened = Array(route.utf8).withUnsafeBufferPointer {
     exact_session_open(session, $0.baseAddress, $0.count)
@@ -146,9 +147,12 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
 "#,
         );
     }
-    hooks! { swift, windows;
+    let account_windows = selected.account.as_ref().is_some_and(|a| a.windows);
+    hooks! { swift, windows || account_windows;
         "closeAuxiliarySessions(_ app: ExactMacAppDelegate)" =>
             "(app.windowRegistryStorage as? MacWindowRegistry)?.teardownAuxiliarySessions()";
+    }
+    hooks! { swift, windows;
         "createMacExactApp(_ planData: Data) -> UnsafeMutableRawPointer?" =>
             "withDecodedPlanBytes(planData) { exact_app_create($0.baseAddress, $0.count) }", "nil";
         "destroyMacExactApp(_ app: UnsafeMutableRawPointer)" => "exact_app_destroy(app)";
@@ -173,6 +177,7 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
 ) -> UnsafeMutableRawPointer? {
 "#];
             selected.archive_plan.switch_control => ["  _ = macSwitchSize\n"];
+            selected.field => ["  _ = macFieldBorder\n"];
             selected.window_name => [r#"  guard let delegate = NSApp.delegate as? ExactMacAppDelegate,
     let registry = delegate.windowRegistryStorage as? MacWindowRegistry else { return nil }
   let launch = primary ? nil : Array(registry.windowName(id).utf8).withUnsafeBufferPointer {
@@ -238,13 +243,8 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
       let url = urlPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: urlLen), as: UTF8.self) } ?? "/"
       let target = tgtPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: tgtLen), as: UTF8.self) }
       registry.appHandle = app.appHandle
-      _ = registry.openAuxiliaryWindow(
-        planData: app.planData, url: url, title: host.window?.title ?? "Exact",
-        size: host.frame.width > 100
-          // A sidebar takes its width from the page, not from the window.
-          ? NSSize(width: host.window?.contentLayoutRect.width ?? host.frame.width, height: host.frame.height)
-          : NSSize(width: 680, height: 500),
-        targetId: target?.isEmpty == true ? nil : target, reuse: flag, epoch: epoch)
+      registry.openWindow(
+        askedBy: host, planData: app.planData, url: url, target: target ?? "", reuse: flag, epoch: epoch)
     } else if kind == 2 && !host.isPrimaryWindow {
       if flag { host.window?.close() } else { host.window?.performClose(nil) }
       return
@@ -256,9 +256,13 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
     } else {
         swift.push_str(
             r#"@inline(__always) func createAppSessionInApp(_ host: SessionView, _ app: UnsafeMutableRawPointer, _ id: UInt64, _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ url: String) -> UnsafeMutableRawPointer? { nil }
-@inline(__always) func drainAppWindowIntents(_ host: SessionView) {}
 "#,
         );
+        // The windows of a signed-in app come with its account's own links.
+        if !account_windows {
+            swift
+                .push_str("@inline(__always) func drainAppWindowIntents(_ host: SessionView) {}\n");
+        }
     }
 
     swift_sources!(swift; selected.replace_text => [
@@ -534,6 +538,16 @@ extension ExactWindow {
         include_str!("../../../apple/motion/GestureEvents.swift"),
         include_str!("../swift/GestureInput.swift")
     ]);
+    if gestures {
+        swift_sources!(swift; selected.swipe_cues => [
+            "let changesSwipeCues = true\n",
+            include_str!("../swift/SwipeCues.swift")
+        ] else r#"let changesSwipeCues = false
+@MainActor extension MacGestureInput {
+  func playHaptic(_: UInt32, in _: SessionView, swipe _: Bool) {}
+}
+"#);
+    }
     swift_sources!(swift; selected.reorder => [
         include_str!("../../../apple/motion/AppleReorder.swift"),
         &include_str!("../swift/Reorder.swift").replace("/* $final */", optional(!selected.swipes, "final")),
@@ -578,6 +592,13 @@ extension SessionView {
 "#);
     swift_sources!(swift; selected.hover || selected.pointer => [include_str!("../swift/LeafPad.swift")]
         else "@inline(__always) func syncMacLeafPad(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32, _ node: ExactSceneNode) {}\n");
+    swift_sources!(swift; selected.archive_plan.layout_pan => [r#"
+@MainActor func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  let box = view as? SceneBoxView ?? (view as? SceneIdentifiedView)?.pad as? SceneBoxView
+  let row: ExactSceneTransform? = snapshot.row(id, .transform)
+  return ((box?.pointerTarget.touch ?? 0) ^ (row?.touch_action ?? 0)) & 4 != 0
+}
+"#] else "@inline(__always) func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
     swift_sources!(swift; selected.pointer => [
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!gestures, "final"))
     ]
@@ -596,6 +617,20 @@ struct MacPointerInput {
 @inline(__always) func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 "#);
+    use exact_scene::state::{REGIONDRAG, REGIONNODRAG};
+    swift_sources!(swift; selected.app_region => [
+        &format!("private let macRegionDrag: UInt32 = {REGIONDRAG}, macRegionNoDrag: UInt32 = {REGIONNODRAG}\n"),
+        include_str!("../swift/WindowRegion.swift")
+    ]
+        else r#"enum MacWindowRegion {
+  case around
+  var hits: Bool { false }
+}
+@inline(__always) func macWindowRegion(_ snapshot: Snapshot, _ id: UInt32) -> MacWindowRegion { .around }
+@inline(__always) func applyMacWindowRegion(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
+@inline(__always) func macKeepsTextPress(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+@inline(__always) func macMovesWindow(_ hit: NSView?, unless taker: NSView? = nil) -> Bool? { nil }
+"#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;
     // A Control-click opens a context menu before a control takes it as a press.
@@ -603,14 +638,7 @@ struct MacPointerInput {
     swift_sources!(swift; keys || selected.pointer || selected.hover || menus => [
         "    if let host = sessionView, host.session != nil {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
-        optional(selected.shortcuts, r#"      // Window delivery bypasses the menu bar. Queue a matched command by identity
-      // before a pending worker action can change which button owns the chord.
-      if event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-        dispatchAppMenuKeyEquivalent(host, event)
-      {
-        return
-      }
-"#),
+        optional(selected.shortcuts, "      if dispatchAppChord(host, event) { return }\n"),
         r#"      if host.shortcutInput.hold(event, host) { return }
       if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }

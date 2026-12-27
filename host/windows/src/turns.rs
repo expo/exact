@@ -162,8 +162,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
     }
     let expose = matches!(input, Input::Expose);
+    // A slider that reports each value can resize a window that fits its content.
     #[cfg(feature = "slider")]
-    if matches!(input, Input::Size(..) | Input::Resize(..)) {
+    if matches!(input, Input::Size(..) | Input::Resize(..))
+        && !(cfg!(feature = "pointers") && host.view().slider.is_some())
+    {
         host.pointer_leave();
     }
     match input {
@@ -217,6 +220,24 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let at = at.map(|(x, y)| position(host, view.as_deref(), x, y));
             host.context_menu(at)?;
         }
+        #[cfg(feature = "pointers")]
+        Input::MouseDown(px, py, held) => {
+            let (x, y) = position(host, view.as_deref(), px, py);
+            host.pointer_down_with(x, y, held)?;
+        }
+        #[cfg(feature = "pointers")]
+        Input::MouseMove(px, py, held, button) => {
+            let (x, y) = position(host, view.as_deref(), px, py);
+            host.pointer_move_with(x, y, held, button)?;
+        }
+        #[cfg(feature = "pointers")]
+        Input::Lift(px, py, held) => {
+            let (x, y) = position(host, view.as_deref(), px, py);
+            host.pointer_lift(x, y, held)?;
+        }
+        #[cfg(feature = "pointers")]
+        Input::Cancel => host.pointer_cancel()?,
+        #[cfg(not(feature = "pointers"))]
         Input::Cancel => host.pointer_leave(),
         Input::Wheel(px, py, dy) => {
             let (x, y) = position(host, view.as_deref(), px, py);
@@ -239,6 +260,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 }) => {}
         Input::Stroke(key, held, repeat) => {
             if host.stroke(key, held, repeat)? != display::After::Stay {
+                return Ok(false);
+            }
+        }
+        #[cfg(feature = "tray")]
+        Input::Typed(key, held, repeat) => {
+            let after = host.stroke(key.encode_utf8(&mut [0; 4]), held, repeat)?;
+            if after != display::After::Stay {
                 return Ok(false);
             }
         }
@@ -310,7 +338,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             break;
         }
         due = false;
-        const LIMIT: usize = 2 * 1024 * 1024;
+        // The most pixels to keep for the next frame, enough for a window of 5120 by 2880.
+        const LIMIT: usize = 16 * 1024 * 1024;
         let (width, height) = if native { dest } else { host.size() };
         let count = width as usize * height as usize;
         let limit = LIMIT.min(count.saturating_mul(2));
@@ -359,14 +388,19 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             ) => {
                 commands.clear();
                 labels.begin(display::frame::Grid::new(host.size(), dest));
+                labels.records = !COLLECT;
+                let restores = !COLLECT && count >= crate::labels::ground::LEAST;
+                let spare = restores.then(|| std::mem::take(&mut pixels));
+                labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
                 forms.tops(&mut labels.tops);
-                let painted = host.stage_native_layers::<HARDWARE>(
+                let mut painted = host.stage_native_layers::<HARDWARE>(
                     pixels,
                     labels,
-                    COLLECT.then_some(&mut commands),
+                    Some(&mut commands),
                     |id| effects.as_ref().map_or_else(Effect::default, |e| e.get(id)),
                 );
+                labels.ground.end(&mut painted.frame);
                 let pending = std::mem::take(&mut labels.pending);
                 labels.check()?;
                 (
@@ -440,14 +474,21 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let moved = host.presented().is_none_or(|old| {
                 old.controls != painted.controls || old.scrollers != painted.scrollers
             });
+            #[cfg(feature = "pointers")]
+            let moved = moved
+                || host
+                    .presented()
+                    .is_some_and(|old| old.pointers != painted.pointers);
             let changed = moved || v.revision != revision;
             #[cfg(feature = "shell")]
             let moved = {
                 // Another element can take a node's number and its place.
                 let scene = host.snapshot();
-                let live = painted.controls.iter().map(|c| scene.item(c.node));
+                let live = painted.controls.iter();
+                #[cfg(feature = "pointers")]
+                let live = live.chain(painted.pointers.iter().map(|(p, _)| p));
                 let live = live
-                    .map(|item| item.map_or(0, |i| i.node.generation))
+                    .map(|c| scene.item(c.node).map_or(0, |i| i.node.generation))
                     .collect();
                 std::mem::replace(&mut v.generations, live) != v.generations || moved
             };
@@ -485,6 +526,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         painted.frame = frame;
         let retired = host.present_recycling(painted)?;
+        #[cfg(all(windows, feature = "directwrite"))]
+        if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
+            labels.ground.presented();
+        }
         if retired.capacity() <= limit {
             *spare = retired;
         }

@@ -32,7 +32,7 @@ pub(super) fn single_tab(tablist: &Node, out: &mut Vec<LowerError>) {
         out.push(LowerError {
             id: "lower-single-tab",
             message: format!(
-                "this tab bar has {} tab{}: a tab bar is for moving between two or more sections, and one tab is a bar that does nothing. For a single screen, drop the `role=\"tablist\"` and the `tabpanel` around the routes, so the routes are the navigation root's children (one stack); add the other tabs if the app has them (docs/contract-for-agents.md, \"Tabs and stacks\")",
+                "this tab bar has {} tab{}: a tab bar is for moving between two or more sections, and one tab is a bar that does nothing. For a single screen, drop the `role=\"tablist\"` and the `tabpanel` around the routes, so the routes are the navigation root's children (one stack); add the other tabs if the app has them (docs/site/pages/navigation.md)",
                 tabs,
                 if tabs == 1 { "" } else { "s" }
             ),
@@ -120,8 +120,9 @@ pub(super) fn above_tabs(level: &[Node], styles: &[StyleDecl], out: &mut Vec<Low
         let empty = positional.is_empty() && children.is_empty();
         let styled = styled_attrs(tag, attrs, styles);
         let styled = styled.as_deref().unwrap_or(attrs);
-        // A box that floats over the pages takes no space of its own.
-        let floats = computed(styled, "position")
+        // A box that floats over the pages takes no space of its own, nor does a popover.
+        let floats = has(attrs, "popover")
+            || computed(styled, "position")
             || matches!(literal(styled, "position"), Some("absolute" | "fixed"));
         if empty || floats || super::metadata(node) || has(attrs, "navigationTabAccessory") {
             continue;

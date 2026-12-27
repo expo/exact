@@ -41,6 +41,9 @@ extension CALayer {
   }
 }
 
+private func sharePagePan(_: some UIScrollView, _: CGPoint, _ hit: UIView?, _: UIEvent?) -> UIView?
+{ hit }
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
@@ -120,7 +123,7 @@ final class SceneScroll: SceneScrollBase {
     }
   }
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    sceneHit(self, point, event)
+    sharePagePan(self, point, sceneHit(self, point, event), event)
   }
   private var searchesForFocus: Bool {
     hasReorderGrips(self)
@@ -179,6 +182,12 @@ class SceneBox: UIView {
   weak var host: SessionView?
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     sceneHit(self, point, event)
+  }
+  // UIKit searches for focus again when views come and go. Empty boxes cannot take it. UIKit logs
+  // each view that overrides `focusItems(in:)`, so a box has no container instead.
+  override var focusItemContainer: (any UIFocusItemContainer)? {
+    let bare = subviews.allSatisfy { type(of: $0) == SceneBox.self && $0.subviews.isEmpty }
+    return bare ? nil : super.focusItemContainer
   }
 }
 #if !VISUAL_STYLE
@@ -496,25 +505,25 @@ extension SessionView {
       }
     #endif
     let border = scroll?.portBorder ?? 0
-    #if BOX_PAINT
-      if scroll != nil, clipToBounds {
-        let width = border > 0 ? view.bounds.width : stripClipWidth(view, view.bounds.width)
-        // A fractional column can round either edge at placement. During a
-        // resize, keep the exact mask until the mounted port fits the clip.
-        let size = CGSize(width: CGFloat(r.width), height: CGFloat(r.height))
-        let port = CGSize(width: width, height: view.bounds.height)
-        let full = r.x == 0 && r.y == 0 && snapshot?.node(id)?.frame.size == size
-        if border > 0 || full,
-          size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port
-        {
-          if !rounded { return clearMask() }
+    if scroll != nil, clipToBounds {
+      let width = border > 0 ? view.bounds.width : stripClipWidth(view, view.bounds.width)
+      // A fractional column can round either edge at placement. During a
+      // resize, keep the exact mask until the mounted port fits the clip.
+      let size = CGSize(width: CGFloat(r.width), height: CGFloat(r.height))
+      let port = CGSize(width: width, height: view.bounds.height)
+      let full = r.x == 0 && r.y == 0 && snapshot?.node(id)?.frame.size == size
+      if border > 0 || full,
+        size == port || placement(id)?.1.insetBy(dx: border, dy: border).size == port
+      {
+        if !rounded { return clearMask() }
+        #if BOX_PAINT
           if let paint = layers[id], paint.mask == nil, paint.cornerRadius > 0 {
             if layer.cornerCurve != paint.cornerCurve { layer.cornerCurve = paint.cornerCurve }
             return clearMask(max(0, paint.cornerRadius - border), paint.maskedCorners)
           }
-        }
+        #endif
       }
-    #endif
+    }
     let bounds = paintBounds(id, view)
     // A glass press can temporarily extend the clip past the native port.
     let rect = CGRect(

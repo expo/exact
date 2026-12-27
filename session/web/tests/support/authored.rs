@@ -1,5 +1,6 @@
 //! `exact test web` over a stand-in for the browser helper: no browser starts.
 use super::*;
+use exact_session::cli::web_test::Browser;
 use serde_json::{json, Value};
 
 /// Records each launch and reply, opens any URL with two requests, shows "new" and exits
@@ -11,7 +12,7 @@ import {createInterface} from 'node:readline';
 const at={applied:1,presented:1};
 const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const keep=(file,value)=>appendFileSync(join(process.argv[2],'../..',file),JSON.stringify(value)+'\n');
-const request=(ticket,name)=>({live:true,stream:false,work:{target:name,method:'GET',url:'https://api.example.com/'+name,
+const request=(ticket,name)=>({live:true,work:{target:name,method:'GET',url:'https://api.example.com/'+name,
   body:[],headers:[],forced:false,capability:{session:0,generation:0,owner:0,ticket,kind:'OneShot'}}});
 let requests=[];
 const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch:()=>new Response()});
@@ -63,29 +64,49 @@ fn run_files(app: &str, manifest: Value, suites: &[(&str, &str)]) -> Ran {
 
 /// Runs `targets` in an app that also has `files`.
 fn run_targets(app: &str, manifest: Value, files: &[(&str, &str)], targets: &[&str]) -> Ran {
+    run_with(HELPER, app, manifest, files, targets)
+}
+
+fn run_with(
+    script: &str,
+    app: &str,
+    manifest: Value,
+    files: &[(&str, &str)],
+    targets: &[&str],
+) -> Ran {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("app");
     std::fs::create_dir(&root).unwrap();
     let helper = scratch.path().join("helper.mjs");
     for (path, text) in [
-        (helper.clone(), HELPER),
+        (helper.clone(), script),
+        (
+            helper.with_file_name("requests.mjs"),
+            include_str!("../../requests.mjs"),
+        ),
+        (
+            helper.with_file_name("work.mjs"),
+            include_str!("../../work.mjs"),
+        ),
         (root.join("app.contract"), app),
         (root.join("app.json"), &manifest.to_string()),
     ] {
         std::fs::write(path, text).unwrap();
     }
     for (name, text) in files {
-        std::fs::write(root.join(name), text).unwrap();
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
     let mut targets = targets.iter().map(|name| name.to_string());
     let publications = std::cell::Cell::new(0);
-    let publish = |app: &Path, _: &Path| {
+    let publish = |app: &Path, _: &Path| -> Result<Box<dyn Browser>, Unpublished> {
         let work = scratch.path().join("work");
         std::fs::create_dir(&work).map_err(|e| format!("a second publication: {e}"))?;
         publications.set(publications.get() + 1);
         let cancel = Some(Arc::default());
         let web = Web::start_with(app, &work, "web", &helper, cancel)?;
-        Ok(Box::new(web) as Box<dyn exact_session::cli::web_test::Browser>)
+        Ok(Box::new(web))
     };
     let request = exact_op::Request {
         verb: "test",
@@ -201,6 +222,205 @@ test "last":
     assert_eq!(last["failures"].as_array().unwrap().len(), 1, "{last}");
 }
 
+#[test]
+fn checks_go_on_after_a_mismatch_until_the_page_is_lost() {
+    let ran = run(
+        APP,
+        manifest(),
+        r#"test "drafts":
+  expect text "draft" == "old"
+  expect text "panel" == "shut"
+  expect text "draft" == "new"
+  tap "draft"
+  expect text "draft" == "never read"
+"#,
+    );
+    let [row] = &ran.rows[..] else {
+        panic!("{:?}", ran.rows)
+    };
+    assert_eq!(
+        row["failures"],
+        json!([
+            r#"expected text "draft" to be "old", got Some("new")"#,
+            r#"expected text "panel" to be "shut", got Some("new")"#,
+        ])
+    );
+    assert!(
+        unknown(row).contains(":5:3: Browser press draft"),
+        "a lost page ends the test: {row}"
+    );
+}
+
+#[test]
+fn a_checkpoint_names_the_viewport_and_the_reloads() {
+    let steps = ["", "  resize 844x390\n", "  resize 390x844\n", "  reload\n"];
+    let suite: String = (steps.iter().enumerate())
+        .map(|(n, step)| format!("test \"{n}\":\n{step}  expect text \"draft\" == \"new\"\n"))
+        .collect();
+    let ran = run(
+        APP,
+        manifest(),
+        &(suite.clone() + &suite.replace("test \"", "test \"again ")),
+    );
+    let points: Vec<_> = (ran.rows.iter())
+        .map(|row| {
+            row["checkpoint"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{row}"))
+        })
+        .collect();
+    let (first, again) = points.split_at(steps.len());
+    assert_eq!(first, again);
+    let distinct: std::collections::BTreeSet<_> = first.iter().collect();
+    assert_eq!(distinct.len(), steps.len(), "{first:?}");
+}
+
+/// The page removes or replaces the node after the check has found it.
+#[test]
+fn a_name_belongs_to_a_node_that_the_page_still_shows() {
+    let real = include_str!("../../helper.mjs").replace(
+        "'../../tools/browser/launch.mjs'",
+        &json!(contract::root::checkout().join("tools/browser/launch.mjs")).to_string(),
+    );
+    let lookup = "    const {result:{objectId}}=await call('Runtime.evaluate',{expression:`${surface}.node(${id})`});\n";
+    assert_eq!(real.matches(lookup).count(), 1);
+    let app = r#"component App:
+  view:
+    column:
+      button "Save" testId="save"
+"#;
+    let manifest = json!({"name":"Name","app":{"id":"example.name","name":"Name"}});
+    let suite = "test \"name\":\n  expect name \"save\" == \"Save\"\n";
+    let remove = "document.querySelector('[data-testid=save]')?.remove()";
+    let replace = "if(!self.moved){self.moved=true;const old=document.querySelector('[data-testid=save]');old.replaceWith(old.cloneNode(true));}";
+    let failures = &|change: &str, before: bool| {
+        let change = format!("    await evaluate({});\n", json!(change));
+        let changed = match before {
+            true => change + lookup,
+            false => lookup.to_owned() + &change,
+        };
+        let script = real.replacen(lookup, &changed, 1);
+        let files = [("app.test.contract", suite)];
+        let ran = run_with(
+            &script,
+            app,
+            manifest.clone(),
+            &files,
+            &["app.test.contract"],
+        );
+        let [row] = &ran.rows[..] else {
+            panic!("{:?}", ran.rows)
+        };
+        assert!(row["unknown"].is_null(), "{row}");
+        row["failures"].clone()
+    };
+    std::thread::scope(|scope| {
+        for before in [true, false] {
+            scope.spawn(move || {
+                let gone = failures(remove, before);
+                assert!(
+                    gone[0]
+                        .as_str()
+                        .is_some_and(|why| why.contains("no node has test ID")),
+                    "{gone}"
+                );
+            });
+            scope.spawn(move || assert_eq!(failures(replace, before), json!([])));
+        }
+    });
+}
+
+/// The place and the words of each error, as the author's files have them.
+fn errors(findings: &[exact_diag::Diagnostic]) -> Vec<(&str, usize, &str)> {
+    let errors = findings.iter().filter(|f| f.id != "verify.incomplete");
+    errors
+        .map(|f| {
+            let at = f.range.as_ref().unwrap_or_else(|| panic!("{f:?}"));
+            (at.file.as_str(), at.line, f.message.as_str())
+        })
+        .collect()
+}
+
+const UNPUBLISHABLE: &str = r#"type Seen = { count: number }
+component App:
+  resource installed = exactActivities() as shape Seen
+  view:
+    column:
+      text `${installed.count}` testId="draft"
+      canvas surface=paint(1) width=40 height=40
+"#;
+
+const UNPROVIDED: &str = "`installed` reads `exactActivities`, which the web does not provide";
+const UNDRAWN: &str =
+    r#"surface "paint" has no drawer. Name its Rust type under "surfaces" in app.json."#;
+
+#[test]
+fn a_refused_web_build_reports_each_error_once_at_its_line() {
+    let suite = "test \"one\":\n  expect text \"draft\" == \"new\"\n";
+    let suites = [("a.test.contract", suite), ("b.test.contract", suite)];
+    let manifest = json!({"name":"Test","app":{"id":"example.test","name":"Test"}});
+    let ran = run_files(UNPUBLISHABLE, manifest.clone(), &suites);
+    let refused = [
+        ("app.contract", 3, UNPROVIDED),
+        ("app.contract", 7, UNDRAWN),
+    ];
+    assert_eq!(errors(&ran.findings), refused);
+    assert_eq!(ran.rows.len(), 2);
+    for row in &ran.rows {
+        assert!(
+            unknown(row).ends_with("the web build refused the app, so no page opened"),
+            "{row}"
+        );
+    }
+
+    // `exact open web` has one message for all of it.
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), UNPUBLISHABLE).unwrap();
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let helper = installed_helper().unwrap();
+    let Err(why) = Web::start(app.path(), scratch.path(), "web", &helper) else {
+        panic!("the web build accepted the app")
+    };
+    for (_, line, message) in refused {
+        let line = format!("/app.contract:{line}:");
+        let mut lines = why.lines();
+        assert!(
+            lines.any(|l| l.contains(&line) && l.ends_with(message)),
+            "{why}"
+        );
+    }
+    assert!(!why.contains("Diagnostic {"), "{why}");
+}
+
+/// A component is built from a copy, whose import paths have another length.
+#[test]
+fn a_refused_component_is_reported_in_its_own_file() {
+    let card = r#"use Plain from "../parts/plain.contract"
+component Card:
+  view:
+    column:
+      Plain()
+      canvas surface=paint(1) width=40 height=40
+test "card":
+  expect text "draft" == "new"
+"#;
+    let plain = "component Plain:\n  view:\n    canvas surface=wash(1) width=40 height=40\n";
+    let files = [
+        ("cards/card.contract", card),
+        ("parts/plain.contract", plain),
+    ];
+    let ran = run_targets(APP, manifest(), &files, &["cards/card.contract"]);
+    let own = |name: &str| {
+        let mut found = ran.findings.iter().filter_map(|f| f.range.as_ref());
+        found.find(|at| at.file == name).cloned()
+    };
+    for (name, text) in files {
+        let at = own(name).unwrap_or_else(|| panic!("{name}: {:?}", ran.findings));
+        assert!(text[at.start..at.end].starts_with("canvas"), "{at:?}");
+    }
+}
+
 /// The build of a component file checks each web file against the file it replaces, whose own
 /// imports it does not load (LLP 1091).
 #[test]
@@ -273,7 +493,7 @@ test "undeclared":
         .collect();
     assert_eq!(failures, [0, 2, 1, 0, 1], "{:?}", ran.rows);
     let undeclared = ran.rows[4]["failures"][0].as_str().unwrap();
-    assert!(undeclared.contains(r#"17:3: fail call names undeclared app source "pay""#));
+    assert!(undeclared.starts_with(r#"fail call names undeclared app source "pay""#));
     let missing = ran.rows[1]["failures"][0].as_str().unwrap();
     assert!(missing.contains("No reply for GET https://api.example.com/news"));
 }
@@ -373,7 +593,7 @@ component App:
 
 /// The real helper serves a test publication without a browser until its first launch.
 #[test]
-fn a_missing_text_file_answers_404() {
+fn a_missing_file_answers_404() {
     use std::io::Read;
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
@@ -395,15 +615,20 @@ fn a_missing_text_file_answers_404() {
     let resources: Value =
         serde_json::from_slice(&std::fs::read(web.dir.join("resources.json")).unwrap()).unwrap();
     assert!(resources["browser"].is_null(), "{resources}");
-    let status = |tag: &str| {
+    let status = |path: &str| {
         let port = resources["port"].as_u64().unwrap() as u16;
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(stream, "GET /exact-texts/{tag}.json HTTP/1.0\r\n\r\n").unwrap();
+        write!(stream, "GET {path} HTTP/1.0\r\n\r\n").unwrap();
         let mut reply = String::new();
         stream.read_to_string(&mut reply).unwrap();
         reply.split(' ').nth(1).unwrap().to_owned()
     };
-    assert_eq!([status("fr"), status("de")], ["200", "404"]);
+    let paths = [
+        "/exact-texts/fr.json",
+        "/exact-texts/de.json",
+        "/drawers/none.wasm",
+    ];
+    assert_eq!(paths.map(status), ["200", "404", "404"]);
     let closed = web.send(Record::Close).result;
     assert!(matches!(closed, Ok(Answered::Closed)), "{closed:?}");
 }

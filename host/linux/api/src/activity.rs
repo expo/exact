@@ -171,7 +171,7 @@ fn admit_drawing(
 ) -> Result<(), String> {
     let services = live::check_services(
         owner,
-        providers,
+        live::Drawers::Linked(providers),
         bundled_page,
         true,
         installed,
@@ -834,8 +834,10 @@ fn admit(
     _installed: Option<&delivery::Identity>,
     push: Option<&str>,
 ) -> Result<(), String> {
+    super::presenter::refuse_close(p)?;
     #[cfg(feature = "activity-queries")]
-    let services = queries.then(|| live::services(p, &[], false, true, _installed));
+    let services =
+        queries.then(|| live::services(p, live::Drawers::Linked(&[]), false, true, _installed));
     #[cfg(not(feature = "activity-queries"))]
     let services = queries.then(|| Err("missing Linux query presenter".into()));
     validate(entries, p, push, services)?;

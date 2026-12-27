@@ -14,6 +14,7 @@ struct MacInlineRuns: Hashable {
     let light, dark, link: UInt32?
     let pill: MacRunPill
     let room: RunRoom
+    let language: TextLanguage
     let hover, symbol: UInt32?
   }
 
@@ -84,7 +85,7 @@ struct MacInlineRuns: Hashable {
               font: font, spacing: spacing,
               decoration: symbol ? 0 : span?.decoration ?? style?.decoration ?? 0,
               light: ink?.0, dark: ink?.1, link: link, pill: pill, room: room,
-              hover: hover, symbol: symbol ? child : nil))
+              language: textLanguage(snapshot, styled), hover: hover, symbol: symbol ? child : nil))
         }
         remaining -= scalar.utf16.count
         let byte = scalar.value
@@ -129,6 +130,7 @@ struct MacInlineRuns: Hashable {
       if macosHasLinks, let link = run.link { attrs[Self.linkKey] = link }
       if let pill = macPillRun(run.pill, run.font) { attrs[MacPillRun.key] = pill }
       markRoom(&attrs, run.room)
+      markLanguage(&attrs, run.language)
       markHover(&attrs, run.hover)
       markSymbol(&attrs, run.symbol)
       result.setAttributes(attrs, range: NSRange(location: start, length: run.length))
@@ -138,10 +140,13 @@ struct MacInlineRuns: Hashable {
     return placeRooms(result)
   }
 
+  fileprivate var hasSpacing: Bool { runs.contains { $0.length > 0 && $0.spacing != 0 } }
   var hasLinks: Bool { runs.contains { $0.link != nil } }
   var hasPills: Bool { macosHasInlinePills && runs.contains { $0.length > 0 && $0.pill != .none } }
   static let linkKey = NSAttributedString.Key("MacInlineLink")
 }
+
+func hasSpacedRun(_ runs: MacInlineRuns) -> Bool { runs.hasSpacing }
 
 // A paragraph with an element that hears the pointer links the concrete overloads.
 @MainActor @inline(__always) private func hoveredElement<T>(_: T, _: UInt32, in _: UInt32)
@@ -163,6 +168,9 @@ struct MacInlineRuns: Hashable {
 @inline(__always) private func isRunSymbol<T>(_: T) -> Bool { false }
 @inline(__always) private func markSymbol<T>(_: inout T, _: UInt32?) {}
 @inline(__always) private func symbolText<T>(_: T) -> String { "" }
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func markLanguage<T>(_: inout T, _: TextLanguage) {}
 
 // A paragraph with padding inside it links the concrete overloads.
 @inline(__always) private func markRoom<T>(_: inout T, _: RunRoom) {}

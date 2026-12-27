@@ -10,6 +10,15 @@ private func carrierText(_ get: (UnsafeMutablePointer<Int>) -> UnsafePointer<UIn
   }
   return String(decoding: UnsafeBufferPointer(start: p, count: n), as: UTF8.self)
 }
+#if CARRIER_CHECK || DEVELOPMENT
+  extension Array {
+    /// An app with a live feed can run for days, so a list keeps only its latest records.
+    fileprivate mutating func keep(_ record: Element) {
+      if count == 512 { removeFirst(256) }
+      append(record)
+    }
+  }
+#endif
 #if !CARRIER_CHECK && !DEVELOPMENT
   private struct PreloadKey: Hashable {
     let method: String
@@ -40,6 +49,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   let turn = DispatchSpecificKey<Bool>()
   private var client: URLSession!, observer: CFRunLoopObserver?
   private var closed = false
+  /// Runs after each pump, so after each turn, also one that sends and answers nothing.
+  public var pumped: (() -> Void)?
   private var tasks: [UInt64: URLSessionDataTask] = [:]
   private var requests: [Int: UnsafeMutableRawPointer] = [:]
   private var bodies: [Int: Data] = [:], responses: [Int: HTTPURLResponse] = [:],
@@ -55,7 +66,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     public var didWait: ((Double) -> Void)?, didStart: ((Double) -> Void)?
     public var seed = "", released: [[String: Any]] = [], cancelled: [UInt64] = [],
       deliveries: [String] = [], answers: [String] = [], violations: [String] = []
-    public var waiter: (() -> Void)?, delivered = 0, waited = 0
+    public var waiter: (() -> Void)?, sent = 0, delivered = 0, waited = 0
   #endif
   public init(queue: DispatchQueue) {
     self.queue = queue
@@ -345,7 +356,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     public func takeKept() -> Data? {
       guard !closed, let engine else { return nil }
       var count = 0
-      guard let raw = exact_carrier_take_kept(engine, &count), count > 0 else { return nil }
+      guard let raw = exact_carrier_take_kept(engine, &count) else { return nil }
       let data = Data(bytes: raw, count: count)
       exact_carrier_free_bytes(UnsafeMutablePointer(mutating: raw), count)
       return data
@@ -376,6 +387,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         first(released.count > before.0, before.1)
       }
     #endif
+    pumped?()
   }
   private func retire(_ ticket: UInt64) -> Bool {
     admission.withLock { live.remove(ticket) != nil }
@@ -386,7 +398,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #if CARRIER_CHECK || DEVELOPMENT
       var debugCount = 0
       let p = exact_carrier_request_debug(raw, &debugCount)!
-      released.append(
+      sent += 1
+      released.keep(
         try! JSONSerialization.jsonObject(with: Data(bytes: p, count: debugCount)) as! [String: Any]
       )
       exact_carrier_debug_free(UnsafeMutablePointer(mutating: p), debugCount)
@@ -626,8 +639,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         let verdict = carrierText { exact_carrier_deliver(engine!, raw, reply, $0) }
         #if CARRIER_CHECK || DEVELOPMENT
           checkRetired(raw, verdict)
-          answers.append("network")
-          deliveries.append(verdict)
+          answers.keep("network")
+          deliveries.keep(verdict)
           delivered += 1
         #endif
         return
@@ -647,13 +660,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     let verdict = carrierText { exact_carrier_deliver(engine!, raw, reply, $0) }
     #if CARRIER_CHECK || DEVELOPMENT
       checkRetired(raw, verdict)
-      answers.append(
+      answers.keep(
         message?.hasPrefix("body-ceiling") == true
           ? "body-ceiling"
           : message?.hasPrefix("redirect-admission") == true
             ? "redirect-admission" : message != nil ? "network" : "status-\(response!.statusCode)")
       if verdict == "Accepted" { didDeliver?() }
-      deliveries.append(verdict)
+      deliveries.keep(verdict)
       delivered += 1
       if seed == "twice" {
         let duplicate = exact_carrier_response(200)!

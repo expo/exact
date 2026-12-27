@@ -83,6 +83,12 @@ fn tab_stop_publications() {
         ),
         ("local-widgets", include_str!("widgets.contract").into()),
         ("local-keyed-widgets", KEYED_WIDGETS.into()),
+        ("local-wrapped-tabs", WRAPPED_TABS.into()),
+        ("local-fragment-wrapped", WRAPPED_TABS.into()),
+        (
+            "local-wrapped-groups",
+            include_str!("wrapped-groups.contract").into(),
+        ),
         (
             "local-fragment-widgets",
             KEYED_WIDGETS.replace(" keydown=hear", ""),
@@ -130,7 +136,8 @@ fn tab_stop_publications() {
                         "local-fragment"
                         | "local-fragment-live"
                         | "local-fragment-recovery"
-                        | "local-fragment-widgets" => Some("mount".into()),
+                        | "local-fragment-widgets"
+                        | "local-fragment-wrapped" => Some("mount".into()),
                         "local-fragment-second" => Some("second".into()),
                         _ => None,
                     },
@@ -231,6 +238,20 @@ const LIVE: &str = r#"component App
       text lastKey testId="last-key"
 "#;
 
+const WRAPPED_TABS: &str = r#"component App:
+  state heard = 0
+  action hear(key: string):
+    heard = heard + 1
+  view:
+    main:
+      column keydown=hear:
+        row role="tablist" aria-label="Views":
+          button "One" role="tab" testId="tab-one"
+          button "Two" role="tab" testId="tab-two"
+          button "Three" role="tab" testId="tab-three"
+      text heard.toString() testId="heard"
+"#;
+
 fn wake_popover() -> String {
     // Enough handlers to put the home page above the deferred activation threshold.
     let mut source = String::from(
@@ -324,6 +345,9 @@ const KEYED_WIDGETS: &str = r#"component App:
       row role="toolbar" aria-label="Supplied":
         button "Three" testId="three"
         button "Four" testId="four"
+      column role="menu" aria-label="File":
+        button "Open" role="menuitem" testId="open"
+        button "Save" role="menuitem" testId="save"
       text heard testId="heard"
 "#;
 

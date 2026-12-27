@@ -6,7 +6,7 @@ use crate::{root, Result};
 use exact_core_plan::host_facts::PRODUCTION;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SessionArchive {
     pub field_defaults: bool,
     pub functions: bool,
@@ -24,15 +24,21 @@ pub(super) struct SessionArchive {
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
+    pub app_secrets: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub suggestions: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub key_routes: bool,
     pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
+    pub access_options: bool,
+    pub access_focus: bool,
     pub press_detail: bool,
+    pub apple_backdrop: bool,
+    pub modal_panels: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
@@ -89,15 +95,21 @@ impl SessionArchive {
             app_http: false,
             app_upload: false,
             app_download: false,
+            app_secrets: false,
             select_control: crate::selection::select_control(plan, false, false),
             live_options: exact_core_plan::select_mounts(plan).next().is_some(),
+            suggestions: crate::selection::suggestions(plan),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
+            access_options: exact_core_plan::access_options(plan),
+            access_focus: crate::selection::accessibility_focus(plan),
             press_detail: plan.reads_mouse_record(),
+            apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
+            modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
             background_layers: crate::selection::background_layers(plan),
@@ -106,12 +118,12 @@ impl SessionArchive {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: exact_origin_state::time::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
-            activities: exact_core_plan::host_facts::reads_push_start(plan),
+            activities: exact_core_plan::uses_activities(plan),
         };
         (archive != Self::default()).then_some(archive)
     }
 
-    fn recipe(
+    pub(super) fn recipe(
         self,
         base: &str,
         target: &str,
@@ -192,7 +204,15 @@ impl SessionArchive {
         for (needed, suffix, flag) in [
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
+            (self.access_options, "-access", "exact_access_options"),
+            (self.access_focus, "-access-focus", "exact_access_focus"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
+            (
+                self.apple_backdrop,
+                "-apple-backdrop",
+                "exact_apple_backdrop",
+            ),
+            (self.modal_panels, "-modal-panels", "exact_popovers"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
             (
                 self.popover_anchor,
@@ -208,12 +228,14 @@ impl SessionArchive {
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
             (self.app_download, "-download", "exact_app_download"),
+            (self.app_secrets, "-secrets", "exact_app_secrets"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),
             (self.context_events, "-context", "exact_context_events"),
             (self.select_control, "-select", "exact_select_control"),
             (self.live_options, "-live-options", "exact_live_options"),
+            (self.suggestions, "-suggestions", "exact_suggestions"),
             (self.switch_control, "-switch", "exact_switch_control"),
             (self.grouped_rows, "-grouped", "exact_grouped_rows"),
             (

@@ -89,7 +89,7 @@ pub use payload::{
     handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,
     handler_signature, is_handler, HANDLERS,
 };
-pub use selection::{event_hands, event_record};
+pub use selection::{event_hands, event_record, optional_field, OPTIONAL_EVENT_FIELDS};
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
 pub mod strings;
@@ -271,8 +271,8 @@ pub struct Shapes {
     pub(crate) expanded_comparison: Option<Arc<AtomicBool>>,
     /// Expression spans where a number-carried `Id<T, number>` widens to string.
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
-    /// Set by a read of each of `selection::POINTER_FIELDS` (`selection::drop_unread_pointer`).
-    pub(crate) reads_pointer: Arc<[AtomicBool; selection::POINTER_FIELDS.len()]>,
+    /// Set by a read of each of `selection::OPTIONAL_EVENT_FIELDS` (`selection::drop_unread_fields`).
+    pub(crate) reads_optional: Arc<[AtomicBool; selection::OPTIONAL_EVENT_FIELDS.len()]>,
     /// Set by reads of the built-in `ExactTime`'s optional fields; `None` when the app
     /// declares the record itself.
     pub(crate) reads_clock: Option<Arc<selection::ClockReads>>,
@@ -318,8 +318,8 @@ impl Shapes {
 
     /// A field's position and borrowed type in a shape.
     pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
-        if let Some(field) = selection::pointer_field(shape, name) {
-            self.reads_pointer[field].store(true, Ordering::Relaxed);
+        if let Some(field) = selection::optional_field(shape, name) {
+            self.reads_optional[field].store(true, Ordering::Relaxed);
         }
         selection::read_clock(self, shape, name);
         records::field(self, shape, name)
@@ -684,6 +684,33 @@ impl Types {
     }
 }
 
+/// `exactGeometry("words", threshold=0.5)`: the share of a row that has to show before
+/// `scroll.visibleKeys` holds its key. Hosts read it from the plan before the first frame, so it
+/// is a literal.
+fn geometry_threshold(arg: &Expr, index: usize) -> Result<Ty, TypeError> {
+    let literal = match arg {
+        Expr::NamedArg(name, value, _) if index == 1 && name == "threshold" => match **value {
+            Expr::Number(share, _) => Some(share),
+            _ => None,
+        },
+        _ => {
+            return err(
+                "type-geometry-argument",
+                "after the element's id, `exactGeometry` takes one more argument, by its name: `threshold=0.5`, the share of a row that has to show before `scroll.visibleKeys` holds its key",
+                arg.span(),
+            )
+        }
+    };
+    if literal.is_some_and(|share| (0.0..=1.0).contains(&share)) {
+        return Ok(Ty::Number);
+    }
+    err(
+        "type-geometry-threshold",
+        "`threshold` is a number from 0 to 1 written in place, such as `threshold=0.5` for half of a row. Without it, any part of a row counts",
+        arg.span(),
+    )
+}
+
 /// A source's argument. The seam's signature (LLP 1027 D2) is built from
 /// the call sites, so a literal `[]` or `none` (or `some(…)` of one) passed
 /// to a source with no declared parameter to type it has nothing to complete
@@ -705,6 +732,9 @@ pub(crate) fn source_argument(
             Expr::Some(inner, _) => untyped_literal(inner),
             _ => false,
         }
+    }
+    if source == "exactGeometry" && index > 0 {
+        return geometry_threshold(arg, index);
     }
     if let Expr::NamedArg(_, _, span) = arg {
         if !shapes.declared_sources.contains_key(source) {
@@ -1114,7 +1144,7 @@ fn check_with_sites(
     contract_syntax::hygiene(&mut expanded, file);
     let holes = sink.holes;
     if sink.errors.is_empty() {
-        selection::drop_unread_pointer(&mut types.shapes);
+        selection::drop_unread_fields(&mut types.shapes);
         selection::drop_unread_clock(&mut types.shapes);
         (
             Ok(Checked {

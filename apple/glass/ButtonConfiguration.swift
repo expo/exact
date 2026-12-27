@@ -18,6 +18,7 @@ enum ButtonImageKey: Equatable {
 
 struct ButtonFaceOverride: Equatable {
   static let borderedProminent: UInt32 = 8
+  static let prominentGlass: UInt32 = 10
 
   var style: UInt32 = 0
   var controlSize: UInt32 = 0
@@ -58,6 +59,7 @@ struct ButtonFaceSignature: Equatable {
   let legibilityWeight: UILegibilityWeight
   let image: ButtonImageKey
   var subtitle: AnyHashable?
+  var keepsInk = false
   #if TEXT_STYLES
     var textStyle: ExactSceneTextStyle?
     static func == (l: Self, r: Self) -> Bool {
@@ -65,7 +67,8 @@ struct ButtonFaceSignature: Equatable {
         l.isSelected == r.isSelected, l.isRtl == r.isRtl, l.title == r.title,
         l.titleFont == r.titleFont, l.titleInk == r.titleInk,
         l.contentSizeCategory == r.contentSizeCategory,
-        l.legibilityWeight == r.legibilityWeight, l.image == r.image, l.subtitle == r.subtitle
+        l.legibilityWeight == r.legibilityWeight, l.image == r.image, l.subtitle == r.subtitle,
+        l.keepsInk == r.keepsInk
       else { return false }
       guard let a = l.textStyle, let b = r.textStyle else {
         return l.textStyle == nil && r.textStyle == nil
@@ -115,7 +118,7 @@ private func platformConfiguration(_ style: UInt32) -> UIButton.Configuration {
   case 9:
     if #available(iOS 26.0, *) { return .glass() }
     return .bordered()
-  case 10:
+  case ButtonFaceOverride.prominentGlass:
     if #available(iOS 26.0, *) { return .prominentGlass() }
     return .borderedProminent()
   case 11:
@@ -170,7 +173,7 @@ func applyButtonFaceOverrides(
   if face.flags & (1 << 4) != 0 {
     config.imagePadding = CGFloat(face.imagePadding)
   }
-  if face.flags & 0xF != 0 {
+  if face.cornerStyle != 7 && face.flags & 0xF != 0 {
     var insets = config.contentInsets
     if face.flags & 1 != 0 { insets.top = CGFloat(face.insetTop) }
     if face.flags & 4 != 0 { insets.bottom = CGFloat(face.insetBottom) }
@@ -191,7 +194,7 @@ func applyButtonFaceOverrides(
   case 2: config.cornerStyle = .small
   case 3: config.cornerStyle = .medium
   case 4: config.cornerStyle = .large
-  case 5: config.cornerStyle = .capsule
+  case 5, 7: config.cornerStyle = .capsule
   case 6:
     config.cornerStyle = .fixed
     config.background.cornerRadius = CGFloat(face.cornerRadius)
@@ -239,7 +242,7 @@ func applyButtonImage(
         (deco, kern) = (textRow.decoration, textRow.spacing)
         hasFontDelta =
           explicitFont == nil
-          && (textRow.weight != 0 || textRow.slant != 0 || textRow.numeric != 0
+          && (textRow.weight != 0 || textRow.slant != 0 || textRow.numeric & 7 != 0
             || textRow.family != 0)
         customFamilyFont = textRow.family != 0 ? familyFont() : nil
       #else
@@ -283,6 +286,41 @@ func applyButtonTitleAttributes(
     if kern != 0 { out.uiKit.kern = CGFloat(kern) }
     return out
   }
+}
+
+/// Layout measures a title in the system font of its size. UIKit's text styles have the same
+/// glyphs, but at large sizes UIKit hyphenates a word that is wider than the button, and the title
+/// would need more lines than layout counted. Only the text style changes: the face, the slant and
+/// the figures stay. The system font has the weight of the Bold Text setting, but not the one that
+/// a view's own `legibilityWeight` gives a text style, so such a view keeps UIKit's font.
+@MainActor
+func measuredTitleFont(_ font: UIFont, _ traits: UITraitCollection) -> UIFont {
+  hasSettingsWeight(traits) ? withoutTextStyle(font) : font
+}
+
+@MainActor
+func applyMeasuredTitleFont(_ config: inout UIButton.Configuration, _ traits: UITraitCollection) {
+  guard hasSettingsWeight(traits) else { return }
+  config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+    var out = incoming
+    if let font = incoming.uiKit.font { out.uiKit.font = withoutTextStyle(font) }
+    return out
+  }
+}
+
+@MainActor
+private func hasSettingsWeight(_ traits: UITraitCollection) -> Bool {
+  (traits.legibilityWeight == .bold) == UIAccessibility.isBoldTextEnabled
+}
+
+private func withoutTextStyle(_ font: UIFont) -> UIFont {
+  let (old, size) = (font.fontDescriptor, font.pointSize)
+  let style = old.object(forKey: .textStyle) as? String
+  guard style?.hasPrefix("UICTFontTextStyle") == true else { return font }
+  let italic = old.symbolicTraits.contains(.traitItalic)
+  let system = italic ? UIFont.italicSystemFont(ofSize: size) : .systemFont(ofSize: size)
+  guard let plain = system.fontDescriptor.object(forKey: .textStyle) else { return font }
+  return UIFont(descriptor: old.addingAttributes([.textStyle: plain]), size: size)
 }
 
 #if VISUAL_STYLE

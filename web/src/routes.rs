@@ -354,7 +354,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || (split::selected(plan) || crate::route_window::enabled(plan))
                 && !plan.handlers.is_empty()
             || crate::admission::live(plan)
-            || crate::window_mode::enabled(plan)
+            || crate::window_mode::repaints(plan)
             || has_pattern_shell(plan)
             || !plan.query_params.is_empty()
             || !plan.route_guards.is_empty()
@@ -629,8 +629,9 @@ pub(crate) fn session_state(plan: &Plan) -> bool {
         || crate::admission::live(plan)
         || joined(plan)
         || crate::drawing::Drawings::any_surface(plan)
-        || crate::window_mode::enabled(plan)
+        || crate::window_mode::repaints(plan)
         || crate::app_data::esm::enabled(plan)
+        || enabled(plan) && sources::failures(plan).message
         || plan.router.is_some() && moving_stack(plan)
         || enabled(plan) && reached(plan).stack && reached(plan).depth
         || (plan.router.is_some()
@@ -1008,6 +1009,13 @@ fn record_key(plan: &Plan) -> serde_json::Value {
 
 pub(crate) use kept::scope_key;
 
+/// Whether a visit that the history restores can show other pages than its document, or give one
+/// of them other state: the view draws the visits below the top one, or a page keeps its state.
+pub(crate) fn reopens(plan: &Plan) -> Result<bool, String> {
+    let several = crate::regions::draws_stack(plan) || crate::regions::every_tab(plan);
+    Ok(several || scope_key(plan)?.1)
+}
+
 pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
     plan.router.is_some()
         && (development || enabled(plan) || moving_stack(plan))
@@ -1134,7 +1142,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let after_history = defers_until_stamp(plan, options.data_module);
     let timed = after_history && !plan.timers.is_empty();
     let source = select_template(&source, "timed-commit", timed);
-    let native = ops.shorten || plan.facts.development;
+    // `navigate(url)` of an embedded app can return to a page below without any action.
+    let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
     let source = select_template(&source, "field-blur", !blur.is_empty());
@@ -1169,6 +1178,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
     let source = select_template(&source, "answers", sources::drops_answers(plan));
+    let source = select_template(&source, "guard-reset", refusable_tabs(plan));
     let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
     // A guard drops the refused visit before it opens the page that it names.

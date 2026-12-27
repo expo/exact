@@ -57,6 +57,7 @@ fn button_custom_face_binding(p: &Plan, b: &BindingsRow) -> bool {
         | StyleId::FontFamily
         | StyleId::FontStyle
         | StyleId::FontVariantNumeric
+        | StyleId::FontVariantCaps
         | StyleId::LetterSpacing
         | StyleId::LineHeight => true,
         StyleId::FlexDirection => {
@@ -148,6 +149,83 @@ pub fn needs_button_face(p: &Plan, active_style: impl Fn(&BindingsRow) -> bool) 
                             .any(|b| written_style(&b).is_some_and(caption_style)))
         },
     )
+}
+
+/// Whether the title of a native button can shrink to its box.
+pub fn shrinking_titles(p: &Plan) -> bool {
+    use exact_core::style_ir::{literal, StylePropId, StyleValue};
+    let full_size = |v: exact_plan::Value| {
+        let fit = literal::value(StylePropId::TEXT_FIT, literal::Literal::Str(v.as_str()?));
+        (fit == Some(StyleValue::Factor(100_f32.to_bits()))).then_some(())
+    };
+    let shrinks = |node: &NodesRow| {
+        node_bindings(p, node).any(|b| {
+            b.is_style(StyleId::Fit) && crate::binding_closed_values(p, &b, full_size).is_none()
+        })
+    };
+    let buttons: Vec<_> = p.nodes.iter().map(|node| button(p, &node)).collect();
+    let own = |(node, native): (NodesRow, &bool)| *native && shrinks(&node);
+    p.nodes.iter().zip(&buttons).any(own)
+        || buttons.contains(&true)
+            && any_button_child(
+                &crate::Mounts::new(p, &mut Default::default()),
+                |owner, child, _| buttons[owner] && shrinks(child),
+            )
+}
+
+/// Whether each title of this native button, or of the one around this text, is one line that
+/// UIKit and AppKit can shrink. Neither shrinks a title over a subtitle.
+#[cfg(exact_text_fit)]
+pub(crate) fn shrinks_title(p: &Plan, id: NodesId) -> bool {
+    let target = p.node(id);
+    let owner = if button(p, &target) {
+        id
+    } else {
+        match enclosing(p, id) {
+            Some(at) if button(p, &p.node(at)) => at,
+            _ => return false,
+        }
+    };
+    // `None` where the node leaves the lines to the button.
+    let one_line = |node: &NodesRow| {
+        let spaces = node_bindings(p, node).filter(|b| b.is_style(StyleId::WhiteSpace));
+        spaces.last().map(|b| {
+            crate::style_selection::unthemed_literal(p, &b)
+                .is_some_and(|v| v.as_str() == Some("nowrap"))
+        })
+    };
+    let node = p.node(owner);
+    let own = one_line(&node);
+    let stacks = node_bindings(p, &node).any(|b| {
+        written_style(&b) == Some(StyleId::FlexDirection) && b.direct_text(p) != Some("row")
+    });
+    // Two captions can appear together unless they take different arms of the same choice.
+    let arms = |arm| core::iter::successors(arm, |&a| p.region(p.arm(a).region).arm);
+    let alternatives =
+        |a, b| arms(a).any(|x| arms(b).any(|y| x != y && p.arm(x).region == p.arm(y).region));
+    let mut titles = Vec::new();
+    let mut cache = Default::default();
+    let refused = any_button_child(&crate::Mounts::new(p, &mut cache), |at, child, _| {
+        if at != owner.0 as usize || child.node_type != NodeType::Text as u8 {
+            return false;
+        }
+        // Only the first nonblank caption styles a joined title. A limit on that
+        // caption stops applying when it goes blank. A button's own limit passes
+        // to the next caption, so check every caption that could come first.
+        let target_caption = id != owner && *child == target;
+        if (stacks || target_caption)
+            && titles.iter().any(|&(arm, _)| !alternatives(arm, child.arm))
+        {
+            return true;
+        }
+        let first = !titles.iter().any(|&(arm, nonblank)| {
+            nonblank && (arm.is_none() || arms(child.arm).any(|a| Some(a) == arm))
+        });
+        let nonblank = literal_text(p, child, PropId::Text).is_some_and(|s| !s.trim().is_empty());
+        titles.push((child.arm, nonblank));
+        (target_caption || id == owner && first) && one_line(child).or(own) != Some(true)
+    });
+    !titles.is_empty() && !refused
 }
 
 /// Which native buttons qualify for pre-captured `ButtonMetrics` (LLP 1258.004).

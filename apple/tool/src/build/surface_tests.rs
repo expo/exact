@@ -275,7 +275,7 @@ component Terminal(font: number):
         ("meter".into(), [call(&[])].into()),
         ("terminal".into(), terminal.into()),
     ]);
-    assert_eq!(calls(plan, map), expected);
+    assert_eq!(map.surface_calls(plan), expected);
 }
 
 #[test]
@@ -295,6 +295,9 @@ fn an_app_that_hears_only_its_surface_links_the_native_events() {
         ..Default::default()
     };
     assert!(!crate::selection::native_hints(&plan) && hooks.needs_native_hints(&plan));
+    // A canvas without listeners can be the only view in an app with no native events.
+    let silent = swift_hooks("WorldView", false, "true", "send(kind)");
+    assert!(!silent.contains("SceneNativeEvent") && !silent.contains("send(kind)"));
 }
 
 #[test]
@@ -330,4 +333,14 @@ component App:
         face("Mono-Italic.ttf", [400, 400], true),
     ];
     assert_eq!(given(plan, map).fonts, expected.concat());
+}
+
+#[test]
+fn a_record_keeps_a_name_with_a_space_whole() {
+    let record = "/out/lib.so: /app/src/lib.rs /my\\ app/bar.wgsl\n";
+    let files: Vec<_> = super::sources(record).collect();
+    assert_eq!(
+        files,
+        ["/app/src/lib.rs", "/my app/bar.wgsl"].map(Into::<PathBuf>::into)
+    );
 }

@@ -387,22 +387,36 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
             span: a.span,
         });
     }
-    if let Expr::Str(text, _) = &a.value {
-        if let Err(e) = exact_motion::gesture::parse_gesture_dsl(text) {
-            return Some(LowerError {
-                id: "lower-gesture-spec",
-                message: format!("`gesture` declaration refused: {e}"),
-                span: a.span,
-            });
-        }
+    gesture_error(&a.value, false).map(|e| LowerError {
+        id: "lower-gesture-spec",
+        message: format!("`gesture` declaration refused: {e}"),
+        span: a.span,
+    })
+}
+
+/// The first refusal among the literals that a gesture is or chooses from. A choice can be an
+/// empty text, which is no gesture.
+fn gesture_error(value: &Expr, choice: bool) -> Option<exact_motion::gesture::GestureError> {
+    match value {
+        Expr::Str(text, _) if choice && text.is_empty() => None,
+        Expr::Str(text, _) => exact_motion::gesture::parse_gesture_dsl(text).err(),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => gesture_error(yes, true).or_else(|| gesture_error(no, true)),
+        Expr::EnumMatch { arms, .. } => arms.iter().find_map(|arm| gesture_error(&arm.body, true)),
+        _ => None,
     }
-    None
 }
 
 /// CSS sizing of an embedded document (LLP 1241).
 pub const FRAME_SIZING: &str = "frame-sizing";
 /// Reserved dataset key for frames that request the document's height.
 pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
+/// The boundary for cutting a replacement to its UTF-16 budget.
+pub const MAXLENGTH_BOUNDARY: &str = "-exact-maxlength-boundary";
 /// Opt into the web Markdown editor's block menu.
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
@@ -411,11 +425,35 @@ pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
 pub const PAN_START: &str = "-exact-pan-start";
 /// Reserved dataset key for the start of a layout pan.
 pub const PAN_START_KEY: &str = "exact-pan-start";
+/// Reserved dataset key of a `pan` with a condition. It is `none` while the pan is off and
+/// absent while it is on.
+pub const PAN_KEY: &str = "exact-pan";
+
+/// The value of [`PAN_KEY`] for `pan=(drawing ? none : move)`.
+fn pan_switch(a: &Attr) -> Option<Attr> {
+    let switch = contract_syntax::switched_handler(&a.name, &a.value).1?;
+    let (off, on) = (Expr::Str("none".into(), a.span), Expr::None(a.span));
+    let (yes, no) = if switch.off { (off, on) } else { (on, off) };
+    Some(Attr {
+        value: Expr::Ternary(
+            Box::new(switch.condition.clone()),
+            yes.into(),
+            no.into(),
+            a.span,
+        ),
+        ..a.clone()
+    })
+}
 
 /// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
     (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
     (BLOCK_HANDLES, BLOCK_HANDLES_KEY, BLOCK_HANDLES),
+    (
+        MAXLENGTH_BOUNDARY,
+        "exact-maxlength-boundary",
+        MAXLENGTH_BOUNDARY,
+    ),
     (PAN_START, PAN_START_KEY, PAN_START),
     (
         "::slider-track height",
@@ -488,6 +526,7 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
         BLOCK_HANDLES => value == "true",
+        MAXLENGTH_BOUNDARY => value == "grapheme",
         PAN_START => value == "auto" || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
@@ -552,7 +591,7 @@ pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
         || matches!(
             name,
-            "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES | PAN_START
+            "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES | MAXLENGTH_BOUNDARY | PAN_START
         )
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
@@ -643,6 +682,13 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
+        let pan = attrs.iter().find(|a| a.name == "pan").and_then(pan_switch);
+        if let Some(a) = &pan {
+            if let Some(sites) = &mut self.sites {
+                sites.pan_switch.get_or_insert(a.span);
+            }
+            words.push(a);
+        }
         for a in attrs.iter().filter(|a| custom(tag, &a.name)) {
             match self.check_custom(a, scope) {
                 Err(error) => self.errors.push(error),
@@ -650,7 +696,49 @@ impl Lowerer<'_> {
                 Ok(()) => {}
             }
         }
+        if let (Some(sites), "dialog") = (&mut self.sites, tag) {
+            sites.backdrops.extend(crate::sites::Backdrop::of(attrs));
+        }
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+            if a.name == MAXLENGTH_BOUNDARY {
+                let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
+                let field = tag == "textarea"
+                    || tag == "input"
+                        && match attr("type") {
+                            None => true,
+                            Some(Expr::Str(ty, _)) => {
+                                let ty = ty.to_ascii_lowercase();
+                                exact_kernel_style::control::maxlength_for_type(&ty, 0).is_some()
+                                    && (ty != "email"
+                                        || matches!(
+                                            attr("multiple"),
+                                            None | Some(Expr::Bool(false, _))
+                                        ))
+                            }
+                            _ => false,
+                        };
+                if self.profile == crate::Profile::Terminal
+                    || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos"))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "Remove `-exact-maxlength-boundary` to keep the usual UTF-16 limit, or target iOS or macOS.".into(),
+                        span: a.span,
+                    });
+                } else if !field
+                    || attr("maxlength").is_none()
+                    || !matches!(&a.value, Expr::Str(s, _) if part_value(MAXLENGTH_BOUNDARY, s))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Write `-exact-maxlength-boundary="grapheme"` on a `textarea` or a single-value text `input` with a fixed type and `maxlength`."#.into(),
+                        span: a.span,
+                    });
+                } else {
+                    words.push(a);
+                }
+                continue;
+            }
             if a.name == BLOCK_HANDLES {
                 let markdown = tag == "textarea"
                     && attrs.iter().any(|a| {
@@ -717,9 +805,6 @@ impl Lowerer<'_> {
                         span: a.span,
                     });
                     continue;
-                }
-                if let Some(sites) = &mut self.sites {
-                    sites.backdrop.get_or_insert(a.span);
                 }
             }
             if crate::part_colors::key(&a.name).is_some() {
@@ -811,6 +896,10 @@ impl Lowerer<'_> {
         for a in attrs {
             if a.name == "gesture" {
                 keyed.insert("exact-gesture", a);
+                continue;
+            }
+            if a.name == "pan" {
+                keyed.insert(PAN_KEY, a);
                 continue;
             }
             if let Some(key) = part_key(&a.name) {

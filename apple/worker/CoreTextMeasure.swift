@@ -122,7 +122,7 @@ final class WorkerCoreTextMeasurer {
   func resolveFont(_ style: ExactSceneResolvedStyle) -> CTFont {
     let key = FontKey(
       size: style.size.bitPattern, weight: style.weight, slant: style.slant,
-      family: style.family, numeric: style.numeric)
+      family: style.family, numeric: style.numeric & 7)
     if let hit = fonts[key] { return hit }
     let points = CGFloat(style.size)
     var resolved: CTFont
@@ -130,8 +130,12 @@ final class WorkerCoreTextMeasurer {
       self, style.family, points, style.weight, style.slant)
     {
       resolved =
-        style.numeric == 1
-        ? CTFontCreateCopyWithAttributes(custom, points, nil, Self.tabularDescriptor) : custom
+        style.numeric & 7 == 0
+        ? custom
+        : CTFontCreateCopyWithAttributes(
+          custom, points, nil,
+          CTFontDescriptorCreateWithAttributes(
+            [kCTFontFeatureSettingsAttribute: fontFeatures(style.numeric)] as CFDictionary))
     } else {
       let fixed = style.family == 5 || style.family == 6
       resolved =
@@ -143,7 +147,9 @@ final class WorkerCoreTextMeasurer {
         traits[kCTFontSymbolicTrait] = CTFontSymbolicTraits.traitItalic.rawValue
       }
       var attrs: [CFString: Any] = traits.isEmpty ? [:] : [kCTFontTraitsAttribute: traits]
-      if style.numeric == 1 { attrs[kCTFontFeatureSettingsAttribute] = Self.tabularFeature }
+      if style.numeric & 7 != 0 {
+        attrs[kCTFontFeatureSettingsAttribute] = fontFeatures(style.numeric)
+      }
       if !attrs.isEmpty {
         let descriptor = CTFontDescriptorCreateWithAttributes(attrs as CFDictionary)
         resolved = CTFontCreateCopyWithAttributes(resolved, points, nil, descriptor)
@@ -156,12 +162,6 @@ final class WorkerCoreTextMeasurer {
     fonts[key] = resolved
     return resolved
   }
-
-  private static let tabularFeature: [[CFString: Any]] = [
-    [kCTFontFeatureTypeIdentifierKey: 6, kCTFontFeatureSelectorIdentifierKey: 0]
-  ]
-  private static let tabularDescriptor: CTFontDescriptor = CTFontDescriptorCreateWithAttributes(
-    [kCTFontFeatureSettingsAttribute: tabularFeature] as CFDictionary)
 
   private static let weightStops: [CGFloat] = [-0.8, -0.6, -0.4, 0.0, 0.23, 0.3, 0.4, 0.56, 0.62]
 
@@ -205,7 +205,7 @@ final class WorkerCoreTextMeasurer {
     if !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1 {
       let run = runs[0]
       let start = Int(run.text_offset)
-      let len = Int(run.text_count)
+      let len = Int(wordCount(run, bytes))
       guard len > 0, start + len <= bytes.count else { return ExactSceneMetrics() }
       let rawSlice = UnsafeBufferPointer(rebasing: bytes[start..<(start + len)])
       let labelOffer: Float = nowrap || preserveNoWrap ? .infinity : offer
@@ -222,6 +222,7 @@ final class WorkerCoreTextMeasurer {
         if !alphabetic && normalized.count <= Self.previewLimit {
           var hash = Hasher()
           hash.combine(bytes: UnsafeRawBufferPointer(normalized))
+          hashLanguage(&hash, run, bytes)
           let font = FontKey(
             size: run.style.size.bitPattern, weight: run.style.weight, slant: run.style.slant,
             family: run.style.family, numeric: run.style.numeric)
@@ -259,7 +260,7 @@ final class WorkerCoreTextMeasurer {
         let host = workerLabelText(self, decoded, paragraph.whitespace)
         let text = host ?? decoded
         let ctFont = resolveFont(run.style)
-        var content = attributed(text, ctFont, run.style.spacing)
+        var content = inLanguage(attributed(text, ctFont, run.style.spacing), run, bytes)
         let fixedLH =
           fixedLH ?? workerNormalLine(self, &content, ctFont, field: paragraph.field != 0)
         let label = workerParagraph(self, content, paragraph.whitespace)
@@ -306,7 +307,9 @@ final class WorkerCoreTextMeasurer {
           fixedLH == nil
           ? label
           : workerParagraph(
-            self, attributed(text, ctFont, run.style.spacing, lineHeight: fixedLH),
+            self,
+            inLanguage(
+              attributed(text, ctFont, run.style.spacing, lineHeight: fixedLH), run, bytes),
             paragraph.whitespace)
         let result = measureMultilineAttr(
           combined: multiLabel, width: measureWidth, clamp: clamp,
@@ -323,13 +326,14 @@ final class WorkerCoreTextMeasurer {
       (maxAscender, maxNaturalLH) = (0, 0)
       for (index, run) in runs.enumerated() {
         let start = Int(run.text_offset)
-        let len = Int(run.text_count)
+        let len = Int(wordCount(run, bytes))
         guard len > 0, start + len <= bytes.count else { continue }
         let rawText = String(decoding: bytes[start..<(start + len)], as: UTF8.self)
         let ctFont = resolveFont(run.style)
         let (lh, asc) = Self.fontMetrics(ctFont, height)
         (maxNaturalLH, maxAscender) = (max(maxNaturalLH, lh), max(maxAscender, asc))
-        let source = attributed(rawText, ctFont, run.style.spacing, lineHeight: height)
+        let source = inLanguage(
+          attributed(rawText, ctFont, run.style.spacing, lineHeight: height), run, bytes)
         let part = atomRun(roomRun(source as NSAttributedString, index))
         CFAttributedStringReplaceAttributedString(
           combined, CFRange(location: CFAttributedStringGetLength(combined), length: 0), part)
@@ -510,10 +514,15 @@ func measureWorkerCoreText(
 ) {
   guard let ctx, let runs, let paragraph, let bytes, let output else { return }
   let measurer = Unmanaged<WorkerCoreTextMeasurer>.fromOpaque(ctx).takeUnretainedValue()
-  output.pointee = measurer.measure(
+  let metrics = measurer.measure(
     UnsafeBufferPointer(start: runs, count: count), paragraph.pointee,
     UnsafeBufferPointer(start: bytes, count: byteCount), width)
+  output.pointee = workerFieldBorder(measurer, metrics, paragraph.pointee)
 }
+// AppKit's field and text area have a border. Its answer stays outside the label cache.
+@inline(__always) private func workerFieldBorder<T: AnyObject>(
+  _: T, _ metrics: ExactSceneMetrics, _: ExactSceneMeasureParagraph
+) -> ExactSceneMetrics { metrics }
 @inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
 { nil }
 @inline(__always) private func workerSingleLabel<T: AnyObject>(
@@ -554,6 +563,17 @@ func measureWorkerCoreText(
 @inline(__always) private func resolveWorkerCustomFontHook<T: AnyObject>(
   _: T, _: UInt32, _: CGFloat, _: UInt32, _: UInt32
 ) -> CTFont? { nil }
+
+// An app with `lang` links the concrete overloads.
+@inline(__always) private func wordCount<T>(_ run: ExactSceneMeasureRun, _: T) -> UInt32 {
+  run.text_count
+}
+@inline(__always) private func hashLanguage<T>(
+  _: inout T, _: ExactSceneMeasureRun, _: UnsafeBufferPointer<UInt8>
+) {}
+@inline(__always) private func inLanguage<T>(
+  _ text: T, _: ExactSceneMeasureRun, _: UnsafeBufferPointer<UInt8>
+) -> T { text }
 
 // A text with inline atoms links the concrete overloads.
 @inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }

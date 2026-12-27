@@ -219,7 +219,7 @@ const MODULE_EVENTS: [&str; 9] = [
 /// The form-control props (LLP 1069.001, LLP 1069.002) a module's box has
 /// no use for. `checked` is refused on every tag but `input` before this
 /// runs (`controls::control`); it is listed so the set reads whole.
-const CONTROL_PROPS: [&str; 25] = [
+const CONTROL_PROPS: [&str; 32] = [
     "value",
     "placeholder",
     "autofocus",
@@ -228,10 +228,15 @@ const CONTROL_PROPS: [&str; 25] = [
     "max",
     "step",
     "-exact-neutral-value",
+    "-exact-enabled-min",
+    "-exact-enabled-max",
+    "list",
+    "-exact-list-only",
     "accept",
     "multiple",
     "readonly",
     "inputmode",
+    "-exact-keyboard-accessory",
     "enterkeyhint",
     "autocomplete",
     "autocapitalize",
@@ -241,6 +246,8 @@ const CONTROL_PROPS: [&str; 25] = [
     "-exact-smart-quotes",
     "-exact-smart-dashes",
     "-exact-text-replacement",
+    "-exact-smart-insert-delete",
+    "-exact-text-axis",
     "markup",
     "emojiPicker",
     "checked",
@@ -462,6 +469,14 @@ pub fn names_tokens_outside_views(file: &File, root: &contract_types::ComponentT
             .keys()
             .any(|s| !exact_plan::host_owned_source(s))
         || !module_tags(file).is_empty()
+}
+
+/// Whether a send goes to a mounted view. A module operation has no dot in its name.
+pub(crate) fn is_command(plan: &exact_plan::Plan, name: &str) -> bool {
+    name.starts_with("@local/")
+        && plan
+            .module_named(name)
+            .is_some_and(|m| plan.str(m.declared).contains('.'))
 }
 
 /// A view command names a single placement by literal id. The host

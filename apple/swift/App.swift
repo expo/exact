@@ -79,7 +79,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let controller = makeWindowScreen(scene)
     let url =
       options.urlContexts.first?.url.absoluteString ?? quickActionLocation(controller, options)
-      ?? activity.flatMap(activityLocation)
+      ?? reminderLocation(scene, options) ?? activity.flatMap(activityLocation)
     let restorable = supportsWindowRestoration(controller)
     let incoming: String?
     if restorable {
@@ -231,15 +231,18 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
   guard !keepsViewportHeight(view), !readsKeyboardHeight(view), let host = view.superview,
     let content, content.window === host.window, let keys = dockedKeyboardFrame(in: host)
   else { return 0 }
-  return min(page.height - 1, max(0, page.maxY - content.convert(keys, from: host).minY))
+  let top = returningSheetTop(content, host, keys) ?? content.convert(keys, from: host).minY
+  return min(page.height - 1, max(0, page.maxY - top))
 }
 
+private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat? { nil }
 @MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func hearPads(_: some UIViewController) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
 @MainActor private func askForMicrophone(_: some UIViewController) {}
+@MainActor private func reminderLocation<T>(_: some UIScene, _: T) -> String? { nil }
 @MainActor private func quickActionLocation(
   _: some UIViewController, _: UIScene.ConnectionOptions
 ) -> String? { nil }
@@ -301,6 +304,11 @@ class ScreenController: WindowScreen {
           sessions.enumerated().map { idx, s in s.resize(slot(idx, of: area)) }.contains(true))
       #endif
     }
+    openSessions(in: area)
+  }
+
+  /// Called at each layout that finds no session.
+  func openSessions(in area: CGRect) {
     count = CommandLine.arguments.contains("--two") ? 2 : 1
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
@@ -317,7 +325,7 @@ class ScreenController: WindowScreen {
       installAppTransport(self, session)
       installIbexCarrier(self, session)
       followPage(self, session)
-      followActivities(session)
+      followPlacedWidgets(session)
       adoptLaunchedModules(self, session)
       #if !RESIDENT
         session.open(location, launching: true)
@@ -438,7 +446,7 @@ class ScreenController: WindowScreen {
       #if NAVIGATION
         // A sheet can leave its presenter interactive. Use the mounted visit's
         // published state, including any blocking sheet below an undimmed one.
-        var sheets = [UIView]()
+        var separate = [UIView]()
         for (group, nav) in modals.navigation where !nav.isBeingDismissed {
           guard nav.presentingViewController?.presentedViewController === nav else { continue }
           guard let root = nav.viewControllers.first, let sheet = nav.viewIfLoaded,
@@ -446,15 +454,15 @@ class ScreenController: WindowScreen {
             let entry = entryByNode[node], entry.modal_group == group,
             controllers[entry.visit] === root, entry.presenterLive
           else { return nil }
-          sheets.append(sheet)
+          separate.append(sheet)
         }
         // UIKit asks each sheet for its own controls and viewless elements.
         func page() -> [Any] {
-          if sheets.isEmpty { return content() }
+          if separate.isEmpty { return content() }
           return content().filter { element in
             let container = (element as? UIAccessibilityElement)?.accessibilityContainer
             guard let view = element as? UIView ?? container as? UIView else { return true }
-            return !sheets.contains { view.isDescendant(of: $0) }
+            return !separate.contains { view.isDescendant(of: $0) }
           }
         }
         if !navigation.isEmpty, let snapshot {
@@ -485,6 +493,11 @@ class ScreenController: WindowScreen {
               } else {
                 bars.append(child)
               }
+            }
+            // A list of options has no entry. Its page stands in for the route that it covers.
+            if let route = routePage(controller.topViewController)?.viewIfLoaded, route !== page {
+              bars.append(page)
+              separate.append(route)
             }
             // A split can own the detail's buttons. Follow its column up to
             // the split root, leaving sibling columns to their own publishers.
@@ -548,6 +561,7 @@ class ScreenController: WindowScreen {
             }
             return entry
           }
+          if !forAutomation, isStructure(id) { return nil }
           if let view = views[id] { return view }
           guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {
             return nil
@@ -705,8 +719,8 @@ private func keepsViewportHeight(_: some UIView) -> Bool { false }
 @MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
+@MainActor private func followPlacedWidgets(_: some UIView) {}
 @MainActor private func followPage(_: some UIViewController, _: some UIView) {}
-@MainActor private func followActivities(_: some UIView) {}
 @MainActor private func adoptLaunchedModules(_: some UIViewController, _: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}

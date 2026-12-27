@@ -42,23 +42,38 @@ fn seeded_ios_location_rejects_unpaired_or_unused_grants() {
 }
 
 #[test]
-fn seeded_ios_location_recording_is_ios_only() {
+fn seeded_location_recording_takes_one_grant_on_ios_and_android() {
     let app = App::new();
     provider_release(&app, BOTH, &location_manifest()).unwrap();
     for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
         app.file(&format!("modules/scanner/{path}"), "");
     }
-    for target in [Target::Macos, Target::Android, Target::Web] {
+    let android = || release_for(&app.0, Target::Android, "map", &["local/scanner"]);
+    android().unwrap();
+    for (only, missing) in [(RECORDING, "geolocation"), ("geolocation", RECORDING)] {
+        let mut doc = location_manifest();
+        doc["grants"] = serde_json::json!([only]);
+        app.file("app.json", &doc.to_string());
+        let error = android().unwrap_err();
+        assert!(error.contains(&format!("Add {missing} ")), "{error}");
+    }
+    for target in [Target::Macos, Target::Web] {
         let error = load(&app.0, "local/scanner", target).unwrap_err();
         assert!(
-            error.contains(RECORDING) && error.contains("iOS"),
+            error.contains(RECORDING) && error.contains("iOS or Android"),
             "{error}"
         );
     }
+    app.file(
+        "modules/scanner/module.contract",
+        &format!("module:\n  requires {RECORDING}\n  present start() -> bool\n"),
+    );
+    let error = load(&app.0, "local/scanner", Target::Android).unwrap_err();
+    assert!(error.contains("requires geolocation "), "{error}");
 }
 
 #[test]
-fn seeded_launch_needs_the_app_its_provider_and_ios() {
+fn seeded_launch_needs_the_app_its_provider_and_a_phone() {
     const LAUNCH: &str = "app.launch";
     let app = App::new();
     let doc = |grants: &[&str]| serde_json::json!({"packages":["local/scanner"], "grants":grants});
@@ -78,10 +93,18 @@ fn seeded_launch_needs_the_app_its_provider_and_ios() {
     for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
         app.file(&format!("modules/scanner/{path}"), "");
     }
-    for target in [Target::Macos, Target::Android, Target::Web] {
+    for target in [Target::Macos, Target::Web] {
         let error = load(&app.0, "local/scanner", target).unwrap_err();
-        assert!(error.contains("app.launch is iOS only"), "{error}");
+        assert!(
+            error.contains("app.launch requires iOS or Android"),
+            "{error}"
+        );
     }
+    let android = || release_for(&app.0, Target::Android, "map", &["local/scanner"]);
+    android().unwrap();
+    app.file("app.json", &doc(&[]).to_string());
+    let missing = android().unwrap_err();
+    assert!(missing.contains(&format!("Add {LAUNCH} ")), "{missing}");
 }
 
 #[test]
@@ -383,30 +406,75 @@ fn background_bluetooth_needs_the_foreground_grant_in_the_module_and_the_app() {
 }
 
 #[test]
-fn seeded_each_icloud_grant_is_for_ios_and_pins_its_container() {
-    for (grant, instead) in [
-        ("device.cloudkit", "CloudKit Web Services"),
-        ("device.icloud-documents", "a file that the person picks"),
+fn background_health_needs_the_read_grant_and_is_for_ios() {
+    let app = App::new();
+    let mut doc = serde_json::json!({
+        "packages": ["local/scanner"],
+        "grants": ["device.health-read", "device.health-background"],
+        "apple": {"permissions": {"NSHealthShareUsageDescription": "Read your sleep."}}
+    });
+    let alone = provider_release(&app, "device.health-background", &doc).unwrap_err();
+    assert!(alone.contains("requires device.health-read "), "{alone}");
+    let both = "device.health-read\n  requires device.health-background";
+    let linked = provider_release(&app, both, &doc).unwrap();
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Ios) {
+        let error = load(&app.0, "local/scanner", target).unwrap_err();
+        let says = format!(
+            "device.health-background is iOS only. On {}",
+            target.as_str()
+        );
+        assert!(error.contains(&says), "{error}");
+    }
+    let plain = provider_release(&app, "device.health-read", &doc).unwrap();
+    assert!(plain.check(&linked).is_err());
+    doc["grants"] = serde_json::json!(["device.health-read"]);
+    let error = provider_release(&app, both, &doc).unwrap_err();
+    assert!(error.contains("Add device.health-background"), "{error}");
+}
+
+#[test]
+fn seeded_each_icloud_grant_pins_its_container() {
+    for (grant, supported, instead) in [
+        (
+            "device.cloudkit",
+            &[Target::Ios, Target::Macos][..],
+            "CloudKit Web Services",
+        ),
+        (
+            "device.icloud-documents",
+            &[Target::Ios, Target::Macos],
+            "a file that the person picks",
+        ),
     ] {
         let app = App::new();
-        let release = |line: &str| {
-            let doc = serde_json::json!({"packages": ["local/scanner"], "grants": [line]});
-            provider_release(&app, grant, &doc)
-        };
-        let own = release(grant).unwrap();
-        let shared = release(&format!("{grant} iCloud.org.example.shared")).unwrap();
-        assert!(own.check(&own).is_ok());
-        assert!(own.check(&shared).unwrap_err().contains("new binary"));
-        let error = release("device.calendar").unwrap_err();
-        assert!(
-            error.contains(&format!("Add {grant} to app.json")),
-            "{error}"
+        app.file("modules/scanner/macos/Scanner.swift", "");
+        app.file(
+            "modules/scanner/module.contract",
+            &format!("module:\n  requires {grant}\n  present start() -> bool\n"),
         );
-        for target in Target::ALL.into_iter().filter(|t| *t != Target::Ios) {
-            let error = load(&app.0, "local/scanner", target).unwrap_err();
+        for target in Target::ALL {
+            if !supported.contains(&target) {
+                let error = load(&app.0, "local/scanner", target).unwrap_err();
+                assert!(
+                    error.contains(grant)
+                        && error.contains(target.as_str())
+                        && error.contains(instead),
+                    "{error}"
+                );
+                continue;
+            }
+            let release = |line: &str| {
+                let doc = serde_json::json!({"packages": ["local/scanner"], "grants": [line]});
+                app.file("app.json", &doc.to_string());
+                release_for(&app.0, target, "map", &["local/scanner"])
+            };
+            let own = release(grant).unwrap();
+            let shared = release(&format!("{grant} iCloud.org.example.shared")).unwrap();
+            assert!(own.check(&own).is_ok());
+            assert!(own.check(&shared).unwrap_err().contains("new binary"));
+            let error = release("device.calendar").unwrap_err();
             assert!(
-                error.contains(&format!("{grant} is iOS only. On {}", target.as_str()))
-                    && error.contains(instead),
+                error.contains(&format!("Add {grant} to app.json")),
                 "{error}"
             );
         }
@@ -501,8 +569,14 @@ fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
     ] {
         assert!(error.contains("Remove device.calls-push"), "{error}");
     }
-    for mode in ["audio", "voip", "bluetooth-central"] {
-        let doc = serde_json::json!({"host":{"ios":{"backgroundModes":[mode]}},"grants":["device.calls"]});
+    for (mode, grants) in [
+        ("audio", &["device.calls"][..]),
+        ("voip", &[]),
+        ("bluetooth-central", &[]),
+        ("fetch", &[]),
+        ("external-accessory", &[]),
+    ] {
+        let doc = serde_json::json!({"host":{"ios":{"backgroundModes":[mode]}},"grants":grants});
         let error = check_ios_background(&doc, &BTreeSet::new()).unwrap_err();
         assert!(
             error.contains(mode) && error.contains("host.ios.backgroundModes"),
@@ -589,6 +663,26 @@ fn apple_picked_files_require_a_temporary_read_grant() {
             let result = apple_access(&app.0, "local/scanner", target, &required);
             assert_eq!(result.is_ok(), allowed, "{} {grant}", target.as_str());
         }
+    }
+}
+
+#[test]
+fn mac_importers_cannot_request_general_temporary_writes() {
+    let app = App::new();
+    let required = [GrantSpec::Capability {
+        name: "fs.write".into(),
+    }];
+    for grant in ["fs.write", "fs.write app:/tmp"] {
+        app.file(
+            "app.json",
+            &serde_json::json!({"grants":[grant]}).to_string(),
+        );
+        let check = |target| apple_access(&app.0, "local/reader", target, &required);
+        let error = check(Target::Macos).err().unwrap().message;
+        for word in ["fs.write", "fs.read app:/tmp", "releasePickedFile"] {
+            assert!(error.contains(word), "{error}");
+        }
+        assert_eq!(check(Target::Ios).is_ok(), grant == "fs.write app:/tmp");
     }
 }
 

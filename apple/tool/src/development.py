@@ -16,11 +16,17 @@ from xml.parsers import expat
 APP = "application-identifier"
 TEAM = "com.apple.developer.team-identifier"
 HEALTH = "com.apple.developer.healthkit"
+HEALTH_BACKGROUND = HEALTH + ".background-delivery"
 SERVICES = "com.apple.developer.icloud-services"
 CONTAINERS = "com.apple.developer.icloud-container-identifiers"
 ENVIRONMENT = "com.apple.developer.icloud-container-environment"
 UBIQUITY = "com.apple.developer.ubiquity-container-identifiers"
 APP_GROUPS = "com.apple.security.application-groups"
+MEMORY = {
+    "com.apple.developer.kernel.extended-virtual-addressing": "Extended Virtual Addressing",
+    "com.apple.developer.kernel.increased-memory-limit": "Increased Memory Limit",
+}
+MAIL_CLIENT = "com.apple.developer.mail-client"
 PREFIX = "$(AppIdentifierPrefix)"
 LIMIT = 2 * 1024 * 1024
 
@@ -139,7 +145,7 @@ def grants(profile, required, device, now):
                     "Turn on iCloud for the App ID, assign it the container "
                     f"{' and '.join(required[CONTAINERS])} and regenerate the development profile. "
                     f"It must allow {key} = {json.dumps(value)}.")
-        elif key in (HEALTH, "get-task-allow"):
+        elif key in (HEALTH, HEALTH_BACKGROUND, "get-task-allow"):
             require(value is True, field)
         elif key in ("keychain-access-groups", "com.apple.developer.associated-domains"):
             require(strings(value), field)
@@ -157,6 +163,14 @@ def grants(profile, required, device, now):
             require(strings(grant) and all(v in grant for v in value), field,
                     f"Enable App Groups for the App ID, assign it {', '.join(value)} "
                     "and regenerate the development profile.")
+        elif key in MEMORY:
+            require(value is grant is True, field,
+                    f"Enable {MEMORY[key]} for the App ID and regenerate the development profile.")
+        elif key == MAIL_CLIENT:
+            require(value is grant is True, field,
+                    "Apple grants this entitlement on request. Ask Apple for the default mail app "
+                    "entitlement for this App ID, add it to the development profile and regenerate "
+                    "the profile, or remove host.ios.mailClient.")
         else:
             raise Refusal(field)
         result[key] = value
@@ -212,7 +226,8 @@ def prepare(out, unsigned, profile, identity, required, device):
     entitlements = grants(profile, required, device, now)
     leaf = select(profile, identity, entitlements[TEAM], now)
     return dict(profile=base64.b64encode(raw).decode(), leaf=base64.b64encode(leaf).decode(),
-                entitlements=entitlements, health_allowed=profile["Entitlements"].get(HEALTH) is True)
+                entitlements=entitlements, health_allowed=[key for key in (HEALTH, HEALTH_BACKGROUND)
+                                                           if profile["Entitlements"].get(key) is True])
 
 
 def sign(bundle, frameworks, snapshot):
@@ -222,9 +237,9 @@ def sign(bundle, frameworks, snapshot):
     selector = hashlib.sha1(leaf).hexdigest().upper()
     expected = snapshot["entitlements"]
     # The linker checks every provider's purposes before a missing HealthKit capability can refuse signing.
-    if HEALTH in expected:
-        require(snapshot["health_allowed"], HEALTH,
-                "Enable HealthKit for the App ID and regenerate the development profile.")
+    for key, name in ((HEALTH, "HealthKit"), (HEALTH_BACKGROUND, "HealthKit Background Delivery")):
+        require(key not in expected or key in snapshot["health_allowed"], key,
+                f"Enable {name} for the App ID and regenerate the development profile.")
     embedded = app / "embedded.mobileprovision"
     with embedded.open("xb") as f:
         f.write(profile)

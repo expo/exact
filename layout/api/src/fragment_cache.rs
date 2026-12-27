@@ -18,45 +18,30 @@ type Key = (SpaceId, Epoch);
 struct CacheEntry {
     epoch: Epoch,
     /// The solver occupies the high nibble so the tag is never zero.
-    space_and_solver: core::num::NonZeroU32,
+    solver_and_digest: core::num::NonZeroU32,
     fragment: FragmentId,
 }
 
 impl CacheEntry {
-    // IDs grow even after spaces are released. The last tag asks the retained
-    // fragment for its full ID, so long sessions keep the same entry size.
-    const WIDE: u32 = (1 << 28) - 1;
-
     #[inline(always)]
-    fn pack(solver: crate::Solver, space: SpaceId) -> core::num::NonZeroU32 {
-        let bits = ((solver as u32 + 1) << 28) | space.0.min(Self::WIDE);
+    fn tag(solver: crate::Solver, space: &SpaceId) -> core::num::NonZeroU32 {
+        let bits = ((solver as u32 + 1) << 28) | space.digest();
         core::num::NonZeroU32::new(bits).expect("nonzero solver tag")
     }
     #[inline(always)]
-    fn new(solver: crate::Solver, key: Key, fragment: FragmentId) -> Self {
+    fn new(solver: crate::Solver, key: &Key, fragment: FragmentId) -> Self {
         Self {
             epoch: key.1,
-            space_and_solver: Self::pack(solver, key.0),
+            solver_and_digest: Self::tag(solver, &key.0),
             fragment,
         }
     }
+    /// Two spaces can have one digest, so the layout tells.
     #[inline(always)]
-    fn space(&self, arena: &FragmentArena) -> SpaceId {
-        match self.space_and_solver.get() & Self::WIDE {
-            Self::WIDE => arena.with(self.fragment, |f| f.key.0),
-            id => SpaceId(id),
-        }
-    }
-    #[inline(always)]
-    fn matches_packed(
-        &self,
-        packed: core::num::NonZeroU32,
-        (space, epoch): Key,
-        arena: &FragmentArena,
-    ) -> bool {
-        self.epoch == epoch
-            && self.space_and_solver == packed
-            && (space.0 < Self::WIDE || arena.with(self.fragment, |f| f.key.0 == space))
+    fn matches(&self, tag: core::num::NonZeroU32, key: &Key, arena: &FragmentArena) -> bool {
+        self.epoch == key.1
+            && self.solver_and_digest == tag
+            && arena.with(self.fragment, |f| f.key.0 == key.0)
     }
 }
 
@@ -94,6 +79,8 @@ pub(crate) enum CompactIntrinsicKey {
 }
 
 const MAX_CONTENT_ONLY: u16 = 1 << 10;
+/// Of an answer that left no records of the boxes inside, not of the question.
+const UNRECORDED: u16 = 1 << 12;
 
 impl CompactIntrinsicKey {
     #[inline(always)]
@@ -144,6 +131,18 @@ impl CompactIntrinsicKey {
                 *flags = *flags & !MAX_CONTENT_ONLY | u16::from(only) * MAX_CONTENT_ONLY;
             }
             Self::Stretch(_, input) => input.max_content_only = only,
+        }
+    }
+
+    #[inline(always)]
+    fn unrecorded(&self) -> bool {
+        matches!(self, Self::Inline { flags, .. } if flags & UNRECORDED != 0)
+    }
+
+    #[inline(always)]
+    fn set_unrecorded(&mut self, unrecorded: bool) {
+        if let Self::Inline { flags, .. } = self {
+            *flags = *flags & !UNRECORDED | u16::from(unrecorded) * UNRECORDED;
         }
     }
 
@@ -291,6 +290,11 @@ impl NodeCache {
         self.retain_layouts(|e| e.fragment != id);
     }
 
+    /// Takes out the layouts made from `first` on.
+    pub(crate) fn forget_from(&mut self, first: FragmentId) {
+        self.retain_layouts(|e| e.fragment < first);
+    }
+
     /// Keeps the layouts and measurements that `keep` names.
     fn retain_layouts(&mut self, keep: impl Fn(&CacheEntry) -> bool) {
         let keep = |e: &CacheEntry| {
@@ -356,10 +360,10 @@ impl NodeCache {
     fn insert_slot_slow(
         &mut self,
         kind: CacheKind,
-        key: Key,
+        key: &Key,
         entry: CacheEntry,
     ) -> Option<FragmentId> {
-        let packed = entry.space_and_solver;
+        let tag = entry.solver_and_digest;
         let over = self.overflow.get_or_insert_with(Box::default);
         match kind {
             CacheKind::Layout => {
@@ -367,7 +371,7 @@ impl NodeCache {
                 let end = full
                     .layouts
                     .iter()
-                    .position(|v| v.is_some_and(|e| e.matches_packed(packed, key, &self.arena)))
+                    .position(|v| v.is_some_and(|e| e.matches(tag, key, &self.arena)))
                     .unwrap_or(full.layouts.len() - 1);
                 let old = full.layouts[end].map(|e| e.fragment);
                 full.layouts[..=end].rotate_right(1);
@@ -379,7 +383,7 @@ impl NodeCache {
             CacheKind::Measure | CacheKind::MeasuredByLayout => {
                 if over
                     .measure0
-                    .is_some_and(|e| e.matches_packed(packed, key, &self.arena))
+                    .is_some_and(|e| e.matches(tag, key, &self.arena))
                 {
                     let old = over.measure0.map(|e| e.fragment);
                     over.measure0 = Some(entry);
@@ -391,7 +395,7 @@ impl NodeCache {
                 }
                 let full = over.full.get_or_insert_with(Box::default);
                 put_lru_tail(&mut over.measure0, &mut full.measures, entry, |e, _| {
-                    e.matches_packed(packed, key, &self.arena)
+                    e.matches(tag, key, &self.arena)
                 })
                 .map(|e| e.fragment)
             }
@@ -399,14 +403,14 @@ impl NodeCache {
     }
 
     #[inline]
-    fn insert_slot(&mut self, kind: CacheKind, solver: crate::Solver, key: Key, id: FragmentId) {
+    fn insert_slot(&mut self, kind: CacheKind, solver: crate::Solver, key: &Key, id: FragmentId) {
         let entry = CacheEntry::new(solver, key, id);
         let evicted = if kind == CacheKind::Layout {
-            let packed = entry.space_and_solver;
+            let tag = entry.solver_and_digest;
             if let Some(pos) = self
                 .layouts
                 .iter()
-                .position(|v| v.is_some_and(|e| e.matches_packed(packed, key, &self.arena)))
+                .position(|v| v.is_some_and(|e| e.matches(tag, key, &self.arena)))
             {
                 let old = self.layouts[pos].map(|e| e.fragment);
                 self.layouts[..=pos].rotate_right(1);
@@ -444,7 +448,7 @@ impl NodeCache {
             *refs += 1;
             key
         };
-        self.insert_slot(kind, solver, key, id);
+        self.insert_slot(kind, solver, &key, id);
     }
     /// Verify `(space, epoch)`, read `(proof, provisional)`, retain for the cache when
     /// non-provisional, and release the frame's `space` reference under one arena borrow.
@@ -471,11 +475,11 @@ impl NodeCache {
             if prov.is_none() {
                 *refs += 1;
             }
-            store.release_space(space);
+            store.release_space(&space);
             (proof, prov)
         };
         if prov.is_none() {
-            self.insert_slot(kind, solver, (space, epoch), id);
+            self.insert_slot(kind, solver, &(space, epoch), id);
         }
         (proof, prov)
     }
@@ -505,8 +509,8 @@ impl NodeCache {
         let store = self.arena.store.borrow();
         let same = |e: &&CacheEntry| {
             e.epoch == info.epoch
-                && e.space_and_solver.get() >> 28 == solver as u32 + 1
-                && store.space_answers(e.space(&self.arena), space, info)
+                && e.solver_and_digest.get() >> 28 == solver as u32 + 1
+                && store.space_answers(e.fragment, space, info)
         };
         let find = |entries: &[Option<CacheEntry>]| {
             let found = entries.iter().flatten().find(same);
@@ -544,11 +548,12 @@ impl NodeCache {
         kind: CacheKind,
         key: Key,
     ) -> Option<(FragmentId, HeightProof)> {
-        let packed = CacheEntry::pack(solver, key.0);
+        let tag = CacheEntry::tag(solver, &key.0);
+        let key = &key;
         let find = |s: &[Option<CacheEntry>]| {
             s.iter()
                 .flatten()
-                .find(|e| e.matches_packed(packed, key, &self.arena))
+                .find(|e| e.matches(tag, key, &self.arena))
                 .map(|e| e.fragment)
         };
         let id = match kind {
@@ -569,10 +574,21 @@ impl NodeCache {
         key: IntrinsicInput,
         sizes: MinMaxSizes,
     ) {
-        let entry = CompactIntrinsicEntry {
+        self.store_widths(solver, key, sizes, false);
+    }
+    /// `unrecorded`: the answer left no records of the boxes inside.
+    pub(crate) fn store_widths(
+        &mut self,
+        solver: crate::Solver,
+        key: IntrinsicInput,
+        sizes: MinMaxSizes,
+        unrecorded: bool,
+    ) {
+        let mut entry = CompactIntrinsicEntry {
             key: CompactIntrinsicKey::pack(solver, key),
             sizes,
         };
+        entry.key.set_unrecorded(unrecorded);
         let cache = self.intrinsics.get_or_insert_with(Box::default);
         if key.definite_block.is_some() {
             let over = cache.overflow.get_or_insert_with(Box::default);
@@ -594,14 +610,14 @@ impl NodeCache {
             );
         }
     }
-    /// The answer to `key`. One with both widths answers a question for the wider one, and
-    /// `key` then names it.
+    /// The answer to `key`, and whether it left no records of the boxes inside. One with both
+    /// widths answers a question for the wider one, and `key` then names it.
     #[inline]
     pub(crate) fn widths(
         &self,
         solver: crate::Solver,
         key: &mut IntrinsicInput,
-    ) -> Option<MinMaxSizes> {
+    ) -> Option<(MinMaxSizes, bool)> {
         let cache = self.intrinsics.as_deref()?;
         let mut asked = CompactIntrinsicKey::pack(solver, *key);
         let one_width = key.max_content_only;
@@ -616,24 +632,32 @@ impl NodeCache {
             if one_width {
                 asked.set_max_content_only(e.key.max_content_only());
             }
+            asked.set_unrecorded(e.key.unrecorded());
             e.key == asked
         })?;
         if one_width {
             key.max_content_only = found.key.max_content_only();
         }
-        Some(found.sizes)
+        Some((found.sizes, found.key.unrecorded()))
     }
     pub fn intrinsic(&self, solver: crate::Solver, mut key: IntrinsicInput) -> Option<MinMaxSizes> {
-        self.widths(solver, &mut key)
+        self.widths(solver, &mut key).map(|found| found.0)
     }
 }
 
 // The observation and the solver's cached answers have the same node key.
 impl crate::pages::Pages<NodeCache> {
     pub(crate) fn cache_for(&mut self, arena: &FragmentArena, node: NodeKey) -> &mut NodeCache {
-        self.get_or_insert_with(node, || NodeCache::new(arena, node))
+        self.near_or_insert_with(node, || NodeCache::new(arena, node))
     }
     pub(crate) fn observation(&self, node: &NodeKey) -> Option<&crate::incremental::ObservedNode> {
+        match self.near(node) {
+            Some(cache) => cache.observed.as_deref(),
+            None => self.search_observation(node),
+        }
+    }
+    #[inline(never)]
+    fn search_observation(&self, node: &NodeKey) -> Option<&crate::incremental::ObservedNode> {
         self.get(node)?.observed.as_deref()
     }
     pub(crate) fn observation_mut(

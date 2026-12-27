@@ -176,7 +176,8 @@ import UIKit
         }
         var position = previous ?? .init(self)
         position.offset.x = saved.x - position.leading.x
-        position.left = false
+        // At the start, padding that grows stays in view.
+        position.left = saved.x <= halfPixel
         position.right = saved.end
         previous = position
       }
@@ -450,6 +451,7 @@ import UIKit
         strip.rememberStripReader(.init(strip, destination: destination))
       }
       if axes & 2 != 0 {
+        cancelWidthReader(scroll)
         if scrollInsets.inspectorReader?.id == id { scrollInsets.inspectorReader = nil }
         // A new bottom request can coincide with UIKit’s clamp before the keyboard arrives.
         scrollInsets.floatingSearch[id] = nil
@@ -1131,27 +1133,6 @@ import UIKit
 private func measurePages(_: some UIView, resized: Bool) -> Bool { false }
 @MainActor func publishesLayout(_ host: SessionView) -> Bool { host.publishingLayout }
 
-// A retained frame moves with the layout that UIKit animates.
-@MainActor func joinLayout(_ host: SessionView, _ change: () -> Void) {
-  guard host.joinsLayout else { return change() }
-  let enabled = UIView.areAnimationsEnabled
-  UIView.setAnimationsEnabled(true)
-  defer { UIView.setAnimationsEnabled(enabled) }
-  change()
-}
-
-// A layer without a view has no action of its own. Run the one that UIKit gives a view.
-@MainActor func joinLayout(
-  _ host: SessionView, _ layer: CALayer, _ keys: [String], _ change: () -> Void
-) {
-  guard host.joinsLayout, layer.superlayer != nil else { return change() }
-  joinLayout(host) {
-    let actions = keys.map { ($0, host.action(for: layer, forKey: $0)) }
-    change()
-    for (key, action) in actions { action?.run(forKey: key, object: layer, arguments: nil) }
-  }
-}
-
 extension SessionView {
   // UIKit animates a resize by laying out inside its animation; each layout pass joins it.
   func publishLayout() {
@@ -1191,6 +1172,9 @@ extension SessionView {
 
   func scheduleViewportUpdate() {
     #if SCROLL
+      if safeAreaInsets != viewportInsets || contentRect.width != viewport.width {
+        rememberWidthReaders(self)
+      }
       // UIKit can move any port with native adjustment before the window
       // sample settles. Keep the first position of each padded document.
       if usesScrollPadding(self), !scrollInsets.applied.isEmpty,
@@ -1210,7 +1194,7 @@ extension SessionView {
   }
 
   // An invalid observer means that its acknowledgement is running. Do not enter it again.
-  private func settleWaitingRevision() -> Bool {
+  @discardableResult func settleWaitingRevision() -> Bool {
     if let held = acknowledgement, CFRunLoopObserverIsValid(held) {
       UIView.performWithoutAnimation { acknowledgeViewport?(held, .beforeWaiting) }
     }

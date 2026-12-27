@@ -15,6 +15,12 @@ pub const fn measured_button_ordinal(style: u32) -> Option<u32> {
     }
 }
 
+/// The size word shared by the receipt key and the platform callback. The low byte is
+/// the control size. A zero limit follows the reader, otherwise it indexes textStyleBodies.
+pub const fn measured_button_size(control: u8, limit: u8) -> u32 {
+    control as u32 | ((limit as u32) << 8)
+}
+
 macro_rules! layout_kinds {
     (
         $( $(#[$doc:meta])* $kind:ident, )*
@@ -83,13 +89,19 @@ macro_rules! layout_kinds {
                     )
             }
 
+            /// Whether this box holds children that layout ignores like captions: the options
+            /// of a `Select`, or the files of a `Video`.
+            pub fn holds_unlaid(self) -> bool {
+                matches!(self, Self::Select | Self::Video)
+            }
+
             /// Whether `self` can hold `child` in the layout tree: any non-leaf container,
-            /// a `Select` holding `<option>` children (ignored by layout like captions), or
+            /// one that holds children without a box, or
             /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs,
             /// and an image where the paragraph keeps room for one.
             pub fn accepts_child(self, child: Self) -> bool {
                 !self.is_leaf()
-                    || self == Self::Select
+                    || self.holds_unlaid()
                     || (matches!(self, Self::Text | Self::AbsentText)
                         && (matches!(child, Self::Text | Self::AbsentText)
                             || cfg!(exact_run_room) && child == Self::Image))

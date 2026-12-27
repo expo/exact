@@ -62,6 +62,15 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         fs::write(&presenter, script).unwrap();
         fs::set_permissions(&presenter, fs::Permissions::from_mode(0o700)).unwrap();
         let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        let source = match view.contains("countdown") {
+            true => source
+                .replace(
+                    "component",
+                    "source due() -> string:\n  url \"https://a.test/\"\ncomponent",
+                )
+                .replace("  view", "  resource next = due() as shape string\n  view"),
+            false => source,
+        };
         fs::write(root.join("app.contract"), source).unwrap();
         let output = Command::new(&cli)
             .current_dir(root)
@@ -75,7 +84,10 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     let status = r#"button "Away" -exact-menu="status""#;
     let canvas = r#"canvas surface=meter width=100 height=40"#;
     let page = r#"iframe "https://example.invalid/" sandbox="" height=200"#;
+    let reads = exact_linux_api::Provider::Reads;
+    let countdown = r#"time datetime=1700000300000 format="countdown""#;
     for (provider, view, answer) in [
+        (reads, countdown, "+clock"),
         (commands, file, ""),
         (commands, file, "+tray+reader"),
         (commands, status, "+tray"),
@@ -90,6 +102,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     for (provider, view, answer, feature) in [
         (commands, status, "", "`tray`"),
         (commands, status, "+reader", "`tray`"),
+        (reads, countdown, "+tray", "`wall-clock`"),
         (desktop, page, "", "`reader`"),
         (desktop, page, "+tray", "`reader`"),
         (desktop, canvas, "+tray+reader", "`surfaces`"),
@@ -105,6 +118,50 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         let repair = format!("Install it again with the {feature} Cargo feature");
         assert!(refused.contains(&repair), "{refused}");
     }
+}
+
+#[test]
+fn a_presenter_that_reports_no_failed_import_is_refused() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path();
+    let cli = root.join("exact");
+    fs::hard_link(env!("CARGO_BIN_EXE_exact"), &cli).unwrap();
+    let app = r#"{"app":{"id":"org.example.import","name":"Import"}}"#;
+    fs::write(root.join("app.json"), app).unwrap();
+    let source = r#"component App:
+  state problem = ""
+  action failed(message: string):
+    problem = message
+  view:
+    column:
+      input type="file" error=failed aria-label="Import"
+      text problem
+"#;
+    fs::write(root.join("app.contract"), source).unwrap();
+    let commands = exact_linux_api::Provider::Commands;
+    let current = commands.protocol();
+    let word = current.split('/').nth(1).unwrap();
+    let build = |protocol: &str| {
+        let presenter = root.join(commands.runner());
+        fs::write(&presenter, format!("#!/bin/sh\necho '{protocol}'\n")).unwrap();
+        fs::set_permissions(&presenter, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = Command::new(&cli)
+            .current_dir(root)
+            .args(["build", "linux", "--json"])
+            .output()
+            .unwrap();
+        let reply = String::from_utf8(output.stdout).unwrap();
+        (output.status.success(), reply)
+    };
+    let (built, reply) = build(&current);
+    assert!(built, "{reply}");
+    // `gtk4-v17` is the last word of the presenters without the event.
+    let (built, reply) = build(&current.replace(word, "gtk4-v17"));
+    assert!(!built, "{reply}");
+    assert!(
+        reply.contains("install the matching Linux toolchain"),
+        "{reply}"
+    );
 }
 
 #[test]

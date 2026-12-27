@@ -12,6 +12,7 @@
 //! design's `exports`.
 
 mod bind;
+pub(crate) mod dials;
 mod inherit;
 pub(crate) use inherit::unsaid_kind;
 pub(crate) mod packages;
@@ -46,6 +47,9 @@ pub(crate) struct ThemeEntry {
     pub value: String,
     /// Its text for every full app tuple (LLP 1121 D5) when it varies.
     pub slices: Vec<String>,
+    /// The canonical text for every full app tuple of a colour that follows a
+    /// run-time dial, whose `value` and `slices` are at the dial's default.
+    pub open: Vec<String>,
     /// Its kind (D3).
     pub kind: forma::Kind,
     /// Where the token was declared, including its design file.
@@ -424,9 +428,18 @@ impl Lowerer<'_> {
         // A synthetic token from a literal no colour row is known to read
         // (a `fn`'s, a state's) is dropped when it does not fold.
         let mut refused: Vec<(forma::Diagnostic, Vec<scan::Synthetic>)> = Vec::new();
-        let folding = fold(&design, &mut said.synthetic, &mut |d, synthetic| {
+        let mut folding = fold(&design, &mut said.synthetic, &mut |d, synthetic| {
             refused.push((d.clone(), synthetic.to_vec()))
         });
+        let named =
+            |(d, _): &(forma::Diagnostic, _)| d.line >= SYNTHETIC || d.id == "forma-name-reserved";
+        if folding.is_none() && refused.iter().all(named) {
+            // Bind the other tokens, so that their uses are not refused too. A use of the reserved
+            // name is the CSS word.
+            let at: Vec<_> = refused.iter().map(|(d, _)| (d.line, d.col)).collect();
+            (design.tokens).retain(|t| !at.contains(&(t.name.line, t.name.col)));
+            folding = fold(&design, &mut said.synthetic, &mut |_, _| {});
+        }
         for (d, synthetic) in &refused {
             self.design_refusal(d, &origin, synthetic);
         }

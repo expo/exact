@@ -57,7 +57,7 @@ const ENGINES = {
       },
     },
     permissions: [],
-    skips: ["clipboard: a read inside a click returns what was written", "clipboard: HTML pastes as plain text"],
+    skips: ["clipboard: a read inside a click returns what was written", "clipboard: HTML pastes as plain text", "clipboard: an address pastes as text and as a named link"],
   },
 };
 
@@ -195,13 +195,14 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 174;
+const EXPECTED_CHECKS = 179;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
   { tag: "browser-opener", file: "in-app-browser/web/in-app-browser.mjs", edits: [["tab.opener = null;", ""]], fails: "in-app-browser: the tab has no opener" },
   { tag: "browser-listener", file: "in-app-browser/web/in-app-browser.mjs", edits: [['signal?.removeEventListener("abort", cancel);', ""]], fails: "in-app-browser: destroy leaves no listener or interval" },
   { tag: "contacts-cause", file: "contacts/web/contacts.mjs", edits: [["if (!contacts?.select)", "if (false)"]], fails: "contacts: a browser without a picker says so" },
+  { tag: "contacts-lacks", file: "contacts/web/contacts.mjs", edits: [[".catch(error => explain(contacts, properties, error))", ""]], fails: "contacts: a picker without addresses is named" },
   { tag: "contacts-abort", file: "contacts/web/contacts.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "contacts: an abort ends a waiting call" },
   { tag: "location-denied", file: "location/web/location.mjs", edits: [['1: "denied"', '1: "unavailable"']], fails: "location: error 1 answers denied without a position" },
   { tag: "location-abort", file: "location/web/location.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "location: an abort cancels a waiting request" },
@@ -1331,6 +1332,8 @@ test("published web push registers on demand and forwards receipt and click", as
         // The person dismisses the question. Nothing may ask it again.
         answer("default");
         const ended = [...await Promise.all(cancelled), prompts, window.calls.length];
+        window.permission = "denied";
+        const refused = await adapter.subscribePush().catch(error => error.code);
         window.permission = "granted";
         const workers = navigator.serviceWorker;
         const [own] = await workers.getRegistrations();
@@ -1346,10 +1349,11 @@ test("published web push registers on demand and forwards receipt and click", as
         const sender = new BroadcastChannel(own.active.scriptURL);
         sender.postMessage("after destroy");
         sender.close();
-        return {token, ended, occupied, unavailable, done: (await read).done};
+        return {token, ended, refused, occupied, unavailable, done: (await read).done};
       }, [key, push])).toEqual({
         token: {endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"}},
-        ended: ["Cancelled", "Cancelled", 1, 0], occupied: "Unavailable", unavailable: "Unavailable", done: true,
+        ended: ["Cancelled", "Cancelled", 1, 0],
+        refused: "PermissionDenied", occupied: "Unavailable", unavailable: "Unavailable", done: true,
       });
       await page.close();
     });

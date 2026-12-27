@@ -239,9 +239,16 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
     }
 }
 
-pub(crate) fn cases() -> Vec<Case> {
+/// The rows that a constant page can show. A drag timeline needs a gesture and its script, so
+/// `web/tests/drag-timeline-browser.test.mjs` compares it.
+fn compared() -> impl Iterator<Item = &'static (StyleId, &'static str, Printer)> {
     STYLES
         .iter()
+        .filter(|(id, ..)| *id != StyleId::DragTimeline)
+}
+
+pub(crate) fn cases() -> Vec<Case> {
+    compared()
         .flat_map(|&(style, css, printer)| {
             values(style, printer)
                 .into_iter()
@@ -350,7 +357,15 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
                 };
                 source.push_str(&format!("      {tag}{base} {attr} testId=\"c{index}\"\n"));
                 if tag == "view" {
-                    source.push_str("        text \"Ag gA\"\n        view width=10 height=10\n");
+                    // A text that wraps takes its size from a script. This page has only styles.
+                    let line = if case.style == StyleId::Fit {
+                        " white-space=\"nowrap\""
+                    } else {
+                        ""
+                    };
+                    source.push_str(&format!(
+                        "        text \"Ag gA\"{line}\n        view width=10 height=10\n"
+                    ));
                 }
             }
         }
@@ -472,7 +487,7 @@ fn every_printed_row_holds_to_the_browsers_recorded_verdict() {
         .zip(&outcomes)
         .filter_map(|(c, o)| verdict(&c.key(), o, &recorded))
         .collect();
-    for &(id, _, _) in &STYLES {
+    for &(id, _, _) in compared() {
         let accepted = cases
             .iter()
             .zip(&outcomes)
@@ -1217,11 +1232,73 @@ theme
         for single in [
             "-exact-platform-color(ios systemBackgroundColor, #fff)",
             "-exact-platform-color(web white, light-dark(#fff, #123456))",
-            "AccentColor",
             "#fff",
         ] {
             assert!(!page(single).contains(SCHEME), "{single}");
         }
+    }
+
+    #[test]
+    fn a_page_of_system_colours_alone_declares_the_scheme() {
+        let page = |view: &str| {
+            let app = "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n";
+            let html = release(&format!("{app}      {view}\n"), None);
+            html.contains(SCHEME)
+        };
+        let on_white = |view: &str| format!("column background-color=\"#fff\"\n        {view}");
+        for view in [
+            r#"text "A" background-color="Canvas" color="CanvasText""#,
+            r#"text "A" background-color="AccentColor" color="AccentColorText""#,
+            r#"text "A" color="-exact-link""#,
+            r#"text "A" color="-exact-symbol""#,
+            r#"text "A" color="-exact-platform-color(web CanvasText, #000)""#,
+            r#"link "A" href="https://example.org" color="LinkText""#,
+            r#"button "A" press=flip color=(on ? "CanvasText" : "GrayText")"#,
+            "box backgroundMaterial=\"glass\"\n          text \"A\"",
+        ] {
+            assert!(page(view), "{view}");
+            // White was chosen for a light page, whose ink a dark scheme would take away.
+            assert!(!page(&on_white(view)), "{view}");
+        }
+        for view in [
+            r#"text "A""#,
+            r#"text "A" background-color="transparent""#,
+            r#"link "A" href="https://example.org""#,
+            "box backgroundMaterial=\"none\"\n          text \"A\"",
+            r##"button "A" press=flip color=(on ? "CanvasText" : "#222")"##,
+        ] {
+            assert!(!page(view), "{view}");
+        }
+    }
+
+    #[test]
+    fn a_fragment_sets_its_ink_with_a_fixed_scheme_alone() {
+        let fragment = |color: &str, style: &str| {
+            let source = format!("component App\n  view\n    text \"A\" color=\"{color}\"\n");
+            let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+            request.development = false;
+            request.fragment = Some("mount".into());
+            let manifest = request.app.join("app.json");
+            let mut json: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+            json["userInterfaceStyle"] = style.into();
+            std::fs::write(manifest, json.to_string()).unwrap();
+            let site = crate::prepare(&request).unwrap();
+            let html = site
+                .files
+                .values()
+                .map(|file| String::from_utf8_lossy(file));
+            html.collect::<String>()
+        };
+        for style in ["light", "dark"] {
+            let html = fragment("CanvasText", style);
+            let ink = format!(";color-scheme:{style};color:CanvasText}}");
+            assert!(html.contains(&ink), "{html}");
+        }
+        // The page around the fragment has the scheme that its system colours follow.
+        assert!(!fragment("CanvasText", "automatic").contains("color-scheme"));
+        let paired = fragment("light-dark(#000, #fff)", "automatic");
+        assert!(paired.contains(";color-scheme:light dark}"), "{paired}");
     }
 
     #[test]
@@ -1352,4 +1429,22 @@ fn a_press_changes_opacity_and_scale() {
         assert!(page.contains(css), "{css} in {page}");
     }
     assert!(page.contains("transition:scale 0.3s linear"), "{page}");
+}
+
+#[test]
+fn small_capitals_print_and_the_native_type_options_are_refused_by_name() {
+    let page = |style: &str| format!("component App:\n  view:\n    text \"Go\" {style}\n");
+    let (_dir, request) = crate::regressions_tests::fixture(&page(""));
+    let check = |style: &str| {
+        crate::check_source(&request.app.join("app.contract"), &page(style))
+            .iter()
+            .map(|found| found.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let caps = check(r#"font-variant-caps="small-caps""#);
+    assert!(caps.is_empty(), "{caps:?}");
+    for (name, value) in [("allows-tightening", "true"), ("symbol-variant", "fill")] {
+        let found = check(&format!("-exact-{name}=\"{value}\""));
+        assert!(found.iter().any(|said| said.contains(name)), "{found:?}");
+    }
 }

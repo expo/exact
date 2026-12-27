@@ -195,6 +195,34 @@ fn a_colour_that_a_mode_changes_is_a_row() {
 }
 
 #[test]
+fn a_colour_that_a_dial_changes_is_a_row() {
+    let lower = |shapes: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = light-dark(#ffffff, oklch(0.6 0.1 hue))\n  still = #445566\n";
+        std::fs::write(dir.path().join("app.forma"), design).unwrap();
+        let source = format!(
+            "component App:\n  action turn:\n    setDial(\"hue\", 120)\n  view:\n    column:\n      button \"Turn\" press=turn\n      svg width=9 height=9 viewBox=\"0 0 9 9\":\n{shapes}"
+        );
+        let app = dir.path().join("app.contract");
+        std::fs::write(&app, source).unwrap();
+        lower_plan(&contract::compile_path(&app).unwrap(), None)
+    };
+    let (records, refusals) = lower("        rect width=9 height=9 fill=\"ink\" stroke=\"still\"\n");
+    assert_eq!(refusals, vec![]);
+    let r = &records[0].record;
+    assert_eq!(r.rows.iter().map(|r| r.what).collect::<Vec<_>>(), [Dynamic::Fill]);
+    let shape = r.nodes[0].shape.as_ref().unwrap();
+    assert_eq!(shape.fill, Paint::Row(0));
+    assert!(matches!(shape.stroke, Paint::Color { .. }), "{:?}", shape.stroke);
+
+    // A gradient bakes its stops, so one names no token that changes.
+    let (_, refusals) = lower(
+        "        rect width=9 height=9 fill=\"url(#g)\"\n        linearGradient id=\"g\":\n          stop stop-color=\"ink\"\n          stop offset=1 stop-color=\"blue\"\n",
+    );
+    assert!(refusals.iter().any(|r| r.fix.contains("stop-color=\"currentColor\"")), "{refusals:?}");
+}
+
+#[test]
 fn compiled_svg_tint_component_bakes_geometry_with_dynamic_color_row() {
     let source = r##"component App:
   view:
@@ -360,7 +388,7 @@ fn baking_keeps_the_fixture_and_names_the_bound_path_target() {
 }
 
 #[test]
-fn only_android_refuses_each_bound_shape_property() {
+fn a_bound_shape_draws_on_each_host() {
     for (shape, property) in [
         ("path d=outline", "d"),
         ("polyline points=outline", "points"),
@@ -374,7 +402,9 @@ fn only_android_refuses_each_bound_shape_property() {
         ("rect width=value height=10 rx=3", "width"),
         ("circle r=2 stroke=\"red\" stroke-width=value", "stroke-width"),
         ("circle r=2 stroke=\"red\" stroke-opacity=value", "stroke-opacity"),
-        ("path d=\"M0 0h9\" stroke=\"red\" stroke-dasharray=2 stroke-dashoffset=value", "stroke-dashoffset"),
+        ("circle r=2 stroke=\"red\" stroke-dasharray=value", "stroke-dasharray"),
+        ("path d=\"M0 0H9\" stroke=\"red\" stroke-dasharray=4 stroke-dashoffset=value", "stroke-dashoffset"),
+        ("circle r=value stroke=\"red\" pathLength=1 stroke-dasharray=1", "r"),
     ] {
         let p = contract::compile(&format!(
             r#"component App:
@@ -386,13 +416,25 @@ fn only_android_refuses_each_bound_shape_property() {
 "#
         ))
         .unwrap();
-        exact_vector::bake_uikit(&p).expect(shape);
-        exact_vector::bake(&p).expect(shape);
-        let refusal = exact_vector::bake_android(&p).expect_err(shape);
-        assert!(
-            refusal.contains(&format!("a dynamic {property};")) && refusal.contains("literal"),
-            "{shape}: {refusal}"
-        );
+        let android = exact_vector::bake_android(&p).expect(shape);
+        for bake in [exact_vector::bake, exact_vector::bake_appkit, exact_vector::bake_uikit] {
+            assert_eq!(android, bake(&p).expect(shape), "{shape}");
+        }
+        assert!(exact_vector::lower::binds_shapes(&p), "{shape}");
+        let outline = property != "r" && !property.starts_with("stroke-");
+        assert_eq!(exact_vector::lower::binds_outlines(&p), outline, "{shape}");
+    }
+}
+
+#[test]
+fn a_stroke_outside_a_drawing_binds_no_shape() {
+    for element in ["box stroke-width=n stroke-opacity=n", "text \"hi\" stroke-width=n"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 1\n  view:\n    column:\n      {element}\n      svg width=9 height=9:\n        circle r=2 stroke-width=1 fill=\"red\"\n"
+        ))
+        .unwrap();
+        assert!(plan.bindings.iter().any(|b| b.id == exact_svg_parse::StyleId::StrokeWidth as u16), "{element}");
+        assert!(!exact_vector::lower::binds_shapes(&plan), "{element}");
     }
 }
 
@@ -637,8 +679,8 @@ component Dot:
     assert_eq!(actual.0.len(), expected.0.len());
     assert_eq!(actual.1, expected.1);
     assert!(
-        actual.1.iter().any(|r| r.what.contains("not a constant")),
-        "expected refused conditional SVG to exercise operand(): {:?}",
+        actual.1.iter().any(|r| r.what.contains("an `if` on")),
+        "expected refused conditional SVG to read its condition: {:?}",
         actual.1
     );
     let mut saw_bound = false;

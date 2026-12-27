@@ -3,7 +3,7 @@ use crate::control::Inert;
 use crate::events::Template;
 use crate::{expr, plan::Plan, projection::props};
 use exact_kernel_style::{NodeType, PropId, RoleAxis, ROLE_KEYS};
-use exact_plan::{ArmsId, NodesId, NodesRow};
+use exact_plan::{ArmsId, EventKind, NodesId, NodesRow};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -33,14 +33,19 @@ pub(crate) struct Script {
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
     pub(crate) inert: Inert,
+    /// A dialog can stand in a group. While it is modal, its arrows are not the group's.
+    pub(crate) dialogs: bool,
     /// A tab can replace another in its list. The one that names the same panel keeps the stop.
     pub(crate) replace: bool,
-    /// The page has a menu with roving focus, a supplied toolbar or a grid, so Home and End
-    /// move in it.
-    pub(crate) ends: bool,
+    /// A menu takes Home, End, Page Up and Page Down.
+    pub(crate) menu_ends: bool,
     /// Exact supplies the keys of a toolbar or a grid.
     pub(crate) widgets: bool,
     pub(crate) grid: bool,
+    /// A grid with authored keys can sit inside a toolbar whose keys Exact supplies.
+    pub(crate) own_grid: bool,
+    /// The group hears the arrows itself, because an action around it can end their propagation.
+    pub(crate) own_groups: bool,
 }
 
 impl Selection {
@@ -186,6 +191,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut members = Vec::new();
     let mut automatic = BTreeSet::new();
     let mut keyup_sites = BTreeSet::new();
+    let mut keydown_sites = BTreeSet::new();
     let mut authored = BTreeSet::new();
     // The toolbars and grids whose keys the app writes.
     let mut keyed = BTreeSet::new();
@@ -215,7 +221,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let mut handles_keys = false;
         let mut keyup = false;
         for handler in node.handlers.iter() {
-            if let Ok(row) = crate::active::events::admit(plan.handler(handler).event) {
+            let event = plan.handler(handler).event;
+            if event == EventKind::Key {
+                keydown_sites.insert(id as u32);
+            }
+            if let Ok(row) = crate::active::events::admit(event) {
                 handles_keys |= matches!(row.dom, "keydown" | "keyup" | "keypress");
                 keyup |= row.dom == "keyup";
             }
@@ -230,11 +240,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         {
             automatic.insert(id as u32);
         }
-        if ROLE_KEYS.iter().any(|k| roles.contains(k.role))
-            && !(handles_keys && roles.contains("grid"))
-        {
+        if ROLE_KEYS.iter().any(|k| roles.contains(k.role)) {
             if handles_keys {
-                let own = if roles.contains("toolbar") {
+                let own = if roles.contains("toolbar") || roles.contains("grid") {
                     &mut keyed
                 } else {
                     &mut authored
@@ -308,11 +316,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut replacing = BTreeSet::new();
     let mut held = BTreeSet::new();
     let mut guarded_openers = BTreeSet::new();
+    let mut wrapped = BTreeSet::new();
     let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
     let mut paths = Vec::new();
-    let mut owners = Vec::new();
+    let mut owners: Vec<Owner> = Vec::new();
     for member in members {
         let Member {
             site: id,
@@ -354,6 +363,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 if opener && keyup_sites.contains(&parent.0) {
                     // A shared button can also appear outside this toolbar.
                     guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
+                }
+                if keydown_sites.contains(&parent.0) {
+                    wrapped.extend(path.owners.iter().map(|&index| owners[index].site.0));
                 }
                 // Only the nearest group owns the keys. Every surrounding menu holds focus.
                 if let Some(groups) = lists.get(&parent.0) {
@@ -443,15 +455,21 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let supplied = &supplied - &keyed;
     let widgets = !supplied.is_empty();
     let grid = supplied.iter().any(|id| lists[id].contains("grid"));
-    let (mut keys, mut ends) = (None, widgets);
+    let own_grid = widgets && !grid && keyed.iter().any(|id| lists[id].contains("grid"));
+    let mut own_groups = false;
+    let dialogs = crate::control::holds_dialog(plan, false, |id| lists.contains_key(&(id as u32)));
+    let (mut keys, mut menu_ends) = (None, false);
     let menu = !automatic.is_disjoint(&held);
     for (id, groups) in lists {
         if authored.contains(&id) {
             continue;
         }
-        if roving.contains(&id) || supplied.contains(&id) {
+        let moves = roving.contains(&id) || supplied.contains(&id);
+        own_groups |=
+            wrapped.contains(&id) && !keyed.contains(&id) && (moves || groups.contains("tablist"));
+        if moves {
             keys = Some(Keys::Roving);
-            ends |= groups.contains("menu");
+            menu_ends |= groups.contains("menu");
         } else if panels.contains(&id) && keys != Some(Keys::Roving) {
             keys = Some(Keys::Panels);
         } else if groups.contains("tablist") && keys.is_none() {
@@ -475,10 +493,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         menu,
         fieldset,
         inert: Inert::for_plan(plan),
+        dialogs,
         replace: !replacing.is_subset(&authored),
-        ends,
+        menu_ends,
         widgets,
         grid,
+        own_grid,
+        own_groups,
         press,
     });
     Selection {
@@ -495,7 +516,7 @@ pub(crate) fn emit(
     script: Script,
     import_map: Option<&mut std::ops::Range<usize>>,
 ) {
-    use crate::control_emission::optional;
+    use crate::control_emission::{optional, pick};
 
     let inline = |js: String, separate_menu| {
         let mut out = String::with_capacity(js.len() + "<script></script>".len());
@@ -526,7 +547,13 @@ pub(crate) fn emit(
         let target = if root.is_some() { "r" } else { "document" };
         inline(menu_listener(target), !keys.is_empty())
     });
-    let keys = optional(!keys.is_empty(), || inline(keys, false));
+    // A page that imports its modules adopts its boxes by their places after this script has run,
+    // so it may not find the script there.
+    let leave = pick(
+        root.is_none() && import_map.is_some(),
+        "document.currentScript.remove();",
+    );
+    let keys = optional(!keys.is_empty(), || inline(keys + leave, false));
     html.reserve_exact(early.len() + keys.len() + crate::output::DOCUMENT_END.len());
     // Capture the invoker before the first menu can open. A command can open
     // a submenu without leaving an invoker attribute.
@@ -554,6 +581,9 @@ pub(crate) fn emit(
 fn rules(script: Script) -> String {
     let panels = script.keys == Some(Keys::Panels);
     let mut rules = serde_json::json!({"toolbar": {"selector": "[tabindex]"}});
+    if script.own_grid {
+        rules["grid"] = serde_json::json!({});
+    }
     for row in ROLE_KEYS {
         let toolbar = row.role == "toolbar";
         if toolbar && !script.widgets || row.role == "grid" && !script.grid {
@@ -626,6 +656,7 @@ fn install(script: Script, fragment: bool) -> String {
             ("panels", selected == Keys::Panels),
             ("widgets", script.widgets),
             ("grid", script.grid),
+            ("bound", script.own_grid),
         ] {
             recovery = crate::routes::select_template(&recovery, part, selected);
         }
@@ -636,34 +667,41 @@ fn install(script: Script, fragment: bool) -> String {
         let recovery = recovery.replace("/*grid-keys*/", include_str!("grid-keys.js"));
         let recovery = crate::routes::select_template(&recovery, "menus", menus);
         let recovery = crate::routes::select_template(&recovery, "replace", script.replace);
-        let mut recovery =
-            crate::control_emission::disabled_guard(&recovery, script.fieldset).into_owned();
-        if script.inert != Inert::Ancestors {
-            let open = format!("const eligible=n=>!{}&&", script.inert.blocks("n"));
-            recovery = recovery.replace("const eligible=n=>", &open).replace(
-                "[inert],[aria-disabled=true],dialog",
-                "[aria-disabled=true],dialog",
-            );
-        }
+        let recovery = crate::routes::select_template(&recovery, "dialogs", script.dialogs);
+        let recovery = crate::control_emission::disabled_guard(&recovery, script.fieldset);
+        let recovery = script.inert.guard(&recovery);
         out.extend(recovery.lines().map(str::trim));
+    } else if script.own_groups {
+        out.push_str(&format!(
+            "(()=>{{const root={root},group=n=>{};",
+            crate::control_emission::choose(
+                script.dialogs,
+                "[n.closest?.('[role=tablist],dialog:modal')].find(p=>p?.role==='tablist')",
+                "n.closest?.('[role=tablist]')",
+            )
+        ));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [
-        // These parts hold others in their second half. A toolbar and a grid hear the arrows
-        // themselves too, because a `keydown` action around them can end the key's propagation.
+        // These parts hold others in their second half.
+        ("pages", script.menu_ends),
+        ("local", script.own_groups),
         ("widgets", script.widgets),
         ("grid", script.grid),
         ("fragment", fragment),
+        ("claim", fragment || script.own_groups),
         // This part is also inside the next one, so it is selected first.
-        ("ends", script.ends),
+        ("ends", script.menu_ends || script.widgets),
         ("menus", menus),
         ("guarded", selected != Keys::Tabs),
+        // Inside the next one.
+        ("dialogs", script.dialogs),
         ("roving", roving),
     ] {
         keys = crate::routes::select_template(&keys, part, selected);
     }
     out.extend(keys.lines().map(str::trim));
-    out.push_if(roving, "})();");
+    out.push_if(roving || script.own_groups, "})();");
     out
 }
 

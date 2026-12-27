@@ -221,7 +221,7 @@ impl Sites {
             }
         }
         let mut params = evaluate(handler.args)?;
-        // Only append optional host records when the action takes another argument.
+        // Only append optional host values when the action takes another argument.
         let takes = p
             .actions
             .get(handler.action.0 as usize)
@@ -234,8 +234,10 @@ impl Sites {
                 | EventKind::Dragenter
                 | EventKind::Dragover
                 | EventKind::Dragleave
+                | EventKind::Dragend
                 | EventKind::Drop
                 | EventKind::Paste
+                | EventKind::Ratechange
         ) || params.len() < takes as usize
         {
             params.extend(payload);

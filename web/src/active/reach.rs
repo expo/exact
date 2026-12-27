@@ -19,12 +19,13 @@ pub(crate) struct Reached {
 
 pub(crate) fn reached<'a>(plan: &'a Plan) -> &'a Reached {
     plan.facts.reached.get_or_init(|| {
-        // On routed pages only validators and test hooks can evaluate a derive that has no
-        // readers.
+        // On routed pages only validators, test hooks and the design's dials can evaluate a
+        // derive that has no readers.
         let unread = plan.derives.iter().enumerate().filter(|(id, d)| {
             d.owner.is_none()
                 && (plan.router.is_none()
                     || plan.facts.test_hooks
+                    || crate::dial::evaluates(plan, *id)
                     || crate::derive::validates(plan, *id as u32))
         });
         let unread: Vec<_> = unread.map(|(_, d)| d.body).collect();
@@ -131,7 +132,10 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         _ => true,
     };
     let mut codes = Vec::new();
-    for (_, node) in plan.view_nodes().filter(|(_, n)| visible(n.arm)) {
+    let mut hidden = Vec::new();
+    for (_, node) in plan.view_nodes() {
+        let shown = visible(node.arm);
+        let codes = if shown { &mut codes } else { &mut hidden };
         codes.extend(
             crate::plan::bindings(plan, &node)
                 .filter(|b| !crate::projection::props::inert_binding(b))
@@ -140,7 +144,7 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         codes.extend(crate::drawing::codes(plan, &node));
         for id in node.handlers.iter() {
             let handler = plan.handler(id);
-            if let Some(router) = plan.router {
+            if let Some(router) = plan.router.filter(|_| shown) {
                 // The argument crosses into another body as a complete Router.
                 result.record |= plan
                     .action(handler.action)
@@ -151,12 +155,14 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
             codes.extend(handler_codes(plan, &handler));
         }
     }
-    codes.extend(
-        plan.regions
-            .iter()
-            .filter(|r| visible(r.arm))
-            .flat_map(|r| [r.subject, r.key]),
-    );
+    for region in &plan.regions {
+        let codes = if visible(region.arm) {
+            &mut codes
+        } else {
+            &mut hidden
+        };
+        codes.extend([region.subject, region.key]);
+    }
     codes.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
     codes.extend(component_args(plan));
     codes.extend(plan.component_use_actions.iter().flat_map(|ua| {
@@ -212,6 +218,17 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
     let walked = (bodies.decoded.iter()).filter(|(_, body)| body.0 == bodies.walk);
     result.codes = walked.map(|(code, _)| *code).collect();
     plan.facts.bodies.set(bodies);
+    // The view also prints the arm that a literal condition never shows. That arm needs its slots
+    // and adds nothing to what the page reads or moves.
+    visit_bodies(plan, hidden, |ops, inputs, pending| {
+        for op in ops.iter().filter(|op| op.op == Opcode::LoadSlot) {
+            let id = op.args[0] as u32;
+            if slots.insert(id) {
+                pending.push(plan.slots[id as usize].init);
+            }
+        }
+        pending.extend_from_slice(inputs);
+    });
     result.stack |= result.alias_top;
     result.slots = slots
         .into_iter()

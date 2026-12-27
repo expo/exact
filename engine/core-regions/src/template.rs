@@ -6,8 +6,9 @@ use core::cell::{Cell, OnceCell, RefCell};
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
-    tree::{Declarations, Node, Paged, Sparse},
+    tree::{Declarations, Node, Paged, Sparse, REFRESHES},
 };
+use exact_core::SmallSort;
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{ReadSite, Scope, Step, Trap};
 use exact_plan::{ArmsId, BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
@@ -52,7 +53,7 @@ pub struct Forest {
     unread: Option<fn(&exact_plan::BindingsRow) -> bool>,
 }
 
-// Three bits per arm. A small forest keeps every set in the first word.
+// Four bits per arm. A small forest keeps every set in the first word.
 struct ArmFlags {
     first: Cell<u64>,
     rest: Box<[Cell<u64>]>,
@@ -62,7 +63,8 @@ impl ArmFlags {
     const SCOPED: u64 = 1;
     const CHECKED: u64 = 2;
     const FORWARDS: u64 = 4;
-    const BITS: usize = 3;
+    const LEAVES: u64 = 8;
+    const BITS: usize = 4;
     const PER_WORD: usize = 64 / Self::BITS;
 
     fn word(&self, arm: usize) -> &Cell<u64> {
@@ -128,9 +130,13 @@ pub trait Kept {
     fn identity_index(&self, _: &str) -> Option<usize> {
         None
     }
+    /// The bytes that the render charged before the keys. They share its limit.
+    fn charged(&self) -> usize {
+        0
+    }
 }
-/// No earlier render: every key runs.
-pub struct Fresh;
+/// No earlier render: every key runs, after the bytes that the render charged before them.
+pub struct Fresh(pub usize);
 impl Kept for Fresh {
     fn identity(&self, _: usize, _: &Value) -> Option<String> {
         None
@@ -140,6 +146,9 @@ impl Kept for Fresh {
     }
     fn at(&self, _: usize) -> &str {
         unreachable!("a fresh render names no kept identity")
+    }
+    fn charged(&self) -> usize {
+        self.0
     }
 }
 
@@ -321,6 +330,11 @@ pub trait Sole {
     /// Whether the rows of a region it keeps can stand beside other children of their node.
     fn beside(&self, _region: u32) -> bool {
         false
+    }
+    /// How many rows the least of the root's own lists has whose rows it keeps, where it
+    /// keeps those. Each is a site among the root's siblings.
+    fn roots(&self) -> Option<usize> {
+        None
     }
     fn tracks_owned(&self) -> bool;
     /// A window can check bindings that read cells in the row frame before rendering its children.
@@ -560,9 +574,8 @@ fn build_topology(
     let root = p.node(NodesId(span.parent));
     if root.arm.is_some()
         || root_kind(&root).is_none_or(|k| {
-            k == LayoutKind::Metadata
-                || !(k.accepts_child(LayoutKind::Container)
-                    || matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
+            !(k.accepts_child(LayoutKind::Container)
+                || matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
         })
     {
         return Err("regions.container");
@@ -671,7 +684,7 @@ impl Template {
             .filter_map(|(i, s)| Some((s.owner?.0, SlotsId(i as u32))))
             .collect();
         // Slots of different owners can be interleaved. Each arm reads in slot order.
-        initializers.sort_unstable_by_key(|&(arm, slot)| (arm, slot));
+        initializers.small_sort_by_key(|&(arm, slot)| (arm, slot));
         let arms = arm_flags(p, &self.tree, &self.scopes, &initializers);
         let forest = Forest {
             tree: self.tree,
@@ -745,38 +758,68 @@ fn arm_flags(
     for &(arm, _) in initializers {
         arms.mark(arm as usize, ArmFlags::SCOPED);
     }
-    // A whole render asks this at each loop and condition, so settle it from the plan once.
-    for arm in 0..p.arms.len() {
-        if forwards_children(tree, p, ArmsId(arm as u32)) {
-            arms.mark(arm, ArmFlags::FORWARDS);
+    // A whole render asks this at each loop, so settle it from the plan once.
+    for region in p.regions.iter().filter(|r| r.kind == RegionKind::Each) {
+        if splits_row(tree, region.arms.start) {
+            arms.mark(region.arms.start as usize, ArmFlags::FORWARDS);
+        }
+    }
+    for (id, region) in p.regions.iter().enumerate() {
+        if REFRESHES && plain_leaves(tree, p, id as u32) {
+            arms.mark(region.arms.start as usize, ArmFlags::LEAVES);
         }
     }
     arms
 }
 
-/// An arm with a single root can pass its span through a condition or
-/// component to the container that owns the next collection.
-fn forwards_children(tree: &Topology, p: &Plan, arm: ArmsId) -> bool {
-    let kind = p.region(p.arm(arm).region).kind;
-    if kind == RegionKind::Match {
+/// A list whose rows are each one childless node without handlers, keyed by the item or
+/// one of its fields. Only conditions stand between the list and its container.
+fn plain_leaves(tree: &Topology, p: &Plan, id: u32) -> bool {
+    let region = &p.regions[id as usize];
+    if region.kind != RegionKind::Each || !p.theme.is_empty() {
         return false;
     }
-    match only_site(tree, Group::Arm(arm.0)) {
-        Some(Site::Branch(i)) => p.regions[i as usize].kind == RegionKind::When,
-        Some(Site::Use(_)) => true,
-        Some(Site::Node(id)) => {
-            // A keyed row of plain leaves needs only the row's own subscriptions.
-            kind != RegionKind::Each
-                || tree
-                    .children(Group::Node(id))
-                    .iter()
-                    .any(|child| match child.unpack() {
-                        Site::Node(n) => !tree.children(Group::Node(n)).is_empty(),
-                        _ => true,
-                    })
-        }
-        _ => false,
+    let Some(Site::Node(node)) = only_site(tree, Group::Arm(region.arms.start)) else {
+        return false;
+    };
+    let row = p.node(NodesId(node));
+    if !tree.children(Group::Node(node)).is_empty()
+        || !row.handlers.is_empty()
+        || row.surface.is_some()
+    {
+        return false;
     }
+    let mut at = id;
+    loop {
+        let region = &p.regions[at as usize];
+        let fills =
+            |group| only_site(tree, group).is_some_and(|s| matches!(s, Site::Branch(i) if i == at));
+        match region.arm.filter(|arm| fills(Group::Arm(arm.0))) {
+            Some(arm) => at = p.arm(arm).region.0,
+            None => return region.parent.is_some(),
+        }
+        if p.regions[at as usize].kind != RegionKind::When {
+            return false;
+        }
+    }
+}
+
+/// A row of plain leaves, or of containers that hold only plain leaves, needs
+/// just its own subscriptions. Any other row keeps them for each child.
+fn splits_row(tree: &Topology, arm: u32) -> bool {
+    let holds = |group, test: &dyn Fn(u32) -> bool| {
+        tree.children(group)
+            .iter()
+            .any(|child| match child.unpack() {
+                Site::Node(id) => test(id),
+                _ => true,
+            })
+    };
+    holds(Group::Arm(arm), &|root| {
+        holds(Group::Node(root), &|id| {
+            !tree.children(Group::Node(id)).is_empty()
+        })
+    })
 }
 
 fn only_site(tree: &Topology, group: Group) -> Option<Site> {
@@ -815,6 +858,11 @@ impl Forest {
 
     pub(super) fn forwards(&self, arm: ArmsId) -> bool {
         self.arms.has(arm.0 as usize, ArmFlags::FORWARDS)
+    }
+
+    pub(super) fn plain_leaves(&self, region: &exact_plan::RegionsRow) -> bool {
+        let arm = region.arms.start as usize;
+        self.arms.has(arm, ArmFlags::LEAVES) && !self.scoped(arm)
     }
 
     fn checked(&self, id: u32) -> bool {
@@ -866,6 +914,29 @@ impl Forest {
         self.region_exec(p, region)
             .and_then(|reg| reg.occurrences_with_runs(p, scope, region, kept))
             .map_err(|e| e.at(ReadSite::Region(region)))
+    }
+
+    /// The region's subject where it has fewer than `least` items, with its reads in the
+    /// scope. The render of any other evaluates the subject again, and reports its trap.
+    pub(crate) fn short(
+        &self,
+        region: u32,
+        least: usize,
+        p: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Option<Value> {
+        let earlier = scope.reads().map(|reads| reads.clone());
+        let items = (self.region_exec(p, region))
+            .and_then(|region| region.subject(p, scope, &mut Default::default()));
+        if let Ok(Value::List(list)) = &items {
+            if list.len() < least {
+                return items.ok();
+            }
+        }
+        if let Some((now, earlier)) = scope.reads().zip(earlier) {
+            *now = earlier;
+        }
+        None
     }
 
     /// Key the suffix of a page turn that preserves every earlier item.

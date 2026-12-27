@@ -1,6 +1,44 @@
 //! The `StyleUnit` of a product, printed as Rust: the plan's declarations and the parts that read them.
 use super::*;
 
+/// What the paint of a product starts with where the engine resolves roles that follow `accent-color`.
+pub(super) const ACCENT_READER: &str = ".with_accent_roles(";
+
+/// One plus the colour role that a declaration keeps.
+fn colour_role(declaration: &Declaration) -> Option<u8> {
+    use paint::PaintValue::{AccentRole, Role};
+    match declaration {
+        Declaration::Set(StyleValue::ColorRole(role)) => Some(*role),
+        Declaration::Paint(op) => match op.value {
+            Role(role) | AccentRole(role) => Some(role),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a product answers for a kept role: its pair outside every `accent-color`, and how it follows one.
+fn accent_arm(p: &Plan, role: u8) -> Option<String> {
+    let (pair, how) = style::accent_pair(p, role)?;
+    Some(format!(
+        "{role} => Some(({pair:?}, exact_core_plan::paint::AccentUse::{how:?})),"
+    ))
+}
+
+/// A declaration with a value for each mode, given the source of its values.
+#[cfg(exact_theme_modes)]
+fn moded(moded: &exact_core_plan::modes::Moded, values: &str) -> String {
+    let by = &moded.by;
+    #[cfg(exact_dials)]
+    if !moded.dials.is_empty() {
+        let dials: String = moded.dials.iter().map(style::dials::emit).collect();
+        return format!(
+            "{{ use exact_core_plan::dials::*; exact_core_plan::modes::Moded::dialed(&{by:?}, vec![{values}], vec![{dials}]) }}"
+        );
+    }
+    format!("exact_core_plan::modes::Moded::declare(&{by:?}, vec![{values}])")
+}
+
 pub(super) fn style_entries<const EMIT: bool>(
     p: &Plan,
     used_overflows: &[bool],
@@ -42,6 +80,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         &METRIC_COLUMNS
     };
     let mut arms = BTreeSet::new();
+    let mut accents = BTreeSet::new();
+    let follows =
+        styles.paint.is_some_and(|paint| paint.keeps_accent_roles()) && plan_uses_accent_color(p);
     let mut theme_inputs = false;
     let mut metric_inputs = false;
     let mut open_values = BTreeSet::new();
@@ -167,6 +208,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         };
         let mut render_one = |d: Declaration| -> Option<String> {
             body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
+            if let Some(role) = colour_role(&d).filter(|_| follows) {
+                accents.insert(accent_arm(p, role)?);
+            }
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
                 Declaration::Set(StyleValue::FlexDirection(d)) => {
@@ -196,6 +240,10 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (field @ (F::Background | F::Border(_)), V::Role(role)) => {
                             format!("role(exact_core_plan::paint::PaintField::{field:?}, {role})")
                         }
+                        (field @ (F::Background | F::Border(_)), V::AccentRole(role)) => {
+                            let mark = if host == AdmissionHost::UIKit { "accent_role" } else { "role" };
+                            format!("{mark}(exact_core_plan::paint::PaintField::{field:?}, {role})")
+                        }
                         (F::Background, V::Accent(c)) if host == AdmissionHost::UIKit => format!("accent_background({c:?})"),
                         (F::Border(i), V::Accent(c)) if host == AdmissionHost::UIKit => format!("accent_border({i}, {c:?})"),
                         (F::Background, V::Pair(c) | V::Accent(c)) => format!("background({c:?})"),
@@ -223,6 +271,11 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
                         (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
                         (F::Corner(i), V::Concentric(n)) => format!("concentric({i}, {n})"),
+                        (F::Corner(i), V::Display(radius)) => {
+                            // The session keeps the display's corner in the layout environment.
+                            insets = true;
+                            format!("display({i}, exact_core_plan::paint::{radius:?})")
+                        }
                         (F::Translate, V::Pair(p)) => format!("translate({p:?})"),
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
@@ -260,7 +313,12 @@ pub(super) fn style_entries<const EMIT: bool>(
                             format!("press_opacity_to({bits})")
                         }
                         (F::PressScale, V::Points(n)) => format!("press_scale({n})"),
-                        (F::PressBackgroundColor, V::Pair(p)) => {
+                        (F::PressBackgroundColor, V::RolePair(role, p))
+                            if host == AdmissionHost::Gtk =>
+                        {
+                            format!("press_background_role({role}, {p:?})")
+                        }
+                        (F::PressBackgroundColor, V::Pair(p) | V::RolePair(_, p)) => {
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),
@@ -292,12 +350,6 @@ pub(super) fn style_entries<const EMIT: bool>(
                     };
                     format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
                 }
-                // Android keeps no picture of a box that has left.
-                Declaration::KeyframeAnims(a)
-                    if host == AdmissionHost::AndroidCanvas && a.is_exit() =>
-                {
-                    "EmptyAnim(true)".into()
-                }
                 Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a),
                 Declaration::EmptyAnim(is_exit) => format!("EmptyAnim({is_exit})"),
                 Declaration::PlaceholderColour(pair) => format!("PlaceholderColour({pair:?})"),
@@ -310,13 +362,11 @@ pub(super) fn style_entries<const EMIT: bool>(
         };
         let mut render_decl = |d: Declaration| {
             #[cfg(exact_theme_modes)]
-            if let Declaration::Moded(moded) = d {
-                let values = Vec::from(moded.values).into_iter().map(&mut render_one);
+            if let Declaration::Moded(mut moded) = d {
+                let values = Vec::from(std::mem::take(&mut moded.values));
+                let values = values.into_iter().map(&mut render_one);
                 let values = values.collect::<Option<Vec<_>>>()?.join(", ");
-                let by = moded.by;
-                return Some(format!(
-                    "exact_core_plan::modes::Moded::declare(&{by:?}, vec![{values}])"
-                ));
+                return Some(self::moded(&moded, &values));
             }
             render_one(d)
         };
@@ -354,6 +404,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let paint = field.is_some() || id == StyleId::PlaceholderColor;
         let mut emit = |v: &Value, d: Declaration, column: Option<StyleColumn>| -> Option<()> {
             let math = native::math_source(&d);
+            let role = colour_role(&d).is_some();
             #[cfg(exact_theme_modes)]
             let modes = match &d {
                 Declaration::Moded(_) => style::modes::guard(p, &b, v),
@@ -375,7 +426,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                 (&mut arms, &mut theme_inputs, pattern)
             };
             *inputs |= !modes.is_empty();
-            for (alias, guard) in style::guards(p, &b, v, inputs)? {
+            for (alias, guard) in style::guards(p, &b, v, role, inputs)? {
                 let guard = guard + &modes;
                 let entry = format!("{pattern} && {guard} => Some({expr}),");
                 let key = match (&math, column) {
@@ -564,16 +615,35 @@ pub(super) fn style_entries<const EMIT: bool>(
                         }
                         arm(&v, d)?;
                     }
-                    for (prefix, suffix, source) in lengths.terms {
+                    for style::Term {
+                        pieces,
+                        sum,
+                        source,
+                    } in lengths.terms
+                    {
                         table_choices.insert(binding);
                         record(
                             index,
-                            &format!("input {prefix:?} {suffix:?}"),
+                            &format!(
+                                "input {}",
+                                pieces
+                                    .iter()
+                                    .map(|p| format!("{p:?}"))
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            ),
                             Some(&source),
                         )?;
                         let root = u16::try_from(link_math(source, &mut insets)?).ok()?;
+                        let read = match &pieces[..] {
+                            [prefix, between, suffix] => format!(
+                                "math_px_sum(v, {prefix:?}, {between:?}, {suffix:?}, &{sum:?})"
+                            ),
+                            [prefix, suffix] => format!("math_px(v, {prefix:?}, {suffix:?})"),
+                            _ => return None,
+                        };
                         open_values.insert(format!(
-                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::math_px(v, {prefix:?}, {suffix:?}) {{ return Some(Set(MathPx({root}, px))); }} }}",
+                            "if b.id == {} && b.written == {} {{ if let Some(px) = exact_core_plan::{read} {{ return Some(Set(MathPx({root}, px))); }} }}",
                             b.id, b.written
                         ));
                     }
@@ -595,7 +665,12 @@ pub(super) fn style_entries<const EMIT: bool>(
         if id == StyleId::Display {
             let block = forms.iter().any(|(v, _)| v.as_str() == Some("block"));
             bound_block |= block;
-            bound_display |= !block;
+            // The flow check covers a panel's guard. A text's needs the scope reader.
+            let text = |n: exact_plan::NodesRow| {
+                n.node_type == exact_kernel_style::NodeType::Text as u8
+                    && n.bindings.iter().any(|id| id == binding)
+            };
+            bound_display |= !block || p.nodes.iter().any(text);
         }
         if id == StyleId::Filter {
             indirect_filter |= paint::direct_filter_calls(p, &b).is_none();
@@ -607,6 +682,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         paints |= paint;
         bound_paint |= paint;
         for (v, d) in forms {
+            lengths |= matches!(d, Declaration::Set(StyleValue::LengthRamp(_)));
             if !baked
                 && !p.regions.is_empty()
                 && operand.is_some_and(|prop| exact_core_plan::baked::needs_table(prop, &v, &d))
@@ -626,15 +702,26 @@ pub(super) fn style_entries<const EMIT: bool>(
     }
     #[cfg(exact_theme_modes)]
     for ink in inks {
-        use exact_core_plan::modes::{slice, INK};
+        use exact_core_plan::modes::{slices, INK};
         let row = &p.theme[usize::from(ink) - 1];
-        for tuple in 0..row.slices.len as usize {
-            let text = slice(p, row, tuple);
-            let Declaration::Set(value) = parse_fn(p, &INK, &Value::str(text))? else {
-                return None;
+        for text in slices(p, row) {
+            let declared = parse_fn(p, &INK, &Value::str(text))?;
+            if let Some(role) = colour_role(&declared).filter(|_| follows) {
+                accents.insert(accent_arm(p, role)?);
+            }
+            let value = match declared {
+                Declaration::Set(value) => format!("Set({value:?})"),
+                #[cfg(exact_dials)]
+                Declaration::Moded(ink) => {
+                    let Declaration::Set(value) = ink.values[0] else {
+                        return None;
+                    };
+                    moded(&ink, &format!("Set({value:?})"))
+                }
+                _ => return None,
             };
             let entry = format!(
-                "{} if b.written == true && v.as_str() == Some({text:?}) => Some(Set({value:?})),",
+                "{} if b.written == true && v.as_str() == Some({text:?}) => Some({value}),",
                 INK.id
             );
             arms.insert((true, entry));
@@ -804,6 +891,14 @@ pub(super) fn style_entries<const EMIT: bool>(
         if scale_origin {
             unit.push_str(".with_scale_origin()");
         }
+        if !accents.is_empty() {
+            let accents: String = accents.into_iter().collect();
+            write!(
+                unit,
+                "{ACCENT_READER}|_, role| match role {{ {accents} _ => None }})"
+            )
+            .unwrap();
+        }
         if unit == "FIXED" || unit == "BOUND" {
             format!("Some(&exact_core_plan::paint::{unit})")
         } else {
@@ -852,7 +947,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     );
     let font_math = selected(
         font_math,
-        "Some(|id, px, vp, body, parent| MATH_TABLE.font(id, px, vp, body, parent))",
+        "Some(|id, px, bases| MATH_TABLE.font(id, px, bases))",
     );
     let insets = selected(insets, "Some(exact_core::layout_seam::enable_insets)");
     let typography = typography_fn.map_or_else(|| "None".into(), |f| format!("Some({f})"));

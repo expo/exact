@@ -609,6 +609,39 @@ ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
   })).toBe('Ask Ann Lee ab');
 },{dev,head:theme,app:live?{web_live_markdown:true}:{}}),30000);
 
+for(const markdown of [false,true])test('a field and a text draw the same face in both colour schemes, markdown='+markdown,()=>textPage(`
+  state said = "Ask @ada and @cy now"
+  state faces: AtomFace[] = [${look('@ada',{color:'ocean',backgroundColor:'rgb(1, 2, 3)'})}, ${look('@cy',{color:'rgb(4, 5, 6)',backgroundColor:' ocean '})}]
+  view:
+    column:
+      text said markup="markdown" atoms="mention" atomFaces=faces testId="read"
+      textarea bind=said${markdown?' markup="markdown"':''} atoms="mention" atomFaces=faces aria-label="Draft" testId="field"
+      text open testId="open"
+`,async page=>{
+  for(const [colorScheme,ocean] of [['light','rgb(18, 52, 86)'],['dark','rgb(171, 205, 239)']]){
+    await page.emulateMedia({colorScheme});
+    for(const id of ['read','field']){
+      const labels=page.getByTestId(id).locator('[data-exact-atom]');
+      await labels.nth(1).waitFor();
+      expect(await labels.evaluateAll(all=>all.map(n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor])),id+' '+colorScheme)
+        .toEqual([[ocean,'rgb(1, 2, 3)'],['rgb(4, 5, 6)',ocean]]);
+    }
+  }
+},{head:'theme:\n  ocean="light-dark(#123456, #abcdef)"\n\n',app:{web_live_markdown:true,userInterfaceStyle:'automatic'}}),30000);
+
+test('a field on a page with theme colours draws an atom without a face',()=>textPage(`
+  state said = "Ask [Ann](ref:1) and [Bo](ref:2) now"
+  state faces: AtomFace[] = [${look('[Bo](ref:2)',{color:'ocean'})}]
+  view:
+    column:
+      textarea bind=said markup="markdown" atoms="person" atomFaces=faces aria-label="Draft" testId="field"
+      text open testId="open"
+`,async page=>{
+  const labels=page.getByTestId('field').locator('[data-exact-atom]');
+  await labels.nth(1).waitFor();
+  expect(await labels.evaluateAll(all=>all.map(n=>[n.textContent,n.style.color]))).toEqual([['Ann',''],['Bo','rgb(18, 52, 86)']]);
+},{head:'theme:\n  ocean="#123456"\n\n'}),30000);
+
 test('each route of an app draws its atoms and sends their presses',()=>textPage(`
   action follow(url: string):
     nav = go(nav, url)
@@ -727,3 +760,29 @@ test('a table cell reports the place of its atom in the whole message',()=>textP
   await opened(`person|[Ann](ref:1)|ref:1|${at}|${at+12}|false`);
   expect(await page.getByRole('link',{name:'site'}).getAttribute('href')).toBe('https://example.org/');
 },{app:{web_live_markdown:true,data:['markdown-tables','markdown-links']}}),15000);
+
+test('a click on a label has a place in the source only at its ends',()=>textPage(`
+  state said = ""
+  state places = ""
+  action load:
+    said = "Hi [Al](ref:1) now"
+  action pick(s: Selection):
+    places = places + s.start.toString() + " "
+  view:
+    column:
+      text said markup="markdown" atoms="person" atomFaces=[] selectionchange=pick data-markdown-source-selection="true" testId="said"
+      textarea aria-label="Draft" markup="markdown" value="x"
+      button "Load" press=load
+      text places testId="places"
+`,async page=>{
+  await page.getByText('Load').click();
+  const label=page.getByTestId('said').getByText('Al',{exact:true});
+  const [left,middle,right,y]=await label.evaluate(n=>{
+    const range=document.createRange(),all=n.getBoundingClientRect();
+    range.setStart(n.firstChild,0);range.setEnd(n.firstChild,1);
+    return [all.left,range.getBoundingClientRect().right,all.right,all.top+all.height/2];
+  });
+  for(const x of [left+1,middle,right-1])await page.mouse.click(x,y);
+  await page.getByTestId('places').filter({hasText:'14'}).waitFor();
+  expect(await page.getByTestId('places').textContent()).toBe('3 14 ');
+},{app:{web_live_markdown:true,data:['markdown-source-selection']}}),15000);

@@ -210,7 +210,7 @@ pub(super) fn presentation<const SPARSE: bool>(
             clamp: typo.clamp,
             balance: typo.text_wrap_style != 0,
             break_words: typo.overflow_wrap != 0,
-            rtl: text.directed().then_some(layout.direction as u32 != 0),
+            rtl: text.directed().then_some(layout.direction() as u32 != 0),
         });
     }
 }
@@ -242,6 +242,8 @@ pub struct TerminalNodeMeta {
     pub placeholder: Option<String>,
     pub preferences: Option<Box<FieldPreferences>>,
     pub destructive: bool,
+    /// One plus the index of `buttonStyle` in `BUTTON_STYLES`, or 0 for none.
+    pub button_style: u8,
     pub popover: Option<Box<terminal_menus::Popover>>,
     /// A popover can name this box.
     pub anchor_name: bool,
@@ -266,13 +268,19 @@ pub struct TerminalNodeMeta {
     pub has_press: bool,
     pub mouse_press: bool,
     pub has_hover: bool,
+    #[cfg(feature = "pointer-events")]
+    pub pointer: PointerHandlers,
     pub sticky: bool,
     pub has_key: bool,
     pub has_submit: bool,
-    pub negative_tab_index: bool,
+    /// The authored `tabindex`.
+    pub tab_index: Option<i64>,
     pub retain_focus: bool,
     pub border_style: [u8; 4],
     pub opacity: f32,
+    /// The declaration can give this node another opacity later. A node without children has this
+    /// only in an app with motion, where the exit of its last child can still play in it.
+    pub opacity_varies: bool,
     /// The author drew the disabled state, so a host does not fade it.
     pub disabled_styled: bool,
     pub text_decoration_line: u8,
@@ -284,8 +292,35 @@ pub struct TerminalNodeMeta {
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
     pub motion: Option<Box<crate::MotionStyle>>,
+    /// The looks with the keyboard's focus and while pressed. Their rows name no node.
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub held: Option<Box<HeldLooks>>,
     /// The place of this element in an app's own list, tree or grid.
     pub widget: Option<Box<carried::WidgetFacts>>,
+}
+
+/// The pointer events that an element handles.
+#[cfg(feature = "pointer-events")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerHandlers {
+    pub down: bool,
+    pub moves: bool,
+    pub up: bool,
+    pub cancel: bool,
+}
+
+/// A mouse over an element, in layout pixels.
+#[cfg(feature = "pointer-events")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerSample {
+    /// From the corner of the element's border box.
+    pub border: [f32; 2],
+    /// From the corner of the window's content.
+    pub client: [f32; 2],
+    /// Whether the primary button is down.
+    pub pressed: bool,
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    pub modifiers: u8,
 }
 
 /// A scene command and the chords this owner wins on one desktop.
@@ -306,6 +341,11 @@ impl TerminalNodeMeta {
     /// The field's `maxlength` in UTF-16 units.
     pub fn maxlength(&self) -> Option<u32> {
         self.preferences.as_ref()?.max_length
+    }
+
+    /// Whether Tab passes the element. A press and `focus()` still reach it.
+    pub fn negative_tab_index(&self) -> bool {
+        self.tab_index.is_some_and(|n| n < 0)
     }
 
     /// An opaque box omitted from a sparse display.
@@ -330,7 +370,7 @@ pub struct AudioTrack {
 pub enum AudioEvent {
     Ended,
     Error,
-    RateChanged,
+    RateChanged(f64),
     RateRefused,
     TimeUpdate(f64),
     DurationChange(f64),
@@ -355,30 +395,14 @@ pub struct TerminalCompanion {
     pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
 }
 
-// Choose the higher-contrast ink after compositing translucent accents on the canvas.
-#[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
-fn contrast_ink(accent: u32, dark: bool) -> u32 {
-    let [r, g, b, a] = accent.to_be_bytes();
-    let alpha = f32::from(a) / 255.;
-    let linear = |v: u8| {
-        let c = f32::from(v) / 255. * alpha + if dark { 0. } else { 1. - alpha };
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let y = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-    if (y + 0.05) / 0.05 >= 1.05 / (y + 0.05) {
-        0x0000_00ff
-    } else {
-        0xffff_ffff
-    }
-}
-
 impl TerminalCompanion {
     pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
         self.nodes.get(&id).map(Arc::as_ref)
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub fn held(&self, node: u32) -> Option<&HeldLooks> {
+        self.nodes.get(&node)?.held.as_deref()
     }
 
     /// Resolve neutral scene roles identically for a host and its drawing requests.
@@ -402,7 +426,7 @@ impl TerminalCompanion {
                 Highlight => {
                     return Some((accent & !255) | ((accent & 255) * (neutral & 255) + 127) / 255)
                 }
-                AccentColorText => return Some(contrast_ink(accent, dark)),
+                AccentColorText => return Some(crate::border::contrast_ink(accent, dark)),
                 _ => {}
             }
         }
@@ -427,6 +451,15 @@ pub(super) fn carried_str(row: &TextNode, prop: PropId) -> Option<String> {
     carried::owned_text(&row.properties, prop)
 }
 
+pub(super) fn button_style(row: &TextNode) -> u8 {
+    let set = row.properties.carried();
+    carried::style_index(
+        set.as_deref(),
+        PropId::ButtonStyle,
+        exact_schema::BUTTON_STYLES,
+    ) as u8
+}
+
 pub(super) fn menu_action(row: &TextNode) -> Option<(Option<String>, bool)> {
     let set = row.properties.carried()?;
     let text = |key| carried::column_text(set.as_ref(), key);
@@ -443,10 +476,6 @@ pub(super) fn carried_int(row: &TextNode, prop: PropId) -> Option<i64> {
         Column::Int(n) => Some(*n),
         _ => None,
     }
-}
-
-pub(super) fn negative_tab_index(row: &TextNode) -> bool {
-    carried_int(row, PropId::TabIndex).is_some_and(|n| n < 0)
 }
 
 #[cfg(feature = "desktop-audio")]
@@ -533,7 +562,7 @@ pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> b
     meta.height_drag = carried_str(row, PropId::HeightDragFor).is_some();
     meta.head_title = carried_str(row, PropId::HeadTitle);
     meta.aria_keyshortcuts = carried_str(row, PropId::AccessibilityKeyShortcuts);
-    meta.negative_tab_index = negative_tab_index(row);
+    meta.tab_index = carried_int(row, PropId::TabIndex);
     meta.retain_focus = carried_bool(row, PropId::RetainFocus);
     meta.aria_busy = carried_bool(row, PropId::AccessibilityBusy);
     meta.markup_markdown = carried::markdown_in(Some(set.as_ref()));
@@ -541,6 +570,7 @@ pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> b
     meta.dialog_command =
         carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
     meta.destructive = carried_bool(row, PropId::Destructive);
+    meta.button_style = button_style(row);
     meta.disabled_styled = carried_bool(row, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true

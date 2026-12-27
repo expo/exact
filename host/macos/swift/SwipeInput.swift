@@ -5,14 +5,19 @@
 @MainActor final class MacSwipeInput: GestureSessionHost {
   private struct Card {
     let generation: UInt32
+    var spec: String
     var authored: CGFloat
     /// The authored place that the runtime knows. It takes no new one during a contact.
     var observed: CGFloat
     var distance: CGFloat = 0
+    /// Whether the press under the drag lasts until the knee.
+    let keepsPress: Bool
   }
   private var cards: [UInt32: Card] = [:]
   /// The swipes under the contact, from the inside out.
   private var chain: [UInt32] = []
+  /// Whether the drag has reached the knee of a swipe with `cancel-press=knee`, or committed.
+  private var took = false
   /// Where the contact began, until its drag counts.
   private var start: CGPoint?
 
@@ -33,7 +38,9 @@
     let card = path.first {
       $0.pointerTarget.swipes || $0.pointerTarget.touch & 4 != 0 || grip($0.nodeId)
     }
-    guard let card, card.pointerTarget.swipes, !grip(card.nodeId) else { return known }
+    guard let card, card.pointerTarget.swipes, !grip(card.nodeId),
+      macMovesWindow(hit, unless: card) != true
+    else { return known }
     // A press can belong to a button in the card, to the card or to a button around it.
     let button = path.first(where: \.isPressable)
     let owner = known?.owner ?? (button?.isDisabled == false ? button : nil) ?? card
@@ -53,16 +60,30 @@
     else { return }
     var spec = scene.sideText(id, .gesture)
     let place = CGFloat(row.tx)
-    cards[id] = Card(generation: node.generation, authored: place, observed: place)
+    cards[id] = Card(
+      generation: node.generation, spec: spec, authored: place, observed: place,
+      keepsPress: spec.contains("cancel-press"))
     exact_gesture_observe_style(raw, UInt64(id), 0, place, 0, 0)
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
   }
 
+  /// A switch to `none` can finish a return even when the target stays put.
+  @discardableResult
+  private func timing(_ id: UInt32, _ scene: Snapshot) -> Bool {
+    guard var row: ExactSceneTransform = scene.row(id, .transform),
+      row.transitions & (1 | 4 | 128) != 0
+    else { return false }
+    precondition(exact_gesture_set_transitions(raw, UInt64(id), &row))
+    return row.translate_timing.curve == .max
+  }
+
   private func step(_ phase: UInt32, _ point: CGPoint, _ now: Double) {
     let nodes = phase == 0 ? chain.map(UInt64.init) : []
-    _ = exact_gesture_step_pointer(
+    let state = exact_gesture_step_pointer(
       raw, 1, phase, point.x, point.y, now, .infinity, .infinity, nodes, nodes.count)
-    drainHaptics()
+    // BRIDGE_TAKES_PRESS in apple/src/gestures.rs.
+    if state & 8 != 0 { took = true }
+    drainHaptics(swipe: true)
   }
 
   override fileprivate func track(_ c: Contact, _ phase: UInt32) -> Bool {
@@ -70,8 +91,10 @@
       let parent = host.views[id]?.superview
     else { return super.track(c, phase) }
     if phase == 0 {
+      took = false
       for id in chain {
         begin(id, scene)
+        timing(id, scene)
         exact_gesture_measure(raw, UInt64(id), Double(host.views[id]?.bounds.width ?? 0))
       }
     }
@@ -90,7 +113,10 @@
       }
     }
     step(phase, point, now)
-    if c.dragged || phase == 2 { (c.owner as? SceneControlView)?.setPressed(false) }
+    let keeps = cards[id]?.keepsPress == true && !c.panning
+    if took || c.dragged && !keeps || phase == 2 {
+      (c.owner as? SceneControlView)?.setPressed(false)
+    }
     guard phase == 2 else {
       settle()
       // A layout pan around the card leaves the drag to it.
@@ -103,8 +129,11 @@
         event == .swipeleft || event == .swiperight,
         let id = UInt32(exactly: node), let card = cards[id]
       else { continue }
+      took = true
       send(host, (id, card.generation), event, value)
     }
+    // The release presses a button that was not dragged.
+    if keeps, !took, c.owner?.isPressable == true { c.dragged = false }
     settle()
     return true
   }
@@ -132,8 +161,19 @@
         place(id, host, scene)
         continue
       }
+      if changesSwipeCues {
+        let next = scene.sideText(id, .gesture)
+        if next != card.spec {
+          guard retune(UInt64(id), from: card.spec, to: next) else {
+            forget(id)
+            place(id, host, scene)
+            continue
+          }
+          cards[id]?.spec = next
+        }
+      }
+      if timing(id, scene) { moved = true }
       guard CGFloat(row.tx) != card.authored else { continue }
-      // The spring takes the box from where it is to its new place.
       cards[id]?.authored = CGFloat(row.tx)
       host.views[id]?.layer?.removeAnimation(forKey: "exact.transform.translation.x")
       moved = true

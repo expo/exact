@@ -7,6 +7,7 @@ use super::{
 };
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
+use crate::routes::select_template;
 use exact_plan::TypeKind;
 use exact_plan_analysis::{viewport::NOT_IN_A_BROWSER, viewport_reads::Reads};
 
@@ -279,6 +280,13 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
     Ok(format!("{{platform:{{read:()=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}",read.join(",")))
 }
 
+fn gate(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    match row.gate.iter().next() {
+        Some(gate) => crate::resource::expr(plan, plan.arg(gate).expr),
+        None => Ok("true".into()),
+    }
+}
+
 // A document has no native view hierarchy. Preserve absent readings and
 // the declared field order without issuing requests or measuring the DOM.
 fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
@@ -286,6 +294,18 @@ fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Str
         format!("`resources.geometry-fields`: use a literal target and only fields that `{}` answers. A reading that can be absent is optional.", plan.str(row.source))
     })?;
     let sample = value(&absent)?;
+    if let Some((list, threshold, kind)) = exact_core_plan::visible_rows(plan, row) {
+        let at = plan.type_(row.ty).fields.iter();
+        let at = at.map(|id| plan.str(plan.field(id).name));
+        let at = at.into_iter().position(|name| name == "scroll").unwrap();
+        let mut watch = format!("{},{threshold},'{kind}'", super::quote(list));
+        if plan.facts.development {
+            let mismatch = exact_core_plan::visible_keys_mismatch(list, kind);
+            watch.push_str(&format!(",{}", super::quote(&mismatch)));
+        }
+        let gate = gate(plan, row)?;
+        return Ok(format!("((missing,rows)=>({{platform:{{read:()=>missing.map((x,i)=>i==={at}?rows.keys&&[rows.keys]:x),key:JSON.stringify,valid:v=>Array.isArray(v)&&v.length===missing.length&&(v[{at}]===null||Array.isArray(v[{at}][0]))}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}))({sample},visibleRows({watch}))"));
+    }
     Ok(format!("(missing=>({{platform:{{read:()=>missing,key:()=>0,valid:v=>Array.isArray(v)&&v.length===missing.length&&missing.every((x,i)=>v[i]===x)}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}))({sample})"))
 }
 
@@ -419,12 +439,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
             keys.push(input);
         }
     }
-    let gate = row
-        .gate
-        .iter()
-        .map(|a| crate::resource::expr(plan, plan.arg(a).expr))
-        .collect::<Checked<Vec<_>>>()?;
-    let gate = gate.first().map(String::as_str).unwrap_or("true");
+    let gate = gate(plan, row)?;
     let body = values.join(",");
     let key = keys.join(",");
     let key = if plan.facts.development {
@@ -578,6 +593,13 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
                 )
             })
     });
+    let rows = (plan.resources.iter()).any(|r| exact_core_plan::visible_rows(plan, r).is_some());
+    if rows {
+        let item = include_str!("list-window-item.js");
+        let watch = include_str!("list-window-intersection.js").replace("/*item*/", item);
+        let development = plan.facts.development;
+        runtime.push_str(&select_template(&watch, "development", development));
+    }
     if projected {
         runtime.push_str("let platformFacts;\n");
         let mut values = sampled_fields(read_fields)
@@ -586,6 +608,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         if !wall.is_empty() {
             runtime.push_str(&crate::wall_time::sample(plan));
             values.push("...wallFacts()".into());
+        }
+        if rows {
+            values.push("visibleRows.turn||0".into());
         }
         if page {
             values.push("document.hasFocus(),document.visibilityState,navigator.onLine".into());
@@ -661,6 +686,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     runtime.push_str(PLATFORM_RETIRE);
     runtime.push_if(split, "routeSplitCleanup();");
     runtime.push_if(page, "for(const e of pageEvents)(e==='visibilitychange'?document:window).removeEventListener(e,pageChanged);");
+    runtime.push_if(rows, "for(const rows of visibleRows.all)rows.stop();");
     runtime.push_if(wall_events.is_some(), "wallStop();");
     runtime.push_if(plan.facts.development, "hostRetireStyles?.();");
     runtime.push_if(resize, "removeEventListener('resize',platformChanged);");
@@ -690,7 +716,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
             "restoringWindow=true;try{prepared=publishedView(patch);}finally{restoringWindow=false;}"
         }
         Some(_) => "patch(r,prepared=publishedView());",
-        None => "patch(r,prepared=view());",
+        // `before_scenes` inserts statements before the assignment. Without a semicolon at its
+        // end, the patch is not the one that later steps look for to add the page's commit work.
+        None => "prepared=view();patch(r,prepared)",
     };
     // Rebuilding a committed view here would retire the mounted owners before the blur rollback
     // restores its rows. A refused first paint has no rows yet.

@@ -638,25 +638,23 @@ fn account_development_sites_belong_to_the_shown_mount() {
     }
 }
 
+/// A route may ask for something as it opens, and nothing else would send it.
 #[test]
-fn a_location_for_another_window_opens_in_the_accounts_one_scene() {
-    use exact_engine_api::Engine as _;
-    let world = World::with_another_window();
+fn a_location_that_a_view_opens_wakes_the_host() {
+    use exact_apple_account_origin::{exact_account_view_free, exact_account_view_open};
+
+    let world = World::new();
     let mut host = world.launch(Startup::Active);
     host.sign_in("acct-a");
-    // SAFETY: the origin outlives the view, which is freed below.
-    let view = unsafe { AccountOrigin::view((&mut host.origin).into()) };
-    let take = || unsafe {
-        let revision = exact_apple_account_origin::exact_account_view_take(view);
-        assert!(!revision.is_null());
-        drop(Box::from_raw(revision.cast::<exact_scene::Revision>()));
-    };
-    post(host.engine(), "another", None);
-    assert_eq!(host.engine().url(), "/");
-    take();
-    assert_eq!(host.engine().url(), "/notes/other");
-    // SAFETY: the view was made from this origin, which outlives it.
-    unsafe { exact_apple_account_origin::exact_account_view_free(view) };
+    let wakes = host.signal.count();
+    let url = "/notes/other";
+    // SAFETY: the origin outlives the view, which is freed here, and `url` lives through the call.
+    unsafe {
+        let view = AccountOrigin::view((&mut host.origin).into());
+        assert!(exact_account_view_open(view, url.as_ptr(), url.len()));
+        exact_account_view_free(view);
+    }
+    assert!(host.signal.count() > wakes);
 }
 
 #[test]
@@ -707,6 +705,37 @@ fn every_change_of_login_shows_a_new_mount_and_a_retired_one_is_refused() {
     assert!(
         host.origin.stale() > stale,
         "the cancelled answer reached the door"
+    );
+}
+
+/// The scene of an app that takes shares reads where the signed-out view is before each pump
+/// (`apple/share/AccountShare.swift`): the pump that commits a login takes that view away, and the
+/// login shows its own later.
+#[test]
+fn the_pump_that_commits_a_login_takes_the_signed_out_view_away() {
+    let world = World::local();
+    let mut host = signed_out_cold(&world);
+    let before = host.origin.mount();
+    host.carrier.pick("acct-a");
+    post(host.engine(), "sign-in", None);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut seen = Vec::new();
+    while seen
+        .last()
+        .is_none_or(|(_, mount)| [0, before].contains(mount))
+    {
+        assert!(Instant::now() < deadline, "no view came: {seen:?}");
+        host.origin.pump();
+        let state = host.origin.snapshot().unwrap().state;
+        seen.push((state, host.origin.mount()));
+        seen.dedup();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    use exact_auth_oauth::AccountState::{SignedIn, SignedOut};
+    let after = seen.last().unwrap().1;
+    assert_eq!(
+        seen,
+        [(SignedOut, before), (SignedIn, 0), (SignedIn, after)]
     );
 }
 
@@ -1425,4 +1454,32 @@ fn app_source_globals_are_local_to_the_login() {
     host.sign_in(ACCOUNTS[1]);
     assert_eq!(host.account().1, ACCOUNTS[1]);
     check(&mut host);
+}
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+#[test]
+fn a_preference_follows_its_account_across_restarts() {
+    use exact_plan::Value;
+    let world = World::with_theme();
+    let mut keys = Vec::new();
+    let mut host = signed_out_cold(&world);
+    let check = |host: &mut Host, expected: &str| {
+        assert_eq!(host.engine().slot("theme"), Some(&Value::str(expected)));
+    };
+    for (account, chosen) in [("acct-a", "dark"), ("acct-b", "light")] {
+        host.sign_in(account);
+        keys.push(ClearTheme(host.origin.partition().unwrap()));
+        check(&mut host, "auto");
+        host.type_draft(chosen);
+        host.press("choose");
+        check(&mut host, chosen);
+        drop(host);
+        world.let_go();
+        host = world.launch(Startup::Active);
+        check(&mut host, chosen);
+        host.press("sign-out");
+        check(&mut host, "auto");
+    }
+    host.sign_in("acct-a");
+    check(&mut host, "dark");
 }

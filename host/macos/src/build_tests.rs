@@ -137,6 +137,8 @@ fn video_controls_require_a_dedicated_development_host() {
 
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
+    let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
+    let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
@@ -157,6 +159,8 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&words.replace(reading, ""), &config, true, false),
         (&no_action, &config, false, true),
         (words, &config, true, true),
+        (backdrop, &hello, false, false),
+        (modal, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
     ] {
@@ -178,6 +182,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
         for (flag, enabled) in [
+            ("exact_apple_backdrop", source == backdrop),
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel || source == named),
         ] {
@@ -185,8 +190,22 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
+        for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
+            assert_eq!(read("Links.swift").contains(code), source == backdrop);
+        }
+        let links = read("Links.swift");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_popovers")),
+            source == modal
+        );
+        for symbol in [
+            "exact_snapshot_dialog_can_open",
+            "exact_snapshot_set_modal_panel",
+        ] {
+            assert_eq!(links.contains(symbol), source == modal, "{symbol}");
+        }
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
-        let linked = read("Links.swift").contains("private func macBox(");
+        let linked = links.contains("private func macBox(");
         assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
@@ -251,7 +270,7 @@ component App:
   action receive(e: DragEvent):
     draft = e.files.map(f => f.name).join(",")
   view:
-    column dropAccept="x-exact/file" drop=receive:
+    column dropAccept="text/csv,.csv" drop=receive:
       audio "assets/song.mp3" controls=true
       video "assets/clip.mp4" controls=false
       video "assets/clip.mp4" controls=shown
@@ -362,6 +381,38 @@ fn smoothed_text_typechecks_without_a_field() {
     typecheck_host(&config, selected);
 }
 
+#[test]
+fn only_an_app_with_a_field_asks_appkit_for_its_border() {
+    let mut config = super::MacosAppConfig::defaults_for("Notes");
+    for (element, field) in [
+        ("text \"Log\"", false),
+        ("input value=\"\" aria-label=\"Title\"", true),
+        ("textarea value=\"\" aria-label=\"Notes\"", true),
+    ] {
+        // Core runs on a worker only in an app with a virtual list.
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      {element}
+      list virtualized=true height=100:
+        for i in range(8) key=`r${{i}}`:
+          text `Row ${{i}}`
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        for worker in [false, true] {
+            config.worker_engine = worker;
+            let selected = super::select_for_plan(&plan, &config, true);
+            assert_eq!((selected.field, selected.worker_engine), (field, worker));
+            let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
+            let sampled = links.contains("  _ = macFieldBorder\n  return exact_");
+            assert_eq!(sampled, field, "{element}");
+            assert_eq!(links.contains("withFieldBorder"), field && worker);
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn buttons_in_the_designs_accent_typecheck_without_an_accent_color() {
@@ -405,6 +456,37 @@ fn image_events_links_typecheck_with_host_sources() {
 #[test]
 fn router_without_native_header_typechecks_with_minimal_scene() {
     let (config, selected) = routed_release();
+    typecheck_host(&config, selected);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_plain_route_sheet_typechecks_with_its_scene_header() {
+    let config = super::MacosAppConfig::defaults_for("Picker");
+    let source = r#"routes nav:
+  edit "/" Editor:
+    pick "/pick" modal Picker
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Editor:
+  state deck = "Inbox"
+  action choose(value: string):
+    deck = value
+  action show:
+    nav = push(nav, path("pick"), result=choose)
+  view:
+    button deck press=show
+component Picker:
+  action select:
+    nav = back(nav, result="Travel")
+  view:
+    button "Travel" press=select
+"#;
+    let plan = contract::compile(source).unwrap();
+    let selected = super::select_for_plan(&plan, &config, true);
+    assert!(selected.route_sheets);
     typecheck_host(&config, selected);
 }
 
@@ -900,6 +982,7 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
     for (file, text, binding) in [
         ("delivery.json", "", "delivery"),
         ("app.json", actor, "data_actor"),
+        ("app.ts", "import { read } from \"exact:secrets\";\nexport const grants = \"secret.keep totp.entries\";\nexport const probe = () => read(\"totp.entries\");\n", "secrets"),
     ] {
         fs::write(dir.join(file), text).unwrap();
         let (_, report) = requirements(&app, &config, dir, false);
@@ -1004,6 +1087,7 @@ fn missing_native_features_prevent_reuse() {
     assert!(host.capabilities().contains("core.select_control"));
     assert!(host.capabilities().contains("vector_metrics"));
     assert!(host.capabilities().contains("vector_dashes"));
+    assert!(host.capabilities().contains("vector_loops"));
     let mut app = host.clone();
     app.dialog_commands = false;
     assert!(app.capabilities().is_subset(&host.capabilities()));
@@ -1350,5 +1434,63 @@ component App:
         assert!(super::emit_links(&selected)
             .1
             .contains("services.registerPickedFiles"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
+    use super::{build_artifacts, MacosBuildOptions, ReleaseOptions, DEFAULT_OUT};
+    let app = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
+    write("app.json", r#"{"app":{"id":"dev.example.hi","name":"Hi"}}"#);
+    // The build refuses this file after it has chosen where to compile.
+    write("delivery.json", "{}");
+    let options = MacosBuildOptions {
+        release: true,
+        unsigned: true,
+        out_dir: Some(out.path().into()),
+        ..Default::default()
+    };
+    let caches = app.path().join(DEFAULT_OUT).join("work/.mac-build.lock");
+    for shares_caches in [false, true] {
+        let release = ReleaseOptions {
+            shares_caches,
+            ..Default::default()
+        };
+        assert!(build_artifacts(app.path(), &options, &release).is_err());
+        assert_eq!(caches.exists(), shares_caches);
+    }
+    assert!(out.path().join("work/.mac-build.lock").exists());
+}
+
+#[test]
+fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() {
+    let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
+    let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
+    for (source, canonical) in [(text, false), (text, true), (&picture, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut config = super::MacosAppConfig::defaults_for("Drawn");
+        config.canonical = canonical;
+        let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
+        let (header, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(header.contains("#include \"Canonical.h\""), canonical);
+        let line = links.lines().find(|line| line.contains("macosIsCanonical"));
+        assert!(line.unwrap().ends_with(&canonical.to_string()), "{line:?}");
+        assert_eq!(links.contains("MacCanonical.of(host)?.show()"), canonical);
+        let args = args.join(" ");
+        for flag in [
+            "canonical-text",
+            "exact_tier2_text",
+            "exact_typography",
+            "exact_vectors",
+        ] {
+            assert_eq!(args.contains(flag), canonical, "{flag}: {args}");
+        }
+        // Only an app that shows pictures has their rows, with either renderer.
+        assert_eq!(args.contains("exact_canvas_images"), source == picture);
+        assert!(!(canonical && selected.worker_engine));
     }
 }

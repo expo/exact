@@ -149,7 +149,7 @@ fn verify_columns(
 
     let ncols = cols.len();
     if !any_auto_col {
-        let inner_x = finalize_simple_tracks(cols, col_gap, geom, 0);
+        let (inner_x, _) = finalize_simple_tracks(cols, col_gap, geom, 0);
         if old_width != inner_x + geom.edges[0] {
             return None;
         }
@@ -200,7 +200,7 @@ fn verify_columns(
             cols[c].limit = Some(w);
         }
     }
-    let inner_x = finalize_simple_tracks(cols, col_gap, geom, 0);
+    let (inner_x, _) = finalize_simple_tracks(cols, col_gap, geom, 0);
     for c in 0..ncols {
         if (was_auto_mask & (1u32 << c)) != 0 {
             cols[c].min = saved_min[c];
@@ -400,19 +400,18 @@ pub(super) fn try_patch_prev_grid(
             && f.scroll.is_none()
             && f.proof != HeightProof::Unproved
             && f.overflow == border_box(f.size);
-        (ok.then_some(f.key), f.size, f.baselines, f.proof)
+        (ok.then_some(f.key.0), f.size, f.baselines, f.proof)
     });
-    let (pf_sp, laid_out) = prev_ok?;
-    let pf_sp = ctx.arena.space(pf_sp);
+    let pf_sp = ctx.arena.space(prev_ok?);
     let mut relaxed_block_fixed = false;
     let mut required_fixed_h: Option<LayoutUnit> = None;
     if pf_sp != norm {
         // A flex column parent stores its Pass-2 grid fragment with
         // `fixed[1] = Some((natural_h, Definite(true)))`, then probes Pass 1 with
         // `fixed[1] = None` (or Pass 2 with the updated natural height).
-        let auto_block = s.size[1] == LengthValue::Auto
-            && s.min_size[1] == LengthValue::Auto
-            && s.max_size[1] == LengthValue::Auto
+        let auto_block = s.size[1].is_auto()
+            && s.min_size[1].is_auto()
+            && s.max_size[1].is_auto()
             && !s.gap[1].reads_basis(calc)
             && s.grid.rows.is_empty()
             && s.grid_container.auto_tracks[1].is_empty()
@@ -438,16 +437,11 @@ pub(super) fn try_patch_prev_grid(
 
     let mut dirty_buf = [0usize; MAX_DIRTY];
     let mut dirty_len = 0usize;
-    for (i, &ch) in kids.iter().enumerate() {
-        let (placed, _) = ctx.arena.prev_child_at(pf, i, ch)?;
-        if !cold.stands(ctx, ch, placed, laid_out) {
-            if dirty_len == MAX_DIRTY {
-                return None;
-            }
-            dirty_buf[dirty_len] = i;
-            dirty_len += 1;
-        }
-    }
+    cold.each_changed_child(ctx, pf, kids, |i| {
+        *dirty_buf.get_mut(dirty_len)? = i;
+        dirty_len += 1;
+        Some(())
+    })?;
     if dirty_len == 0 {
         return None;
     }
@@ -562,7 +556,7 @@ pub(super) fn try_patch_prev_grid(
         let (area_x, col_w) = env.col_area_x(cell);
         let old_p = *list.get(di)?;
         let old_sp = ctx.arena.space(ctx.arena.with(old_p.fragment, |f| f.key.0));
-        if old_sp.percent_basis[0].is_some_and(|w| w != col_w) {
+        if old_sp.orthogonal_flow || old_sp.percent_basis[0].is_some_and(|w| w != col_w) {
             return None;
         }
         if let Some(next_i) = ((di + 1)..kids.len()).find(|&j| !dirty.contains(&j)) {

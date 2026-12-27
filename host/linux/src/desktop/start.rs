@@ -8,7 +8,7 @@ pub fn run_sends() -> Result<(), String> {
         return Ok(());
     };
     let (app, plan) = bundle.decode(api::decode_for::<false>)?;
-    entry.check(&plan)?;
+    entry.admit(&plan)?;
     if provider != app.provider(&plan) || (dev && !app.dev) {
         return Err("wrong Linux host or launch mode".into());
     }
@@ -53,7 +53,7 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
     let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
-    entry.check(&plan)?;
+    entry.admit(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
     }
@@ -91,6 +91,7 @@ pub fn run_providers(
     let schemas = packages.iter().map(|p| &p.schema).collect::<Vec<_>>();
     let grants = exact_module_door::SessionGrants {
         capabilities: release.linux_capabilities(&schemas)?,
+        programs: release.programs.clone(),
         ..Default::default()
     };
     let mut calls = crate::providers::Services::start(
@@ -106,8 +107,9 @@ pub fn run_providers(
     }
     let editors = editor::Inbox::connect(&mut calls, factories, &views)?;
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
-        return Ok(());
+        return entry::check_surfaces(&app);
     }
+    fonts::load(&plan)?;
     #[cfg(feature = "notifications")]
     let (receiver, entry) = {
         let mut entry = entry;
@@ -131,13 +133,14 @@ pub fn run_providers(
     ))]
     let commands =
         api::providers::ReminderLinks::for_app(&app, &plan).is_some_and(|row| row.commands());
-    #[cfg(all(feature = "notifications", any(feature = "origin", feature = "script")))]
+    #[cfg(feature = "script")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
-        #[cfg(feature = "script")]
-        if let Some(code) = &data.module {
-            calls.application = Some(script::Worker::open(plan.clone(), code.clone(), None, ())?);
+        if let Some(module) = &data.module {
+            calls.run_script(&plan, module.clone())?;
         }
-        #[cfg(feature = "origin")]
+    }
+    #[cfg(all(feature = "notifications", feature = "origin"))]
+    if let Some(api::Payload::Providers(data)) = &app.payload {
         if let Some(envelope) = data.envelope()? {
             let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;
@@ -153,7 +156,9 @@ pub fn run_providers(
                     font,
                     channels,
                     dev,
-                    Some(calls),
+                    Some(Box::new(|_, input| {
+                        Ok(script::CollectionCalls::linked(calls, input))
+                    })),
                 )
             });
         }
@@ -167,6 +172,8 @@ pub fn run_providers(
         commands: commands.then(|| commands::Policy::read(&plan)),
         #[cfg(feature = "tray")]
         tray: tray::Spec::read(&app.id, &plan),
+        #[cfg(feature = "surfaces")]
+        surfaces: surface::App::new(&app),
         views,
         editors,
         entry,
