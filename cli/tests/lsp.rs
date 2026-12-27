@@ -861,6 +861,136 @@ fn vocabulary_hover_and_design_token_locations_follow_the_live_line() {
 }
 
 #[test]
+fn a_token_in_a_composite_style_shows_its_unsaved_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("node_modules/@acme/reading");
+    std::fs::create_dir_all(&package).unwrap();
+    for (name, text) in [
+        (
+            "package.json",
+            r#"{"name":"@acme/reading","version":"1.0.0","exports":{".":"./index.contract"}}"#,
+        ),
+        (
+            "index.contract",
+            "component Card:\n  view:\n    text \"x\" color=\"reading.ink\"\n",
+        ),
+        (
+            "reading.forma",
+            "forma reading\n\ntheme\n  reading.ink = #111111\n",
+        ),
+    ] {
+        std::fs::write(package.join(name), text).unwrap();
+    }
+    let design = dir.path().join("app.forma");
+    std::fs::write(&design, "forma palette\ntheme\n  tone.brand = #123456\n").unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let used = "use Card from \"@acme/reading\"\n";
+    let view = "component App:\n  view:\n    column";
+    let mut editor = Editor::start(json!({}), json!([]));
+    let mut version = 0;
+    // Each file's text on disk is out of date.
+    editor.edit(
+        &uri(&design),
+        1,
+        "forma palette\ntheme\n\n  tone.brand = #abcdef\n  size.step = 4px\n",
+    );
+    editor.edit(
+        &uri(&package.join("reading.forma")),
+        1,
+        "forma reading\n\ntheme\n\n\n  reading.ink = #222222\n",
+    );
+    let mut ask = |editor: &mut Editor, method: &str, source: &str| {
+        version += 1;
+        editor.at(method, &app, version, false, source)
+    };
+    for (style, hover, line, file) in [
+        (
+            "border=\"1px solid tone.br|and\"",
+            "token tone.brand: color = #abcdef",
+            3,
+            &design,
+        ),
+        (
+            "border=\"size.step solid var( --tone.br|and )\"",
+            "token tone.brand: color = #abcdef",
+            3,
+            &design,
+        ),
+        (
+            "border=\"size.st|ep solid var(--tone.brand)\"",
+            "token size.step: length = 4px",
+            4,
+            &design,
+        ),
+        (
+            "border=`${4}px solid reading.i|nk`",
+            "token reading.ink: color = #222222",
+            5,
+            &package.join("reading.forma"),
+        ),
+    ] {
+        let source = format!("{used}{view} {style}\n");
+        let shown = ask(&mut editor, "hover", &source);
+        assert_eq!(shown["contents"]["value"], hover, "{style}");
+        let found = ask(&mut editor, "definition", &source);
+        assert_eq!(found["uri"], uri(file), "{style}");
+        assert_eq!(found["range"]["start"], json!({"line":line,"character":2}));
+    }
+    for other in [
+        "border=\"1px so|lid tone.brand\"",
+        "border=`${tone.br|and}px solid red`",
+    ] {
+        let source = format!("{used}{view} {other}\n");
+        assert!(ask(&mut editor, "hover", &source).is_null(), "{other}");
+    }
+
+    // Without a design, the app's inline theme declares its tokens.
+    std::fs::remove_file(&design).unwrap();
+    editor.edit(&uri(&design), 0, "");
+    let source = format!(
+        "{used}theme:\n  ink=\"#333333\"\n{view} border=\"1px solid i|nk\" color=\"reading.ink\"\n"
+    );
+    let shown = ask(&mut editor, "hover", &source);
+    assert_eq!(shown["contents"]["value"], "token ink: color = #333333");
+    let found = ask(&mut editor, "definition", &source);
+    assert_eq!(found["uri"], app);
+    assert_eq!(
+        found["range"],
+        json!({"start":{"line":2,"character":2},"end":{"line":2,"character":5}})
+    );
+    editor.quit();
+}
+
+#[test]
+fn a_design_edit_rechecks_the_contract_files_that_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let design = dir.path().join("app.forma");
+    std::fs::write(&design, "forma palette\ntheme\n  tone.old = #123456 scheme=fixed\n").unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(
+        &app,
+        1,
+        "component App:\n  view:\n    text \"x\" color=\"var(--tone.new)\"\n",
+    );
+    let refused = editor.diagnostics(&app);
+    assert!(refused["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("tone.new"));
+    editor.edit(
+        &uri(&design),
+        1,
+        "forma palette\ntheme\n  tone.new = #123456 scheme=fixed\n",
+    );
+    assert_eq!(editor.diagnostics(&app)["diagnostics"], json!([]));
+    // Closing without saving brings the file on disk back.
+    editor.edit(&uri(&design), 0, "");
+    assert_eq!(editor.diagnostics(&app), refused);
+    editor.quit();
+}
+
+#[test]
 fn signature_help_tracks_nested_and_named_arguments_before_the_call_parses() {
     let dir = tempfile::tempdir().unwrap();
     let app = uri(&dir.path().join("app.contract"));
@@ -893,6 +1023,12 @@ fn signature_help_tracks_nested_and_named_arguments_before_the_call_parses() {
         ("Tile(count=round(4), |", "title: string", 0),
         ("text `Total ${formatNumber(42, |", "decimal", 1),
         ("text \"abc\".slice(0, |", "number", 1),
+        ("text label(`${round(1)}, ${round(2)}`, |", "n: number", 1),
+        ("text label(`${formatNumber(1, |", "decimal", 1),
+        ("text `${label(`a, ${round(1)}`, |", "n: number", 1),
+        ("text label(`${\"}\"} \\${round(`, |", "n: number", 1),
+        ("text path(\"item\", 1, |", "args…", 1),
+        ("text `${some(|", "expr", 0),
     ]
     .into_iter()
     .enumerate()
@@ -916,7 +1052,7 @@ fn signature_help_tracks_nested_and_named_arguments_before_the_call_parses() {
         .at(
             "signatureHelp",
             &app,
-            10,
+            20,
             false,
             &format!("{view}text label(\"a,b\", 2)|")
         )
