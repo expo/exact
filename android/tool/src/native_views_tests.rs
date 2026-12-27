@@ -755,6 +755,8 @@ mod tools;
 
 #[path = "native_views/maps_tests.rs"]
 mod maps;
+#[path = "native_views/media_tests.rs"]
+mod media;
 #[path = "native_views/provider_tests.rs"]
 mod providers;
 #[path = "native_views/scanner_tests.rs"]

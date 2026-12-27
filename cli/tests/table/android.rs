@@ -1343,10 +1343,11 @@ const COPY_CONFIG: &[u8] =
 
 /// Runs a command on the app that copies HTML and a secret. Each finding must hold every part.
 fn copies(op: &str, entry: &str, found: &[&[&str]]) {
-    let files = [
-        ("app.json", COPY_CONFIG),
-        ("app.contract", entry.as_bytes()),
-    ];
+    refuses(op, COPY_CONFIG, entry, found);
+}
+
+fn refuses(op: &str, config: &[u8], entry: &str, found: &[&[&str]]) {
+    let files = [("app.json", config), ("app.contract", entry.as_bytes())];
     let (out, _) = run(op, &files);
     assert_eq!(out.findings.len(), found.len(), "{op}: {:?}", out.findings);
     for (finding, parts) in out.findings.iter().zip(found) {
@@ -1438,6 +1439,55 @@ component App:
         &markup,
         &[&["Remove `expiresIn` from `writeHtml`"]],
     );
+}
+
+/// Android records with the options and cannot silence the sound. iOS records without them.
+#[test]
+fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
+    let clip = include_str!("../../../modules/packages/media/tests/clip/app.contract");
+    let config = include_str!("../../../modules/packages/media/tests/clip/app.json").replace(
+        r#""grants""#,
+        r#""apple": {"permissions": {"NSCameraUsageDescription": "Records you.", "NSMicrophoneUsageDescription": "Hears you."}}, "grants""#,
+    );
+    let config = config.as_bytes();
+    let check = |host: &str, entry: &str, found: &[&[&str]]| {
+        refuses(&format!("exact check {host}"), config, entry, found);
+    };
+    check("android", clip, &[]);
+    let options = ["facingMode", "frameRate", "height", "maxDuration", "width"].map(|option| {
+        format!("Remove `{option}` from `startVideoRecording` on `ios`: it works on Android")
+    });
+    let options: Vec<_> = options.iter().map(|text| [text.as_str()]).collect();
+    let options: Vec<_> = options.iter().map(|text| &text[..]).collect();
+    check("ios", clip, &options);
+    let (before, after) = clip.split_once("facingMode").unwrap();
+    let plain = format!("{before}{}", &after[after.find(')').unwrap()..]);
+    for host in ["android", "ios"] {
+        check(host, &plain, &[]);
+    }
+    let muted = plain
+        .replace("use start", "use setVideoRecordingMuted, start")
+        .replace(
+            "    startVideoRecording()",
+            "    startVideoRecording()\n    setVideoRecordingMuted(muted=true)",
+        );
+    check("ios", &muted, &[]);
+    check(
+        "android",
+        &muted,
+        &[&[
+            "`setVideoRecordingMuted`",
+            "not available on `android` yet",
+            "works on iOS",
+        ]],
+    );
+    for host in ["web", "macos"] {
+        check(
+            host,
+            clip,
+            &[&["startVideoRecording and stopVideoRecording only in an iOS or Android app"]],
+        );
+    }
 }
 
 /// The host writes plain text without a linked provider, so its record holds the text alone.
