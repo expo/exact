@@ -381,6 +381,16 @@ done
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"
+rust_queries=0
+if grep -qx 'rust_queries=1' "$stage/providers.meta"; then
+    if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then
+        echo "Live Rust queries need a standalone Android build from a checkout or exports from app.ts." >&2
+        exit 1
+    fi
+    rust_queries=1
+    has_ibc=0
+    all_features=0
+fi
 app_ibc=$has_ibc app_vectors=$has_vectors
 dev_host=0
 # An edit of a development build compiles no host for a feature that the last build lacked
@@ -461,6 +471,10 @@ exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
+if [ "$rust_queries" = 1 ]; then
+    # The outer library must export JNI methods from its host dependency and unwind a query panic.
+    rustflags="--cfg exact_rust_sources --cfg exact_android_canvas --cfg exact_native -C link-arg=-Wl,-z,max-page-size=16384"
+fi
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
 fi
@@ -747,6 +761,7 @@ for option in \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
+    "$rust_queries:queries:Java_exact_android_RustSources_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
@@ -926,6 +941,19 @@ if [ "$installed" = 1 ]; then
         echo "No verified Android library for selection $selection ($profile, minimum API $api_level) and these native links. Select a toolchain release with this host." >&2
         exit 1
     fi
+elif [ "$rust_queries" = 1 ]; then
+    (
+        export EXACT_ROOT="$root" CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
+            CC_aarch64_linux_android="$clang" AR_aarch64_linux_android="$ar_bin" RUSTFLAGS="$rustflags"
+        if [ -n "${EXACT_ANDROID_TOOLS:-}" ]; then
+            set -- "$EXACT_ANDROID_TOOLS" --android-tool exact-android-tool
+        else
+            set -- "${CARGO_TARGET_DIR:-$root/target}/host-dev/exact-android-tool"
+        fi
+        # shellcheck disable=SC2086
+        set -- "$@" build-queries "$app_dir" "$stage" "${CARGO_TARGET_DIR:-$root/target}" "$profile" $cargo_feature_flags
+        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" "$jni_map_file" "$@"
+    )
 elif [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
     # Subshell prevents POSIX sh function-prefix assignments from leaking RUSTFLAGS into later cargo steps.
     (
@@ -1208,6 +1236,7 @@ for f in "$host_dir"/*.kt; do
         "$has_vertical_input:fields/VerticalInput.kt" \
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
+        "$rust_queries:sources/RustSources.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_app_http:ibex/AppHttp.kt" \
         "$has_event_streams:streams/EventStreams.kt" \

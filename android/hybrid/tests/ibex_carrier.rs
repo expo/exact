@@ -471,7 +471,106 @@ export function summarizeNote(query: string): { title: string; words: number } {
         }
     });
 
-    #[cfg(all(exact_native, exact_local_calls, feature = "app-modules"))]
+    #[cfg(all(exact_local_calls, feature = "app-modules"))]
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn a_local_call_reads_each_page_from_the_same_rust_worker() {
+        use exact_engine_api::Reply;
+        use exact_plan::Value;
+        let app = tempfile::tempdir().unwrap();
+        let root = app.path();
+        std::fs::create_dir_all(root.join("modules/counter")).unwrap();
+        std::fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"example.reader","name":"Reader"},"packages":["local/counter"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("modules/counter/module.contract"),
+            "module:\n  read caption(label: string) -> string\n",
+        )
+        .unwrap();
+        let plan = contract::compile_path_source(
+            &root.join("app.contract"),
+            r#"use caption from "local/counter"
+component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource article = articles(page) as shape string
+  resource label = caption(label=article) when article != "" as shape string
+  view:
+    column:
+      text label
+      button "Next" press=next
+"#,
+        )
+        .unwrap()
+        .encode();
+        for id in 1..=2 {
+            let (notify, wakes) = std::sync::mpsc::channel();
+            let inputs = exact_android::BootInputs::default().with_linked_sources(
+                (&["articles"], |wake| {
+                    Box::new(exact_android::query_worker(wake, || {
+                        let mut count = 0;
+                        move |source, args| {
+                            count += 1;
+                            assert_eq!(source, "articles");
+                            assert_eq!(
+                                args,
+                                Value::list(vec![Value::Number(count as f64)]).to_bytes()
+                            );
+                            Reply::Called(Ok(Value::from(format!("read {count}")).to_bytes()))
+                        }
+                    }))
+                }),
+                std::sync::Arc::new(move || notify.send(std::thread::current().id()).unwrap()),
+            );
+            let mut session = Session::boot_with_inputs(
+                &plan,
+                id,
+                viewport(),
+                SafeAreaInsets::default(),
+                FixedMeasure,
+                inputs,
+            )
+            .unwrap();
+            session.take_and_acknowledge_delta();
+            for page in 1..=2 {
+                if page == 2 {
+                    let (button, generation) = button_id_and_gen(session.snapshot());
+                    assert!(session.press(
+                        session.snapshot().header.revision,
+                        button,
+                        generation,
+                        3
+                    ));
+                }
+                let worker = wakes
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                assert_ne!(worker, std::thread::current().id());
+                assert!(session.owner_wake(4));
+                let value = Value::from(format!("read {page}"));
+                let (ticket, _) = super::wire::local_call(
+                    &session.take_local_calls(),
+                    "local/counter",
+                    "caption",
+                    Value::list(vec![Value::record(vec![value.clone()])]),
+                );
+                assert!(session.complete_local_call(ticket, Some(value.to_bytes()), 5));
+                session.take_and_acknowledge_delta();
+                assert!(scene_texts(session.snapshot()).contains(&format!("read {page}")));
+            }
+        }
+    }
+
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
     #[test]
     fn local_stream_updates_dependent_typescript_in_the_same_delta() {
         use super::wire;
@@ -545,6 +644,7 @@ component App:
         exact_native,
         exact_local_calls,
         exact_canvas_images,
+        feature = "ibex-carrier",
         feature = "app-modules"
     ))]
     fn answer_photos(session: &mut Session, mirror: &mut super::wire::Mirror) -> usize {
@@ -592,6 +692,7 @@ component App:
         exact_native,
         exact_local_calls,
         exact_canvas_images,
+        feature = "ibex-carrier",
         feature = "app-modules"
     ))]
     #[test]
@@ -665,7 +766,12 @@ component App:
         assert_ne!(shown(&mirror), before);
     }
 
-    #[cfg(all(exact_native, exact_local_calls, feature = "app-modules"))]
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
     #[test]
     fn a_failure_keeps_its_code_through_typescript() {
         use super::wire;

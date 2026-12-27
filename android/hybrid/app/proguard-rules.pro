@@ -88,6 +88,9 @@
 -keep class exact.android.CompositionNative {
     public static native <methods>;
 }
+-keep class exact.android.RustSources {
+    public static native <methods>;
+}
 -keep class exact.android.Native {
     public static native <methods>;
     public static <methods>;

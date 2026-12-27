@@ -1206,6 +1206,14 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            if let Err(message) = admit::android_queries(&ctx, request, pack, is_origin) {
+                refuse(
+                    message,
+                    Some("rust.module.package".into()),
+                    None,
+                    Default::default(),
+                );
+            }
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
             if let Err(refusal) = streams {

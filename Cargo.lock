@@ -1610,6 +1610,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
+ "exact-engine-carrier",
  "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -2601,11 +2602,13 @@ name = "exact-engine-carrier"
 version = "0.1.0"
 dependencies = [
  "exact-canvas-fixture",
+ "exact-core-plan",
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-logic-abi",
  "exact-module-schema",
+ "exact-plan",
  "getrandom 0.4.4",
  "miow",
  "serde",
