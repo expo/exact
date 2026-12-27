@@ -1,4 +1,4 @@
-//! ActivityKit gives a push-to-start token (LLP 1126.001 WP9).
+//! ActivityKit tokens and activity sends (LLP 1126.001 WP9).
 use super::*;
 use serde_json::{json, Value as Json};
 
@@ -40,6 +40,35 @@ fn a_new_push_start_token_reaches_an_open_app_and_one_from_before_its_first_fram
         assert_eq!(send(&mut session, token), 1);
         assert_eq!(text(&mut session), shown);
         assert_eq!(send(&mut session, token), 0, "nothing changed");
+    }
+}
+
+#[test]
+fn the_push_token_of_a_running_activity_reaches_the_app() {
+    let source = r#"type Running = { id: string, token: string? }
+type Activities = { activities: Running[] }
+component App:
+  resource activities = exactActivities() as shape Activities
+  derive running = first(activities.activities)
+  view:
+    text match running { case some(a) => `${a.id} ${a.token ?? "none"}`, case none => "idle" }
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    session.engine().unwrap().open("/").unwrap();
+    for (token, shown) in [
+        ("null", "one none"),
+        (r#""a1""#, "one a1"),
+        (r#""b2""#, "one b2"),
+    ] {
+        let json = format!(
+            r#"{{"activities":[{{"id":"one","kind":"fast","state":"{{}}","activityState":"active","token":{token}}}],"frequentPushesEnabled":true,"pushToStartActivities":[],"pushToStartToken":null}}"#
+        );
+        let raw = (&raw mut session).cast();
+        let changed =
+            unsafe { crate::activities::exact_session_activities(raw, json.as_ptr(), json.len()) };
+        assert_eq!((changed, &*text(&mut session)), (1, shown));
     }
 }
 

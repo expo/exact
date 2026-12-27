@@ -690,6 +690,7 @@ fn build_at(
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.swift(owner.bar_width, "panes/AdjacentBar");
             sources.sdk_swift(owner.sidebar, "panes/TabSidebar", &sdk)?;
+            sources.sidebar_delegate(owner.sidebar);
         }
         let mut delivery_header = String::new();
         delivery_json =
@@ -1238,7 +1239,9 @@ fn build_at(
         let chrome = flags.nav_chrome;
         let menus = own.config.uikit.bar_menus && hooks.alerts;
         let popover = [exact_schema::PropId::ContextPopover];
-        let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover));
+        let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover))
+            || hooks.native_tab_bar && selection::tab_menus(&plan)
+            || hooks.context_events && selection::tab_menu_actions(&plan);
         hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
         own.config.header_default = hooks.header_default;
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
