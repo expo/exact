@@ -812,6 +812,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 a.count_str(key, 1, true);
             }
         }
+        #[cfg(not(exact_core_no_std))]
         if uikit
             && native_tables::page_detents(p, &n).is_some_and(|words| words.contains("fit-content"))
         {
