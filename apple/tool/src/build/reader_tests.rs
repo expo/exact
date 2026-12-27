@@ -63,6 +63,12 @@ fn an_app_without_a_document_links_no_reader() {
     let resources = app.path().join("bundle");
     stage(&plan, app.path(), &resources).unwrap();
     assert!(!resources.exists());
+
+    // A stale command alone must not produce an iframe finding with no affected nodes.
+    let posts = FRAME.replace("reload(\"chapter\")", "postMessage(\"on\", \"chapter\")");
+    let mut stale = contract::compile(&posts).unwrap();
+    stale.nodes = plan.nodes;
+    assert!(uikit_documents(&stale, app.path()).unwrap().is_empty());
 }
 
 #[test]

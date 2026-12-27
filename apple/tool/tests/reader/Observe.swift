@@ -105,6 +105,7 @@ final class Observe: XCTestCase {
     let network = Network()
     defer { network.close() }
     XCUIDevice.shared.orientation = .portrait
+    let existing = Set(webProcesses())
     app.launch()
     defer { app.terminate() }
     // Each document loads once, and a frame without a height takes that of its document.
@@ -144,6 +145,19 @@ final class Observe: XCTestCase {
     waits("the rows did not leave") { !element("row-one").exists }
     app.buttons["toggle"].tap()
     shows("loads", "7 loads")
+
+    // A rotation lays the document out again.
+    XCUIDevice.shared.orientation = .landscapeLeft
+    height("whole", 1200)
+    // The app hears where the chapter is now.
+    let line20 = fixed.staticTexts["Line 20"]
+    waits("the place is not that of the chapter") {
+      abs(line20.frame.minY - fixed.frame.minY - (19 * 30 - place)) < 6
+    }
+    picture("landscape")
+    XCUIDevice.shared.orientation = .portrait
+    height("whole", 2000)
+    XCTAssertEqual(element("loads").label, "7 loads")
 
     // The system searches the document, which stays at the second match when Find closes.
     app.buttons["find"].tap()
@@ -187,29 +201,29 @@ final class Observe: XCTestCase {
     whole.buttons["Send the form"].tap()
     XCTAssertTrue(whole.staticTexts["Chapter one"].exists)
 
-    // iOS can end the processes of the documents. They open again, the chapter at its place.
-    let before = place
-    let processes = webProcesses()
-    XCTAssertFalse(processes.isEmpty)
-    for process in processes { XCTAssertEqual(kill(process, SIGKILL), 0) }
-    shows("loads", "11 loads")
-    XCTAssertEqual(place, before)
-    waits("the chapter lost its place") {
-      sees(fixed, second)
+    func endPages() {
+      let processes = webProcesses().filter { !existing.contains($0) }
+      XCTAssertFalse(processes.isEmpty)
+      for process in processes { XCTAssertEqual(kill(process, SIGKILL), 0) }
     }
 
-    // A rotation lays the document out again.
-    XCUIDevice.shared.orientation = .landscapeLeft
-    height("whole", 1200)
-    // The app hears where the chapter is now.
-    let line20 = fixed.staticTexts["Line 20"]
-    waits("the place is not that of the chapter") {
-      abs(line20.frame.minY - fixed.frame.minY - (19 * 30 - place)) < 6
-    }
-    picture("landscape")
-    XCUIDevice.shared.orientation = .portrait
-    height("whole", 2000)
-    XCTAssertEqual(element("loads").label, "11 loads")
+    // Each document opens again at its saved place after the first process loss.
+    let before = place
+    let startTime = ProcessInfo.processInfo.systemUptime
+    endPages()
+    shows("loads", "11 loads")
+    XCTAssertEqual(place, before)
+    waits("the chapter lost its place") { sees(fixed, second) }
+
+    // Only the two replacement documents may recover from the next loss.
+    app.buttons["next"].tap()
+    shows("loads", "13 loads")
+    endPages()
+    let refusal = "Unable to display this document. Use a local HTML file or UTF-8 HTML data."
+    waits("the chapter kept reopening") { fixed.staticTexts[refusal].exists }
+    XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - startTime, 10)
+    shows("loads", "15 loads")
+    XCTAssertTrue(element("row-one").staticTexts["Row one edition 2"].exists)
     XCTAssertEqual(network.count, 0)
     // The count hears of a connection when there is one.
     URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:48911/")!).resume()

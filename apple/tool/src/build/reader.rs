@@ -175,6 +175,9 @@ pub(crate) fn uikit_documents(
     plan: &Plan,
     app: &Path,
 ) -> std::result::Result<Vec<(usize, String)>, String> {
+    if !exact_core_link::reader::selected(plan) {
+        return Ok(Vec::new());
+    }
     let posts = |name: &str, n| name == "postMessage" && n == 3;
     reject_if!(exact_core_plan::any_command(plan, posts) =>
         "iOS iframe runs no scripts that could hear `postMessage`. Remove the call or name a canvas.".into());

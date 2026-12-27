@@ -822,6 +822,7 @@ extension WKWebView {
       #if os(iOS)
         opening?.cancel()
         opening = nil
+        ended = -TimeInterval.infinity
       #else
         safeAreaObservation = nil
         viewportSize = nil
