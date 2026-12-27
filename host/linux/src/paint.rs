@@ -461,13 +461,19 @@ fn ground(frame: &mut Frame, color: u32) {
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
-/// keep the remainder of this walk there. No second traversal or reordering.
+/// keep the remainder of this walk there, unless the painter records throughout.
+/// No second traversal or reordering.
 pub fn finish<const HARDWARE: bool>(
     frame: &mut Frame,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) {
-    if !native.pending() {
+    if native.records() {
+        if let Some(quads) = batch {
+            native.replay(frame, quads);
+            quads.clear();
+        }
+    } else if !native.pending() {
         flush::<HARDWARE>(frame, batch);
     } else if let Some(quads) = batch.take() {
         ground(frame, GROUND);
@@ -550,7 +556,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     if let Some(quads) = &mut batch {
         quads.clear();
         // A fallback to pixels replays this ground before the other fills.
-        if palette.dark || palette.contrast().is_some() {
+        if !native.records() && (palette.dark || palette.contrast().is_some()) {
             quads.push(Quad {
                 rect: surface,
                 clip: surface,
@@ -559,10 +565,12 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                 rgba: palette.canvas(),
             });
         }
-    } else if let Some(base) = base.take() {
-        frame = base;
-    } else {
-        ground(&mut frame, palette.ground());
+    }
+    if batch.is_none() || native.records() {
+        match base.take() {
+            Some(base) => frame = base,
+            None => ground(&mut frame, palette.ground()),
+        }
     }
     let spare = previous.and_then(|old| old.rows.as_ref());
     let controls = spare.map(|run| std::mem::take(&mut *run.spare.lock().unwrap()));
@@ -715,7 +723,9 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             view, &mut out, id, from, true, navigation, native, &mut batch, sample, None,
         );
     }
-    if let Some(quads) = batch {
+    if native.records() {
+        finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+    } else if let Some(quads) = batch {
         if HARDWARE && (!quads.is_empty() || native.pending()) {
             // The device clears its own target. A previous CPU frame can retire.
             out.frame.pixels = Vec::new();
@@ -826,6 +836,7 @@ fn node<'scene, const HARDWARE: bool>(
         })
         .and_then(|m| native.glass().map(|glass| (m, glass)))
     {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         // A material with no colour, border or corners has no paint row.
         let area = grid.rect(rect);
         let corners = grid.radii(fill.map_or(SQUARE, corners));
@@ -867,6 +878,7 @@ fn node<'scene, const HARDWARE: bool>(
         && !delegated
         && alpha != 0
     {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         out.frame
             .clear(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
@@ -964,7 +976,7 @@ fn node<'scene, const HARDWARE: bool>(
             above: Vec::new(),
         });
     }
-    if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
+    if !HARDWARE && !native.records() && (kind.drawn_by_role() || kind == Kind::Text) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
     }
     let content_clip = |radii| {
