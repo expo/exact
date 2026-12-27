@@ -180,16 +180,26 @@ component App:
 }
 
 #[test]
-fn toolchain_providers_take_the_full_link_without_copying_into_the_app() {
+fn a_standard_package_keeps_the_link_while_its_files_stay_the_same() {
     let app = root().join("modules/packages/maps/tests/places");
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
     let mut packages = native_views::local::ios(&plan, &app).unwrap();
     assert!(packages.can_reuse_host());
     let work = tempfile::tempdir().unwrap();
-    let why = packages.simulator_inputs(&app, work.path()).unwrap();
-    let why = why.unwrap_err();
-    assert!(why.ends_with("/maps are outside the app"), "{why}");
-    assert!(!work.path().join("inputs").exists());
+    let inputs = packages.simulator_inputs(&app, work.path()).unwrap();
+    let inputs = inputs.unwrap();
+    let provider = "maps/swift/MapProvider.swift";
+    let source = fs::read(root().join("modules/packages").join(provider)).unwrap();
+    let named = format!("@exact/{provider}");
+    // An edit of the package's own file is what ends the reuse, by a name that says so.
+    let mut edited = inputs.clone();
+    let input = edited.iter_mut().find(|(name, _)| *name == named).unwrap();
+    assert_eq!(input.1, sha256_hex(&source));
+    input.1 = sha256_hex(b"edited");
+    assert_eq!(changed_input(&inputs, &edited), Some(named.as_str()));
+    // The link compiles the bytes that were compared.
+    let copy = work.path().join("inputs").join(&named);
+    assert_eq!(fs::read(copy).unwrap(), source);
 }
 
 #[test]

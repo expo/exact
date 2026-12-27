@@ -804,6 +804,16 @@ impl Packages {
     ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
         let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
+        let standard = root().join("modules/packages");
+        // A standard package comes with Exact, so its files go by the package's name.
+        let place = |path: &Path| {
+            let own = path.strip_prefix(app).map(Path::to_owned);
+            let kept = |_| {
+                path.strip_prefix(&standard)
+                    .map(|p| Path::new("@exact").join(p))
+            };
+            own.or_else(kept)
+        };
         // A reused link restores nothing that a module itself adds to the app.
         if self.providers.is_empty() {
             return Ok(Err("the app has no Swift module".into()));
@@ -822,7 +832,7 @@ impl Packages {
                 return Ok(Err(format!("{} is written in Rust", provider.package)));
             }
             let mut files = provider.sources.iter().chain([&provider.directory]);
-            if files.any(|path| !path.starts_with(app)) {
+            if files.any(|path| place(path).is_err()) {
                 let package = &provider.package;
                 return Ok(Err(format!("the files of {package} are outside the app")));
             }
@@ -838,12 +848,12 @@ impl Packages {
         let mut inputs = Vec::new();
         let snapshot = work.join("inputs");
         let stage = |path: &Path, inputs: &mut Vec<_>| -> crate::Result<PathBuf> {
-            let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+            let relative = place(path).map_err(|e| e.to_string())?;
             let bytes =
                 exact_apple_stamp::fs_confined::read_no_follow(path).map_err(|e| e.to_string())?;
             inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
             // Compile the bytes we compared even if the author saves again.
-            let copy = snapshot.join(relative);
+            let copy = snapshot.join(&relative);
             fs::create_dir_all(copy.parent().unwrap())?;
             fs::write(&copy, bytes)?;
             Ok(copy)
@@ -878,12 +888,8 @@ impl Packages {
             for path in &mut provider.sources {
                 *path = stage(path, &mut inputs)?;
             }
-            provider.directory = snapshot.join(
-                provider
-                    .directory
-                    .strip_prefix(app)
-                    .map_err(|e| e.to_string())?,
-            );
+            provider.directory =
+                snapshot.join(place(&provider.directory).map_err(|e| e.to_string())?);
             inputs.push((
                 format!("{} bindings", provider.module),
                 sha256_hex(provider.bindings.as_bytes()),
