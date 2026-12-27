@@ -450,7 +450,7 @@ fn percentage_choices_name_only_inexact_literals_and_offer_admitted_values() {
     assert_eq!(overflow.range.as_ref().unwrap().line, 6);
     assert_eq!(overflow.actual.as_deref(), Some(key));
     assert!(!overflow.message.contains("percent"));
-    assert!(overflow.expected.is_none());
+    assert!(overflow.message.contains("a computed `overflow-x`"));
 }
 
 #[test]
