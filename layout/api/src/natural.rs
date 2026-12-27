@@ -755,6 +755,32 @@ pub(crate) fn keeps_content_width(
             && !stretches_a_ratio(tree, arena, node, false)
             && !holds_wrapping_column(tree, arena, node)
             && !may_change_at_content_height(tree, arena, node)
+        || passes_on_no_height(tree, arena, node)
+}
+
+/// Whether no item of the column `node` is given a height, or a basis for one, by the column's
+/// own while its content width is found: that width is the widest item's, each at the height it
+/// has by itself (CSS Flexbox 1 §9.9.2), before the column grows or shrinks any.
+fn passes_on_no_height(tree: &dyn LayoutTree, arena: &FragmentArena, node: NodeKey) -> bool {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let plain = |s: &BoxStyle| s.writing == Writing::default() && s.block.is_none();
+    let reads_none = |&item: &NodeKey| {
+        let style = tree.style(item);
+        let kind = matches!(
+            style.display,
+            Display::Block | Display::Flex | Display::Grid
+        );
+        !in_flow(style)
+            || style.display == Display::None
+            || kind && plain(style) && !own_reads_block_basis(style, true, tree.calc_table())
+    };
+    s.display == Display::Flex
+        && s.flex_direction.is_column()
+        && s.flex_wrap == FlexWrap::Nowrap
+        && s.aspect_ratio.is_none()
+        && plain(s)
+        && arena.known(tree, node, 10, || info.children.iter().all(reads_none))
 }
 
 /// Whether an item can be shorter in its layout than while its content width is found, which

@@ -235,13 +235,12 @@ fn live_web_refuses_an_installed_sequence_at_its_declaration() {
 #[test]
 fn a_missing_provider_names_its_own_resource_after_viewport() {
     check_resource_after_viewport("exactActivities", |findings| {
-        let finding = findings
-            .iter()
-            .find(|f| f.message.contains("needs a resource answer or refresh"))
-            .unwrap_or_else(|| panic!("{findings:?}"));
-        assert!(
-            finding.message.contains("Declaration installed"),
-            "{finding:?}"
+        let [finding] = findings else {
+            panic!("{findings:?}");
+        };
+        assert_eq!(
+            finding.message,
+            "`installed` reads `exactActivities`, which the web does not provide"
         );
         assert_eq!(finding.range.as_ref().unwrap().line, 5);
     });

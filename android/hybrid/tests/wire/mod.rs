@@ -107,6 +107,7 @@ pub struct Node {
     pub image_url: String,
     pub object_fit: u8,
     pub placeholder: String,
+    pub description: String,
     pub picker: Option<(u8, i32, i32)>,
     /// Whether a time has a date, its bounds and its step.
     pub time: Option<(bool, [i64; 2], i32)>,
@@ -270,7 +271,10 @@ pub fn local_call(
     let activation = r.u64();
     assert_eq!(r.string(), package);
     assert_eq!(r.string(), operation);
-    assert_eq!(exact_plan::Value::from_bytes(&bytes[r.at..]).unwrap(), args);
+    // A script's call can have arrays before its value, here none.
+    let sent = &bytes[r.at..];
+    let sent = sent.strip_prefix(&[0xfe, 0, 0, 0, 0]).unwrap_or(sent);
+    assert_eq!(exact_plan::Value::from_bytes(sent).unwrap(), args);
     (ticket, activation)
 }
 
@@ -519,6 +523,11 @@ impl Mirror {
                     has_hints = r.u8();
                     set
                 });
+                node.description = String::new();
+                if has_hints == 0x2c {
+                    node.description = r.string();
+                    has_hints = r.u8();
+                }
                 node.shared_element = String::new();
                 if has_hints == 0x26 {
                     node.shared_element = r.string();

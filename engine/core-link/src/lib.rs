@@ -20,6 +20,8 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
+// A host made for one app links this crate too, without the readers of features it lacks.
+#[cfg(any(not(exact_core_product), exact_core_dynamic))]
 pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;

@@ -174,6 +174,7 @@ internal object NativeViewHostLifecycleTest {
         NativeStretchTest.runAll()
         NativeHoleTest.runAll()
         testToggleState()
+        testToggleLabels()
         testElementActions()
         testAccessSets()
         testSpinbutton()

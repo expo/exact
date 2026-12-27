@@ -828,5 +828,8 @@ fn hybrid_entry_diagnostics() {
 
 #[path = "hybrid_verify/bundled_tests.rs"]
 mod bundled_tests;
+#[path = "hybrid_verify/rtl_tests.rs"]
+mod rtl_tests;
+
 #[path = "hybrid_verify/playback_tests.rs"]
 mod playback_tests;

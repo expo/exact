@@ -4,6 +4,8 @@ use super::{examples, run, Scratch};
 mod function_requests;
 #[path = "web_tests/gestures.rs"]
 mod gestures;
+#[path = "web_tests/pages.rs"]
+mod pages;
 #[path = "web_tests/replies.rs"]
 mod replies;
 #[path = "web_tests/web_only.rs"]

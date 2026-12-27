@@ -12,6 +12,7 @@
 //! only for the same reader epoch and router state.
 use super::*;
 use exact_core::scene_delta::{PendingItem, StringProperty as Sp};
+use exact_core::SmallSort;
 use exact_scene::{flag, Kind};
 
 /// What the pending delta changes of the rows that coverage is read from: nothing, or the
@@ -67,7 +68,7 @@ impl Covered {
         held.extend(moved);
         let start = held.len();
         held.extend(nodes.iter().copied().map(number));
-        held[start..].sort_unstable();
+        held[start..].small_sort();
         self.held.set(held);
     }
 
@@ -437,7 +438,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let mut repeated = last.keyed.by_key.values().any(|nodes| nodes.len() > 1)
                 || made.iter().any(|key| last.keyed.by_key.contains_key(key));
             if !repeated && made.len() > 1 {
-                made.sort_unstable();
+                made.small_sort();
                 repeated = made.windows(2).any(|w| w[0] == w[1]);
             }
             if repeated {

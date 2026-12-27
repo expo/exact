@@ -1,6 +1,7 @@
 //! Update the fields of stationary leaf rows without replacing their frames.
 //! Only the ordinary publisher touches the style cascade (LLP 1190 C9.2).
 use super::*;
+use exact_core::SmallSort;
 
 pub(super) enum Update {
     Offsets(Vec<Position>),
@@ -287,7 +288,7 @@ impl Rows {
             Vec::new()
         } else {
             let mut indices: Vec<usize> = dirty.iter().map(|&id| self.position(id)).collect();
-            indices.sort_unstable();
+            indices.small_sort();
             indices
         };
         let count = if all {
