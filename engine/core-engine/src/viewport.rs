@@ -636,6 +636,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::AppRefused;
         };
         let prev_env = self.window.layout_env();
+        core_env.display_corner = prev_env.display_corner;
         if let Some(window) = window {
             core_env.window_content = window.content.map(inset_edges);
             core_env.screen = window.screen.map(inset_edges);
