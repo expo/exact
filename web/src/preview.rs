@@ -16,8 +16,8 @@ pub struct Previews {
     origins: BTreeSet<String>,
     live: bool,
     messages: bool,
-    /// `preview.js` mounts a local document.
-    local: bool,
+    local_literal: bool,
+    local_binding: bool,
 }
 
 /// Tells `preview.js`, which can mount a frame first, that the frame's `message` action is
@@ -119,14 +119,23 @@ pub(crate) fn local_document(source: &str) -> Option<String> {
     let bytes = match kind.strip_prefix(";charset=utf-8").unwrap_or(kind) {
         "" => unescape(body),
         ";base64" => {
-            use base64::{engine::general_purpose::STANDARD, Engine};
-            STANDARD.decode(body).ok()?
+            use base64::{alphabet, engine::general_purpose::GeneralPurpose, Engine};
+            // Match atob: ignore ASCII whitespace and accept omitted padding.
+            let mut data: Vec<_> = body.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+            if !data.ends_with(b"=") {
+                data.resize(data.len().next_multiple_of(4), b'=');
+            }
+            let config = base64::engine::general_purpose::PAD.with_decode_allow_trailing_bits(true);
+            GeneralPurpose::new(&alphabet::STANDARD, config)
+                .decode(data)
+                .ok()?
         }
         _ => return None,
     };
     let html = String::from_utf8(bytes).ok()?;
-    let (doctype, rest) = match doctype_end(&html) {
-        0 => ("<!doctype html>", &html[..]),
+    let html = html.strip_prefix('\u{feff}').unwrap_or(&html);
+    let (doctype, rest) = match doctype_end(html) {
+        0 => ("<!doctype html>", html),
         end => html.split_at(end),
     };
     let mut url = String::from("data:text/html;charset=utf-8,");
@@ -157,7 +166,7 @@ fn unescape(text: &str) -> Vec<u8> {
 
 /// The length of a doctype with the space and comments before it, or 0.
 fn doctype_end(html: &str) -> usize {
-    let mut rest = html.trim_start_matches('\u{feff}');
+    let mut rest = html;
     loop {
         rest = rest.trim_ascii_start();
         match rest.strip_prefix("<!--").and_then(|c| c.split_once("-->")) {
@@ -174,6 +183,21 @@ fn doctype_end(html: &str) -> usize {
 fn value<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
     let row = crate::plan::first_prop(plan, node, prop)?;
     crate::routes::split::literal_value(plan, row.expr)
+}
+
+fn is_local(source: &str) -> bool {
+    source
+        .get(..LOCAL.len())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(LOCAL))
+}
+
+/// A local literal with a load handler grants permission to this frame alone.
+pub(crate) fn marker(plan: &Plan, node: &NodesRow) -> &'static str {
+    if value(plan, node, PropId::Src).is_some_and(is_local) {
+        LOCAL
+    } else {
+        ""
+    }
 }
 
 pub fn managed(plan: &Plan, node: &NodesRow) -> bool {
@@ -253,13 +277,7 @@ fn frame_origin(
     }
     let source = value(plan, node, PropId::Src);
     let only_local = declared.is_some_and(|o| o.iter().eq([LOCAL]));
-    let local = match source {
-        Some(source) => source
-            .get(..LOCAL.len())
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(LOCAL)),
-        None => only_local,
-    };
-    if local {
+    if source.map_or(only_local, is_local) {
         // The document inherits the page's policy, which can refuse its scripts.
         if !tokens.is_empty() {
             return Err("A local document runs no scripts and sends no forms on the web. Use sandbox=\"\", or a hosted page for a preview that needs them.");
@@ -317,7 +335,8 @@ impl Previews {
             origins: BTreeSet::new(),
             live: false,
             messages: false,
-            local: false,
+            local_literal: false,
+            local_binding: false,
         };
         for (site, node) in plan
             .view_nodes()
@@ -333,7 +352,7 @@ impl Previews {
                 error.range = crate::provenance::range(map, site, app).ok();
                 Box::new(error)
             })?;
-            frames.local |= managed(plan, &node) && origin.as_deref() == Some(LOCAL);
+            frames.local_literal |= origin.as_deref() == Some(LOCAL) && managed(plan, &node);
             match origin {
                 Some(origin) => {
                     frames.origins.insert(origin);
@@ -345,7 +364,7 @@ impl Previews {
         }
         if has_bound_src {
             let declared = declared.unwrap_or_default();
-            frames.local |= declared.contains(LOCAL);
+            frames.local_binding = declared.contains(LOCAL);
             frames.origins.extend(declared);
         }
         Ok(frames)
@@ -389,7 +408,8 @@ impl Previews {
             };
             let source = include_str!("preview.js");
             let module = crate::routes::select_template(source, "preview.keep", self.messages);
-            let module = crate::routes::select_template(&module, "preview.local", self.local)
+            let local = self.local_literal || self.local_binding;
+            let module = crate::routes::select_template(&module, "preview.local", local)
                 .replace("/*preview.part*/", part)
                 .replace("/*preview.warn*/", if development { DROPPED } else { "" })
                 .into_bytes();
@@ -397,7 +417,7 @@ impl Previews {
                 "exact-preview.{}.mjs",
                 crate::modules::digest([("", &*module)])
             );
-            let origins = list(self.local);
+            let origins = list(self.local_binding);
             head.push_str(&format!(r#"<style>:where(exact-preview[data-exact-preview]){{display:inline-block}}</style><script type="module" src="/{address}" data-preview-origins="{origins}"></script>"#));
             assets.insert(address, module);
         }

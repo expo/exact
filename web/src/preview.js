@@ -3,14 +3,18 @@ const frames = new Map();
 const selector = 'exact-preview[data-exact-preview]';
 
 /*preview.local{*/// `local_document` in `preview.rs` says what this repairs.
-function local(source) {
+function previewURL(source) {
   const [, base64, body] = /^data:text\/html(?:;charset=utf-8)?(;base64)?,([^]*)$/i.exec(source) ?? [];
-  if (body === undefined) return source;
+  if (body === undefined) {
+    const url = new URL(source);
+    // URL parsing can strip whitespace from a malformed data header.
+    return url.protocol === 'data:' ? null : url;
+  }
   const html = base64 ? new TextDecoder('utf-8', {fatal:true}).decode(Uint8Array.from(atob(body), c => c.charCodeAt(0)))
-    : decodeURIComponent(body.replace(/%(?![\da-f]{2})/gi, '%25'));
-  const doctype = /^\ufeff?(?:\s|<!--[^]*?-->)*<!doctype[^>]*>/i.exec(html)?.[0];
-  return 'data:text/html;charset=utf-8,' + ((doctype ?? '<!doctype html>') +
-    '<meta name="responsive-embedded-sizing" content="allow-origins=*">' + html.slice(doctype?.length ?? 0)).replace(/[%#\t\n\r]/g, encodeURIComponent);
+    : decodeURIComponent(body.replace(/%(?![\da-f]{2})/gi, '%25')).replace(/^\ufeff/, '');
+  const doctype = /^(?:[\t\n\f\r ]|<!--[^]*?-->)*<!doctype[^>]*>/i.exec(html)?.[0];
+  return new URL('data:text/html;charset=utf-8,' + ((doctype ?? '<!doctype html>') +
+    '<meta name="responsive-embedded-sizing" content="allow-origins=*">' + html.slice(doctype?.length ?? 0)).replace(/[%#\t\n\r]/g, encodeURIComponent));
 }
 
 /*}else{*//*}preview.local*/function unmount(host) {
@@ -23,7 +27,7 @@ function local(source) {
 
 function update(host) {
   let source;
-  try { source = new URL(/*preview.local{*/local(host.getAttribute('src'))/*}else{*/host.getAttribute('src')/*}preview.local*/); } catch {}
+  try { source = /*preview.local{*/previewURL/*}else{*/new URL/*}preview.local*/(host.getAttribute('src')); } catch {}
   const sandbox = host.getAttribute('sandbox');
   const tokens = sandbox?.trim().split(/\s+/).filter(Boolean);
   const valid = tokens?.every(t => ['allow-scripts','allow-forms','allow-same-origin'].includes(t));
@@ -32,7 +36,7 @@ function update(host) {
   const sharedOrigin = source?.origin === location.origin ||
     (source?.protocol === 'http:' && location.protocol !== 'http:');
   if (!source || source.username || source.password || /*preview.local{*/!(source.protocol === 'data:' ?
-      origins.has('data:') && !tokens?.length && source.href.startsWith('data:text/html;charset=utf-8,') : origins.has(source.origin))/*}else{*/!origins.has(source.origin)/*}preview.local*/ ||
+      !tokens?.length && (origins.has('data:') || host.dataset.exactPreview === 'data:') : origins.has(source.origin))/*}else{*/!origins.has(source.origin)/*}preview.local*/ ||
       !valid || (isolated && sharedOrigin)) {
     unmount(host);
     return;

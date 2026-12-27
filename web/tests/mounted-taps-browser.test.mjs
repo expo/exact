@@ -593,9 +593,18 @@ test('a local document shows whole, takes its height and stays in the frames tha
   // The same document as text, with escapes and in base64.
   const written = page('<script>document.body.textContent=1</script>');
   const text = 'data:text/html,' + written;
-  const sources = [text, 'data:text/html;charset=utf-8,' + encodeURIComponent(written),
-    'data:text/html;base64,' + Buffer.from(written).toString('base64'),
-    'data:text/html,<!-- note --> ' + written, 'data:text/html,<p>No doctype</p>'];
+  const encoded = Buffer.from('<p>ok!</p>').toString('base64');
+  const sources = [
+    [text, '50% é'],
+    ['data:text/html;charset=utf-8,' + encodeURIComponent(written), '50% é'],
+    ['data:text/html;base64,' + Buffer.from(written).toString('base64'), '50% é'],
+    ['data:text/html,<!-- note --> ' + written, '50% é'],
+    ['data:text/html,<p>No doctype</p>', 'No doctype'],
+    ['data:text/html,<pre>a\\tb\\nc%0Dd</pre>', 'a\tb\nc\nd'],
+    ['data:text/html,%EF%BB%BF<head><style>p{margin:0}</style></head><p>Start</p>', 'Start'],
+    ['data:text/html;base64,' + encoded.slice(0, 4) + ' \\n' + encoded.slice(4), 'ok!'],
+    ['data:text/html;base64,' + encoded.replace(/=+$/, ''), 'ok!'],
+  ];
   let browser, preview, reader, site;
   const publish = (name, body, policy) => {
     site = resolve(app, name);
@@ -616,7 +625,9 @@ test('a local document shows whole, takes its height and stays in the frames tha
     const hosted = preview.url.href, origin = preview.url.origin;
     publish('sizes', `component App:
   state message = "data:text/html,first"
-${sources.map((source, i) => `  state s${i} = "${source}"`).join('\n')}
+${sources.map(([source], i) => `  state s${i} = "${source}"`).join('\n')}
+  state leading = " data:text/html;charset=utf-8,${written}"
+  state split = "data:text/html;char\\tset=utf-8,${written}"
   action next:
     message = s0
   view:
@@ -627,48 +638,67 @@ ${sources.map((source, i) => `  state s${i} = "${source}"`).join('\n')}
       iframe src="${text}" sandbox="" width=200 frame-sizing="content-height"
       iframe src="${hosted}" sandbox="" width=200 frame-sizing="content-height"
       iframe src=message sandbox="" width=200 frame-sizing="content-height" max-height=240
-${sources.map((source, i) => `      iframe src="${source}" sandbox="" width=200 height=20
+${sources.map(([source], i) => `      iframe src="${source}" sandbox="" width=200 height=20
       iframe src=s${i} sandbox="" width=200 height=20`).join('\n')}
+      iframe src=leading sandbox=""
+      iframe src=split sandbox=""
 `, {origins:['data:', origin]});
-    browser = await suiteBrowser();
-    // Chromium measures a frame once it is on screen.
-    const tab = await browser.newPage({viewport:{width:640, height:2100}});
-    await tab.goto(reader.url.href);
-    const frames = () => tab.evaluate(() => [...document.querySelectorAll('iframe,exact-preview')].map(host => {
-      const frame = host.shadowRoot?.querySelector('iframe') ?? host;
-      return {height:frame.clientHeight, src:frame.src};
-    }));
-    const heights = expected => tab.waitForFunction(expected => {
-      const all = [...document.querySelectorAll('iframe,exact-preview')];
-      return expected.every((height, i) => (all[i].shadowRoot?.querySelector('iframe') ?? all[i]).clientHeight === height);
-    }, expected, {timeout:5000});
-    await tab.getByRole('button', {name:'Next'}).click();
-    await heights([90, 90, 480, 480, 240]);
-    const pairs = (await frames()).slice(5);
-    sources.forEach((_, i) => expect(pairs[2 * i + 1].src).toBe(pairs[2 * i].src));
-    const shown = await Promise.all(tab.frames().filter(frame => frame.url().startsWith('data:'))
-      .map(frame => frame.evaluate(() => [document.compatMode, document.body.innerText.trim()])));
-    expect(shown.sort()).toEqual([...Array(11).fill('50% é'), 'No doctype', 'No doctype'].map(body => ['CSS1Compat', body]));
-    await tab.close();
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      browser = await suiteBrowser(engine);
+      // Chromium measures a frame once it is on screen.
+      const tab = await browser.newPage({viewport:{width:640, height:2100}});
+      await tab.goto(reader.url.href);
+      const heights = expected => tab.waitForFunction(expected => {
+        const all = [...document.querySelectorAll('iframe,exact-preview')];
+        return expected.every((height, i) => (all[i].shadowRoot?.querySelector('iframe') ?? all[i]).clientHeight === height);
+      }, expected, {timeout:5000});
+      const [changed] = await Promise.all([
+        tab.waitForEvent('framenavigated', frame => frame.url().startsWith('data:')),
+        tab.getByRole('button', {name:'Next'}).click(),
+      ]);
+      await changed.waitForLoadState('domcontentloaded');
+      const fits = engine === 'chromium' || await tab.evaluate(() => CSS.supports('frame-sizing', 'content-height'));
+      await heights(fits ? [90, 90, 480, 480, 240] : [90, 90, 150, 150, 150]);
+      const pairs = await tab.evaluate(() => [...document.querySelectorAll('iframe,exact-preview')].slice(5)
+        .map(host => (host.shadowRoot?.querySelector('iframe') ?? host).src));
+      sources.forEach((_, i) => expect(pairs[2 * i + 1], engine).toBe(pairs[2 * i]));
+      expect(pairs.slice(-2), engine).toEqual([undefined, undefined]);
+      const shown = await Promise.all(tab.frames().filter(frame => frame.url().startsWith('data:'))
+        .map(frame => frame.evaluate(() => [document.compatMode, document.body.innerText, !!document.body.querySelector('style')])));
+      const expected = ['50% é', '50% é', '50% é', ...sources.flatMap(([, body]) => [body, body])];
+      expect(shown.sort(), engine).toEqual(expected.sort().map(body => ['CSS1Compat', body, false]));
+      await browser.close();
+    }
 
+    browser = await suiteBrowser();
     // A document in the page's own text opens no other frame to local documents.
-    for (const [name, literal] of [['mixed', `      iframe src="${text}" sandbox="" title="Local"\n`], ['hosted', '']]) {
+    for (const [name, literal] of [['hosted', ''], ['mixed', 'sandbox=""'], ['managed', 'sandbox="" load=loaded']]) {
       publish(name, `component App:
   state url = "${hosted}"
+  state count = 0
+  action loaded:
+    count = count + 1
   action next:
     url = "${text}"
   view:
     column:
       button "Next" press=next
-      iframe src=url sandbox=""
-${literal}`, {origin});
+      iframe src=url sandbox="" title="Bound"
+      text count testId="loads"
+${literal && `      iframe src="${text}" ${literal} title="Local"\n`}`, {origin});
+      if (!literal) {
+        const script = readFileSync(scriptIn(site,'exact-preview.*.mjs'), 'utf8');
+        expect(script).not.toContain('responsive-embedded-sizing');
+      }
       const tab = await browser.newPage();
       await tab.goto(reader.url.href);
       const csp = await tab.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
       expect(csp).toBe('frame-src ' + (literal ? 'data: ' : '') + origin);
-      await tab.locator('exact-preview iframe').waitFor({state:'attached'});
+      if (name === 'managed') await tab.getByTestId('loads').filter({hasText:'1'}).waitFor({timeout:5000});
+      const bound = tab.locator('iframe[title="Bound"]');
+      await bound.waitFor({state:'attached'});
       await tab.getByRole('button', {name:'Next'}).click();
-      await tab.locator('exact-preview iframe').waitFor({state:'detached'});
+      await bound.waitFor({state:'detached', timeout:5000});
       await tab.close();
     }
   } finally {
