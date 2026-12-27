@@ -754,6 +754,20 @@ fn hourly_refuses_another_plan_in_hellos_session() {
         let error = String::from_utf8_lossy(&refused.stderr);
         assert!(!refused.status.success() && error.contains(fix), "{error}");
     }
+    // The crates of an Android build must compile before the script can refuse the plan.
+    let refused = std::process::Command::new(env!("CARGO"))
+        .current_dir(&workspace)
+        .env("EXACT_ANDROID_PLAN", stage("cross", &app(defaults)))
+        .env_remove("EXACT_ORIGIN_CODE")
+        .args(["check", "--locked", "--target", sdk::RUST_TARGET])
+        .args(["-p", "exact-android-hello"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && error.contains("Set EXACT_ORIGIN_CODE to `paged+defaults`"),
+        "{error}"
+    );
     let output = build(&hello, Some("paged"));
     let shown = String::from_utf8_lossy(&output.stdout);
     println!("{shown}{}", String::from_utf8_lossy(&output.stderr));
