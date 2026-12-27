@@ -144,6 +144,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    fn present_frames(&mut self, interval_ms: f64) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        if interval_ms.is_finite() && interval_ms >= 0. {
+            if interval_ms != self.log.frame_ms() {
+                self.log.frames.get_or_insert_default().interval_ms = interval_ms;
+            }
+            return Verdict::Accepted;
+        }
+        let _ = interval_ms;
+        Verdict::AppRefused
+    }
+
     fn deadline(&self) -> Option<Deadline> {
         self.issued_deadline()
     }
