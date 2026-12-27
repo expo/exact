@@ -654,6 +654,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             || has_style(StyleId::LayoutTransition));
     let mut node_counts = [0usize; 256];
     let mut node_info: [Option<(Option<&'static str>, bool)>; 256] = [None; 256];
+    #[cfg(not(exact_core_no_std))]
+    let mut nested = None;
     let (mut arm_nodes, mut surface_nodes) = (0usize, 0usize);
     let cache_boxes = styled && p.nodes.len() >= 128;
     let mut box_cache = selected::BoxCache::new();
@@ -913,6 +915,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }
+                event if reports && apple && event == native_tables::SPEED_EVENT.0 => (!player
+                    || native_tables::is_audio(p, &n))
+                .then_some("handlers.ratechange-target"),
                 event
                     if VIDEO_PICTURE
                         && (apple || host == AdmissionHost::AndroidCanvas)
@@ -1085,6 +1090,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && !sites::own_window(p, &n)
                     && !sites::authored_scroller(p, &n)
         };
+        #[cfg(not(exact_core_no_std))]
+        let mut turns = || {
+            painted_leaf
+                || (matches!(name, Some("View" | "Pressable")) || sites::button(p, &n))
+                    && sites::turns_whole(
+                        p,
+                        nested.get_or_insert_with(|| sites::inside(p)),
+                        node_id,
+                    )
+        };
         for id in n.bindings.iter() {
             let checked = binding(id);
             if !checked.node_check {
@@ -1137,7 +1152,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             #[cfg(not(exact_core_no_std))]
             if android_motion {
-                let refusal = presentation::android_motion_refusal(p, &b, painted_leaf, box_moves);
+                let refusal = presentation::android_motion_refusal(p, &b, &mut turns, box_moves);
                 if let Some(key) = refusal {
                     mark(AdmissionSite::Binding(id), key, true);
                 }
@@ -1169,7 +1184,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             #[cfg(not(exact_core_no_std))]
             if b.is_style(StyleId::TransformOrigin)
-                && (!apple
+                && (!(apple || host == AndroidCanvas)
                     || !styles
                         .and_then(|unit| unit.paint?.scale_origin)
                         .is_some_and(|check| check(p, &n, &b)))

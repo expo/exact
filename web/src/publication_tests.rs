@@ -16,6 +16,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         menu: false,
         fieldset: false,
         inert: Default::default(),
+        dialogs: false,
         replace: false,
         menu_ends: false,
         widgets: false,
@@ -249,6 +250,25 @@ fn unmeasured_publication_compresses_nothing() {
     }
     assert_eq!(std::fs::read(out.join("a.html")).unwrap(), a);
     assert_eq!(std::fs::read(out.join("b.html")).unwrap(), b);
+}
+
+#[test]
+fn a_site_goes_into_an_empty_folder_and_into_no_other() {
+    use super::{publish_with_measure, Measure};
+    let output = tempfile::tempdir().unwrap();
+    let publish = |name: &str| {
+        let files = [("index.html".into(), b"<html></html>".to_vec())];
+        publish_with_measure(&output.path().join(name), files.into(), Measure::RawOnly)
+    };
+    for name in ["empty", "used"] {
+        std::fs::create_dir(output.path().join(name)).unwrap();
+    }
+    std::fs::write(output.path().join("used/notes.txt"), "keep").unwrap();
+    publish("empty").unwrap();
+    assert!(output.path().join("empty/index.html").exists());
+    let error = publish("used").unwrap_err();
+    assert!(error.message.contains("cannot erase unrelated files"));
+    assert!(output.path().join("used/notes.txt").exists());
 }
 
 #[test]

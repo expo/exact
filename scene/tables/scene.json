@@ -6773,6 +6773,10 @@
     [
       "file-error",
       73
+    ],
+    [
+      "rate-change",
+      74
     ]
   ],
   "geometry_events": [

@@ -175,8 +175,13 @@ impl AppleGestureSession {
 
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
-        let evs = self.runtime.detach_node(node, &mut self.engine);
-        self.engine.remove(node);
+        self.unregister(node, false);
+    }
+
+    fn unregister(&mut self, node: u64, replacing: bool) {
+        let evs = self
+            .runtime
+            .unregister_host(&mut self.engine, node, replacing);
         self.height_nodes.retain(|&n| n != node);
         if self.height_nodes.is_empty() && self.height_nodes.capacity() > 8 {
             self.height_nodes = Vec::new();
@@ -196,7 +201,7 @@ impl AppleGestureSession {
         now_s: f64,
     ) -> bool {
         return_if!(property == Property::Height && !self.height_nodes.contains(&node) => false);
-        return_if!(self.engine.target(node, property) == Some(value) => false);
+        return_if!(!self.runtime.needs_style_update(&self.engine, node, property, value) => false);
         self.observe(node, property, value, now_s) && !self.engine.is_held(node, property)
     }
 
@@ -476,6 +481,15 @@ pub unsafe extern "C" fn exact_gesture_measure(raw: *mut c_void, node: u64, widt
 #[no_mangle]
 pub unsafe extern "C" fn exact_gesture_detach_node(raw: *mut c_void, node: u64) {
     gesture_session!(mut raw).detach_node(node);
+}
+
+/// Replace a live view's recognizers without discarding its pose.
+///
+/// # Safety
+/// `raw` must be a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_unregister_node(raw: *mut c_void, node: u64) {
+    gesture_session!(mut raw).unregister(node, true);
 }
 
 /// Advances the session's motion engine to `now_s` and writes `[tx, ty, scale, rotate_deg, opacity, height]`

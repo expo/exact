@@ -1,3 +1,5 @@
+import CoreGraphics
+
 extension Snapshot {
   /// Visits the texts that a shaped paragraph shows, each with its UTF-8 range in the paragraph.
   func visitGlyphTexts(_ id: UInt32, _ visit: (UInt32, Range<Int>) -> Void) {
@@ -14,6 +16,19 @@ extension Snapshot {
         offset += length
       }
     }
+  }
+
+  /// Where a shaped paragraph draws the words of each control inside it.
+  func glyphControls(_ id: UInt32, _ document: ExglWire.DecodedDocument) -> [(CGRect, UInt32)] {
+    var words: [(CGRect, UInt32)] = []
+    visitGlyphTexts(id) { child, bytes in
+      // The words can be in a styled element inside the control.
+      let owners = sequence(first: child) { UInt32(exactly: self.parent($0)) }.prefix { $0 != id }
+      let presses = owners.first { (node($0)?.flags ?? 0) & SceneFlag.pressable != 0 }
+      guard let control = presses else { return }
+      words += document.selectionRects(for: bytes).map { ($0, control) }
+    }
+    return words
   }
 }
 

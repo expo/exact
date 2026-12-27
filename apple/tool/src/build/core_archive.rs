@@ -68,7 +68,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     let catalogue = &plan.catalogue;
     let piece = plan.piece.as_str();
     let mut args = core_archive_args(directory, target, piece);
-    let text = if plan.tier2_stress_lab {
+    let text = if plan.canonical {
+        "canonical-text"
+    } else if plan.tier2_stress_lab {
         "tier2-stress-lab"
     } else {
         "tier2-text"
@@ -429,6 +431,8 @@ pub struct CoreArchivePlan {
     pub images: bool,
     pub worlds: bool,
     pub tier2: bool,
+    /// Whether the canonical renderer draws the page. The engine then lays text out in its font.
+    pub canonical: bool,
     /// Enable the `gestures` Cargo feature alongside `--cfg exact_apple_world` or
     /// `--cfg exact_tier2_text` when a world or Tier-2 product declares a gesture.
     pub gestures: bool,

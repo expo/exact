@@ -150,7 +150,8 @@ pub(crate) const ANDROID_PAD_AXES: [(i32, u8); 6] = [
     (18, 5), // AXIS_RTRIGGER -> RightTrigger
 ];
 
-/// Decodes joystick generic motion axes into `Input::PadAxis` samples (`LLP 1226.002 D3`).
+/// Decodes joystick generic motion axes, and the hat's directions from `HAT_AXES`, into
+/// `Input::PadAxis` samples (`LLP 1226.002 D3`).
 pub(crate) fn decode_pad_axes(
     source: i32,
     connected: bool,
@@ -179,6 +180,16 @@ pub(crate) fn decode_pad_axes(
                 at_ns,
             }));
         }
+    }
+    // AXIS_HAT_X (15) and AXIS_HAT_Y (16), negative to the left and up.
+    let (x, y) = (axis_value(15), axis_value(16));
+    for (axis, held) in (crate::input::HAT_AXES..).zip([y <= -0.5, y >= 0.5, x <= -0.5, x >= 0.5]) {
+        accepted |= input(crate::Input::PadAxis(crate::PadAxisSample {
+            device,
+            axis,
+            value: f32::from(u8::from(held)),
+            at_ns,
+        }));
     }
     accepted
 }

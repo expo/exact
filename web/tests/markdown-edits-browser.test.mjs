@@ -1,10 +1,10 @@
-// Drags, deletions, blank quoted lines, table selections and saved ranges in fields of the web.
+// Drags, deletions, blank quoted lines, table selections, saved ranges and block handles in fields of the web.
 import {afterAll, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {until,webPublisher} from './support/browser.mjs';
 import {site} from './adoption/sites.mjs';
 
 const cli=webPublisher(process.env.EXACT_WEB_PUBLISHER);
@@ -18,7 +18,7 @@ async function withPage(engine,source,drive){
   let server,context;
   try{
     writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
-      data:['markdown-tables'],web_live_markdown:true,web_styled_markdown:true}));
+      data:['markdown-tables','ui-focus-cycle'],web_live_markdown:true,web_styled_markdown:true}));
     writeFileSync(join(app,'app.contract'),source);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
     expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
@@ -427,4 +427,98 @@ test.each(engines)('%s: a saved range is checked against the live text and repla
     expect(await note.inputValue()).toBe('red blue');
     await press('Check');
     await shows('result','stale -1--1');
+  }),30000);
+
+const draft='markup="markdown" bind=body -exact-block-handles=true height=120';
+const handled=`component App:
+  state body = "First\\n\\nSecond"
+  state open = true
+  state heard = 0
+  action hear(key: string):
+    heard = heard + 1
+  action pick(e: InputEvent):
+    heard = heard
+  action reveal:
+    showPopover("menu", source="reveal")
+  view:
+    column:
+      button "Box" commandfor="box" command="show-modal"
+      button "Menu" id="reveal" press=reveal
+      text heard.toString() testId="heard"
+      column inert=true:
+        textarea aria-label="Behind" ${draft}
+        dialog id="box" aria-label="Box" keydown=hear:
+          text \`\${body.length}\` testId="length"
+          input aria-label="Title"
+          textarea aria-label="Boxed" ${draft} selectionchange=pick
+          if body.startsWith("Second"):
+            text "Moved"
+      column id="menu" popover="auto" data-ui-focus-cycle="true" aria-label="Menu":
+        input aria-label="Filter"
+        textarea aria-label="Draft" ${draft}
+      input aria-label="Outside"
+`;
+test.each(engines)('%s: a block handle works in a dialog over an inert page and in a popover',engine=>
+  withPage(engine,handled,async page=>{
+    const focused=()=>page.evaluate(()=>document.activeElement.ariaLabel);
+    const handles=()=>page.locator('button[aria-label="Move block"]').count();
+    const tab=async(...names)=>{
+      for(const [key,name] of names){
+        await page.keyboard.press(key);
+        expect(await focused()).toBe(name);
+      }
+    };
+    const caret=(field,at)=>field.evaluate((n,at)=>{n.focus();n.setSelectionRange(at,at);},at);
+    // Playwright takes every element below \`inert\` for a disabled one.
+    const click=async node=>{
+      const box=await node.boundingBox();
+      await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+    };
+    const boxed=page.locator('[aria-label=Boxed]'),handle=page.locator('button[aria-label="Move block"]');
+    await page.getByText('First').first().waitFor();
+    await page.getByRole('button',{name:'Box'}).click();
+    await caret(boxed,1);
+    await handle.waitFor();
+    // The dialog redraws while the menu is open, and the menu stays.
+    await click(handle);
+    await click(page.locator('[role=menuitem]',{hasText:'down'}));
+    expect(await boxed.evaluate(n=>n.value)).toBe('Second\n\nFirst');
+    await page.getByText('Moved',{exact:true}).waitFor();
+    expect(await handle.isVisible()).toBe(true);
+    // Dragged over the first block again.
+    const from=await handle.boundingBox(),top=await boxed.boundingBox();
+    await page.mouse.move(from.x+12,from.y+12);
+    await page.mouse.down();
+    await page.mouse.move(from.x+40,top.y+3,{steps:8});
+    await page.mouse.up();
+    expect(await boxed.evaluate(n=>n.value)).toBe('First\n\nSecond');
+    await caret(boxed,1);
+    const heard=await page.getByTestId('heard').textContent();
+    await tab(['Tab','Move block'],['Shift+Tab','Boxed'],['Tab','Move block'],['ArrowDown',null]);
+    // Escape closes the menu alone, and the dialog hears no key of the handle.
+    await tab(['Escape','Move block']);
+    expect(await page.locator('#box').evaluate(n=>n.open)).toBe(true);
+    expect(await page.getByTestId('heard').textContent()).toBe(String(Number(heard)+2));
+    await page.keyboard.press('Escape');
+    expect(await page.locator('#box').evaluate(n=>n.open)).toBe(false);
+    await until(async()=>await handles()===0,'removed handle');
+
+    await page.getByRole('button',{name:'Menu'}).click();
+    const field=page.getByLabel('Draft');
+    await caret(field,1);
+    await tab(['Tab','Move block'],['Tab','Filter'],['Tab','Draft'],['Tab','Move block'],['Shift+Tab','Draft'],['Shift+Tab','Filter']);
+    await caret(field,1);
+    await handle.click();
+    await page.getByRole('menuitem',{name:'Move block down'}).click();
+    expect(await field.evaluate(n=>[n.value,n.closest('[popover]').matches(':popover-open')])).toEqual(['Second\n\nFirst',true]);
+    // The host can remove the controls with the same DOM operation as any other element.
+    expect(await handle.evaluate(button=>{
+      const panel=button.parentElement,status=panel.parentElement.querySelector('[role=status]');
+      panel.remove();
+      status.remove();
+      return panel.isConnected||status.isConnected;
+    })).toBe(false);
+    await handle.waitFor();
+    await page.keyboard.press('Escape');
+    await until(async()=>await handles()===0,'removed handle');
   }),30000);

@@ -125,6 +125,7 @@ impl<S: Surface> Runner<S> {
                 };
                 self.keys.swap_remove(held);
             }
+            Input::Visibility(visible) => return self.hide(!visible),
             Input::Focus(focused) => {
                 if focused == self.focused {
                     return;
@@ -163,6 +164,9 @@ impl<S: Surface> Runner<S> {
     }
     /// A hidden surface keeps its state and draws nothing.
     pub fn hide(&mut self, hidden: bool) {
+        if self.hidden == hidden {
+            return;
+        }
         if hidden {
             self.release();
             let phase = Phase::Cancel;
@@ -188,6 +192,7 @@ impl<S: Surface> Runner<S> {
             }
         }
         self.hidden = hidden;
+        self.surface.input(Input::Visibility(!hidden), &mut self.cx);
         self.due = true;
     }
     /// The last picture did not reach the display, so the next frame presents it again.

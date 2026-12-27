@@ -513,7 +513,14 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
   for (const [name, least, most] of [['volume', 0, 1], ['playbackRate', 0.25, 4]]) {
     if (!changed(name)) continue;
     const v = Number(props[name] ?? 1);
-    if (v >= least && v <= most) mediaSet(el, name, v);
+    if (v >= least && v <= most) {
+      if (name === 'playbackRate') {
+        // The first write can precede the listener. A new source starts at the default speed.
+        /*media.rate{*/if (prev === mediaInitial) el._initialRate = el.playbackRate;/*}else{*//*}media.rate*/
+        el.defaultPlaybackRate = v;
+      }
+      mediaSet(el, name, v);
+    }
     else mediaInvalid(el, name, props[name]);
   }
   if ('preservesPitch' in props && 'preservesPitch' in el) mediaSet(el, 'preservesPitch', props.preservesPitch !== false);
@@ -559,6 +566,12 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
 function mediaSyncAll() {
   for (const [el, st] of [...mediaStates]) el.isConnected ? mediaSyncPlayback(el, st) : mediaUnmount(el);
 }
+
+/*modal{*/
+// A dialog that opens or closes can do so without a turn of the app, and changes whether an `inert`
+// ancestor stops what plays in it.
+r.addEventListener('toggle', e => { if (e.target.localName === 'dialog') mediaSyncAll(); }, true);
+/*}else{*//*}modal*/
 
 function mediaUnmount(node) {
   const st = mediaStates.get(node);
