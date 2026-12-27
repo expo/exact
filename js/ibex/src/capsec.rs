@@ -112,6 +112,10 @@ impl DenialReason {
     }
 }
 
+/// The one suggestion that the app reads too: its own grants name the host, but not the place that
+/// the name leads to.
+pub(crate) const LOCAL_NETWORK_GRANT: &str = "net.fetch local-network";
+
 /// Structured host diagnostic emitted on capability denial (`Ibex design record 0013` §3.6, `Ibex design record 0013.000` §3.4).
 ///
 /// Guest-originated arguments are ALWAYS marked `untrusted: true` and NEVER auto-promoted
@@ -974,7 +978,13 @@ impl CapabilityResolver for CapSecResolver {
 }
 
 pub(crate) fn cap_denied_js(vm: &mut Vm, denial: &DenialRecord) -> JsValue {
-    vm.make_cap_denied_error(denial.reason.as_str(), &denial.cap, "capability denied")
+    let message = match denial.suggested_minimal_grant.as_deref() {
+        Some(LOCAL_NETWORK_GRANT) => {
+            "the address is on the local network. Add `net.fetch local-network` to `grants`"
+        }
+        _ => "capability denied",
+    };
+    vm.make_cap_denied_error(denial.reason.as_str(), &denial.cap, message)
 }
 
 pub(crate) fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
@@ -993,7 +1003,7 @@ pub(crate) fn http_headroom(vm: &Vm) -> usize {
         .saturating_sub(vm.heap.charged_bytes())
 }
 
-fn http_bytes(vm: &Vm, body: JsValue) -> Option<&[u8]> {
+pub(crate) fn http_bytes(vm: &Vm, body: JsValue) -> Option<&[u8]> {
     use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, TypedArrayCell};
     let view = ibex_vm::dataview::try_dataview_parts(vm, body);
     let source = view.map_or(body, |(buffer, _, _)| JsValue::from_object(buffer));
