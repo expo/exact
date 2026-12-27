@@ -417,6 +417,8 @@ pub(crate) fn open_ibc_carrier(
             let carrier = carrier.and_then(|carrier| {
                 carrier.with_http_transport(std::sync::Arc::new(crate::app_http::NoRequests))
             });
+            #[cfg(exact_app_secrets)]
+            let carrier = carrier.and_then(crate::kept_secrets::keep);
             carrier
                 .map(|carrier| Some(carrier.with_local_arrays()))
                 .map_err(|e| format!("open_ibex_carrier: {e}"))

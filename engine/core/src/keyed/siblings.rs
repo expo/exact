@@ -347,12 +347,10 @@ impl<V: Clone + Default> Siblings<V> {
         before
     }
 
-    /// Panel selection needs every node. Retry a partial pass and prevent
-    /// a pass with waiting panels from seeding reuse.
-    pub fn require_complete(&mut self) -> bool {
+    /// Render every part in the next pass. `false` when this one already did.
+    pub fn renew_all(&mut self) -> bool {
         self.parts.clear();
         self.refreshed.clear();
-        self.disabled = true;
         core::mem::take(&mut self.reused) != 0
     }
 
@@ -362,7 +360,8 @@ impl<V: Clone + Default> Siblings<V> {
         for mut frame in self.stack.drain(..) {
             reads.append(&mut frame.earlier);
         }
-        self.require_complete()
+        self.disabled = true;
+        self.renew_all()
     }
 
     /// Reuse a row at its current index only when the complete key order
@@ -540,8 +539,14 @@ impl<V> Siblings<V> {
             .collect()
     }
 
+    /// A partial render carries the previous region's frames outside replaced sites.
+    #[inline]
+    pub fn is_partial(&self) -> bool {
+        self.reused != 0
+    }
+
     pub(super) fn retained(&self) -> &[Part<V>] {
-        if self.reused != 0 {
+        if self.is_partial() {
             &self.parts
         } else {
             &[]

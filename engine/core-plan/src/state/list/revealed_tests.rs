@@ -1146,7 +1146,7 @@ fn an_unread_enclosing_write_renders_no_window_row() {
     .unwrap();
     drain(&mut tabbed);
     assert!(tabbed.window_previews() > 0);
-    for (mut s, outer) in [(boot(&source), 1), (tabbed, 2)] {
+    for mut s in [boot(&source), tabbed] {
         let before = s.journal().to_vec();
         assert_eq!(invalid_lines(&s), 1);
         let work = s.core().table_work().read().rows_rendered;
@@ -1159,9 +1159,9 @@ fn an_unread_enclosing_write_renders_no_window_row() {
         assert_eq!(s.window_previews() - previews, 0, "window rows previewed");
         assert_eq!(s.journal(), &before[..]);
         if cfg!(debug_assertions) {
-            // The group and, on a whole tab render, its sibling panel.
+            // The group alone.
             let rendered = s.core().table_work().read().rows_rendered - work;
-            assert_eq!(rendered, outer, "window rows rendered again");
+            assert_eq!(rendered, 1, "window rows rendered again");
         }
     }
 }

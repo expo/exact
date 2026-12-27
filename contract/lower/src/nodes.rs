@@ -358,8 +358,10 @@ impl Lowerer<'_> {
                 if !expanded.iter().any(|a| a.name == "atomFaces") {
                     sites.undrawn_atoms.get_or_insert(atoms);
                 }
-                if tag == "textarea" {
-                    sites.field_atoms.get_or_insert(atoms);
+                let has = |name| expanded.iter().any(|a| a.name == name);
+                let styled = atoms::is_markdown(expanded) || has("atompress");
+                if tag == "textarea" && styled {
+                    sites.apple_atoms.get_or_insert(atoms);
                 }
             }
         }

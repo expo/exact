@@ -968,18 +968,18 @@ impl SourceMap {
                 format!("`{target}` cannot turn a `pan` off with a condition. Name one action in `pan=`, and draw the content in a box without `pan` while the pan is off, or target web."),
             ));
         }
-        let field_atoms = sites.field_atoms.filter(|_| target == "android");
-        if let Some(span) = field_atoms {
+        let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
+        if let Some(span) = apple_atoms {
             errors.push(refusal(
                 "lower-atom-field",
                 span,
-                "`android` draws inline atoms in a `text`, not in a `textarea`. Remove `atoms` and `atomFaces` to show the source.".into(),
+                "`android` draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`.".into(),
             ));
         }
         if matches!(target, "ios" | "macos" | "android") {
             let undrawn = sites
                 .undrawn_atoms
-                .filter(|_| sites.undrawn_atoms != field_atoms);
+                .filter(|_| sites.undrawn_atoms != apple_atoms);
             errors.extend(undrawn.map(|span| {
                 refusal(
                     "lower-atom-field",

@@ -6,7 +6,8 @@ use super::{
 };
 use exact_core_plan::{node_bindings, AtomLength, AtomPaint, AtomRoom, BindingKey};
 use exact_kernel_style::{
-    generated::PropId, ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
+    generated::{NodeType, PropId},
+    ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
 };
 use exact_plan::Plan;
 use serde_json::Value;
@@ -25,8 +26,16 @@ pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> 
     if !exact_core_plan::atom_faces(plan) {
         return Ok(());
     }
-    Err(if exact_core_plan::field_atoms(plan) {
-        "prop.atomFaces: Android draws atoms in a `text`, not in a `textarea`. Remove `atoms` and `atomFaces` from the field."
+    let presses = |id| plan.handler(id).event == exact_plan::EventKind::Atompress;
+    let styled = plan.nodes.iter().any(|node| {
+        let prop = |id| node_bindings(plan, &node).find(|b| b.is_prop(id));
+        let markup = prop(PropId::Markup).map(|b| b.direct_text(plan));
+        node.node_type == NodeType::TextInput as u8
+            && prop(PropId::AtomFaces).is_some()
+            && (markup.is_some_and(|m| m != Some("none")) || node.handlers.iter().any(presses))
+    });
+    Err(if styled {
+        "prop.atomFaces: Android draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`."
     } else if tier2 {
         "prop.atomFaces: Tier-2 text cannot draw them. Remove them, or the styles that need Tier-2 text."
     } else {

@@ -4,11 +4,14 @@
 mod area;
 #[path = "support/device.rs"]
 mod device;
+#[cfg(target_os = "macos")]
+#[path = "support/layers.rs"]
+mod layers;
 #[path = "../../../painted/tests/support/mod.rs"]
 mod support;
 
 use area::Seen;
-use device::Screen;
+use device::{Screen, Window};
 use exact_canonical::{Corners, Glyph, Item, Page, Picture, Pictures, Scheme, lower};
 use exact_canonical_text::InterShaper;
 use exact_painted::Read;
@@ -363,6 +366,74 @@ fn every_device_covers_the_same_part_of_each_pixel() {
             |_, _| true,
         )
     });
+}
+
+/// A page as tiles, scrolled there and back, is the page drawn whole. A pixel that is blended in
+/// a layer over another is rounded once more.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn tiles_put_together_are_the_page() {
+    let mut screen = Screen::open();
+    for (own, scale) in OWN.iter().flat_map(|own| [(own, 1), (own, 2)]) {
+        let page = page(&list(own.name), scale);
+        let size = own.size.map(|side| side * scale);
+        let mut window = Window::open();
+        window.show(&page);
+        let there = scrolled(own.name, &page, scale);
+        let still: &dyn Fn(u32) -> [i32; 2] = &still;
+        for (step, moved) in [still, &there, still].into_iter().enumerate() {
+            let whole = screen.draw(size, PAGE, &page, &pictures(), moved);
+            let tiled = window.look(size, PAGE, &pictures(), moved);
+            let wrong = differing(&tiled, &whole, size[0], 1);
+            assert!(
+                wrong.is_empty(),
+                "{} at {scale}x, step {step}: {} pixels, first {:?}",
+                own.name,
+                wrong.len(),
+                &wrong[..wrong.len().min(4)]
+            );
+            eprintln!(
+                "{} at {scale}x, step {step}: {} pixels a step off, {} tiles drawn",
+                own.name,
+                differing(&tiled, &whole, size[0], 0).len(),
+                window.drawn
+            );
+        }
+    }
+}
+
+/// Core Animation, asked to draw the layers that hold the tiles, draws the page. It may round once
+/// more where a tile is over another colour.
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a GPU and its shader compiler"]
+fn layers_of_tiles_show_the_page() {
+    let mut screen = Screen::open();
+    for (own, scale) in OWN.iter().flat_map(|own| [(own, 1), (own, 2)]) {
+        let page = page(&list(own.name), scale);
+        let size = own.size.map(|side| side * scale);
+        let mut layers = layers::Layers::open(size, scale);
+        layers.show(&page);
+        let there = scrolled(own.name, &page, scale);
+        let still: &dyn Fn(u32) -> [i32; 2] = &still;
+        for (step, moved) in [still, &there, still].into_iter().enumerate() {
+            let whole = screen.draw(size, PAGE, &page, &pictures(), moved);
+            let shown = layers.look(&pictures(), moved);
+            let wrong = differing(&shown, &whole, size[0], 1);
+            let exact = differing(&shown, &whole, size[0], 0).len();
+            eprintln!(
+                "{} at {scale}x, step {step}: {exact} pixels a step off",
+                own.name
+            );
+            assert!(
+                wrong.is_empty(),
+                "{} at {scale}x, step {step}: {} pixels, first {:?}",
+                own.name,
+                wrong.len(),
+                &wrong[..wrong.len().min(4)]
+            );
+        }
+    }
 }
 
 /// A page drawn wrongly must fail the check that the right one passes.
