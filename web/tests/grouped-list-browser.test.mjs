@@ -833,15 +833,15 @@ test('a permanent footer shares the gap between windowed sections', async () => 
     const name = `footer-margin-${development}`;
     await navigate(page, name);
     await fixtureReady(page, name, `[...document.querySelectorAll('[data-section-pos="2"]')]
-      .filter(slot=>parseFloat(slot.style.top)>120).length===3`);
+      .filter(slot=>parseFloat(slot.style.top)>120).length===6`);
     const positions = await page.evaluate(`[...document.querySelectorAll(${literal(list)})].map(list=>{
       const next=list.querySelectorAll('section')[1];
       return [next.getBoundingClientRect().top-list.getBoundingClientRect().top,list.scrollHeight];
     })`);
-    expect(positions).toHaveLength(6);
-    for (let i = 0; i < positions.length; i += 2) {
-      expect(positions[i + 1], `${name} pair ${i / 2}`).toEqual(positions[i]);
-    }
+    expect(positions).toHaveLength(12);
+    const whole = positions.filter((_, i) => i % 2 === 0);
+    const windowed = positions.filter((_, i) => i % 2 === 1);
+    expect(windowed, name).toEqual(whole);
   }
 });
 
