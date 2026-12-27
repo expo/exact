@@ -575,7 +575,10 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
                     "commands",
                     moves,
                 ));
-                js.push_if(replies.handles(), include_str!("block-handles.js"));
+                if replies.handles() {
+                    let inert = crate::control::Inert::for_plan(plan);
+                    js.push_str(&inert.guard(include_str!("block-handles.js")));
+                }
             }
             if !replies.markdown_editor && replies.sites.is_empty() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/plain.wasm"))
