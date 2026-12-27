@@ -155,9 +155,11 @@ final class Snapshot {
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   func pixelRect(_ box: CGRect, in parent: Int64) -> CGRect { box }
   func inert(_ id: UInt32) -> Bool { false }
+  var placement: ExactSceneScrollPlacement?
   var position: ExactSceneScrollPosition?
   var extent: ExactSceneScrollExtent?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if table == .scrollplacement { return placement as? T }
     if table == .scrollposition { return position as? T }
     return table == .scrollextent && extent?.node == id ? extent as? T : nil
   }
@@ -223,8 +225,23 @@ final class PlatformControl: UIButton {
 typealias SceneScroll = PlatformScroll
 typealias EndRevealScrollBase = UIScrollView
 typealias ReportingScrollBase = EndRevealScroll
+// No touch reaches this process. A test runs the action that UIKit sends for a pan.
+final class ProbePan: UIPanGestureRecognizer {
+  var recognize = {}
+  override func addTarget(_ target: Any, action: Selector) {
+    super.addTarget(target, action: action)
+    recognize = { _ = (target as AnyObject).perform(action) }
+  }
+}
 final class PlatformScroll: CompletionScroll {
+  let pan = ProbePan()
+  override var panGestureRecognizer: UIPanGestureRecognizer { pan }
   var simulatesTracking = false
+  var simulatesCoasting = false
+  override var isDecelerating: Bool { simulatesCoasting || super.isDecelerating }
+  var simulatesAnimation = false
+  @available(iOS 17.4, *)
+  override var isScrollAnimating: Bool { simulatesAnimation || super.isScrollAnimating }
   override var isTracking: Bool { simulatesTracking || super.isTracking }
   var portBorder: CGFloat = 0
   var material: UIVisualEffectView?
@@ -440,6 +457,7 @@ struct FoldApplierProbeMain {
     func check(_ ok: Bool, _ msg: String) { if !ok { fail(msg) } }
 
     checkReadingPosition(check)
+    checkWidthChanges(check)
     checkFlatRows(check)
     checkContainerRows(check)
     checkMovedBoxes(check)
@@ -814,6 +832,170 @@ struct FoldApplierProbeMain {
     check(port.fieldRooms == [80, 140], "a taller port did not place its field again")
     print("FOLD_APPLIER_PASSED")
     exit(0)
+  }
+
+  private static func checkWidthChanges(_ check: (Bool, String) -> Void) {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let list = SessionView(frame: window.bounds)
+    window.addSubview(list)
+    window.isHidden = false
+    list.snapshot = Snapshot()
+    let rows = Array(UInt32(100)..<400)
+    let label = UILabel()
+    label.numberOfLines = 0
+    label.text = "This reply takes two lines on a narrow screen and one on a wide screen."
+    var revision: UInt64 = 0
+    func rowHeight(_ width: CGFloat) -> CGFloat {
+      ceil(label.sizeThatFits(CGSize(width: width, height: 200)).height)
+    }
+    var generation: UInt32 = 1
+    func render(
+      _ width: CGFloat, height: CGFloat = 480, inset: CGFloat = 0, tail: Float = 0,
+      omit: UInt32? = nil
+    ) {
+      revision += 1
+      let h = rowHeight(width)
+      let change = SceneRevision()
+      change.header = ExactSceneHeader(revision: revision, whole: revision == 1 ? 1 : 0)
+      change.children = [1] + rows
+      change.nodes = [
+        ExactSceneNode(
+          node: 1, flags: SceneFlag.scrolls, children_offset: 1, children_count: UInt32(rows.count),
+          width: Float(width), height: Float(height))
+      ]
+      for (index, id) in rows.enumerated() {
+        change.nodes.append(
+          ExactSceneNode(
+            node: id, generation: generation, kind: SceneKind.text.rawValue,
+            y: Float(index) * Float(h), width: Float(width), height: Float(h)))
+      }
+      change.nodes[rows.count].height += tail
+      if let omit {
+        change.nodes[0].children_count -= 1
+        change.children.removeAll { $0 == omit }
+        change.nodes.removeAll { $0.node == omit }
+        change.removals = [.init(table: SceneTable.node.rawValue, key: UInt64(omit))]
+      }
+      change.scroll_extents = [
+        .init(node: 1, width: 0, height: Float(rows.count) * Float(h) + tail)
+      ]
+      list.nextInset = inset
+      _ = try! list.apply(change)
+    }
+    render(382)
+    let port = list.views[1] as! PlatformScroll
+    var row: UIView { list.views[rows[140]]! }
+    render(867)
+    check(port.contentOffset.y == 0, "unfold left the start")
+    render(382)
+    port.contentOffset.y = row.frame.minY + 7
+    func verify(_ width: CGFloat) {
+      let line = port.contentOffset.y + port.adjustedContentInset.top
+      let offset = line - row.frame.minY
+      let index = rows.firstIndex { list.views[$0]!.frame.maxY > line } ?? -1
+      check(
+        index == 140 && offset == 7,
+        "width \(width) showed row \(index), offset from row 140 was \(offset)")
+    }
+    verify(382)
+    for width: CGFloat in [867, 382, 466, 382, 867, 382, 820, 1180, 550, 440, 382] {
+      render(width)
+      verify(width)
+    }
+
+    // Another scroll within the second releases the row, also after the list
+    // or its content changed height.
+    for (height, tail) in [(CGFloat(480), Float(0)), (600, 0), (480, 200)] {
+      render(382, height: height, tail: tail)
+      port.contentOffset.y = 0
+      render(867)
+      check(port.contentOffset.y == 0, "a scroll to the top was undone at \(height) + \(tail)")
+      render(382)
+      port.contentOffset.y = row.frame.minY + 7
+      render(867)
+      render(382)
+      verify(382)
+    }
+    if #available(iOS 17.4, *) {
+      port.simulatesAnimation = true
+      port.contentOffset.y = 0
+      render(867)
+      port.simulatesAnimation = false
+      render(382)
+      check(port.contentOffset.y == 0, "a width change undid an animated scroll")
+      port.contentOffset.y = row.frame.minY + 7
+      render(867)
+    }
+    // New rows can take the place of the saved ones.
+    generation += 1
+    render(867)
+    render(382)
+    verify(382)
+
+    // Wrapping can shorten a row past the reading point.
+    port.contentOffset.y = row.frame.minY + 25
+    render(867)
+    check(
+      row.frame.height < 25 && abs(row.frame.maxY - port.contentOffset.y) <= 1,
+      "a shorter row left the top edge, offset \(port.contentOffset.y) in \(row.frame)")
+    render(382)
+    check(port.contentOffset.y == row.frame.minY + 25, "the longer row lost its reading point")
+    port.contentOffset.y = row.frame.minY + 7
+    render(867)
+    func saved() -> Bool { SessionView.ReadingPosition.saved(on: port) != nil }
+    check(saved(), "a width change kept no reading position")
+    port.pan.recognize()
+    check(!saved(), "a pan kept the old row")
+    render(382)
+    let expired = Date().addingTimeInterval(20)
+    while saved(), Date() < expired { RunLoop.main.run(mode: .default, before: expired) }
+    check(!saved(), "the reading position outlived the fold")
+    port.contentOffset.y = row.frame.minY + 7
+    render(440)
+    verify(440)
+
+    // The safe area changes before the row padding catches up. An interim
+    // height can even clamp the offset to zero.
+    port.contentInset.top = 58
+    render(466, height: 520, inset: 58)
+    verify(466)
+    render(867, height: 8000)
+    check(port.contentOffset.y == 0, "temporary fit left the reader outside the range")
+    render(382)
+    verify(382)
+    let saved = port.contentOffset.y
+    port.simulatesTracking = true
+    render(867)
+    check(port.contentOffset.y == saved, "unfold moved a tracked list")
+    port.simulatesTracking = false
+    render(382)
+    verify(382)
+    port.simulatesCoasting = true
+    render(867)
+    check(port.contentOffset.y == saved, "unfold interrupted deceleration")
+    port.simulatesCoasting = false
+    render(382)
+    verify(382)
+    list.session = Unmanaged.passUnretained(list).toOpaque()
+    // The engine's window can omit the previous row. Its measurement
+    // supplies the displacement even when no visible wrapper survives.
+    let delta = Float(140 * (rowHeight(867) - rowHeight(382)))
+    let shift = ExactSceneScrollPlacement(
+      node: 1, sequence: 1, input_epoch: 0, kind: 1, run: 1, total: delta)
+    list.captureListRows(shift)
+    render(867, omit: rows[140])
+    check(list.views[rows[140]] == nil, "row stayed mounted")
+    check(port.contentOffset.y == saved, "a width change overrode list placement")
+    list.snapshot?.placement = shift
+    list.noteListPlacements([1])
+    list.applyListPlacements()
+    render(867)
+    verify(867)
+    list.snapshot?.placement = .init(
+      node: 1, sequence: 2, input_epoch: 0, kind: 0, run: 0, total: 0)
+    list.noteListPlacements([1])
+    list.applyListPlacements()
+    check(port.bounds.maxY == port.contentSize.height, "a following list left its end")
   }
 
   private static func checkReadingPosition(_ check: (Bool, String) -> Void) {

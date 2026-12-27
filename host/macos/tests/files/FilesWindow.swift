@@ -140,8 +140,14 @@ extension ExactMacAppDelegate {
     second.window!.close()
     settle("kept the copies of the second window") { copies() == 2 }
 
-    // A folder cannot be copied. The window says why, and no event arrives.
-    answer(open("attach"), [sources[0], folder])
+    // A failed second read leaves the old selection intact. Retry below.
+    answer(open("attach"), [sources[0], folder.appendingPathComponent("missing.txt")])
+    logs("[copy-failed]")
+    check(window.attachedSheet == nil && attach.title == "Attach" && copies() == 2)
+    check(paths.allSatisfy { host.testIds.values.contains("file " + String($0)) })
+
+    // An input without an error action still shows the alert.
+    answer(open("unheard"), [folder])
     settle("no message") { window.attachedSheet != nil }
     check(!(window.attachedSheet is NSOpenPanel))
     window.endSheet(window.attachedSheet!)

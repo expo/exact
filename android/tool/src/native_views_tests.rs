@@ -997,6 +997,34 @@ fn clipboard_through_generated_calls() {
 
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn clipboard_pictures_through_generated_calls() {
+    if ran_with_kotlin("native_views_tests::clipboard_pictures_through_generated_calls") {
+        return;
+    }
+    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests");
+    let dir = tempfile::tempdir().unwrap();
+    // Only an app that copies pictures has the provider, and the record that ties the APK to it.
+    for (app, copies) in [("sensitive", false), ("picture", true)] {
+        let staged = dir.path().join(app);
+        stage_package(&apps.join(app), &staged);
+        let manifest = std::fs::read_to_string(staged.join("AndroidManifest.xml")).unwrap();
+        assert_eq!(manifest.contains("ClipboardPictures"), copies, "{manifest}");
+        for file in ["WritePng.kt", "ExactModules.json", "component-digest"] {
+            assert_eq!(staged.join(file).is_file(), copies, "{app}: {file}");
+        }
+    }
+    let doubles = ["android-png", "android-write/Framework.kt"];
+    run_with_doubles(
+        "clipboard",
+        "picture",
+        "exact.android.WritePngTestKt",
+        &doubles,
+    );
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn reminders_through_generated_calls() {
     run_generated_calls("notifications", "ring", "exact.android.ReminderTestKt");
 }

@@ -93,7 +93,6 @@ object Native {
     @JvmStatic external fun nextDeadline(handle: Long, out3: DoubleArray): Long
     @JvmStatic external fun presentFrames(handle: Long, intervalMs: Double)
     @JvmStatic external fun wakeDeadline(handle: Long, token: Long, loaderNowMs: Long): Int
-    @JvmStatic external fun setClockPaused(handle: Long, paused: Boolean)
     @JvmStatic external fun lastError(handle: Long): String
     @JvmStatic external fun destroy(handle: Long)
 
