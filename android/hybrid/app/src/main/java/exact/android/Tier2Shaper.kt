@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Session-owned Android Tier-2 shaping bridge called by `exact-text-android` over JNI
@@ -160,17 +161,8 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
                 gXOff[i] = shaped.getGlyphX(i)
                 gYOff[i] = -shaped.getGlyphY(i)
             }
-            val gUtf16 = glyphUnits(context, safeStart, safeLen, gXOff, faces.size, isRtl) {
+            val gUtf16 = glyphUnits(context, safeStart, safeLen, faces.size, isRtl, gXOff, gAdv, totalAdvance) {
                 FloatArray(safeLen).also(::measure)
-            }
-            var pen = 0f
-            for (i in 0 until count) {
-                // Convert positions to offsets in place. A mark can precede its base
-                // and sit to its right, so the pen must never follow it backwards.
-                val nextX = if (i + 1 < count) gXOff[i + 1] else totalAdvance
-                gAdv[i] = (nextX - pen).coerceAtLeast(0f)
-                gXOff[i] -= pen
-                pen += gAdv[i]
             }
             return packRun(totalAdvance, faces, gIds, gFaces, gAdv, gXOff, gYOff, gUtf16)
         }
@@ -193,32 +185,58 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
     }
 
     // PositionedGlyphs has no source indices. Paint puts each cluster's advance on
-    // its first UTF-16 unit. Walk those spans from the left in either direction.
+    // its first UTF-16 unit. Walk those spans from the left in either direction
+    // and replace the glyph positions in x with offsets from the pen.
     internal fun glyphUnits(
-        context: String, start: Int, length: Int, x: FloatArray, fonts: Int, rtl: Boolean, widths: () -> FloatArray,
+        context: String, start: Int, length: Int, fonts: Int, rtl: Boolean,
+        x: FloatArray, advances: FloatArray, total: Float, widths: () -> FloatArray,
     ): IntArray {
         if (x.isEmpty()) return IntArray(0)
         fun unit(i: Int) = if (rtl) length - 1 - i else i
         // Outside ASCII a ligature and a decomposed letter can cancel in the count.
         fun asciiLetter(i: Int) = context[i] in 'A'..'Z' || context[i] in 'a'..'z'
         if (fonts == 1 && x.size == length && (start until start + length).all(::asciiLetter)) {
-            return IntArray(length) { start + unit(it) }
+            var pen = 0f
+            return IntArray(length) { i ->
+                val right = if (i == x.lastIndex) total else x[i + 1]
+                advances[i] = (right - pen).coerceAtLeast(0f)
+                x[i] -= pen
+                pen += advances[i]
+                start + unit(i)
+            }
         }
 
-        val advances = widths()
+        val measured = widths()
         val offsets = IntArray(x.size)
+        // Give the width to the glyph at the cluster origin. A point may come
+        // before its base and sit to its right. Its x cannot end the previous cluster.
+        fun place(first: Int, end: Int, source: Int, left: Float, right: Float) {
+            if (first == end) return
+            var base = first
+            for (i in first + 1 until end) {
+                if (abs(x[i] - left) < abs(x[base] - left)) base = i
+            }
+            advances[base] = right - left
+            for (i in first until end) {
+                offsets[i] = source
+                x[i] -= if (i <= base) left else right
+            }
+        }
+
         var glyph = 0
         var source = start
+        var left = 0f
         var edge = 0f
         var previousWidth = 0f
-        for (i in advances.indices) {
+        for (i in measured.indices) {
             val index = unit(i)
-            val width = advances[index]
+            val width = measured[index]
             if (width <= 0f) continue
             if (previousWidth > 0f) {
+                val first = glyph
                 // Allow half a pixel of rounding and a small left overhang on a leading mark.
                 val tolerance = maxOf(0.5f, minOf(previousWidth, width) / 8)
-                while (glyph < x.size && x[glyph] < edge - tolerance) offsets[glyph++] = source
+                while (glyph < x.size && x[glyph] < edge - tolerance) glyph++
 
                 // A trailing mark can sit on or past the next edge. In है दी the
                 // vowel and the space start there. Keep the last glyph for the space.
@@ -227,15 +245,20 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
                     x[glyph + 1] <= maxOf(edge + 0.5f, x[glyph]) &&
                     Character.getType(context[mark]) == Character.NON_SPACING_MARK.toInt()
                 ) {
-                    offsets[glyph++] = source
+                    glyph++
                     mark--
+                }
+                if (first < glyph) {
+                    val right = if (glyph == x.size) total else minOf(edge, total)
+                    place(first, glyph, source, left, right)
+                    left = right
                 }
             }
             source = start + index
             edge += width
             previousWidth = width
         }
-        offsets.fill(source, glyph)
+        place(glyph, x.size, source, left, total)
         return offsets
     }
 

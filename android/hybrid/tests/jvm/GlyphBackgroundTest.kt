@@ -101,7 +101,15 @@ internal fun testGlyphUnits() {
         text: String, x: FloatArray, units: FloatArray, vararg expected: Int, fonts: Int = 2, rtl: Boolean = false,
     ) {
         requireHybridEquals(text.length, units.size, text)
-        val offsets = shaper.glyphUnits("...$text", 3, text.length, x, fonts, rtl) { units }
+        val advances = FloatArray(x.size)
+        val positions = x.clone()
+        val offsets = shaper.glyphUnits("...$text", 3, text.length, fonts, rtl, positions, advances, units.sum()) { units }
+        var pen = 0f
+        for (i in x.indices) {
+            requireHybridEquals(x[i], pen + positions[i], "glyph $i of $text")
+            pen += advances[i]
+        }
+        requireHybridEquals(units.sum(), pen, "width of $text")
         requireHybridEquals(expected.map { it + 3 }, offsets.toList(), text)
     }
     // The ffi ligature takes one glyph. The c still starts at offset 6.
@@ -115,7 +123,9 @@ internal fun testGlyphUnits() {
         3, 1, 0, fonts = 1, rtl = true,
     )
     for ((rtl, order) in listOf(false to listOf(3, 4), true to listOf(4, 3))) {
-        val plain = shaper.glyphUnits("🌱 aZé", 3, 2, floatArrayOf(0f, 9f), 1, rtl) { error("measured ASCII") }
+        val plain = shaper.glyphUnits("🌱 aZé", 3, 2, 1, rtl, floatArrayOf(0f, 9f), FloatArray(2), 18f) {
+            error("measured ASCII")
+        }
         requireHybridEquals(order, plain.toList(), "rtl $rtl")
     }
     check("A🌱B", floatArrayOf(0f, 46f, 134f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
@@ -140,6 +150,14 @@ internal fun testGlyphUnits() {
             3, 1, 1, 0, fonts = fonts, rtl = true,
         )
     }
+    // The point comes first. Its x must not add 38 px to the preceding letter.
+    val positions = floatArrayOf(0f, 68f, 30f, 83f)
+    val advances = FloatArray(4)
+    shaper.glyphUnits("...אש\u05C1ב\u05BC", 3, 5, 1, true, positions, advances, 113f) {
+        floatArrayOf(30f, 53f, 0f, 30f, 0f)
+    }
+    requireHybridEquals(listOf(30f, 0f, 53f, 30f), advances.toList(), "pointed Hebrew advances")
+    requireHybridEquals(listOf(0f, 38f, 0f, 0f), positions.toList(), "pointed Hebrew offsets")
     // A mark can also precede its base and overhang it to the left.
     check("אש\u05C1ב", floatArrayOf(0f, 27f, 30f, 83f), floatArrayOf(30f, 53f, 0f, 30f), 3, 1, 1, 0, rtl = true)
     // Android 16 draws the Tamil conjunct with one glyph and each syllable after it with three.
@@ -160,7 +178,9 @@ internal fun testGlyphUnits() {
         "🌱 \u05E9\u05C1\u05B8\u05DC", floatArrayOf(0f, 91f, 134.66f, 109f, 162f),
         floatArrayOf(91f, 0f, 18f, 53f, 0f, 0f, 39f), 0, 2, 3, 3, 6,
     )
-    val empty = shaper.glyphUnits("...\u200B", 3, 1, floatArrayOf(), 0, false) { error("measured an empty run") }
+    val empty = shaper.glyphUnits("...\u200B", 3, 1, 0, false, floatArrayOf(), floatArrayOf(), 0f) {
+        error("measured an empty run")
+    }
     requireHybridEquals(0, empty.size, "empty run")
 }
 
