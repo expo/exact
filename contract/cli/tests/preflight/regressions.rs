@@ -111,6 +111,27 @@ fn manifest_patterns_accept_activity_labels_and_filter_protocol_urls() {
             "{errors:?}"
         );
     }
+    for (name, domain, pointer, character) in [
+        (
+            "\u{FEFF}Mail",
+            "applinks:example.org",
+            "/app/name",
+            "U+FEFF",
+        ),
+        (
+            "Mail",
+            "applinks:exam\u{1}ple.org",
+            "/host/ios/associatedDomains/1",
+            "U+0001",
+        ),
+    ] {
+        app.manifest(&json!({"app": {"id": "example.mail", "name": name},
+            "host": {"ios": {"associatedDomains": ["webcredentials:example.org", domain]}}}));
+        let errors = contract::Manifest::read_diagnostics(&app.0).err().unwrap();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].pointer, pointer);
+        assert!(errors[0].remedy.contains(character), "{errors:?}");
+    }
     for forbidden in ['#', '\u{2028}', '\u{2029}'] {
         manifest["protocol_handlers"][0]["url"] = json!(format!("/open?u=%s{forbidden}"));
         app.manifest(&manifest);

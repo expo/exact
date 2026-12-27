@@ -178,6 +178,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shortcuts: false,
             button_hints: false,
             access_options: false,
+            access_focus: false,
             press_detail: mask & 2048 != 0,
             popover_side: false,
             popover_anchor: false,
@@ -360,6 +361,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_popover_side"));
             assert!(flags.contains("exact_popover_anchor"));
             assert!(flags.contains("exact_advisory"));
+            assert!(flags.contains("exact_access_focus"));
             assert_eq!(flags.contains("exact_ios_development"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
             assert_eq!(
@@ -689,5 +691,26 @@ fn a_context_click_links_only_what_the_app_reads() {
             .map(|path| path.file_stem().unwrap().to_str().unwrap())
             .collect();
         assert_eq!(names, expected, "{view}");
+    }
+}
+
+#[test]
+fn focus_listener_selects_a_session_archive() {
+    for (source, listens) in [
+        ("component App:\n  view:\n    text \"Page\"\n", false),
+        (
+            include_str!("../../tests/accessibility/access-focus.contract"),
+            true,
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for catalogue in ["rust-native", "rust-admission"] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_access_focus")),
+                listens
+            );
+        }
     }
 }

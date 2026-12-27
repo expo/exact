@@ -851,6 +851,29 @@ pub fn needs_time_picker(p: &Plan) -> bool {
         .any(|kind| controls_of_kind(p, kind).next().is_some())
 }
 
+/// Why a native date picker refuses a `step`, after the name of its platform.
+pub const DATE_STEP_REASON: &str =
+    "date inputs offer every day, so they cannot keep a step of days";
+pub const DATE_STEP_REPAIR: &str =
+    "Remove `step`. Check the chosen day in the action, or offer the days in a `select`.";
+
+/// The `step` of a date input, unless it is always one day.
+pub fn unkept_date_step(p: &Plan, node: &NodesRow) -> Option<BindingsId> {
+    if form_control(p, node) != Some(LayoutKind::Date) {
+        return None;
+    }
+    let ids = node.bindings.iter();
+    let id = ids
+        .filter(|&id| p.binding(id).is_prop(PropId::Step))
+        .last()?;
+    let mut daily = false;
+    let closed = crate::binding_closed_values(p, &p.binding(id), |step| {
+        daily = step.as_str()?.parse() == Ok(1);
+        daily.then_some(())
+    });
+    (closed.is_none() || !daily).then_some(id)
+}
+
 /// File inputs need a document picker on the target host.
 pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)

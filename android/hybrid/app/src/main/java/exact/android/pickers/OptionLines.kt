@@ -43,7 +43,14 @@ private class OptionRows(
         val row = recycled as TextView? ?: if (choice.isHeading) {
             TextView(context, null, R.attr.listSeparatorTextViewStyle)
         } else {
-            LayoutInflater.from(context).inflate(R.layout.simple_list_item_single_choice, parent, false) as TextView
+            val item = LayoutInflater.from(context).inflate(R.layout.simple_list_item_single_choice, parent, false)
+            // Android 10 fixes the row height, which clips the explanation at large font sizes.
+            val params = item.layoutParams
+            if (params.height > 0) {
+                item.minimumHeight = maxOf(item.minimumHeight, params.height)
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            }
+            item as TextView
         }
         row.layoutDirection = direction
         row.isAccessibilityHeading = choice.isHeading
