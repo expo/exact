@@ -117,7 +117,9 @@ final class InlineControl: SceneControlBase {
   }
 
   override func accessibilityActivate() -> Bool {
-    guard isEnabled, !fragments.isEmpty, window != nil else { return false }
+    guard isEnabled, isUserInteractionEnabled, !fragments.isEmpty, window != nil else {
+      return false
+    }
     sendActions(for: .touchUpInside)
     return true
   }

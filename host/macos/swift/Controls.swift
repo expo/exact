@@ -5,9 +5,15 @@ import QuartzCore
 @inline(__always) private func macGroupTabStop<T>(_: T) -> Bool { false }
 
 extension NSControl {
+  func setMacInert(_ inert: Bool) {
+    if refusesFirstResponder != inert { refusesFirstResponder = inert }
+    if inert, let window, window.firstResponder === self { window.makeFirstResponder(nil) }
+  }
+
   /// AppKit leaves each control without text to the system's Keyboard Navigation setting.
   var isMacTabStop: Bool {
-    (macKeyboardNavigation || macGroupTabStop(self)) && isEnabled && window != nil
+    (macKeyboardNavigation || macGroupTabStop(self)) && isEnabled && !refusesFirstResponder
+      && window != nil
       && !isHiddenOrHasHiddenAncestor
   }
 }

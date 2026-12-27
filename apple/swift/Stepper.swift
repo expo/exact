@@ -40,7 +40,7 @@ final class SceneStepper: UIStepper {
   override func accessibilityDecrement() { adjust(-stepValue) }
 
   private func adjust(_ by: Double) {
-    guard isEnabled else { return }
+    guard isEnabled, isUserInteractionEnabled else { return }
     value += by
     stepped()
   }
@@ -54,7 +54,7 @@ final class SceneStepper: UIStepper {
     let range = RangeSteps(form)
     let top = range.snapped(range.high)
     isEnabled = enabled && top > range.low
-    if !isEnabled { held = nil }
+    if !isEnabled || host.snapshot?.inert(id.0) == true { held = nil }
     guard unanswered == 0, held == nil else { return }
     self.range = range
     stepValue = range.step
@@ -124,7 +124,7 @@ extension SessionView {
     guard let stepper = views[id] as? SceneStepper, let snapshot, let node = snapshot.node(id),
       let form: ExactSceneFormControl = snapshot.row(id, .formcontrol)
     else { return }
-    let enabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
+    let enabled = node.flags & SceneFlag.disabled == 0
     stepper.accessibilityLabel = snapshot.name(id)
     // UIKit orders the two buttons by this trait and ignores semanticContentAttribute.
     if #available(iOS 17, *) {
