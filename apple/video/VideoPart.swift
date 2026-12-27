@@ -193,7 +193,7 @@ private final class PartObservers {
     player.rate = rate
   }
 
-  private func begin() { view.seek(to: span.start) }
+  private func begin() { view.seek(to: span.start, notify: false) }
 
   /// The player went on into the next part. An update of the view can come before the word of that.
   private func crossed() {
@@ -227,7 +227,7 @@ private final class PartObservers {
     guard view.resumeAt == nil, let time = observers?.player.currentTime().seconds,
       time < span.start - 0.2 || time > span.end + 0.1
     else { return }
-    if next?.contains(time) == true { view.seek(to: time) } else { begin() }
+    if next?.contains(time) == true { view.seek(to: time, notify: false) } else { begin() }
   }
 }
 

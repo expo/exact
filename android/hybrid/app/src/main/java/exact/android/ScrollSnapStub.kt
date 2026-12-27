@@ -18,5 +18,16 @@ internal fun SceneState.beginSnap(node: SceneNode, across: Boolean, scroller: Ov
 internal fun SceneState.beginGlide(scroller: OverScroller, density: Float) {}
 internal fun SceneState.endGlide() {}
 internal val SceneState.glideY get() = 0f
+internal val SceneState.unrested: Set<Int> get() = emptySet()
+internal typealias SnapSettles = Unit
+internal fun snapSettles(view: ExactCanvasView, scene: SceneState) = Unit
+internal fun SnapSettles.carry(node: SceneNode?, across: Boolean, fling: OverScroller, gesture: Any?) = false
+internal fun SnapSettles.hold(node: SceneNode?, across: Boolean, gesture: Any?) {}
+internal fun SnapSettles.hold(hits: CanvasHitResult) {}
+internal fun SnapSettles.isHeld(id: Int) = false
+internal fun SnapSettles.take(node: SceneNode) {}
+internal fun SnapSettles.takeWritten() {}
+internal fun SnapSettles.letSettle() {}
+internal fun SnapSettles.land() {}
 internal fun SceneState.nearestStop(node: SceneNode, across: Boolean, at: Float) = at
 internal fun SceneState.snapTarget(node: SceneNode, across: Boolean, projected: Float, speed: Float = 0f) = projected

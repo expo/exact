@@ -489,7 +489,8 @@ extension SessionView {
     var readoutRoutes = Set<UInt32>()
     captureFoldPaint(self, enabled: prevAnim && !whole)
     // A new, moved, or re-parented node has no starting frame to join.
-    let joins = prevAnim && publishesLayout(self) && !whole && !navChanged
+    let joins =
+      prevAnim && (publishesLayout(self) || joinsFieldResize(self)) && !whole && !navChanged
     var arriving = Set<UInt32>()
     if joins {
       var pending = movedChildren + replaced.flatMap { snapshot.children($0) }
@@ -994,6 +995,7 @@ private func applyFoldLayout<T: UIView>(
   _: T, enabled: Bool, frames: [UInt32], replaced: Set<UInt32>, layout: () -> Void
 ) { layout() }
 
+@inline(__always) private func joinsFieldResize(_: some UIView) -> Bool { false }
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

@@ -30,6 +30,7 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         include_str!("../../swift/Images.swift"),
         include_str!("../../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("AppImageFiles.swift"),
+        "final class SessionView: NSView {}\n",
         "MainActor.assumeIsolated { try! MacImageLoader.checkAppFiles() }\n",
     ));
     let unmutated = check_app_files(&program);

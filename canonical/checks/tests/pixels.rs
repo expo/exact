@@ -33,11 +33,17 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 12] = [
+const OWN: [Own; 15] = [
     Own {
         name: "text",
         page: "text",
         size: [200, 176],
+        moved: &[],
+    },
+    Own {
+        name: "underline",
+        page: "underline",
+        size: [200, 142],
         moved: &[],
     },
     Own {
@@ -59,6 +65,8 @@ const OWN: [Own; 12] = [
     picture("picture-end", &[[0, -91]]),
     cut("cut", &[]),
     cut("cut-end", &[[0; 2], [0; 2], [0; 2], [0; 2], [0, -48]]),
+    gradient("gradient", &[]),
+    gradient("gradient-end", &[[0, -46]]),
     fade("fade", &[]),
     fade("fade-end", &[[0; 2], [0, -41]]),
 ];
@@ -70,6 +78,16 @@ const fn fade(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
         moved,
     }
 }
+
+const fn gradient(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "gradient",
+        size: [200, 246],
+        moved,
+    }
+}
+
 const fn cut(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
     Own {
         name,
@@ -395,7 +413,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     quad.colour = [255; 4];
                     frames.push(vec![item]);
                 }
-                Item::Image(_) => frames.push(vec![item]),
+                Item::Image(_) | Item::Gradient(_) => frames.push(vec![item]),
                 Item::Outlined(outlined) => {
                     outlined.colour = [255; 4];
                     frames.push(vec![item]);
@@ -570,6 +588,20 @@ fn seeded_square_clip_is_refused() {
         let square = |page: &mut Page| page.groups[group].corners = Corners::default();
         refused("cut", |_| (), square);
     }
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_gradient_two_pixels_along_its_line_is_refused() {
+    let along = |page: &mut Page| {
+        for item in &mut page.items {
+            if let Item::Gradient(gradient) = item {
+                let [right, down, whole, part] = gradient.line;
+                gradient.line = [right, down, whole, part + 2 * (right + down)];
+            }
+        }
+    };
+    refused("gradient", |_| (), along);
 }
 
 #[test]

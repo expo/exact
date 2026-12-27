@@ -14,6 +14,22 @@ import java.util.TreeMap
 
 internal const val INLINE_PARAGRAPHS = true
 
+internal inline fun CharSequence.visitInlinePaints(start: Int, end: Int, visit: (TextPaint, Int, Int) -> Unit): Boolean {
+    if (this !is Spanned) return false
+    val runs = getSpans(start, end, InlineStyle::class.java)
+    for (run in runs) visit(run.style, maxOf(start, getSpanStart(run)), minOf(end, getSpanEnd(run)))
+    return runs.isNotEmpty()
+}
+
+internal fun CharSequence.hasInlineGap(): Boolean =
+    this is Spanned && getSpans(0, length, InlineStyle::class.java).any { it.style.hasLineGap }
+
+internal fun CharSequence.inlinePaintAt(at: Int): TextPaint? =
+    (this as? Spanned)?.getSpans(at, at + 1, InlineStyle::class.java)?.firstOrNull()?.style
+
+internal fun CharSequence.nextInlineChange(at: Int): Int =
+    (this as? Spanned)?.nextSpanTransition(at, length, InlineStyle::class.java) ?: length
+
 /** The room of a run's language tag, which zeros fill (`exact_schema::Language`). */
 private const val LANGUAGE_BYTES = 11
 

@@ -220,8 +220,16 @@ In the message’s initial HTML, [allow the embedding page’s origin](https://d
 For a reader at `https://reader.example.org`, include
 `<meta name="responsive-embedded-sizing" content="allow-origins=https://reader.example.org">`.
 Without permission or browser support, the frame keeps its usual sizing, as with `frame-sizing="auto"`.
-Both values are literals. On web, use an HTTPS URL or loopback HTTP for local testing.
+Both values are literals. For local testing, a loopback HTTP URL works too.
 Android accepts the same declaration and needs no permission from the message.
+
+Exact adds the sizing permission to a local `data:text/html` document. This frame shows a received message with its scripts off.
+
+```contract
+iframe src=message sandbox="" title="Message" width="100%" frame-sizing="content-height" max-height=240
+```
+
+Here `message` is text such as `data:text/html,<p>Hello</p>`. For a bound `src`, set `"web_previews": {"origin": "data:"}` in `app.json`, or add `"data:"` to `origins` beside your servers. A literal document needs no setting. A local document on the web requires `sandbox=""`. Use a hosted preview if it needs scripts.
 
 For a bound URL or a frame with `allow-same-origin`, declare the preview server in `app.json`, for example `"web_previews": {"origin": "http://localhost:4911"}`. For multiple servers, use `"web_previews": {"origins": ["http://localhost:4911", "http://localhost:4912"]}`. Publish again to change the list.
 
