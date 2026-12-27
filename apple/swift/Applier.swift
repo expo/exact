@@ -1041,28 +1041,29 @@ final class SessionView: UIView {
 
     struct ReadingPosition {
       let scroll: UIScrollView
-      let row: UIView
+      let rows: [(id: UInt32, top: CGFloat)]
       let size: CGSize
       let inset: UIEdgeInsets
-      let top: CGFloat
 
-      @MainActor func restore() {
+      @MainActor func restore(in host: SessionView) {
         guard scroll.bounds.size == size, scroll.adjustedContentInset == inset,
-          row.isDescendant(of: scroll)
+          let row = rows.first(where: { host.views[$0.id]?.isDescendant(of: scroll) == true }),
+          let view = host.views[row.id]
         else { return }
         let end = scroll.contentSize.height + inset.bottom - size.height
-        let y = row.convert(row.bounds, to: scroll).minY - top
+        let y = view.convert(view.bounds, to: scroll).minY - row.top
         let clamped = max(-inset.top, min(end, y))
         if clamped != scroll.contentOffset.y { scroll.contentOffset.y = clamped }
       }
     }
 
+    // When the content shrinks to fit, UIKit clamps the offset to the start.
     func readingPosition(_ extent: ExactSceneScrollExtent) -> ReadingPosition? {
       guard let scroll = scrollPort(views[extent.node]),
         extent.height > 0,
         CGFloat(extent.height) - 2 * scrollBorder(scroll) != scroll.contentSize.height,
         scroll.maximumZoomScale == 1, !scroll.isTracking, !scroll.isDragging,
-        !scroll.isDecelerating, !endRevealActive(scroll)
+        !scroll.isDecelerating, !endRevealActive(scroll), !placesListRows(self, extent.node)
       else { return nil }
       if #available(iOS 17.4, *), scroll.isScrollAnimating { return nil }
       let inset = scroll.adjustedContentInset
@@ -1071,30 +1072,30 @@ final class SessionView: UIView {
 
       // Descend through a row cut by the top edge. If all its children are
       // above the port, only its padding remains. Keep looking among its siblings.
-      func first(in parent: UIView) -> (UIView, CGFloat)? {
-        var best: (UIView, CGFloat)?
+      var rows: [(id: UInt32, top: CGFloat)] = []
+      func collect(in parent: UIView) {
         var hasChildren = false
-        for view in parent.subviews where views[UInt32(clamping: view.tag)] === view {
+        for view in materialMountTargetHook(self, parent).subviews {
+          guard let id = UInt32(exactly: view.tag), views[id] === view else { continue }
           hasChildren = true
           guard !view.isHidden, view.alpha > 0 else { continue }
           let box = view.convert(view.bounds, to: scroll)
-          guard !box.intersection(port).isEmpty, box.minY < (best?.1 ?? port.maxY)
-          else { continue }
+          guard !box.intersection(port).isEmpty else { continue }
           if box.minY < port.minY, !(view is UIScrollView) {
-            if let child = first(in: view), child.1 < (best?.1 ?? port.maxY) { best = child }
+            collect(in: view)
           } else {
-            best = (view, box.minY)
+            rows.append((id, box.minY - scroll.contentOffset.y))
           }
         }
         if !hasChildren && parent !== scroll {
-          return (parent, parent.convert(parent.bounds, to: scroll).minY)
+          let y = parent.convert(parent.bounds, to: scroll).minY
+          rows.append((UInt32(parent.tag), y - scroll.contentOffset.y))
         }
-        return best
       }
-      guard let (row, y) = first(in: scroll) else { return nil }
-      return ReadingPosition(
-        scroll: scroll, row: row, size: scroll.bounds.size, inset: inset,
-        top: y - scroll.contentOffset.y)
+      collect(in: scroll)
+      guard !rows.isEmpty else { return nil }
+      rows.sort { $0.top < $1.top }
+      return ReadingPosition(scroll: scroll, rows: rows, size: scroll.bounds.size, inset: inset)
     }
 
     func preGrowScrollExtents<S: Sequence>(
@@ -1249,6 +1250,8 @@ final class SessionView: UIView {
   if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
   followKeyboardDrag(scroll)
 }
+private func placesListRows(_: some UIView, _: UInt32) -> Bool { false }
+private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
 private func endRevealActive(_: some UIScrollView) -> Bool { false }
 private func followKeyboardDrag<T: UIScrollView>(_: T) {}
 

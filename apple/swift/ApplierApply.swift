@@ -222,6 +222,7 @@ extension SessionView {
     #if SCROLL || NOTES
       var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       var rests = SnapRests(self, snapshot, revision)
+      let readers = whole ? [] : revision.scroll_extents.compactMap(readingPosition)
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
     #endif
     let trackReadouts = chromeReadoutsEnabled(self)
@@ -570,10 +571,6 @@ extension SessionView {
         #endif
         scroll.contentSize = size
       }
-      let readers = revision.scroll_extents.compactMap { extent -> ReadingPosition? in
-        guard !whole, !placesListRows(snapshot, extent.node) else { return nil }
-        return readingPosition(extent)
-      }
       preGrowScrollExtents(
         revision.scroll_extents, frameSet: frameSet, scrolls: &scrolls, resize: resizeScroll)
     #endif
@@ -814,7 +811,7 @@ extension SessionView {
       #endif
     #endif
     #if SCROLL || NOTES
-      for reader in readers { reader.restore() }
+      for reader in readers { reader.restore(in: self) }
       followCaret?()
       placeField?()
     #endif
@@ -1421,7 +1418,6 @@ private func sharesElement(_: some UIView, _: ExactSceneNode) -> Bool { false }
 private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
-private func placesListRows<T>(_: T, _: UInt32) -> Bool { false }
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
