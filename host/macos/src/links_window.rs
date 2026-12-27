@@ -596,7 +596,7 @@ extension SessionView {
 @MainActor func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let box = view as? SceneBoxView ?? (view as? SceneIdentifiedView)?.pad as? SceneBoxView
   let row: ExactSceneTransform? = snapshot.row(id, .transform)
-  return ((box?.pointerTarget.touch ?? 0) ^ (row?.touch_action ?? 0)) & 4 != 0
+  return ((box?.pointerTarget.touch ?? 0) ^ (row?.touch_action ?? 0)) & ~UInt32(59) != 0
 }
 "#] else "@inline(__always) func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
     swift_sources!(swift; selected.pointer => [

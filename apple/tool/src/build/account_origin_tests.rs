@@ -261,6 +261,7 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             access_focus: false,
             press_detail: false,
             pointer_events: false,
+            pointer_samples: false,
             context_events: false,
             apple_backdrop: false,
             popover_side: false,
@@ -269,8 +270,18 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             live_options: false,
         };
         let target = catalogue::target(true);
+        let (_, dev) =
+            delivery::archive_command(target, "account-origin", Some(archive), true).unwrap();
         let (_, archive) =
             delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        for (args, development) in [(&dev, true), (&archive, false)] {
+            let dir = args.iter().position(|arg| arg == "--target-dir").unwrap() + 1;
+            assert_eq!(args[dir].contains("-development"), development);
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_layout_pan")),
+                development
+            );
+        }
         let (mut header, mut swift, mut sources) = Default::default();
         startup(
             &mut header,

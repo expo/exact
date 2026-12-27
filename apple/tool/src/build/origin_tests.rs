@@ -236,7 +236,11 @@ fn origin_qualification_refuses_what_its_archive_lacks_at_the_collection() {
         ),
         ("command", command, dialogs),
         ("guard", guard, dialogs),
-        ("sized", sized(ORIGIN), "`resize` or `intersect`."),
+        (
+            "sized",
+            sized(ORIGIN),
+            "`resize`, `intersect` or `truncationchange`.",
+        ),
     ] {
         let app = App::new(name, &text);
         let source = app.source();
@@ -1268,6 +1272,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             origin: &selected,
             press_detail: false,
             pointer_events: true,
+            pointer_samples: true,
             context_events: true,
             apple_backdrop: false,
             popover_side: false,
@@ -1281,6 +1286,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         assert!(account.iter().any(|s| s.contains("exact_context_events")));
+        assert!(account.iter().any(|s| s.contains("exact_pointer_samples")));
         for (flag, suffix) in [
             ("exact_wall_clock", "-clock"),
             ("exact_page", "-page"),

@@ -30,7 +30,8 @@ pub fn verify(given: &Request) -> Outcome {
         Ok(request) => request,
         Err(refusal) => return Outcome::refused(vec![refusal]),
     };
-    if let Some(out) = super::check::configured(request, "app.contract", false) {
+    let only = request.string("target");
+    if let Some(out) = super::check::configured(request, "app.contract", false, only) {
         if out.result["ok"] != true {
             return Outcome::refused(out.findings);
         }
@@ -57,7 +58,7 @@ fn with_replays(mut outcome: Outcome) -> Outcome {
     outcome
 }
 
-fn replay_argv(input: &str) -> Option<Vec<String>> {
+fn replay_argv(input: &str, platform: Option<&str>) -> Option<Vec<String>> {
     let positional =
         |s: &str| (s == "-" || !s.starts_with('-')) && !crate::table::HOSTS.contains(&s);
     if input == "back" {
@@ -66,7 +67,10 @@ fn replay_argv(input: &str) -> Option<Vec<String>> {
     let (op, arg) = input.split_once(' ')?;
     let mut argv = vec!["exact".into(), op.into()];
     match op {
-        "open" if positional(arg) => argv.push(arg.into()),
+        "open" if positional(arg) => {
+            argv.push(arg.into());
+            argv.extend(platform.map(|platform| format!("--target={platform}")));
+        }
         "press" if positional(arg) && !arg.starts_with("node ") => argv.push(arg.into()),
         "clock" => {
             let ms: f64 = arg.strip_prefix('+')?.parse().ok()?;
@@ -107,7 +111,9 @@ fn replays(result: &Value) -> Vec<exact_op::Next> {
             .as_array()
             .into_iter()
             .flatten();
-        let commands: Option<Vec<_>> = inputs.map(|value| replay_argv(value.as_str()?)).collect();
+        let platform = result["platform"].as_str();
+        let commands = inputs.map(|value| replay_argv(value.as_str()?, platform));
+        let commands: Option<Vec<_>> = commands.collect();
         let fact = claim["fact"].as_str().unwrap_or_default();
         let why = format!(
             "replays the {fact} counterexample from launch, in a session with no other journal"
@@ -133,8 +139,11 @@ mod tests {
             r#"type ios "x""#,
             r#"type title "\u0000""#,
         ] {
-            assert!(replay_argv(input).is_none(), "{input}");
+            assert!(replay_argv(input, None).is_none(), "{input}");
         }
-        assert_eq!(replay_argv("press -").unwrap(), ["exact", "press", "-"]);
+        assert_eq!(
+            replay_argv("press -", None).unwrap(),
+            ["exact", "press", "-"]
+        );
     }
 }

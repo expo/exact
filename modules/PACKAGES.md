@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 23 standard packages, named `@exact/<name>`. Their
+Exact includes 24 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -69,8 +69,8 @@ a host that cannot link these providers.
 Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit, embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
-without collections or Canvas drawers in `data/` can display the map and
-translate text.
+without collections or Canvas drawers in `data/` can display the map,
+translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
 
 On the web and in standalone Android apps without collections, MapLibre
 draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
@@ -114,6 +114,7 @@ Check each package's entry for browser requirements.
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
+| [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -122,7 +123,8 @@ Check each package's entry for browser requirements.
 
 Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS,
-Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
+Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the iOS
+`pencil-interaction` view from `@exact/pencil`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `clipboardKinds` stream from
@@ -1326,14 +1328,18 @@ test "A refusal":
 Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
 On a Mac with Xcode, run `exact dev ios` to try the map in the iOS
-simulator. Exact links the app again on every save. The command stops if
-the app uses a feature that this preview cannot link, such as an HTTP data
-source, `app.ts`, `share_target`, `dataActor`, `frame_health` in `"core"`
-mode, an associated domain or background audio. For these, build a
-[standalone Simulator app](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
-from a clone of Exact. The
-[simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
-that prevent linking.
+Simulator. Changing a label in Contract reuses the linked executable.
+The app can also use HTTP data sources, `app.ts` and associated domains.
+
+For `share_target` or background audio, use a CLI installed from an Exact
+checkout. `exact dev ios` then
+[links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
+If the app uses `dataActor` or sets `frame_health.mode` to `"core"`,
+`exact dev ios` stops with `dev.refused` in the checkout. Run
+`exact build ios --sdk simulator` without `--host-pack` to
+[build the app from source](../docs/site/pages/platforms/ios.md#build-the-app).
+The [simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
+that the module SDK cannot link.
 
 On Android and the web, [MapLibre](https://maplibre.org) draws the map from a
 [style](https://maplibre.org/maplibre-style-spec/) and tile sources that you
@@ -2003,8 +2009,11 @@ data. Look up the import under the current account and show an unavailable
 state if the account cannot read it. Cancel outstanding reminders on sign-out
 with `cancelLocal(id=id)`. Contract cannot subscribe to the `actions` stream.
 The prebuilt iOS hosts cannot open a reminder's page. With a CLI installed
-from an Exact checkout, `exact dev ios` [links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
-or [build a standalone app](../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app).
+from an Exact checkout on a Mac with Xcode, `exact dev ios`
+[links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
+and `exact build ios --sdk simulator` (or `--sdk device --unsigned` to sign
+separately) [links it from source](../docs/site/pages/platforms/ios.md#build-the-app)
+when you leave out `--host-pack` and `--profile app-drop`.
 
 Android 16 shows two or more reminders of an app as one bundle, and a tap on
 the closed bundle also opens only the app. To open a route from the closed
@@ -2624,6 +2633,39 @@ server also accept `android:apk-key-hash:` followed by
 Android needs version 14 or later and a password manager that keeps passkeys.
 Before Android 14, `isSupported` answers false and `create` and `get` answer
 `"unsupported"`. `create` also answers that without a password manager.
+
+### `@exact/pencil`
+
+Use a standalone iOS app without collections or Canvas drawers in `data/`.
+Add `"@exact/pencil"` to `packages` in `app.json`.
+Place one `pencil-interaction` beside the drawing surface on the active
+screen. UIKit delivers gestures while the view is visible. The Pencil
+doesn't have to touch that view. Keep tool buttons available for people
+without a compatible Pencil.
+
+```contract
+use pencil-interaction, PencilGesture from "@exact/pencil"
+
+component App:
+  state tool = "pen"
+  action choose(gesture: PencilGesture):
+    if gesture.phase == "ended" && gesture.preferredAction == "switchEraser":
+      tool = tool == "pen" ? "eraser" : "pen"
+  view:
+    column:
+      pencil-interaction doubleTap=choose squeeze=choose width=1 height=1
+      text tool
+```
+
+A double tap reports `ended`. Apple Pencil Pro squeeze requires iPadOS
+17.5 or later. It can report `began`, `changed`, `ended` and `cancelled`,
+or just `ended` for a discrete squeeze. Act on `ended` to switch tools once.
+
+`preferredAction` reads the current [UIKit preference](https://developer.apple.com/documentation/uikit/uipencilinteraction)
+for that gesture. Handle `switchEraser`, `switchPrevious`, `showColorPalette`,
+`showInkAttributes` or `showContextualPalette` as appropriate for your tools.
+A contextual palette can offer undo and redo. Leave `ignore` and
+`runSystemShortcut` to the system.
 
 ### `@exact/photos`
 

@@ -1471,7 +1471,7 @@ fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() 
         assert_eq!(header.contains("#include \"Canonical.h\""), canonical);
         let line = links.lines().find(|line| line.contains("macosIsCanonical"));
         assert!(line.unwrap().ends_with(&canonical.to_string()), "{line:?}");
-        assert_eq!(links.contains("MacCanonical.of(host)?.show()"), canonical);
+        assert_eq!(links.contains("CanonicalPages.of(host)?.show()"), canonical);
         let args = args.join(" ");
         for flag in [
             "canonical-text",

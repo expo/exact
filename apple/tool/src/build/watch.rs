@@ -156,7 +156,13 @@ impl Watch<'_> {
         } = self;
         let platform = platform(self.simulator);
         let archive = session(&platform, plan.root_settings_required())?;
-        publication::prepare_extension(bundle, &info(phone, &platform))?;
+        let mut properties = info(phone, &platform);
+        if entry.syncs() {
+            properties["ExactSend"] = json!(entry.watch_state);
+            properties["ExactReceive"] = json!(entry.sync);
+            properties["ExactApp"] = json!(plan.app_id);
+        }
+        publication::prepare_extension(bundle, &properties)?;
         fs::write(bundle.join("watch.plan"), plan.encode())?;
         fs::create_dir_all(work)?;
         fs::write(work.join("Scene.h"), exact_scene::C_HEADER)?;
@@ -177,7 +183,7 @@ impl Watch<'_> {
             &triple,
         ));
         let mut sources = vec!["WatchApp", "WatchDriver"];
-        if !entry.sync.is_empty() {
+        if entry.syncs() {
             args.extend(strings(&["-D", "WATCH_SYNC"]));
             sources.push("PhoneLink");
         }

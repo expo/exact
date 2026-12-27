@@ -18,7 +18,9 @@ fn the_canonical_renderer_draws_the_page_beneath_its_views() {
             let shown = || {
                 assert_eq!(window.send(&request)["ok"], true);
                 let picture = Picture::read(&png);
-                let points = at.iter().map(|((x, y), _)| picture.pixel(*x, *y));
+                // The screen's profile moves a colour a little.
+                let full = |channel: u8| if channel > 127 { 255 } else { 0 };
+                let points = at.iter().map(|((x, y), _)| picture.pixel(*x, *y).map(full));
                 points.collect::<Vec<_>>()
             };
             let wanted: Vec<_> = at.iter().map(|(_, colour)| *colour).collect();
@@ -29,17 +31,33 @@ fn the_canonical_renderer_draws_the_page_beneath_its_views() {
             }
             assert_eq!(shown(), wanted, "{scheme}, {what}");
         };
-        // The middle of the card, a corner that its clip cuts, the rows and beside them all.
+        // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
+        // gradient, a picture, and two letters of the platform's fonts.
+        let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
-            let points = [(50, 40), (3, 3), (50, 130), (200, 40)];
-            let colours = [card, paper, row, paper];
+            let points = [
+                (50, 40),
+                (3, 3),
+                (50, 130),
+                (200, 40),
+                (260, 20),
+                (260, 80),
+                (250, 140),
+                (260, 190),
+            ];
+            let colours = [card, paper, row, paper, blue, [255, 0, 255], red, green];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };
-        shows("at launch", &page(ink, paper));
+        shows("at launch", &page(ink, red));
         window.send(r#"{"op":"scroll","testId":"rows","offset":100}"#);
         shows("scrolled", &page(ink, ink));
         window.send(r#"{"op":"press","testId":"card"}"#);
         shows("pressed", &page(paper, ink));
+        // A dialog opens and closes without a new scene.
+        window.send(r#"{"op":"press","testId":"open"}"#);
+        shows("a dialog", &[((100, 30), green)]);
+        window.send(r#"{"op":"press","testId":"close"}"#);
+        shows("closed", &page(paper, ink));
         // A field is the platform's own.
         let typed = window.send(r#"{"op":"type","testId":"name","text":"Ada"}"#);
         assert_eq!(typed["ok"], true, "{typed}");
