@@ -5,11 +5,16 @@ use std::fmt::Write;
 const SMART_TYPING: &str = r"  private func applySmartTyping(_ input: TextInputView, _ off: UInt32) -> Bool {
     let quotes: UITextSmartQuotesType = off & 1 == 0 ? .default : .no
     let dashes: UITextSmartDashesType = off & 2 == 0 ? .default : .no
-    guard input.smartQuotesType != quotes || input.smartDashesType != dashes else { return false }
+    let spacing: UITextSmartInsertDeleteType = off & 16 == 0 ? .default : .no
+    guard input.smartQuotesType != quotes || input.smartDashesType != dashes
+      || input.smartInsertDeleteType != spacing
+    else { return false }
     if let field = input as? UITextField {
       (field.smartQuotesType, field.smartDashesType) = (quotes, dashes)
+      field.smartInsertDeleteType = spacing
     } else if let area = input as? UITextView {
       (area.smartQuotesType, area.smartDashesType) = (quotes, dashes)
+      area.smartInsertDeleteType = spacing
     }
     return input.isFirstResponder
   }
@@ -51,7 +56,7 @@ pub fn text_input_hints(selection: bool, smart_typing: bool, writing: bool) -> S
     // UIKit turns these off when a secure field takes focus.
     out += swift(
         smart_typing,
-        "    let typing = applySmartTyping(input, r.secure != 0 ? 3 : r.substitutions_off)\n",
+        "    let typing = applySmartTyping(input, r.secure != 0 ? 19 : r.substitutions_off)\n",
         "",
     );
     out.when(

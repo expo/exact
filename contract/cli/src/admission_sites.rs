@@ -224,6 +224,9 @@ mod event_facts;
 #[path = "press_detail.rs"]
 mod press_detail;
 
+#[path = "backdrops.rs"]
+mod backdrops;
+
 /// The first image that can request a cache-only read, including an inactive choice.
 pub fn cache_only_image(plan: &Plan) -> Option<usize> {
     cache_only_images(plan).next()
@@ -769,6 +772,17 @@ impl SourceMap {
         &self.sites.expansions
     }
 
+    /// What `target` leaves out of the `::backdrop` blocks that it accepts, with the place of each.
+    pub fn backdrop_notes(&self, target: &str) -> Vec<(exact_diag::Range, &'static str)> {
+        let notes = backdrops::notes(target, &self.sites.backdrops).into_iter();
+        let place = |(span, message)| {
+            let (file, _, _) = self.source_at(span)?;
+            let mut ranges = self.site_ranges([(file, span)].into()).into_iter();
+            Some((ranges.next()?, message))
+        };
+        notes.filter_map(place).collect()
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
@@ -1059,14 +1073,8 @@ impl SourceMap {
                 format!("{drawn} is drawn on the web only. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name, or target web."),
             ));
         }
-        if let Some(span) = sites.backdrop {
-            errors.push(refusal(
-                "lower-attr-tag",
-                span,
-                format!(
-                    "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
-                ),
-            ));
+        for (span, message) in backdrops::refusals(target, full, &sites.backdrops) {
+            errors.push(refusal("lower-attr-tag", span, message));
         }
         if target != "macos" {
             for &span in &sites.alert_checkboxes {
