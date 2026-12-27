@@ -1,8 +1,14 @@
 package exact.android
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.os.Bundle
 import android.text.Spanned
 import android.text.StaticLayout
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -39,8 +45,8 @@ object AtomsTest {
         }
     }
 
-    private fun SceneState.tail(removed: List<Int>, dark: Boolean?, magic: String = "ATOM") {
-        val body = wire.toByteArray()
+    private fun SceneState.tail(removed: List<Int>, dark: Boolean?, magic: String = "ATOM", data: String = wire) {
+        val body = data.toByteArray()
         val buf = ByteBuffer.wrap(
             bytes(12 + 4 * removed.size + if (dark == null) 0 else 9 + body.size) {
                 put(magic.toByteArray()).putInt(removed.size)
@@ -75,6 +81,12 @@ object AtomsTest {
         scene.tail(listOf(TEXT), dark = null)
         same(null, node.atoms, "a text without pills")
         same(null, scene.imageNodesByUrl[ICON], "an icon that no text draws")
+
+        scene.tail(emptyList(), dark = false, data = """["kinds","faces",[]]""")
+        checkNotNull(node.fieldAtoms)
+        same(null, node.atoms, "a field table has no Markdown runs")
+        scene.tail(listOf(TEXT), dark = null)
+        same(null, node.fieldAtoms, "a field without pills")
     }
 
     /** An icon of 3 dp. */
@@ -84,7 +96,7 @@ object AtomsTest {
         val scene = scene()
         val node = scene.nodes.getValue(TEXT)
         scene.tail(emptyList(), dark = false)
-        fun word(at: Int) = checkNotNull(SelectedText.word(node.text, at, node::atomAround))
+        fun word(at: Int) = checkNotNull(SelectedText.word(node.text, at) { scene.atomAround(node, it) })
         same("Sam", "${SelectedText.word(node.text, 5)}", "without the places of the pills a word splits a label")
         same("Sam Lee", "${word(5)}", "a word of a pill takes the pill")
         word(0).run {
@@ -99,8 +111,21 @@ object AtomsTest {
             move(true, 11)
             same("Sam Lee", "$this", "a pill stays when the start passes the end")
         }
-        same("k $SAM now [tag](tag:n) o", node.atomSource(2, 21), "a copy gives the source")
-        same("now", node.atomSource(12, 15), "a copy without a pill")
+        same("k $SAM now [tag](tag:n) o", scene.atomSource(node, 2, 21), "a copy gives the source")
+        same("now", scene.atomSource(node, 12, 15), "a copy without a pill")
+
+        val paragraph = SceneNode(1).apply {
+            kind = KIND_TEXT
+            children = intArrayOf(2, TEXT)
+        }
+        scene.nodes[1] = paragraph
+        scene.nodes[2] = SceneNode(2).apply {
+            kind = KIND_TEXT
+            text = "First "
+        }
+        same(10..17, scene.atomAround(paragraph, 12), "a pill after another run")
+        same(null, scene.atomAround(paragraph, 5), "the place of the pill in its own run")
+        same("st Ask $SAM now", scene.atomSource(paragraph, 3, 21), "a copy of two runs")
     }
 
     private fun press(tag: Int) {
@@ -112,7 +137,7 @@ object AtomsTest {
         same("4 20 0\n$SAM", sam.event(0), "a press")
         same("4 20 5\n$SAM", sam.event(KeyEvent.META_SHIFT_ON or KeyEvent.META_ALT_ON), "a press with keys")
         same("4 20 10\n$SAM", sam.event(KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON), "a press with the other keys")
-        same(listOf(sam, null, null, null), listOf(0x02040000, 0x02040001, 0x02040002, 0x2000).map(node::atomNamed), "the actions of a screen reader")
+        same(listOf(sam, null, null, null), listOf(0x02040000, 0x02040001, 0x02040002, 0x2000).map { scene.atomNamed(node, it)?.second }, "the actions of a screen reader")
     }
 
     /** The pills are drawn at 40 and 160 pixels, at two pixels to the dp, in a text with a padding of 5 dp. */
@@ -167,4 +192,32 @@ object AtomsTest {
         hit()
         width()
     }
+}
+
+/** What `AtomCanvasTest` asks of the canvas. */
+internal object PillCanvas {
+    /** The parts of a drawing in their order: the fills of the pills, the highlight and the letters. */
+    fun layers(canvas: ExactCanvasView, node: SceneNode): List<String> {
+        val layers = mutableListOf<String>()
+        fun add(layer: String, paint: Paint) {
+            if (paint.color ushr 24 != 0 && layer !in layers) layers.add(layer)
+        }
+        val target = object : Canvas() {
+            override fun drawRoundRect(box: RectF, rx: Float, ry: Float, paint: Paint) = add("fill", paint)
+            override fun drawPath(path: Path, paint: Paint) = add("highlight", paint)
+            override fun drawText(text: String, x: Float, y: Float, paint: Paint) = add("letters", paint)
+        }
+        canvas.drawNodeBody(target, node, node.width, node.height, childrenCanCache = false)
+        return layers
+    }
+
+    fun select(canvas: ExactCanvasView, id: Int, end: Int): Boolean = canvas.accessibilityNodeProvider.performAction(
+        id, AccessibilityNodeInfo.ACTION_SET_SELECTION,
+        Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, end)
+        },
+    )
+
+    fun hit(scene: SceneState, x: Float, y: Float): CanvasHitResult = hitTestScene(scene, 0, { null }, x, y)
 }

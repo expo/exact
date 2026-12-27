@@ -2,6 +2,7 @@ package exact.android
 
 import android.app.Activity
 import android.app.Notification
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
@@ -52,7 +53,72 @@ private fun Notification.opens(path: String?) = tap.intent.run {
     check(data?.text == path?.let { "https://localhost$it" } && action == if (path == null) "main:dev.exact.ring" else Intent.ACTION_VIEW)
 }
 
+/** A page that reads the messages. [reads] is what it does with each one before it takes the next. */
+private class Page(android: Activity, reads: suspend (List<String>) -> Unit = {}) {
+    val events = mutableListOf<List<String>>()
+    var ended: Throwable? = null
+    val context = ExactModuleContext(androidContext = android, publish = { bytes ->
+        // The fields arrive in name order: action, body, data, kind, navigate, tag, title.
+        val event = Arguments(bytes).run { record(7) { List(7) { text() } } }
+        events.add(event)
+        reads(event)
+    })
+
+    init {
+        val none = Answer().apply { list(emptyList<Unit>(), 1) {} }.finish()
+        val read = suspend { GeneratedLocalCalls().invoke(context, "local/@exact/notifications", "pushEvents", none) { _, _, _, _ -> error("view") } }
+        read.startCoroutine(Continuation(EmptyCoroutineContext) { ended = it.exceptionOrNull() })
+    }
+}
+
+/** An open page gets each message once, whether or not it shows, and nothing after it stops reading. */
+private fun messagesReachTheOpenPage() {
+    val android = Activity()
+    fun arrive(message: RemoteMessage) = deliver(message, PushService().also { it.broadcasts = android.broadcasts; it.onCreate() })
+    arrive(RemoteMessage("before", mapOf("title" to "Early")))
+    val page = Page(android)
+    val receiver = android.broadcasts.registered.single()
+    check(receiver.flags == Context.RECEIVER_NOT_EXPORTED && receiver.permission == "dev.exact.ring.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") {
+        "another app can send a message"
+    }
+    val shown = arrive(RemoteMessage("e1", mapOf("navigate" to "/alarms/12", "say" to "\"now\""), RemoteMessage.Notification("Fire", "House 12", "police", "duty")))
+    val data = """{"navigate":"/alarms/12","say":"\"now\""}"""
+    check(page.events.single() == listOf("", "House 12", data, "push", "/alarms/12", "duty", "Fire")) { page.events }
+    shown.shown.values.single().opens("/alarms/12")
+    check(arrive(RemoteMessage("e2", mapOf("refresh" to "1", "navigate" to "https://example.org"))).shown.isEmpty())
+    check(page.events.size == 2 && page.events[1][4] == "" && page.events[1][6] == "") { "a silent message did not reach the page" }
+    val second = Page(android)
+    page.context.close()
+    check(arrive(RemoteMessage("e3", mapOf("title" to "Late"))).shown.size == 1)
+    check(page.events.size == 2 && page.ended != null) { "a message reached a page that stopped reading" }
+    check(second.events.single()[6] == "Late")
+    second.context.close()
+    check(android.broadcasts.registered.isEmpty()) { "a receiver outlives its page" }
+
+    // The activity can go while the page still reads. Then nothing resumes the call.
+    val gone = Page(android) { suspendCoroutine<Unit> {} }
+    arrive(RemoteMessage("g", mapOf("title" to "Gone")))
+    gone.context.close()
+    check(gone.ended == null && android.broadcasts.registered.isEmpty()) { "a receiver outlives its activity" }
+
+    var held: Continuation<Unit>? = null
+    val slow = Page(android) { suspendCoroutine { held = it } }
+    repeat(3) { arrive(RemoteMessage("s$it", mapOf("title" to "$it"))) }
+    repeat(3) { checkNotNull(held).resume(Unit) }
+    check(slow.events.map { it[6] } == listOf("0", "1", "2")) { "the page read ${slow.events}" }
+    repeat(130) { arrive(RemoteMessage("t$it", mapOf("title" to "$it"))) }
+    checkNotNull(held).resume(Unit)
+    check("unread" in slow.ended?.message.orEmpty() && android.broadcasts.registered.isEmpty()) { "messages were lost without an error" }
+    Build.VERSION.SDK_INT = 32
+    val earlier = Page(android)
+    check(android.broadcasts.registered.single().flags == 0) { "Android 12 does not know the flag" }
+    earlier.context.close()
+    Build.VERSION.SDK_INT = 33
+}
+
 fun main() {
+    messagesReachTheOpenPage()
+    FirebaseApp.starts = 0
     val open = Watch()
     check(FirebaseApp.starts == 0 && FirebaseMessaging.asked == 0) { "Firebase starts before the app asks for it" }
     check(open.subscribe().getOrThrow() == Triple(null, "fcm", "first") && open.asked.isEmpty())

@@ -1,7 +1,7 @@
 use crate::list::{CARDS, COLUMNS, ROW, WINDOW, offset, photographs, read};
 use crate::tiled::{self, Given};
 use exact_canonical::{
-    CANONICAL_WGSL, Page, Pictures, RasterKey, Renderer, Scheme, lower, vertex_layout,
+    CANONICAL_WGSL, Page, Pictures, RasterKey, Renderer, Scheme, Vectors, lower, vertex_layout,
 };
 use exact_gpu_device::*;
 use exact_gpu_metal::{HostLayer, MetalDevice};
@@ -112,7 +112,7 @@ impl List {
             .unwrap();
         let reach = f64::from(scroller.content.unwrap().1) - f64::from(WINDOW[1]);
         let node = scroller.node;
-        let images = (0..read.display.len()).filter(|&at| read.display[at].picture.is_some());
+        let images = (0..read.display.len()).filter(|&at| read.display[at].figure.is_some());
         let mut starts: Vec<usize> = images.step_by(COLUMNS).collect();
         starts.push(read.display.len());
         Self {
@@ -152,6 +152,7 @@ impl List {
             &shown,
             &self.read.clippers,
             &self.pictures,
+            &Vectors::default(),
             Scheme::Light,
             scale,
         );

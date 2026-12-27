@@ -155,7 +155,15 @@ fn rows(count: usize, over: &[Drawing]) -> Page {
     let mut drawings: Vec<_> = (0..count).map(row).collect();
     drawings.extend_from_slice(over);
     let list = clipper(5, (0., 0., 256., 640.), count as f32 * 50.);
-    lower(&drawings, &[list], &Pictures::default(), Scheme::Light, 1.).unwrap()
+    lower(
+        &drawings,
+        &[list],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
 }
 
 /// As many pictures 160 high, one below another, in node 5.
@@ -167,7 +175,15 @@ fn album(count: usize) -> Page {
     let drawings: Vec<_> = (0..count).map(picture).collect();
     let list = clipper(5, (0., 0., 256., 640.), count as f32 * 160.);
     let having = pictures::having(&halves(4, 2));
-    lower(&drawings, &[list], &having, Scheme::Light, 1.).unwrap()
+    lower(
+        &drawings,
+        &[list],
+        &having,
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -278,7 +294,15 @@ fn a_tile_of_one_colour_takes_no_texture() {
     let one = [opaque((0., 0., 256., 6400.), Some(5))];
     let page = |drawings: &[Drawing]| {
         let clippers = [list.clone()];
-        lower(drawings, &clippers, &Pictures::default(), Scheme::Light, 1.).unwrap()
+        lower(
+            drawings,
+            &clippers,
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            1.,
+        )
+        .unwrap()
     };
     window.tiles.show(&page(&one)).unwrap();
     assert_eq!(window.rest(0), 0);
@@ -294,7 +318,15 @@ fn a_tile_is_opaque_over_one_colour_and_not_over_what_may_move() {
     };
     let is_opaque = |under: &[Drawing], clippers: &[Clipper]| {
         let drawings = [under, std::slice::from_ref(&quarter)].concat();
-        let page = lower(&drawings, clippers, &Pictures::default(), Scheme::Light, 1.).unwrap();
+        let page = lower(
+            &drawings,
+            clippers,
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            1.,
+        )
+        .unwrap();
         let mut window = Window::new(&page);
         window.rest(0);
         window.layers.last().unwrap().tiles[0].opaque
@@ -369,7 +401,15 @@ fn a_page_of_many_layers_is_one_that_a_scroll_draws_again() {
             })
             .collect();
         let list = clipper(5, (0., 0., 256., 640.), 900.);
-        lower(&drawings, &[list], &Pictures::default(), Scheme::Light, 1.).unwrap()
+        lower(
+            &drawings,
+            &[list],
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            1.,
+        )
+        .unwrap()
     };
     let mut window = Window::new(&page(6));
     window.rest(0);

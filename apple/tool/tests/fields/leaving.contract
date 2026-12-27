@@ -17,6 +17,8 @@ component App:
     shown = "third"
   action area:
     shown = "area"
+  action form:
+    shown = "form"
   action follow:
     follows = shown
   task bring key=shown:
@@ -31,6 +33,7 @@ component App:
             button "Second" press=second testId="second"
             button "Third" press=third testId="third"
             button "Area" press=area testId="area"
+            button "Form" press=form testId="form"
           if shown == "first":
             row testId="around" padding=8 backgroundMaterial="regular":
               input value=words input=type autofocus=true testId="one" aria-label="First" flex=1
@@ -38,6 +41,12 @@ component App:
             input value=words input=type autofocus=true testId="two" aria-label="Second"
           if shown == "third" && follows == "third":
             input value=words input=type autofocus=true testId="three" aria-label="Third"
+          if shown == "form":
+            input autofocus=true testId="person" aria-label="Name"
+            input type="password" autocomplete="off" testId="off" aria-label="Class code"
+            input type="password" autocomplete="one-time-code" testId="code" aria-label="Test code"
+            input type="password" autocomplete="on" testId="on" aria-label="Password"
+            input type="password" autocomplete="new-password" testId="new" aria-label="New password"
           column backgroundMaterial=(shown == "area" ? "regular" : "none"):
             if shown == "area":
               textarea value=words input=type autofocus=true testId="four" aria-label="Fourth" height=60

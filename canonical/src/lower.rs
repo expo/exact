@@ -1,16 +1,27 @@
 use crate::{
-    Pictures,
+    Outline, Pictures, Vectors,
     picture::{Fit, RasterKey},
 };
 use exact_canonical_text::{Face, GlyphKey, line_through};
-use exact_painted::{Clip, Clipper, Drawing};
+use exact_painted::{Clip, Clipper, Drawing, Figure};
 use exact_scene::{Paint, exgl::ExglDocument};
+use std::sync::Arc;
 
 /// Which of the scene's two colour columns is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
     Light,
     Dark,
+}
+
+impl Scheme {
+    /// The colour of what has none of its own.
+    pub(crate) fn ink(self) -> u32 {
+        match self {
+            Self::Light => 0x000000ff,
+            Self::Dark => 0xffffffff,
+        }
+    }
 }
 
 /// The horizontal and vertical radii of a box's corners, each in the order top-left,
@@ -52,6 +63,18 @@ pub struct Glyph {
     pub colour: [u8; 4],
 }
 
+/// One fill or stroke of a vector.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outlined {
+    pub outline: Arc<Outline>,
+    /// The device pixel that the outline's own positions are from.
+    pub origin: [i32; 2],
+    /// The index of its group in the page.
+    pub group: u32,
+    /// Red, green, blue and alpha, not premultiplied.
+    pub colour: [u8; 4],
+}
+
 /// One picture in its box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Image {
@@ -63,10 +86,11 @@ pub struct Image {
 }
 
 /// One thing drawn.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Quad(Quad),
     Glyph(Glyph),
+    Outlined(Outlined),
     Image(Image),
 }
 
@@ -287,6 +311,7 @@ pub fn lower(
     list: &[Drawing],
     clippers: &[Clipper],
     pictures: &Pictures,
+    vectors: &Vectors,
     scheme: Scheme,
     scale: f32,
 ) -> Result<Page, String> {
@@ -321,7 +346,7 @@ pub fn lower(
             font: _,
             heading: _,
             colour,
-            picture,
+            figure,
             drawn_by_role,
             unread,
             clip,
@@ -346,9 +371,17 @@ pub fn lower(
         if let Some(paint) = paint {
             fills(*rectangle, paint, *patterns, scheme, scale, group, &mut out).map_err(refuse)?;
         }
-        if let Some(picture) = picture {
+        if let Some(figure) = figure {
             let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
-            out.extend(image(picture, shape, pictures, group, scale).map_err(refuse)?);
+            match &**figure {
+                Figure::Picture(picture) => {
+                    out.extend(image(picture, shape, pictures, group, scale).map_err(refuse)?);
+                }
+                Figure::Vector(vector) => {
+                    crate::vector::vector(vector, shape, vectors, scheme, scale, group, &mut out)
+                        .map_err(refuse)?;
+                }
+            }
         }
         // A paragraph of several runs has lines and no text of its own.
         let Some(lines) = lines else {
@@ -360,8 +393,7 @@ pub fn lower(
         let colour = match (colour, scheme) {
             (Some(colour), Scheme::Light) => colour.light,
             (Some(colour), Scheme::Dark) => colour.dark,
-            (None, Scheme::Light) => 0x000000ff,
-            (None, Scheme::Dark) => 0xffffffff,
+            (None, scheme) => scheme.ink(),
         };
         let corner = [rectangle.0, rectangle.1];
         glyphs(lines, corner, scale, group, colour.to_be_bytes(), &mut out)

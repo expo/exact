@@ -1120,11 +1120,21 @@ component App:
   `createDocument(name=, mime=)` from a button press in Contract. Each
   answers a list, which is empty if the person cancels. `types` takes MIME
   types and file name endings, and an empty list allows every file. An
-  ending that Android does not know also allows every file.
+  ending that Android does not know also allows every file. Pass
+  `startIn=folder.id` to open a picker in a folder that the person chose
+  before, or `startIn=document.id` for the folder of a document. If the app
+  can no longer reach it, the picker opens where the person last used it.
 - **Read and write.** Use `readText` and `writeText` for UTF-8 text and
   `readBytes` and `writeBytes` for other files. A read fails above 16 MiB.
   `readText` fails for text in another encoding, since saving it again would
   damage the file. Calls for one document run in order.
+- **Copy long files.** `importDocument(id=, path="app:/data/films/one.mp4")`
+  copies a document of any length into the app's own files, and
+  `exportDocument(id=, path=)` replaces a document with such a file. Neither
+  holds the file in memory. The path starts with `app:/data/`, and
+  `importDocument` makes its folders. If an import fails or the page closes,
+  the app's earlier file stays. To upload the copy, pass its path to
+  [`exactBodyFrom`](../docs/site/pages/typescript.md#send-an-app-file).
 - **Work in a folder.** `listFolder` answers the `documents`, sorted by name.
   While `loading` is true, the provider still fetches more. `addDocument`,
   `addFolder`, `renameDocument` and `removeDocument` change the folder.
@@ -1154,7 +1164,8 @@ session or that the app kept.
 
 A write replaces the whole file and is not atomic. If the app or the
 provider ends in the middle, part of the text can be lost. Keep the draft in
-the app until `writeText` answers `true`. A cloud service may upload it later.
+the app until `writeText` answers `true`, and the app's file until
+`exportDocument` does. A cloud service may upload it later.
 
 ## Send a batch to Supabase on Android
 
@@ -1296,9 +1307,18 @@ TypeScript imports use the declared operation name. Since
 Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
 published values and view bindings in Contract.
 
-On iOS and macOS, a Swift operation can throw `ModuleCallError.busy`,
-`ModuleCallError.invalidArgument` or `ModuleCallError.permissionDenied`. In an
-app session, check the rejected error's `code` in TypeScript or `Failure.code`
+On iOS and macOS, a Swift operation can throw one of these errors. `exact module
+new` writes the import that they need:
+
+```swift
+import enum ExactModules.ModuleCallError
+
+throw ModuleCallError.busy(resource: "printer")
+throw ModuleCallError.invalidArgument(field: "copies", detail: "Ask for 1 to 99.")
+throw ModuleCallError.permissionDenied(detail: "No access to printers.")
+```
+
+In an app session, check the rejected error's `code` in TypeScript or `Failure.code`
 in Contract for `busy`, `invalidArgument` or `PermissionDenied`. For example,
 offer a retry for `busy`. The resource, field and detail stay private. Other Swift errors have no TypeScript code
 and use `error` in Contract. An iOS background handler receives the same
@@ -1430,7 +1450,10 @@ strings in its events.
 
 For a view prop, you can declare a default in `module.contract` with
 `prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
-value such as `card=parseId<Card>("02")` to override it.
+value such as `card=parseId<Card>("02")` to override it. The provider always
+gets a value on every host: after `prop paused: boolean = false`, `props.paused`
+is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
+`prop note: option<string> = null`, which Swift reads as `String?`.
 
 ### Read a picked file in place
 
