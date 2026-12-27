@@ -348,7 +348,7 @@ impl Body {
             body.ends.insert((end, start));
         }
         body.run(cx, 0..last, 0)?;
-        body.arrive(last);
+        body.arrive(last, 0);
         let top = body.stack.pop();
         (body.stack.is_empty() && body.locals.is_empty()).then_some(())?;
         match top {
@@ -382,11 +382,12 @@ impl Body {
         self.ops.binary_search_by_key(&(pc as usize), |i| i.pc).ok()
     }
 
-    fn arrive(&mut self, at: usize) {
+    /// Reach the instruction `at`, which ends the calls that began at `from` or later.
+    fn arrive(&mut self, at: usize, from: usize) {
         while let Some((_, id, value)) = self.hidden.pop_if(|(end, ..)| *end <= at) {
             self.locals[id].value = Some(value);
         }
-        self.end_calls(at, 0);
+        self.end_calls(at, from);
         self.places[at] = self.items.len();
         if let Some(locals) = self.starts.get_mut(&at) {
             *locals = Some(self.locals.clone());
@@ -434,7 +435,7 @@ impl Body {
     fn run(&mut self, cx: &mut Context<'_>, range: Range<usize>, floor: usize) -> Option<()> {
         let mut at = range.start;
         while at < range.end {
-            self.arrive(at);
+            self.arrive(at, 0);
             let i = self.ops[at];
             at = match i.op {
                 Opcode::JumpIfFalse | Opcode::JumpIfNone => {
@@ -486,8 +487,7 @@ impl Body {
             }
             let side = if taken { at + 1..jump } else { other..end };
             self.run(cx, side.clone(), base)?;
-            // A call can end with its side.
-            self.arrive(side.end);
+            self.arrive(side.end, side.start);
             return [base, base + 1].contains(&self.stack.len()).then_some(end);
         }
         if i.op == Opcode::JumpIfFalse {
@@ -498,7 +498,7 @@ impl Body {
         self.push(Item::Jump(i.op, otherwise));
         let (saved, held) = (self.stack.clone(), self.locals.clone());
         self.run(cx, at + 1..jump, base)?;
-        self.arrive(jump);
+        self.arrive(jump, 0);
         self.push(Item::Jump(Opcode::Jump, done));
         self.push(Item::Label(otherwise));
         let stack = std::mem::replace(&mut self.stack, saved).len();

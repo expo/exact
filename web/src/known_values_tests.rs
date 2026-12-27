@@ -551,6 +551,31 @@ component App:
     assert_eq!(left, [7, 5, 1]);
 }
 
+/// A decided choice can end a live side where the call around both ends. That call stays noted.
+#[test]
+fn a_call_stays_noted_when_a_decided_choice_ends_with_it() {
+    for body in [
+        r#"s == "x" ? s : (flag ? "a" : "b")"#,
+        r#"[s, "z"].map(x => flag ? "a" : "b").join(s)"#,
+        r#"s + [s].map(x => x == "x" ? x : (flag ? "a" : "b")).join("")"#,
+    ] {
+        let source = format!(
+            r#"fn wrap(s: string, flag: bool) -> string = {body}
+component App:
+  state s = "x"
+  view:
+    column:
+      text wrap(s, false)
+"#
+        );
+        let (plan, after, notes) = noted(&source);
+        assert_eq!(compare(&plan, &after, &source), 1);
+        let code = expressions(&after).into_iter().map(|code| after.code(code));
+        let kept: usize = code.filter_map(|code| notes.get(code)).map(Vec::len).sum();
+        assert_eq!(kept, 1, "{body}");
+    }
+}
+
 /// A refusal and the values of a state are found in the source by the place of a statement.
 #[test]
 fn each_statement_of_a_rewritten_action_keeps_its_first_place() {
