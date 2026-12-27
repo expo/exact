@@ -250,12 +250,17 @@ extension KeyboardResizeMain {
     card.view.layer.add(motion, forKey: "return")
     CATransaction.flush()
     let deadline = Date().addingTimeInterval(2)
-    while page.publications == before && Date() < deadline {
+    func atMidpoint() -> Bool {
+      guard let shown = card.view.layer.presentation() else { return false }
+      return abs(shown.frame.minY - Sheet.rest.minY - 50) < 1
+    }
+    while (page.publications == before || !atMidpoint()) && Date() < deadline {
       RunLoop.main.run(mode: .default, before: deadline)
     }
     check(page.publications > before, "a cancelled slide missed the return")
     let rest = Sheet.rest.maxY - shown.minY
     func depth() -> CGFloat { sheetKeyboardDepth(page, card.view.bounds, in: card.view) }
+    check(atMidpoint(), "the test sheet never presented the middle of its slide")
     check(abs(depth() - rest - 50) < 1, "the sheet jumped to rest during cancellation")
     card.view.layer.removeAnimation(forKey: "return")
     card.slide = nil
