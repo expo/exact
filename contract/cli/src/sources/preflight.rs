@@ -419,7 +419,7 @@ impl Loader<'_, '_> {
                     name,
                     format!(
                         "iOS cannot run the `{name}` launch module or read `moduleConfig.{name}`. \
-                         Remove `{name}` from `launch` in app.json for iOS."
+                         Move `{name}` from `launch` to `host.macos.launch` in app.json, which iOS does not read."
                     ),
                 );
             }
