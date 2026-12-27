@@ -1,6 +1,7 @@
 /*login{*//*}else{*/let pickerHost;
 /*}login*/function fileChange(handler, read/*input{*/ = ({target, type}) => {
-  const files = structuredClone(target.files);
+  // Clearing the picker empties its FileList.
+  const files = Array.from(target.files);
   // The browser fires input then change. A listener added during input runs
   // after any bound change action has read the files and cleared the picker.
   const clear = () => target.value &&= '';
