@@ -31,6 +31,7 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
     assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
     assert_eq!(links.contains("UIDropInteractionDelegate"), drop);
     assert_eq!(links.contains("struct DropPath"), drop);
+    assert_eq!(links.contains("struct FileDropFilter"), hooks.file_drops);
     assert_eq!(links.contains("func localDropHit("), drop);
 }
 

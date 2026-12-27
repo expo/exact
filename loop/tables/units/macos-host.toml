@@ -152,6 +152,7 @@ paths = [
     "apple/tool/src/build/drag_files.rs",
     "apple/motion/LocalTransfer.swift",
     "apple/motion/LocalDrop.swift",
+    "apple/motion/FileDropFilter.swift",
     "apple/keyboard/PadKeys.swift",
     "apple/scene/ActionButtons.swift",
     "apple/scene/SpinnerWords.swift",
