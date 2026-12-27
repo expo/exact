@@ -13,7 +13,7 @@ use std::{
 pub const CANONICAL_WGSL: &str = include_str!("canonical.wgsl");
 
 const STRIDE: u32 = 108;
-/// The most groups a page may have. Every device's uniform buffers hold this many.
+/// The most groups that a page may draw in. Every device's uniform buffers hold this many.
 const GROUPS: usize = 255;
 /// The viewport, then 32 bytes for each group.
 const UNIFORM: u64 = 16 + 32 * GROUPS as u64;
@@ -97,7 +97,7 @@ impl Image {
 /// Consecutive instances of one group, and the box around them. A picture is alone in its own.
 struct Chunk {
     instances: Range<u32>,
-    group: u32,
+    group: usize,
     bounds: [f32; 4],
     picture: Option<RasterKey>,
 }
@@ -105,7 +105,7 @@ struct Chunk {
 impl Chunk {
     /// How far it is from where it would show, in screens. Zero when it touches there.
     fn away(&self, screen: [f32; 2], placed: &[Placed]) -> f32 {
-        let Placed { offset, clip } = placed[self.group as usize];
+        let Placed { offset, clip } = placed[self.group];
         let axis = |axis: usize| {
             let start = self.bounds[axis] + offset[axis];
             let end = self.bounds[axis + 2] + offset[axis];
@@ -135,6 +135,8 @@ pub struct Renderer {
     pictures: HashMap<RasterKey, (u32, Option<Vec<u8>>)>,
     next_texture: u32,
     groups: Vec<Group>,
+    /// The groups that the page draws in, in the order of the uniform buffer.
+    slots: Vec<usize>,
     chunks: Vec<Chunk>,
     /// What the next frame writes: masks of the atlas, and the page's instances.
     masks: Vec<(Place, Mask)>,
@@ -150,6 +152,19 @@ fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
         offset,
         length: bytes.len() as u32,
     }
+}
+
+/// The nearest group around something with these edges that moves it or cuts it, from the one it
+/// is in. Most boxes that clip cut nothing, and what is in them can share the group around.
+fn clipping(groups: &[Group], mut group: usize, edges: [f32; 4]) -> usize {
+    while group != 0 && !groups[group].scrolls {
+        let clip = groups[group].clip;
+        if (0..2).any(|i| edges[i] < clip[i] || edges[i + 2] > clip[i + 2]) {
+            break;
+        }
+        group = groups[group].within;
+    }
+    group
 }
 
 /// Ends a texture with its view and bind group.
@@ -175,6 +190,7 @@ impl Renderer {
             pictures: HashMap::new(),
             next_texture: first_handle,
             groups: vec![],
+            slots: vec![],
             chunks: vec![],
             masks: vec![],
             instances: None,
@@ -187,17 +203,14 @@ impl Renderer {
     pub fn show(&mut self, page: &Page) -> Result<(), String> {
         self.chunks.clear();
         self.instances = None;
-        if page.groups.len() > GROUPS {
-            return Err(format!(
-                "the page has {} boxes that clip their content, and the canonical renderer draws {GROUPS} with the page's own; fix: draw this page with the platform's renderer",
-                page.groups.len()
-            ));
-        }
         self.glyphs(&page.items)?;
         self.groups.clone_from(&page.groups);
+        self.slots.clear();
+        let mut slots = vec![None; page.groups.len()];
+        let mut chunks: Vec<Chunk> = vec![];
         let mut data = Vec::with_capacity(page.items.len() * STRIDE as usize);
         for item in &page.items {
-            let (quad, mask) = match item {
+            let (mut quad, mask) = match item {
                 Item::Quad(quad) => (*quad, NO_MASK),
                 Item::Image(image) => (image.quad(), PICTURE),
                 Item::Glyph(glyph) => match self.atlas.places[&glyph.key] {
@@ -206,19 +219,24 @@ impl Renderer {
                 },
             };
             let at = data.len() as u32 / STRIDE;
-            quad.write(mask, &mut data);
             let edges = quad.outer.edges;
+            let group = clipping(&page.groups, quad.group as usize, edges);
+            quad.group = *slots[group].get_or_insert_with(|| {
+                self.slots.push(group);
+                self.slots.len() as u32 - 1
+            });
+            quad.write(mask, &mut data);
             let picture = match item {
                 Item::Image(image) => Some(image.key),
                 _ => None,
             };
             let joins = |last: &Chunk| {
-                last.group == quad.group
+                last.group == group
                     && last.instances.len() < CHUNK as usize
                     && last.picture.is_none()
                     && picture.is_none()
             };
-            match self.chunks.last_mut() {
+            match chunks.last_mut() {
                 Some(last) if joins(last) => {
                     last.instances.end = at + 1;
                     last.bounds = std::array::from_fn(|i| match i {
@@ -226,14 +244,21 @@ impl Renderer {
                         _ => last.bounds[i].max(edges[i]),
                     });
                 }
-                _ => self.chunks.push(Chunk {
+                _ => chunks.push(Chunk {
                     instances: at..at + 1,
-                    group: quad.group,
+                    group,
                     bounds: edges,
                     picture,
                 }),
             }
         }
+        if self.slots.len() > GROUPS {
+            return Err(format!(
+                "the page has {} boxes that scroll or cut their content, and the canonical renderer draws {GROUPS}; fix: draw this page with the platform's renderer",
+                self.slots.len()
+            ));
+        }
+        self.chunks = chunks;
         self.instances = Some(data);
         Ok(())
     }
@@ -371,9 +396,10 @@ impl Renderer {
         let mut now = Vec::with_capacity(self.uniform.len());
         let mut write = |values: [f32; 4]| now.extend(values.iter().flat_map(|v| v.to_le_bytes()));
         write([screen[0], screen[1], 0., 0.]);
-        for group in placed {
-            write([group.offset[0], group.offset[1], 0., 0.]);
-            write(group.clip);
+        for slot in &self.slots {
+            let Placed { offset, clip } = placed[*slot];
+            write([offset[0], offset[1], 0., 0.]);
+            write(clip);
         }
         self.uniform.resize(now.len(), 0xff);
         let differs =
@@ -404,7 +430,7 @@ impl Renderer {
                     None => continue,
                 },
             };
-            let Placed { offset, clip } = placed[chunk.group as usize];
+            let Placed { offset, clip } = placed[chunk.group];
             let shown = (0..2).all(|axis| {
                 let start = chunk.bounds[axis] + offset[axis];
                 let end = chunk.bounds[axis + 2] + offset[axis];

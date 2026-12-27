@@ -1389,7 +1389,7 @@ value such as `card=parseId<Card>("02")` to override it.
 
 ### Read a picked file in place
 
-On iOS, pass the selected `Picked.path` to a Swift provider. This input
+On iOS and macOS, pass the selected `Picked.path` to a Swift provider. This input
 filters for ZIP archives without registering the app to open ZIP files.
 In `app.contract`, send the path to a mutation and read progress from a stream.
 
@@ -1431,7 +1431,8 @@ module:
   stream importProgress: number latest-value
 ```
 
-Put this provider in `modules/dictionary/ios/Dictionary.swift`. It counts
+Put this provider in `modules/dictionary/ios/Dictionary.swift` on iOS or
+`modules/dictionary/macos/Dictionary.swift` on macOS. It counts
 entries in a single-disk ZIP with no archive comment or ZIP64 records.
 It reads the trailer and the fixed part of each directory entry. Use
 your archive library inside `withFile` to validate and import the entries.
@@ -1494,23 +1495,35 @@ final class DictionaryModule: ExactModule {
 }
 ```
 
-The URL names a private read-only copy. Keep all reads inside the closure.
-When the call is cancelled, `Task.checkCancellation()` throws at the next
-entry. Exact waits for the closure to finish before deleting the copy.
-The picked file remains available for retry until you remove it or the
-session ends. For small files,
-`try await self.context.readFile(args.path, for: context)` returns all the
-bytes. To discard the pick, also declare `requires fs.write`, grant
-`"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.
+Each `withFile` call gives your library a private read-only URL. For
+`Sample.epub` the last component is `file.epub`, even if you pick two books
+with that name. The copies have separate directories. Exact keeps the final
+extension if it consists of 1 to 32 ASCII letters or digits. Otherwise the
+name is `file`. Check the contents before trusting the extension.
 
-On macOS, a Swift provider can read files dropped from Finder on a view with
-`dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
-the `path` of a file in the drop action's `e.files`, declare `requires fs.read` and grant
-`"fs.read app:/tmp"`.
+Keep all reads inside the closure. On cancellation, `Task.checkCancellation()`
+throws at the next entry. Exact deletes the private copy when the closure
+returns or throws. For small files, `try await self.context.readFile(args.path, for: context)`
+reads the entire pick.
 
-Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
-that declares `requires fs.write` with the `"fs.write app:/tmp"` grant. The
-session removes the copies when it closes.
+To free the selected copy after a successful import, put `let result =`
+before `try await self.context.withFile` and add these lines after the closure.
+
+```swift
+try await self.context.releasePickedFile(args.path, for: context)
+return result
+```
+
+The same read grant covers release. Pass the exact path that the current
+call received. Releasing a pick prevents new reads, lets a running
+`withFile` finish and leaves other picks available for retry. Exact removes
+the selection directory after the last release or when the session closes.
+
+On macOS, the same calls work for Finder drops on a view with
+`dropAccept="x-exact/file"`. Pass the `path` of a file in the drop action’s
+`e.files`. `exact check macos` refuses `requires fs.write`. On iOS,
+`removeFile` requires both `requires fs.write` in the module and
+`"fs.write app:/tmp"` in `app.json`.
 
 ### Keep 64-bit IDs and revisions exact
 

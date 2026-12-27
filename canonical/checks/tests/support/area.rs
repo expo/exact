@@ -1,6 +1,6 @@
 //! Items drawn on the CPU by the exact area each covers of a pixel, in f64: what the
 //! shader approximates. Nothing here is shared with the shader or the atlas.
-use exact_canonical::{Item, Page, Pictures, Shape};
+use exact_canonical::{Item, Page, Picture, Shape};
 use exact_canonical_text::rasterize;
 
 /// Rows a pixel is cut into. Across a row the area is exact.
@@ -63,7 +63,8 @@ pub type Scrolled<'a> = &'a dyn Fn(u32) -> [i32; 2];
 /// A page at a scroll position.
 pub struct Seen<'a> {
     pub page: &'a Page,
-    pub pictures: &'a Pictures,
+    /// By the number that a raster's key names.
+    pub pictures: &'a [Picture],
     pub scrolled: Scrolled<'a>,
 }
 
@@ -131,7 +132,9 @@ impl Seen<'_> {
         let alpha = f64::from(colour[3]);
         let [red, green, blue, _] = colour.map(|channel| f64::from(channel) * alpha / 255.);
         let raster = match item {
-            Item::Image(image) => image.key.resample(self.pictures).unwrap(),
+            Item::Image(image) => image
+                .key
+                .resample(&self.pictures[image.key.picture as usize]),
             _ => vec![],
         };
         let start = match item {

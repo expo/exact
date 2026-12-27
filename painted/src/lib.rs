@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, PaintOrder, Role,
-    Snapshot, Text, TextColour,
+    ScrollExtent, Snapshot, Text, TextColour,
 };
 use std::fmt::Write;
 
@@ -80,6 +80,8 @@ pub struct Clipper {
     pub within: Option<u32>,
     /// Its own clip alone, in window space at offset zero.
     pub clip: Frame,
+    /// The width and height of what a scroller scrolls, or `None` for a box that only clips.
+    pub content: Option<(f32, f32)>,
 }
 
 /// The two projections name the one revision they read.
@@ -210,6 +212,9 @@ fn clippers(s: &Snapshot, display: &[Drawing]) -> Vec<Clipper> {
                 node,
                 within: clipper(s, node),
                 clip: (x + r.x, y + r.y, r.width, r.height),
+                content: s
+                    .row::<ScrollExtent>(node)
+                    .map(|(r, _)| (r.width, r.height)),
             })
         }));
         out[start..].reverse();

@@ -129,6 +129,7 @@ pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
 mod static_pages;
+mod swipes;
 mod tab_keys;
 pub(crate) mod test_hooks;
 mod texts;

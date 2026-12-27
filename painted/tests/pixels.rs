@@ -85,7 +85,8 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
             within: _,
         } = drawing;
         assert!(
-            (text, font, heading, colour, drawn_by_role) == (&None, &None, &None, &None, &None),
+            (text, font, heading, colour, drawn_by_role) == (&None, &None, &None, &None, &None)
+                && picture.is_none(),
             "node {node} has text or a control; this rasterizer draws boxes only"
         );
         let clip = match clip {

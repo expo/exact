@@ -905,3 +905,20 @@ fn a_preview_selection_needs_web_admission() {
             .any(|e| e.message.contains("data-markdown-source")));
     }
 }
+
+#[test]
+fn keyboard_accessory_requires_a_literal_on_a_textarea() {
+    for bad in [
+        r#"input aria-label="Word" -exact-keyboard-accessory="done""#,
+        r#"textarea aria-label="Words" -exact-keyboard-accessory="next""#,
+        r#"textarea aria-label="Words" -exact-keyboard-accessory=(1 > 0 ? "done" : "")"#,
+    ] {
+        let errors = lower(bad, false).err().expect("invalid accessory");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("-exact-keyboard-accessory")),
+            "{bad}: {errors:?}"
+        );
+    }
+}

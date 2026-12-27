@@ -556,7 +556,7 @@ pub(super) fn try_patch_prev_grid(
         let (area_x, col_w) = env.col_area_x(cell);
         let old_p = *list.get(di)?;
         let old_sp = ctx.arena.space(ctx.arena.with(old_p.fragment, |f| f.key.0));
-        if old_sp.percent_basis[0].is_some_and(|w| w != col_w) {
+        if old_sp.orthogonal_flow || old_sp.percent_basis[0].is_some_and(|w| w != col_w) {
             return None;
         }
         if let Some(next_i) = ((di + 1)..kids.len()).find(|&j| !dirty.contains(&j)) {

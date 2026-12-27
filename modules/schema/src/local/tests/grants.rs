@@ -644,6 +644,26 @@ fn apple_picked_files_require_a_temporary_read_grant() {
 }
 
 #[test]
+fn mac_importers_cannot_request_general_temporary_writes() {
+    let app = App::new();
+    let required = [GrantSpec::Capability {
+        name: "fs.write".into(),
+    }];
+    for grant in ["fs.write", "fs.write app:/tmp"] {
+        app.file(
+            "app.json",
+            &serde_json::json!({"grants":[grant]}).to_string(),
+        );
+        let check = |target| apple_access(&app.0, "local/reader", target, &required);
+        let error = check(Target::Macos).err().unwrap().message;
+        for word in ["fs.write", "fs.read app:/tmp", "releasePickedFile"] {
+            assert!(error.contains(word), "{error}");
+        }
+        assert_eq!(check(Target::Ios).is_ok(), grant == "fs.write app:/tmp");
+    }
+}
+
+#[test]
 fn seeded_a_grant_writes_an_optional_text_only_if_the_app_gives_one() {
     let app = App::new();
     let access = |target, grant: &str, permissions: Value| {

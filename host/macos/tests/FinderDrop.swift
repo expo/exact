@@ -42,7 +42,8 @@ final class SceneBoxView: NSView {
   _: SessionView, _: NSPoint, _: NSView, _: Snapshot, _: LocalLinkTransfer, commit: Bool
 ) -> DropPath? { nil }
 func macLocalTransfer(_ sender: NSDraggingInfo?) -> LocalLinkTransfer? { nil }
-func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String]) -> Bool {
+func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool
+{
   view.registered.append(directory.lastPathComponent)
   return false
 }

@@ -8,7 +8,7 @@ import android.view.accessibility.AccessibilityNodeProvider
 
 // NODE_VIEWS guards each call.
 internal const val NODE_VIEWS = false
-internal typealias NodeViewLayout = ControlLayout
+internal typealias NodeViewLayout = StopLayout
 internal typealias NodeViewProvider = AccessibilityNodeProvider
 
 internal val CanvasAccessibility.nodeViews get() = HashMap<Int, View>()
