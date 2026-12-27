@@ -156,6 +156,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("module.contract".into(), include_str!("install/window-capture/module.contract").into()),
             ("macos/Provider.swift".into(), include_str!("install/window-capture/Provider.swift").into()),
             ("macos/Frame.swift".into(), include_str!("install/window-capture/Frame.swift").into()),
+            ("macos/Encoder.swift.in".into(), include_str!("install/window-capture/Encoder.swift").into()),
             ("rust/Cargo.toml".into(), include_str!("install/window-capture/Cargo.toml.in").into()),
             ("rust/Cargo.lock".into(), include_str!("install/window-capture/Cargo.lock").into()),
             ("rust/lib.rs".into(), include_str!("install/window-capture/lib.rs").into()),

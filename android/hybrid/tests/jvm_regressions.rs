@@ -221,6 +221,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ContextPressTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/PointerInputTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -330,8 +331,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     ])
     .unwrap();
     run_checked(
+        // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
         jdk.command("java")
-            .arg("-cp")
+            .args(["-Xint", "-cp"])
             .arg(&gesture_run_cp)
             .arg("exact.android.GestureHandoffTest"),
         "java GestureHandoffTest",
@@ -670,6 +672,7 @@ object PlainStubParityTest {
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
+        "PointerInputStubKt.class",
         "PressDetailStubKt.class",
         "PressFeedbackStubKt.class",
         "ProgressStubKt.class",
@@ -680,6 +683,7 @@ object PlainStubParityTest {
         "ScrollDragsStubKt.class",
         "ScrollSnapStubKt.class",
         "ScrollZoomStubKt.class",
+        "SwipeRowsStubKt.class",
         "SelectMenuStubKt.class",
         "SettingsStubKt.class",
         "ShapedSelectionStubKt.class",
@@ -754,6 +758,7 @@ object PlainStubParityTest {
                 "TextSelectionStubKt",
                 "ShapedSelectionStubKt",
                 "ContextPressStubKt",
+                "PointerInputStubKt",
                 "startActionMode",
                 "setOnKeyListener",
                 "setSystemGestureExclusionRects",
@@ -776,6 +781,7 @@ object PlainStubParityTest {
                 "KeyframesStubKt",
                 "HoverLookStubKt",
                 "ScrollDragsStubKt",
+                "SwipeRowsStubKt",
                 "SnapChangesStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",

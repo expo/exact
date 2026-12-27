@@ -74,6 +74,27 @@ fn only_a_drag_listener_selects_the_drag_reports() {
 }
 
 #[test]
+fn only_a_row_with_delete_selects_the_code_that_closes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (row, swipes) in [("", false), (" delete=remove", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state shown = true\n  action remove:\n    shown = false\n  view:\n    column:\n      if shown:\n        row height=48{row}:\n          text \"Oats\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("scroll/SwipeRows.kt"), swipes, "{row}");
+        assert_eq!(has("SwipeRowsStub.kt"), !swipes, "{row}");
+        // The row closes at the stop of its content.
+        assert_eq!(has("scroll/ScrollSnap.kt"), swipes, "{row}");
+        let flag = "--cfg=exact_swipe_rows";
+        assert_eq!(features.link_flags.contains(&flag), swipes, "{row}");
+    }
+}
+
+#[test]
 fn only_a_grid_of_tiles_selects_the_tile_reorder() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -448,6 +469,32 @@ fn a_context_menu_selects_the_long_press_and_the_place_it_reports() {
         assert_eq!(has("press/ContextPress.kt"), selected);
         assert_eq!(has("ContextPressStub.kt"), !selected);
         assert_eq!(has("gestures/TapPositions.kt"), selected);
+    }
+}
+
+#[test]
+fn a_pointer_handler_selects_the_hold_and_the_place_it_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (event, selected) in [
+        ("press", false),
+        ("pointerdown", true),
+        ("pointermove", true),
+        ("pointerup", true),
+        ("pointercancel", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    button `${{n}}` {event}=go\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let flag = features.link_flags.contains(&"--cfg=exact_pointer_events");
+        assert_eq!(flag, selected, "{event}");
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.contains(&root.join(name));
+        assert_eq!(has("press/PointerInput.kt"), selected, "{event}");
+        assert_eq!(has("PointerInputStub.kt"), !selected, "{event}");
+        assert_eq!(has("gestures/TapPositions.kt"), selected, "{event}");
     }
 }
 
