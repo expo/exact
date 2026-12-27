@@ -455,7 +455,9 @@ internal fun scrollableAncestorAxes(scene: SceneState, nodeId: Int, rootOverride
         val p = scene.nodes[pid] ?: break
         applyTouchAction(p.motion?.touch ?: 0)
         if (p.canScrollX && (allowed and SCROLL_MASK_X) != 0) axes = axes or SCROLL_MASK_X
-        if (p.canScrollY && (allowed and SCROLL_MASK_Y) != 0) axes = axes or SCROLL_MASK_Y
+        // A list too short to scroll can still be pulled to refresh.
+        val takesY = p.canScrollY || PULL_REFRESH && p.hearsRefresh
+        if (takesY && (allowed and SCROLL_MASK_Y) != 0) axes = axes or SCROLL_MASK_Y
         if (axes == allowed) break
         if (rootOverride != 0 && pid == rootOverride) break
         if (p.isDialogRoot) break

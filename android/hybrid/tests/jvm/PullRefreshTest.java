@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import kotlin.Unit;
 import static android.view.MotionEvent.*;
+import static exact.android.NativeViewGeometryKt.*;
 import static exact.android.PullRefreshKt.*;
 import static exact.android.SceneKt.*;
 
@@ -289,6 +290,28 @@ final class PullRefreshTest {
         }
     }
 
+    /** A drag that begins on a native view reaches the canvas only along the axes of the scrollers around it. */
+    private static void aNativeViewInAShortListHandsOverAPull() {
+        var test = new PullRefreshTest();
+        test.list.setContentHeight(20);
+        var view = new SceneNode(4);
+        view.setKind(KIND_NATIVE_VIEW);
+        view.setParentId(3);
+        test.scene.getNodes().put(4, view);
+        test.handsOver("a short list", SCROLL_MASK_Y);
+        test.refreshing(true);
+        test.handsOver("a list that refreshes", 0);
+        test.list.setFlags(FLAG_SCROLLS | FLAG_REFRESH | FLAG_DISABLED);
+        test.handsOver("a disabled list", 0);
+        test.list.setFlags(FLAG_SCROLLS);
+        test.handsOver("without `refresh`", 0);
+    }
+
+    private void handsOver(String why, int axes) {
+        int found = scrollableAncestorAxes(scene, 4, 0);
+        check(found == axes, why + ": axes " + found);
+    }
+
     private static void showsWhatTheAppStarts() {
         var test = new PullRefreshTest();
         test.refreshing(true);
@@ -401,6 +424,7 @@ final class PullRefreshTest {
         startsOnlyAtTheTop();
         anInnerScrollerGoesFirst();
         aShortListObeysTouchAction();
+        aNativeViewInAShortListHandsOverAPull();
         showsWhatTheAppStarts();
         drawsTheRing();
         answersToAnAccessibilityAction();

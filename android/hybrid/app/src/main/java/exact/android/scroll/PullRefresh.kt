@@ -231,7 +231,7 @@ open class PullRefreshHost : SelectHost() {
     internal val refreshBrush by lazy(LazyThreadSafetyMode.NONE, ::RefreshBrush)
 }
 
-private val SceneNode.hearsRefresh
+internal val SceneNode.hearsRefresh
     get() = isScrollable && !isDisabled && flags and (FLAG_REFRESH or FLAG_REFRESHING) == FLAG_REFRESH
 
 private fun SceneState.indicatorOf(node: SceneNode) = indicators[node.id]?.takeIf { it.generation == node.generation }
