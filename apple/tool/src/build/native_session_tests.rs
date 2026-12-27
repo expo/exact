@@ -126,6 +126,31 @@ fn only_a_plan_with_room_between_lines_links_it() {
     }
 }
 
+#[test]
+fn only_a_plan_with_type_options_links_them() {
+    for (style, options, variants) in [
+        ("font-variant-numeric=\"tabular-nums\"", false, false),
+        ("font-variant-caps=\"small-caps\"", true, false),
+        ("-exact-allows-tightening=\"true\"", true, false),
+        ("-exact-symbol-variant=\"fill\"", false, true),
+    ] {
+        let swift = host_without("")
+            .emit(&plan(&format!("text \"One\" {style}")))
+            .unwrap()
+            .swift;
+        assert_eq!(
+            swift.contains("kLowerCaseSmallCapsSelector"),
+            options,
+            "{style}"
+        );
+        assert_eq!(
+            swift.contains("name.hasSuffix(\"+fill\")"),
+            variants,
+            "{style}"
+        );
+    }
+}
+
 /// An update can bring a value to an app that takes updates.
 #[test]
 fn an_app_that_takes_updates_links_the_values_of_a_text() {

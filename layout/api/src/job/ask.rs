@@ -17,6 +17,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         mut q: Question,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
+        #[cfg(debug_assertions)]
+        assert!(
+            self.state.txn.undone.is_none() || self.state.deferred.roots.is_empty(),
+            "a question after a rollback, before `settle` drops the first layouts it undid"
+        );
         if !self.tree.contains(q.node) {
             return Err(LayoutRefusal::UnknownNode);
         }
