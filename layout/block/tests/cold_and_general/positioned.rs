@@ -395,8 +395,8 @@ fn an_absolute_box_with_a_height_keyword_is_as_high_as_its_content() {
     }
 }
 
-/// A keyword for the maximum is the height of the content, which an empty box has none of. The boxes
-/// are Chromium's; Firefox takes such a maximum for none.
+/// A keyword for the maximum height is the automatic height (CSS Sizing 3 §3.2), which is zero in an
+/// empty box. The boxes are Chromium's; Firefox takes such a maximum for none.
 #[test]
 fn a_keyword_maximum_leaves_an_empty_absolute_box_no_height() {
     use SizeKeyword::{FitContent, MaxContent, MinContent};
@@ -490,6 +490,54 @@ fn an_absolute_box_with_children_is_as_wide_as_they_are() {
             [0., 10., 60., 10.],
         ],
     );
+}
+
+/// The limits of a box count for the width that fits its content, whatever the box and its container
+/// are. The boxes are those of Chromium and Firefox.
+#[test]
+fn a_box_with_limits_fits_its_content_in_a_flex_container() {
+    let (auto, half) = (LengthValue::Auto, LengthValue::Percent(0.5));
+    let line = |width| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), px(10.)];
+        node(s, vec![])
+    };
+    let content = |i| match i {
+        0 => line(60.),
+        1 => line(500.),
+        _ => text(style(Display::Block)),
+    };
+    let cases = [
+        (auto, auto, [60., 500., 200.], [10., 10., 16.]),
+        (auto, px(120.), [60., 120., 120.], [10., 10., 32.]),
+        (auto, half, [60., 154., 154.], [10., 10., 32.]),
+        (px(90.), auto, [90., 500., 200.], [10., 10., 16.]),
+    ];
+    for (min, max, widths, heights) in cases {
+        for own in [Display::Block, Display::Flex, Display::Grid] {
+            for (i, (width, height)) in widths.into_iter().zip(heights).enumerate() {
+                let mut around = style(Display::Flex);
+                (around.position, around.box_sizing) = (Position::Relative, BoxSizing::BorderBox);
+                (around.size, around.padding) = ([px(308.), px(108.)], [px(4.); 4]);
+                let mut inner = style(own);
+                inner.position = Position::Absolute;
+                inner.inset = [px(5.), auto, auto, px(9.)];
+                (inner.min_size[0], inner.max_size[0]) = (min, max);
+                inner.flex_wrap = FlexWrap::Wrap;
+                let root = || node(around.clone(), vec![node(inner.clone(), vec![content(i)])]);
+                assert_cold_with_flex(&root());
+                let tree = solve(&root(), u32::MAX);
+                assert_eq!(boxes(&tree)[1], [9., 5., width, height], "{own:?} {i}");
+                assert_eq!(boxes(&tree), boxes(&solve(&root(), 1)));
+                let mut resized = around.clone();
+                resized.size[0] = px(90.);
+                assert_edit(root(), &[], resized);
+                let mut edited = inner.clone();
+                edited.max_size[0] = px(80.);
+                assert_edit(root(), &[0], edited);
+            }
+        }
+    }
 }
 
 /// By choice, as in Chromium, the content is a minimum of the width of an absolute box with a ratio

@@ -434,6 +434,9 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if name == "accessibilityfocuschange" {
             println!("  On iOS, the action gets `true` when VoiceOver or Switch Control enters the element or a descendant and `false` when it leaves the group. Moving within the group sends nothing. Keyboard focus stays where it is.");
         }
+        if name == "truncationchange" {
+            println!("  The action runs once on mount and then whenever the answer changes. It gets `true` when `line-clamp` or `text-overflow` cuts the text and `false` when all of it fits. With `text-fit`, the smaller size counts. Web, iOS, macOS and Android.");
+        }
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/site/pages/motion.md");
         }
@@ -698,7 +701,7 @@ const DIALS: &str = "`dial(\"hue\")` is the number of a dial that `app.forma` de
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
 const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS and Android apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on iOS, Android and Linux to open a local route on click. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS and macOS, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS and macOS apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on iOS, Android and Linux to open a local route on click. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS and macOS, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS, macOS and Linux apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks.";
@@ -814,6 +817,7 @@ const COLOR_SCHEME: &str = "`light` or `dark` fixes the node and its subtree in 
 const APPEARANCE: &str = concat!(
     "Explicit none on a header or root tablist keeps the authored bar. On a header button it keeps only that button authored in place while the rest of the header projects. ",
     "A title button keeps its contents. An authored Back replaces UIKit Back. Search or a header tablist can opt out on that element. A tab button alone keeps its parent segmented. Tabs retain their panels and navigation stacks. Auto restores platform projection. ",
+    r#"On iOS, use `appearance="-exact-wheel"` on a single-choice `select` to show its options on a wheel. Omit it for the menu. "#,
     r#"On an `input type="range"`, use "-exact-stepper" for plus and minus buttons on iOS and macOS. On iOS 26 and later, "-exact-thumbless" hides the slider thumb. Switch to "auto" to show it again at the same value. Earlier iOS versions keep the thumb."#,
 );
 

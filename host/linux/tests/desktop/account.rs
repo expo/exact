@@ -61,7 +61,7 @@ fn seeded_account_packages_bind_the_declared_login() {
         edit(record);
         assert!(package::decode(&encode(&changed, &p).unwrap()).is_err());
     };
-    rejected(|a| a.auth.token_endpoint.push_str("/other"));
+    rejected(|a| a.auth.token_endpoint = "http://127.0.0.1:8788/oauth/token".into());
     rejected(|a| a.auth.access_secret = "wrong.key".into());
     rejected(|a| a.auth.callback_uri = "com.exact.other:/oauth".into());
     rejected(|a| a.auth.grant = package::Grant::Password);
@@ -191,9 +191,53 @@ fn seeded_https_account_binds_one_origin_for_the_login_and_profile() {
         a.auth = config;
         assert!(package::decode(&encode(&changed, &plan).unwrap()).is_err());
     };
+    // Every address may have a path of its own, and none may leave the issuer.
+    let mut moved = auth(issuer);
+    moved.authorization_endpoint = format!("{issuer}/v2/authorize?audience=notes");
+    moved.token_endpoint = format!("{issuer}/v2/token");
+    let profile = |url: &str| {
+        let file = root.join("app.contract");
+        let source = contract.replace("http://127.0.0.1:8787/api/me", url);
+        std::fs::write(&file, source).unwrap();
+        contract::compile_path_collection_mapped(&file).map(|c| c.envelope)
+    };
+    let read = |url: &str| {
+        let (app, plan) = package::describe(root, profile(url).unwrap(), moved.clone(), false)?;
+        package::decode(&encode(&app, &plan)?)
+    };
+    read(&format!("{issuer}/v2/profile?view=short")).unwrap();
+    for refused in [
+        "https://notes.example/v2/profile",
+        "https://other.example:8443/v2/profile",
+        "https://notes.example:8443/v2/{secret:auth.access_token}",
+        "https://notes.example:8443/v2\\\\profile",
+        "https://notes.example:8443/v2/pro\\tfile",
+    ] {
+        assert!(
+            profile(refused).is_err() || read(refused).is_err(),
+            "{refused}"
+        );
+    }
+    let two = "source whoElse() -> Profile:\n  url \"https://notes.example:8443/others\"\n  header \"Authorization\" \"Bearer {secret:auth.access_token}\"\n\ncollection notes";
+    let both = contract
+        .replace("http://127.0.0.1:8787", issuer)
+        .replacen("collection notes", two, 1)
+        .replacen(
+            "  resource wall",
+            "  resource other = whoElse() when account.state == \"signed-in\" as shape Profile else empty(subject=\"\")\n  resource wall",
+            1,
+        );
+    let file = root.join("app.contract");
+    std::fs::write(&file, both).unwrap();
+    let both = contract::compile_path_collection_mapped(&file).unwrap();
+    assert!(package::describe(root, both.envelope, moved, false).is_err());
+
     let other = auth("https://other.example");
     let mut altered = auth(issuer);
     altered.authorization_endpoint = other.authorization_endpoint.clone();
+    reject(altered);
+    let mut altered = auth(issuer);
+    altered.token_endpoint = "https://notes.example:8443.other.example/token".into();
     reject(altered);
     let mut altered = auth(issuer);
     altered.token_endpoint = "http://127.0.0.1:8787/oauth/token".into();

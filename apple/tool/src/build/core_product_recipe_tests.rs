@@ -154,16 +154,18 @@ fn seeded_intersection_follows_the_uikit_plan() {
       last = i
   action sized(width: number, height: number):
     last = width
+  action clipped(truncated: bool):
+    last = truncated ? 1 : 0
   view:
     scroll height=200:
       for i in range(40) key=i:
-        column height=44 intersect=seen(i):
-          text `Row ${i}`
+        text `Row ${i}` height=44 intersect=seen(i)
 "#;
     let dir = tempfile::tempdir().unwrap();
     for (binding, listens) in [
         (" intersect=seen(i)", true),
         (" resize=sized", true),
+        (" truncationchange=clipped", true),
         ("", false),
     ] {
         let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
@@ -455,10 +457,16 @@ fn the_page_of_a_select_links_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     let asking = include_str!("../../tests/navigation/pushed_select.contract");
-    for (source, asks) in [
-        (asking.to_owned(), true),
+    for (source, asks, wheel) in [
+        (asking.to_owned(), true, false),
+        (
+            include_str!("../../tests/select/wheel.contract").to_owned(),
+            false,
+            true,
+        ),
         (
             asking.replace(r#" navigationPresentation="push""#, ""),
+            false,
             false,
         ),
     ] {
@@ -481,9 +489,17 @@ fn the_page_of_a_select_links_only_where_used_or_on_reload() {
                 &own,
             )
             .unwrap();
-            own.config.select_push = hooks.select_push;
+            own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with("WheelSelect.swift")),
+                wheel || reload
+            );
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_select_wheel")),
+                wheel || reload
+            );
             let expected = asks || reload;
             assert_eq!(
                 sources
@@ -567,16 +583,24 @@ fn a_sized_glass_button_needs_ios_26_whatever_titles_it_names() {
 }
 
 #[test]
-fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
+fn file_picker_links_only_its_own_listeners_or_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for listener in ["", "cancel=reset"] {
+    for listener in [
+        "",
+        "cancel=reset",
+        "error=failed",
+        "cancel=reset error=failed",
+    ] {
         let app = contract::compile(&format!(
             r#"component App:
   state count = 0
   action reset:
     count = 0
+  action failed(message: string):
+    count = 1
   view:
     column:
+      image "https://example.com/icon.png" error=failed
       input type="file" aria-label="Upload" {listener}
       dialog id="draft" aria-label="Draft" cancel=reset:
         text "Draft"
@@ -595,17 +619,22 @@ fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
                 &own,
             )
             .unwrap();
-            let expected = reload || !listener.is_empty();
             assert!(hooks.file_picker);
-            assert_eq!(hooks.file_cancel, expected);
-            own.config.file_picker = hooks.file_picker;
-            own.config.file_cancel = hooks.file_cancel;
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|a| a.contains("exact_file_cancel")),
-                expected
-            );
+            for event in ["Cancel", "Error"] {
+                let name = event.to_lowercase();
+                let expected = reload || listener.contains(&name);
+                assert!(swift.contains(&format!("linksFile{event}() -> Bool {{ {expected} }}")));
+                assert_eq!(
+                    args.iter()
+                        .any(|a| a.contains(&format!("exact_file_{name}"))),
+                    expected
+                );
+            }
         }
     }
 }
@@ -1215,6 +1244,34 @@ fn only_an_app_with_a_latest_value_stream_links_the_sharing_of_its_calls() {
         assert_eq!(omits(&core), !links, "{stream}");
         core.development = true;
         assert!(!omits(&core), "{stream}");
+    }
+}
+
+#[test]
+fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
+    for (piece, package) in [
+        ("session", "exact-apple-session"),
+        ("inputs", "exact-apple-inputs"),
+        ("shown", "exact-apple-shown"),
+    ] {
+        let target = ("rust-native", "aarch64-apple-ios", piece);
+        let mut core =
+            Selected::of(&BuildAction::LinkOwn(Own::Core)).ios_plan(false, target, false);
+        core.clipboard_writer = true;
+        core.queries = Some(Box::new(queries::Selection {
+            sdk: "sdk".into(),
+            data: "data".into(),
+            package: "sample-data".into(),
+            constructor: "sample_data::Queries".into(),
+            stateful: false,
+            drawing: false,
+            supply: exact_engine_carrier::Supply::Sdk,
+        }));
+        let args = core_archive_recipe("rust-core", &core, Some("links.rs")).unwrap();
+        assert!(
+            args.contains(&format!("{package}/clipboard-writer")),
+            "{args:?}"
+        );
     }
 }
 

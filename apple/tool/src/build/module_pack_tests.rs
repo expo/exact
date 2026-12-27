@@ -52,6 +52,77 @@ fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     }
 }
 
+/// The link itself fails here: the module SDK holds no code.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_app_with_a_module_keeps_the_minimum_of_its_host_pack() {
+    use exact_apple_stamp::{plist::Entitlements, stamp::StampRequest};
+    use exact_toolchain_api::{HostEnvironment, Target};
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let dir = temp.path().join("pack/apple/modules");
+    let bundle = temp.path().join("out/App.app");
+    for folder in [&app, &dir, &bundle] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let host = HostPackManifest::default_for(SdkTarget::Device);
+    for file in FILES {
+        fs::write(dir.join(file), file).unwrap();
+    }
+    let index = Index::read(&dir, &host).unwrap();
+    fs::write(dir.join("index.json"), serde_json::to_vec(&index).unwrap()).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"A\"\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.app","name":"App"}}"#,
+    )
+    .unwrap();
+    let (plan, map) = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
+    let manifest = contract::Manifest::read(&app).unwrap();
+    let mut plist = exact_apple_stamp::plist::PlistOptions::minimal("org.example.app", "App");
+    plist.minimum_os = host.sdk.minimum_os_version.clone();
+    let error = link(LinkInput {
+        request: &StampRequest {
+            app_dir: &app,
+            host_pack_dir: &temp.path().join("pack"),
+            out_dir: &temp.path().join("out"),
+            sdk: SdkTarget::Device,
+            host_target: Target::MacArm64,
+            host_env: HostEnvironment::default(),
+            expected_commit: None,
+            allow_unpinned_host_pack: true,
+            bundle_id_override: None,
+            version_override: None,
+            build_number_override: None,
+            part_pin: None,
+        },
+        host: &host,
+        plan: &plan,
+        map: &map,
+        manifest: &manifest,
+        bundle: &bundle,
+        plist: &mut plist,
+        entitlements: &Entitlements::new(
+            &manifest,
+            "org.example.app",
+            SdkTarget::Device,
+            true,
+            true,
+            false,
+        ),
+    })
+    .unwrap_err();
+    assert!(
+        error.message.contains("-target arm64-apple-ios17.0 "),
+        "{error}"
+    );
+    assert_eq!(plist.minimum_os, "17.0");
+}
+
 /// The error names the app's own file, and needs no packed module SDK.
 #[cfg(target_os = "macos")]
 #[test]

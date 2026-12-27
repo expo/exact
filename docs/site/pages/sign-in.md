@@ -6,13 +6,13 @@ The sign-in flow depends on the host.
 
 - **iOS** signs in with OAuth 2.0 and PKCE, in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
-- **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`, and a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password-on-linux).
+- **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. The only API request allowed is a `GET` of one address at the issuer with `Authorization: Bearer {secret:<auth.secret>}`. It answers `{"subject": …}` for the signed-in person. The app can also open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password-on-linux).
 - **macOS** can build an [account app](#try-sign-in-on-macos), whose [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
 - **Android** can [sign in and read an account](#sign-in-on-android) for the current activity using a browser Auth Tab.
 
 ## Show screens only to signed-in people
 
-Make the sign-in a route of its own and give the other routes a [guard](contract-grammar.md#routes), whichever way the app signs people in. While `signedIn` is false, the guard opens `login` instead. A refused screen draws nothing and makes no request.
+Make the sign-in a route of its own and give the other routes a [guard](contract-grammar.md#routes), whichever way the app signs people in. While `signedIn` is false, the guard opens `login` instead. A refused screen draws nothing and makes no request. To also send a signed-in person away from `login`, give it the opposite guard, `when !signedIn else redirect notes`.
 
 ```contract
 routes nav:
@@ -146,7 +146,7 @@ Contract stays the same as with a browser. `exactSignIn()` opens a dialog that a
 - `scopes` is optional. `callback` and the other browser settings are refused.
 - A refused password answers with the code `invalid_credentials`. Each `exactSignIn()` asks again.
 - The host sends the [standard form request](https://www.rfc-editor.org/rfc/rfc6749#section-4.3.2) with `grant_type=password`, `client_id`, `username`, `password` and any `scope`. It cannot send JSON or extra headers. The service must accept `grant_type=refresh_token` at the same endpoint, and its answers must name the [issuer and subject](#what-the-token-endpoint-returns).
-- The other limits of Linux account apps apply: the token endpoint is `/oauth/token` at the issuer, and the only API request is `GET <issuer>/api/me`.
+- The other limits of Linux account apps apply: the token endpoint is at the issuer, and the only API request is a `GET` of one address there, such as `<issuer>/api/me`, that answers `{"subject": …}`.
 - `exact check` refuses `"password"` for iOS, macOS, Android and Windows. A web build works if `auth.web` names a [cookie session](#use-an-account-server).
 
 ## Read the account
@@ -461,7 +461,7 @@ the signed-in account. Pass `account.subject` to its source and start its gate
 with the state of the account. Read both from one `exactAccount()` that has no
 `when`:
 
-```contract
+```text
 type Account = { subject: string, state: string }
 source messages(reader: string) -> string:
   url "https://api.example.com/readers/{reader}/messages"

@@ -1,7 +1,6 @@
 //! Conservative initial flow shape for opt-in variable-size collections: a
 //! block list scrolls vertically; a flex row scrolls horizontally, CSS's
 //! carousel (LLP 1070 H2).
-use super::scroll_bounds::{flex_bounds, is_keyword, limits_height};
 use super::{err, tags, values::numeric_literal, LowerError, Lowerer};
 use contract_syntax::{Attr, BinOp, Expr, IdCarrier, Node, Span, TemplatePart};
 use contract_types::{Scope, Ty};
@@ -912,18 +911,8 @@ impl Lowerer<'_> {
         }
         let row = row_list(attrs);
         self.collection_axis(attrs, row, span, scope)?;
-        // Computed bounds are checked by the bake's measured-layout lint.
-        // Merely spelling `auto` or a non-growing flex is not a bound. `max-height="none"`
-        // asks for a list that scrolls with the page, which the web windows.
-        if !row
-            && !flex_bounds(attrs)
-            && !attrs.iter().any(|a| match a.name.as_str() {
-                "height" => limits_height(&a.value),
-                "max-height" => limits_height(&a.value) || is_keyword(&a.value, "none"),
-                _ => false,
-            })
-        {
-            return err("lower-collection-unbounded", "a virtualized list needs height, max-height, or flex constraining its vertical scrollport", span);
+        if !row {
+            crate::scroll_bounds::check_collection(attrs, self.cx.shortcut_platform, span)?;
         }
         // A class's rows are its literals: a percentage there is refused too.
         let mut own = attrs.to_vec();

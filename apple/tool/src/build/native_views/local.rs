@@ -56,7 +56,7 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
-    /// A tap on a reminder can open a page.
+    /// A notification tap can open a page.
     pub(in crate::build) reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
@@ -104,6 +104,11 @@ pub fn shows_definitions(plan: &Plan) -> bool {
     plan.modules
         .iter()
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
+}
+
+/// Whether a linked provider calls the HTML sanitizer of the engine archive.
+pub fn writes_clipboard_html(plan: &Plan) -> bool {
+    local::sanitizes_clipboard(plan, local::clipboard::WRITE_HTML)
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
@@ -410,7 +415,12 @@ fn resolve_packages(
                 if level == local::maps::Level::Camera {
                     bindings.push_str("typealias MapSurface = MapCamera\n");
                 } else if !level.has_points() {
-                    bindings.push_str("typealias MapSurface = MapLayers\n");
+                    let name = if level.has_user() {
+                        "MapContent"
+                    } else {
+                        "MapSurface"
+                    };
+                    writeln!(bindings, "typealias {name} = MapLayers").unwrap();
                 }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
@@ -555,6 +565,7 @@ fn resolve_packages(
         }
         result.receipt = Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
     }
+    result.reminder_paths |= result.push_notifications();
     Ok(result)
 }
 
@@ -761,21 +772,32 @@ impl Packages {
     pub(in crate::build) fn link_notifications(
         &self,
         sandbox: bool,
+        plan: &Plan,
+        quiet: bool,
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
         let folder = root().join("modules/packages/notifications/swift");
+        if self.push_notifications() {
+            let environment = if sandbox { "sandbox" } else { "production" };
+            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
+            sources.push(folder.join("PushDelegate.swift"));
+            sources.push(folder.join("PushPresentation.swift"));
+            writeln!(registry, "let exactQuietPushWhenShown = {quiet}").unwrap();
+            let fallback = plan
+                .routes
+                .iter()
+                .position(|r| r.notfound)
+                .map_or_else(|| "nil".into(), |i| (i + 1).to_string());
+            writeln!(registry, "let exactPushRoutes = {}", plan.router.is_some()).unwrap();
+            writeln!(registry, "let exactPushNotFound: UInt32? = {fallback}").unwrap();
+        }
         if self.reminder_paths {
             sources.push(folder.join("ReminderTap.swift"));
             // `ModuleLaunch.swift` has the one launch method of the app delegate.
             if !self.launches() {
                 sources.push(folder.join("ReminderLaunch.swift"));
             }
-        }
-        if self.push_notifications() {
-            let environment = if sandbox { "sandbox" } else { "production" };
-            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
-            sources.push(folder.join("PushDelegate.swift"));
         }
     }
 
@@ -1207,6 +1229,11 @@ impl Packages {
             registry.push_str("@_exported import ExactAppModules\n");
         }
         for provider in &self.providers {
+            // The C interface of the package's Rust, which the app's engine archive links.
+            let headers = provider.directory.with_file_name("swift/include");
+            if !local::app_owned(&provider.package) && headers.is_dir() {
+                search.extend(["-I".into(), headers.display().to_string()]);
+            }
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];
@@ -1236,6 +1263,16 @@ impl Packages {
             let glue = ctx.out.join(format!("{name}Bindings.swift"));
             fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
             let mut files = provider.sources.clone();
+            if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
+            {
+                for file in &mut files {
+                    let name = file.file_name().unwrap().to_string_lossy();
+                    if let Some(source) = local::maps::under_user(&name) {
+                        *file = ctx.out.join(&*name);
+                        fs::write(file, source).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)
                 .map_err(readable)

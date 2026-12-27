@@ -70,6 +70,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::select_wheel,
+        site: |sites| sites.select_wheel,
+        message: "cannot show a select as a wheel. Remove `appearance=\"-exact-wheel\"` to show the menu",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::slider_thumbless,
         site: |sites| sites.slider_thumbless,
         message: "does not support `-exact-thumbless`. Remove `appearance` from this range",
@@ -261,10 +267,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
-        "ios" | "macos" | "android" | "web" => {
-            "always show the button that pastes, and call `readText` from it"
-        }
+        "android" | "web" => "always show the button that pastes, and call `readText` from it",
         "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
+        // iOS and macOS answer every call.
         _ => return None,
     };
     let copy = match target {
@@ -272,13 +277,13 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML | WRITE_URL, "web" | "linux") | (CHANGES, "linux") => return None,
-        (WRITE_HTML, "android") | (HAS_WEB_URL, "ios" | "macos") => return None,
+        (WRITE_HTML, "android" | "linux" | "web") => return None,
+        (WRITE_URL, "linux" | "web") | (CHANGES, "linux") => return None,
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML, _) => ("Android, Linux and the web", copy),
-        (WRITE_URL, _) => ("Linux and the web", copy),
-        (CHANGES, _) => ("Linux", paste),
+        (WRITE_HTML, _) => ("iOS, macOS, Android, Linux and the web", copy),
+        (WRITE_URL, _) => ("iOS, macOS, Linux and the web", copy),
+        (CHANGES, _) => ("iOS, macOS and Linux", paste),
         _ => return None,
     };
     let yet = match target {
@@ -311,7 +316,7 @@ pub(crate) fn option_refusals<'a>(
                 (option, "ios") if local::media::VIDEO_OPTIONS.contains(&option) => "it works on Android. iOS records with the front camera at 640 × 480 until `stopVideoRecording`".into(),
                 (option, _) if local::media::VIDEO_OPTIONS.contains(&option) => return None,
                 (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
-                (EXPIRES_IN, "ios") => "Exact cannot set an expiry on iOS yet".into(),
+                (EXPIRES_IN, "ios") => return None,
                 (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),
                 (SENSITIVE, "ios" | "macos") => format!("Exact cannot mark a copy as sensitive on `{target}` yet. It works on Android. It has no effect on Linux, Windows and the web"),
                 _ => return None,
@@ -389,28 +394,6 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
             )
         })
         .collect()
-}
-
-pub(crate) fn map_user_refusal(
-    plan: &Plan,
-    target: &str,
-    sources: Option<&Sources>,
-) -> Option<CompileError> {
-    if !matches!(target, "ios" | "macos" | "android") || !local::maps::Level::of(plan).has_user() {
-        return None;
-    }
-    let span = sources
-        .and_then(|s| s.map_view()?.map_user)
-        .unwrap_or_default();
-    let error = name_error(
-        "contract-view-prop",
-        format!("`map-user` needs the web. On `{target}`, show the position with a `map-marker`. Use `if page.platform == \"web\":` with the resource `page = exactPage()` to draw `map-user` only on the web."),
-        span,
-    );
-    Some(match sources {
-        Some(sources) => sources.resolve(error),
-        None => error,
-    })
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {

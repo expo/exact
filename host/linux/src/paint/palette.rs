@@ -186,7 +186,7 @@ impl Palette {
 
     /// The colour that fills a picture's shape. High contrast shows a tint in the colour
     /// that it gives to text, and leaves a transparent one transparent.
-    pub(super) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
+    pub(crate) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
         let role = role.and_then(|id| exact_scene::ColourRole::of(id.into()));
         let light_or_dark = |pair| self.pick(pair);
         let accent = self.accent.map(light_or_dark);
