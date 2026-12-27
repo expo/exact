@@ -177,6 +177,15 @@ pub(super) struct Message {
     pub text: String,
     _place: Place,
 }
+#[cfg(all(test, feature = "origin"))]
+impl Message {
+    pub fn new(text: &str) -> Self {
+        let inbox = Arc::<Inbox>::default();
+        inbox.state().said = 1;
+        let (text, _place) = (text.into(), Place(inbox));
+        Self { text, _place }
+    }
+}
 
 /// Draws until the window closes `inbox`, or answers why the surface ended before.
 pub(super) fn run(

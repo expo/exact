@@ -849,6 +849,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.menu_interactions || (hooks.hrefs && hooks.drag_links) => [include_str!("../../../swift/LinkPreview.swift")];
+        hooks.file_drops => [include_str!("../../../motion/FileDropFilter.swift")];
         drag || hooks.file_drops => [include_str!("../../../motion/LocalTransfer.swift")];
         drag => [
             include_str!("../../../swift/LinkOffer.swift"),
