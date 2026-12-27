@@ -126,9 +126,14 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
+        (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (streams, "exact_event_streams"),
+        (
+            super::streams::sockets(&plan.event_streams),
+            "exact_socket_streams",
+        ),
         (plan.tier2, TIER2_TEXT),
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
@@ -185,6 +190,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.uikit.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
             (plan.title_segments, "exact_title_segments"),
+            (plan.uikit.shared_elements, "exact_shared_elements"),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.uikit.arrangement, "exact_arrangement"),
@@ -252,6 +258,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
         (true, "exact_title_segments"),
+        (true, "exact_shared_elements"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
         (true, "exact_button_subtitles"),
@@ -303,6 +310,7 @@ pub(super) fn ios_dynamic_recipe(
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),
+        (host.config.app_secrets, "exact_app_secrets"),
     ]));
     catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
@@ -363,6 +371,7 @@ pub struct UIKitFeatures {
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
     pub(super) leading_titles: bool,
+    pub(super) shared_elements: bool,
     pub(super) shortcut_rows: bool,
     pub(super) press_detail: bool,
     pub(super) arrangement: bool,
@@ -454,6 +463,8 @@ pub struct CoreArchivePlan {
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
+    /// The bytecode keeps secrets, so the session links the Keychain store.
+    pub app_secrets: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     /// The rows of `event_streams`, from `Manifest::native_streams`.

@@ -358,6 +358,8 @@ pub(super) struct SwiftHooks {
     pub spring_links: bool,
     /// A route names the element that its page grows out of.
     pub route_zoom: bool,
+    /// An element flies between a page and the page beneath it.
+    pub shared_elements: bool,
     pub drag_links: bool,
     pub local_drops: bool,
     pub images: bool,
@@ -656,7 +658,7 @@ impl SwiftHooks {
             scroll = swift(row_reveal, "RowRevealScroll", "EndRevealScroll");
         }
         if !self.row_recycle {
-            if end_reveal {
+            if self.scroll && self.owner.element_scroll {
                 out.push_str(include_str!("../../../swift/ScrollInterruption.swift"));
             } else if self.snap {
                 *out += "extension SessionView: UIScrollViewDelegate {\n";

@@ -123,12 +123,11 @@ than the beta still needs that reason answered.
   names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
-- **Compile-time selection of `page.platform` outside views and derives** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
-  value in a view or a derive: a named target leaves out what it never shows. Target
-  admission still covers both arms of an `if` in an action, a comparison passed as a
-  prop, and the images and packages of an arm that is left out. Web, Android,
-  iOS and macOS admission pass over a `share` that only another host reaches.
+- **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
+  The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
+  value, and the images and packages that only those arms use: a named target leaves
+  out what it never shows or runs. A comparison passed as a prop, a widget, a live
+  activity and a watch app keep both arms.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -169,7 +168,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. Android and the web draw the points of a GeoJSON file in clusters. iOS and macOS refuse them for now. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
 - **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -434,6 +433,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
+  The same waiver covers declared WebSocket streams on iOS and macOS.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 

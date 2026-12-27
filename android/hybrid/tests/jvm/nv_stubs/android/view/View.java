@@ -96,7 +96,9 @@ public class View {
     public void setSystemUiVisibility(int flags) { systemUiVisibility = flags; }
     public android.os.IBinder getWindowToken() { return null; }
     public void getLocationInWindow(int[] out) { getLocationOnScreen(out); }
-    public android.graphics.drawable.Drawable getBackground() { return null; }
+    private android.graphics.drawable.Drawable background;
+    public android.graphics.drawable.Drawable getBackground() { return background; }
+    public void setBackground(android.graphics.drawable.Drawable value) { background = value; }
     public void setBackgroundColor(int color) {}
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
@@ -106,7 +108,13 @@ public class View {
             setSizeForTest(lp.width, lp.height);
         }
     }
-    public int getLayoutDirection() { return 0; }
+    private int layoutDirection;
+    public int getLayoutDirection() { return layoutDirection; }
+    public void setLayoutDirection(int value) { layoutDirection = value; }
+    private boolean accessibilityHeading;
+    public boolean isAccessibilityHeading() { return accessibilityHeading; }
+    public void setAccessibilityHeading(boolean value) { accessibilityHeading = value; }
+    public void setMinimumHeight(int value) {}
     public int getWidth() { return width; }
     public int getHeight() { return height; }
     public void setPositionForTest(int x, int y) {

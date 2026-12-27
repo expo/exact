@@ -21,6 +21,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-bundle-version",
         features::host_facts::reads_bundle_version,
     ),
+    ("--has-button-value", features::button_value),
     ("--has-caret-color", |plan| {
         plan.bindings
             .iter()
@@ -45,6 +46,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),
     ("--has-field-sizing", link::plan_uses_growing_textarea),
+    ("--has-focus-pairs", link::plan_uses_focus_pairs),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
     ("--has-frame-tabs", link::reader::tabs),
@@ -83,6 +85,12 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-motion-transaction",
         features::uses_motion_transaction,
     ),
+    ("--has-option-groups", |plan| {
+        features::option_groups(plan).next().is_some()
+    }),
+    ("--has-option-lines", |plan| {
+        features::option_lines(plan).next().is_some()
+    }),
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),

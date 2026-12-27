@@ -171,6 +171,7 @@ macro_rules! selection_flags {
                 $(add(concat!("core.", stringify!($core)), *$core);)*
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
+                add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
                 add("video_ticks", self.archive_plan.playback.video_ticks);
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);
@@ -249,6 +250,7 @@ selection_flags! {
         app_http: true,
         app_upload: true,
         app_download: true,
+        app_secrets: false,
         app_modules: false from app_modules,
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
@@ -261,7 +263,7 @@ selection_flags! {
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
-        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels]),
+        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),

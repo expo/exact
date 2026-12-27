@@ -33,14 +33,32 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     if matches!(target, "ios" | "macos") {
         for (index, node) in plan.nodes.iter().enumerate() {
             let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
-            if let Some(id) = node.bindings.iter().find(shared) {
-                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                let mut message = "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".to_string();
-                if node.node_type == NodeType::Text as u8 {
-                    message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
+            let Some(id) = node.bindings.iter().find(shared) else {
+                continue;
+            };
+            let text = node.node_type == NodeType::Text as u8;
+            let message = if target == "ios" {
+                let page = |parent| {
+                    exact_core_plan::node_bindings(plan, &plan.node(parent))
+                        .any(|b| b.is_prop(PropId::NavigationKey))
+                };
+                if plan.router.is_some()
+                    && exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
+                        .into_iter()
+                        .any(page)
+                {
+                    continue;
                 }
-                uses.push((site, message));
+                "iOS moves a `sharedElement` only between two screens of a stack. On one screen the element shows in its new place at once."
+            } else {
+                "macOS shows a `sharedElement` in its new place at once."
+            };
+            let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+            let mut message = message.to_string();
+            if text {
+                message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
             }
+            uses.push((site, message));
         }
     }
     let reader = match target {
@@ -723,6 +741,11 @@ impl SourceMap {
         &self.sites.event_fields
     }
 
+    /// What the source says about the files that links drag.
+    pub fn drag_paths(&self) -> &[contract_lower::DragPath] {
+        &self.sites.drag_paths
+    }
+
     /// The `fn` bodies that the plan holds in place of calls.
     pub fn expansions(&self) -> &contract_lower::Expansions {
         &self.sites.expansions
@@ -747,6 +770,10 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        for (name, message) in crate::module_targets::clipboard_option_refusals(full, target) {
+            let span = crate::module_targets::import(map.parts().1, name).unwrap_or_default();
+            errors.push(refusal("contract-module-target-unsupported", span, message));
+        }
         if let Some(span) = sites
             .return_default
             .filter(|_| !matches!(target, "ios" | "macos"))
@@ -816,6 +843,7 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(crate::module_targets::drag_file_refusals(target, sites));
         // A browser moves its own keyboard, so a shared editor needs no change there.
         if let Some(span) = sites
             .textarea_dismissal
@@ -1069,10 +1097,11 @@ impl SourceMap {
                 ));
             }
         }
-        if let Some(read) = sites.event_fields.get("FocusEvent.within") {
+        let within = sites.event_fields.get("FocusEvent.within");
+        if let Some(read) = within.filter(|_| !matches!(target, "android" | "linux")) {
             errors.push(refusal(
                 "focus-within-target", read.first,
-                format!("`{target}` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web."),
+                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`."),
             ));
         }
         if let Some(span) = sites.section_reorder {

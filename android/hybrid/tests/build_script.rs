@@ -755,6 +755,7 @@ has_pan=0
 has_route_sheets=0
 has_native_views=0
 has_local_calls=0
+has_clipboard_html=0
 has_color_scheme=0
 has_accent_color=0
 has_head=0
@@ -1036,6 +1037,11 @@ echo "$f"
             "keyboard/KeySurface.kt",
         ),
         (
+            "FocusPairsStub.kt",
+            "has_focus_pairs",
+            "fields/FocusPairs.kt",
+        ),
+        (
             "ShortcutsStub.kt",
             "has_key_shortcuts",
             "keyboard/Shortcuts.kt",
@@ -1199,6 +1205,8 @@ printf '%s' "$rustflags""#
         "--has-sizing-titles",
         "--has-select",
         "--has-live-options",
+        "--has-option-groups",
+        "--has-option-lines",
         "--has-toggles",
         "--has-slider",
         "--has-pull-refresh",
@@ -1215,6 +1223,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
             "--cfg exact_live_options ",
+            "--cfg exact_option_groups ",
+            "--cfg exact_option_lines ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
