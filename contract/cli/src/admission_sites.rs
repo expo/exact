@@ -973,7 +973,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field",
                 span,
-                "`android` draws inline atoms in a `text` that is not inside another, and in a `textarea` without `markup=\"markdown\"` or `atompress`. Move the `text` out or remove those from the `textarea`, or remove `atoms` and `atomFaces` to show the source.".into(),
+                "`android` draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`.".into(),
             ));
         }
         if matches!(target, "ios" | "macos" | "android") {
