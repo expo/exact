@@ -489,6 +489,13 @@ component App:
         scroll flex=1:
           text "body"
 ---
+== lower-view-no-height
+component App:
+  view:
+    column flex=1:
+      text "Results"
+      result-rows width="100%" flex=1
+---
 == lower-row-above-tabs
 routes nav:
   tab home "/"
@@ -593,6 +600,16 @@ component App:
   view:
     column width=120 padding=8:
       text "Hello"
+---
+== lower-saved-size
+type Entry = {
+  id: string,
+  text: string,
+}
+component App:
+  state journal: Entry[] = [] persist
+  view:
+    text "Journal"
 ---
 == lower-unheard-failure
 type Sent = { ok: bool }

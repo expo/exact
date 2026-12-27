@@ -85,6 +85,8 @@ mod sizes;
 pub mod sounds;
 #[cfg(exact_rust_sources)]
 mod sources;
+#[cfg(exact_event_streams)]
+mod streams;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -226,6 +228,10 @@ pub const AX_VALUE_MAX: u32 = 1_000_000;
 
 #[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
 mod clipboard;
+
+/// The linked `writeHtml` calls the package's sanitizer through JNI.
+#[cfg(all(target_os = "android", feature = "clipboard-html"))]
+use exact_pkg_clipboard as _;
 
 type ActiveEngine = core_engine::CoreEngine;
 

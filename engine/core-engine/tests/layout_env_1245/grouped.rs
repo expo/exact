@@ -1062,9 +1062,13 @@ mod footers;
 mod labels;
 #[path = "grouped/looks.rs"]
 mod looks;
+#[path = "grouped/optional_footer.rs"]
+mod optional_footer;
 #[path = "grouped/route_scroll.rs"]
 mod route_scroll;
 #[path = "grouped/system.rs"]
 mod system;
+#[path = "grouped/titles.rs"]
+mod titles;
 #[path = "grouped/windowed.rs"]
 mod windowed;

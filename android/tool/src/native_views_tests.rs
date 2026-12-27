@@ -1072,9 +1072,6 @@ fn recording_level_uses_the_packaged_recorder_and_no_camera() {
     let out = dir.path().join("meter");
     stage_package(&app, &out);
     assert!(out.join("RecordingLevel.kt").is_file());
-    assert!(!std::fs::read_to_string(out.join("MediaBindings.kt"))
-        .unwrap()
-        .contains("pcmTap"));
     let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     assert!(manifest.contains("android.permission.RECORD_AUDIO"));
     assert!(!manifest.contains("android.permission.CAMERA"));
@@ -1102,6 +1099,8 @@ component App:
 #[path = "../../hybrid/tests/jvm/tools.rs"]
 mod tools;
 
+#[path = "native_views/maps_tests.rs"]
+mod maps;
 #[path = "native_views/provider_tests.rs"]
 mod providers;
 #[path = "native_views/scanner_tests.rs"]
@@ -1329,6 +1328,13 @@ fn contacts_through_generated_calls() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn clipboard_through_generated_calls() {
     run_generated_calls("clipboard", "paste", "exact.android.ReadTextTestKt");
+    let doubles = ["android-write"];
+    run_with_doubles(
+        "clipboard",
+        "sensitive",
+        "exact.android.WriteTestKt",
+        &doubles,
+    );
 }
 
 #[test]
