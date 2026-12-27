@@ -404,7 +404,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .map(|s| s.try_string())
                     .transpose()
             };
-            let value = if kind == exact_scene::Kind::Field {
+            let value = if matches!(kind, exact_scene::Kind::Field | exact_scene::Kind::Date) {
                 text(PropId::List)
             } else {
                 match row.properties.string(StringProperty::SemanticTag) {

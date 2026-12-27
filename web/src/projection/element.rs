@@ -335,6 +335,10 @@ pub(super) fn open(
         page.region_site(site, &suffix);
     }
     let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
+    attrs.push_if(
+        crate::text_fit::wraps(plan, site.0 as usize, &plan.node(site)),
+        &props::html_attribute(crate::text_fit::ATTRIBUTE, ""),
+    );
     let part = grouped::part(plan, site.0 as usize);
     let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
     if styles::svg_region(node.node_type) {

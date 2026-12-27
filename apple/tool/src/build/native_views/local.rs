@@ -685,6 +685,25 @@ enum Composition<'a> {
 }
 
 impl Packages {
+    pub(crate) fn check_widget_product(&self, manifest: &contract::Manifest) -> Result<(), String> {
+        if let Some(name) = crate::build::widgets::own::product(manifest) {
+            self.graph.widget(name)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::build) fn attach_widget_product(
+        &self,
+        name: &str,
+        ctx: &Build<'_>,
+        args: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let mut graph = self.graph.widget(name)?;
+        let search = graph.build(ctx, &self.lock, args)?;
+        args.extend(search);
+        graph.copy_bundles(ctx.resources)
+    }
+
     pub(in crate::build) fn ios_entitlements(
         &self,
         manifest: &contract::Manifest,

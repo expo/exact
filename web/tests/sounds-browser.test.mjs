@@ -89,7 +89,7 @@ component Pad:
     // A page pays for loops only when its app writes `loop=`.
     expect(played.html).not.toContain('OfflineAudioContext');
     expect(publish(guarded('playSound("assets/pulse.wav", loop=page.platform == "web")'),'looped').html).toContain('OfflineAudioContext');
-    expect(publish(guarded('playSound(page.platform == "ios" ? "assets/other.wav" : "assets/pulse.wav")'),'chosen').wavs)
+    expect(publish(guarded('playSound(performanceNow() < 0 ? "assets/other.wav" : "assets/pulse.wav")'),'chosen').wavs)
       .toContain('other');
     expect(publish(guarded('playSounds([])'),'listed').wavs).toEqual(['other','pulse','unused']);
     const result = check(source);
@@ -345,6 +345,104 @@ component App:
   }
 },60000);
 
+for (const key of ['id', 'url']) test(`a loop goes on under a sheet that its page asks for, where the ${key} is the key`, async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-asked-')), out = join(app, 'site');
+  let server;
+  try {
+    mkdirSync(join(app,'assets'));
+    copyFileSync(join(import.meta.dir,'../../semantics/corpus/actions/assets/tick.wav'),join(app,'assets/hum.wav'));
+    writeFileSync(join(app,'app.json'), '{"name":"Asked","app":{"name":"Asked","id":"dev.exact.asked"}}');
+    // `declared` is a modal route. `asked`, `mode` and `flat` ask for another presentation than theirs.
+    const source = `sound "assets/hum.wav"
+routes nav:
+  home "/":
+    song "/song"
+    declared "/declared" modal
+    asked "/asked"
+    mode "/mode"
+    flat "/flat" modal
+component App:
+  state sheet = true
+  action loop:
+    playSound("assets/hum.wav", loop=true)
+  action change:
+    sheet = !sheet
+  action open(path: string):
+    nav = push(nav, path)
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).${key}}\` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=\`\${e.${key}}\` navigationPresentation=(e.name == "asked" ? "modal" : e.name == "mode" && sheet ? "modal" : e.name == "flat" ? "push" : "") background-color="white" position="absolute" inset=0:
+          button "Loop" press=loop
+          button "Change" press=change
+          button "Song" press=open("/song")
+          button "Declared" press=open("/declared")
+          button "Asked" press=open("/asked")
+          button "Mode" press=open("/mode")
+          button "Flat" press=open("/flat")
+          button "Back" id="back" press=leave
+`;
+    const publish = (source, out) => {
+      writeFileSync(join(app,'app.contract'), source);
+      const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',app,'--out',out,'--json']);
+      expect(build.exitCode, build.stdout.toString()).toBe(0);
+      return readFileSync(join(out,'index.html'),'utf8');
+    };
+    // A page names its visit only in an app that repeats a sound.
+    expect(publish(source.replace(', loop=true',''), join(app,'once'))).not.toContain('data-exact-visit');
+    expect(publish(source, out)).toContain('data-exact-visit');
+    server = Bun.serve({hostname:'127.0.0.1',port:0,fetch(req) {
+      const path = new URL(req.url).pathname;
+      return path.includes('.') ? new Response(Bun.file(join(out,path)))
+        : new Response(Bun.file(join(out,'index.html')), {headers:{'content-type':'text/html'}});
+    }});
+    const page = await shared.newPage();
+    page.setDefaultTimeout(5000);
+    await page.addInitScript(() => {
+      globalThis.sounding = 0;
+      const {start,stop} = AudioBufferSourceNode.prototype;
+      AudioBufferSourceNode.prototype.start = function(...args) { sounding++; return start.apply(this,args); };
+      AudioBufferSourceNode.prototype.stop = function(...args) { sounding--; return stop.apply(this,args); };
+    });
+    await page.goto(server.url.href);
+    const press = name => page.getByRole('button',{name,exact:true}).last().click();
+    const playing = async (count, why) => {
+      await page.waitForFunction(count => globalThis.sounding===count, count).catch(() => {});
+      expect(await page.evaluate(() => globalThis.sounding), why).toBe(count);
+    };
+    for (const sheet of ['Declared','Asked','Mode']) {
+      await press('Loop');
+      await playing(1, sheet);
+      await press(sheet);
+      await playing(1, `under ${sheet}`);
+      // What the sheet starts ends with it.
+      await press('Loop');
+      await playing(2, `in ${sheet}`);
+      await press('Back');
+      await playing(1, `after ${sheet}`);
+      await press('Song');
+      await playing(0, 'behind a page');
+      await press('Back');
+    }
+    await press('Loop');
+    await press('Flat');
+    await playing(0, 'behind a modal route that asks to be a page');
+    await press('Back');
+    // A sheet that becomes a page covers the one beneath.
+    await press('Loop');
+    await press('Mode');
+    await playing(1, 'under a sheet');
+    await press('Change');
+    await playing(0, 'behind a sheet that became a page');
+    await page.close();
+  } finally {
+    server?.stop(true);
+    rmSync(app,{recursive:true,force:true});
+  }
+},60000);
+
 // Run the player alone against a clock that the test sets and files that the test delivers.
 async function player(browser, loops = false) {
   const page = await browser.newPage();
@@ -397,8 +495,8 @@ const playerSource = readFileSync(process.env.EXACT_SOUND_PLAYER ?? join(import.
 // The publisher keeps one side of each alternative.
 const select = (source, name, yes) => source.replace(
   new RegExp(`/\\*${name}\\{\\*/([^]*?)/\\*\\}else\\{\\*/([^]*?)/\\*\\}${name}\\*/`,'g'), yes ? '$1' : '$2');
-// `loop-modal` lies inside `loop-routes`, and that inside `loop`.
-const oneRoute = select(select(playerSource,'loop-modal',false),'loop-routes',false);
+// `loop-asked` and `loop-modal` lie inside `loop-routes`, and that inside `loop`.
+const oneRoute = ['loop-asked','loop-modal','loop-routes'].reduce((source,name) => select(source,name,false),playerSource);
 const unlock = async page => {
   await page.mouse.click(5,5);
   await page.evaluate(async () => { open(); await settle(); log.length = 0; drops = 0; });

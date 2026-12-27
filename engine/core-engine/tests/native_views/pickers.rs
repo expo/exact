@@ -477,3 +477,53 @@ fn events_queued_before_a_picker_locks_are_dropped() {
         }
     }
 }
+
+#[test]
+fn date_suggestions_follow_the_list_without_changing_the_day() {
+    let plan = contract::compile(r#"component App:
+  state day = "2026-03-08"
+  state restricted = true
+  state history: string[] = ["2026-03-08", "2026-03-12"]
+  action add:
+    history = ["2026-03-08", "2026-03-12", "2026-03-15"]
+    restricted = false
+  view:
+    column:
+      input type="date" bind=day list="sessions" -exact-list-only=restricted aria-label="Day" testId="day"
+      datalist id="sessions" testId="list":
+        for d in history key=d:
+          option value=d
+      button "Add" press=add testId="add"
+"#).unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["day", "list", "add"]);
+    let [day, list, add] = ids[..] else {
+        unreachable!()
+    };
+    for count in [2, 3] {
+        for id in [day, list] {
+            assert_eq!(
+                scene.row::<exact_scene::Suggestion>(id).unwrap().1,
+                "sessions"
+            );
+        }
+        assert_eq!(scene.row::<exact_scene::Text>(day).unwrap().1, "2026-03-08");
+        let options = &scene.item(list).unwrap().children;
+        assert_eq!(options.len(), count);
+        let last = scene
+            .row::<exact_scene::Label>(*options.last().unwrap())
+            .unwrap();
+        let flags = scene
+            .row::<exact_scene::FormControl>(day)
+            .map_or(0, |r| r.0.flags);
+        if count == 2 {
+            assert_eq!(last.1, "2026-03-12");
+            assert_eq!(flags, 1 << 5);
+            assert_eq!(engine.post(Event::Press { node: add }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        } else {
+            assert_eq!(last.1, "2026-03-15");
+            assert_eq!(flags, 0);
+        }
+    }
+}

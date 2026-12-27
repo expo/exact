@@ -118,6 +118,7 @@ TextSelectionStubKt.class
 TileReorderStubKt.class
 TimePickerStubKt.class
 TogglesStubKt.class
+VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
 VideoPictureStubKt.class

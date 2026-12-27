@@ -96,7 +96,7 @@ impl SessionArchive {
             app_secrets: false,
             select_control: crate::selection::select_control(plan, false, false),
             live_options: exact_core_plan::select_mounts(plan).next().is_some(),
-            suggestions: exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
+            suggestions: crate::selection::suggestions(plan),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),

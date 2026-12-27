@@ -378,18 +378,11 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
 
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
-fn beside_drawing(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissionRefusal> {
+fn beside_data_drawers(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissionRefusal> {
     if !local::has_calls(plan) && !local::has_views(plan) {
         return Vec::new();
     }
-    let keys: Vec<_> = manifest
-        .rust_drawing_keys()
-        .map(|key| format!("`{key}`"))
-        .collect();
-    let drawing = match keys.is_empty() {
-        true => "each `canvas` that `data/` draws".into(),
-        false => format!("{} from app.json", keys.join(" and ")),
-    };
+    let drawing = "each `canvas` that `data/` draws";
     let refusal = |key: &str, what: String, package| {
         let package = modules::provider_interface(plan.str(package));
         let guidance = if manifest.linked_locals().any(|id| id == package) {
@@ -400,7 +393,7 @@ fn beside_drawing(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissio
         IosAdmissionRefusal {
             key: Some(key.into()),
             message: format!(
-                "{what} from `{package}` requires a standalone UIKit app without Rust drawing."
+                "{what} from `{package}` cannot run in the Canvas session that links drawers from `data/`."
             ),
             guidance: Some(guidance),
             ..Default::default()
@@ -749,8 +742,8 @@ pub fn check_ios_plan(
             exact_module_schema::local::standalone_ios_refusals(plan)
                 .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
         );
-    } else if !standalone {
-        refusals.extend(beside_drawing(plan, &manifest));
+    } else if canvas {
+        refusals.extend(beside_data_drawers(plan, &manifest));
     }
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
@@ -900,7 +893,8 @@ pub fn check_ios_plan(
         {
             refusals.push(app_error(Some("protocol_handlers".into()), message, None));
         }
-    } else if !requests.hatches.is_empty()
+    } else if build::widgets::own::product(&manifest).is_some()
+        || !requests.hatches.is_empty()
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
         || manifest.json["share_target"]["claim"] == "acknowledged"
@@ -912,6 +906,13 @@ pub fn check_ios_plan(
         match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
         {
             Ok(mut packages) => {
+                if let Err(message) = packages.check_widget_product(&manifest) {
+                    refusals.push(app_error(
+                        Some("widgetBundle.product".into()),
+                        message,
+                        None,
+                    ));
+                }
                 if let Err(message) = packages.select_share_claim(plan, &manifest.json, is_origin) {
                     refusals.push(app_error(Some("share_target.claim".into()), message, None));
                 }
@@ -1407,7 +1408,7 @@ pub(crate) fn check_product(
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
     if let Some(manifest) = drawing {
-        scene.refusals.extend(beside_drawing(plan, manifest));
+        scene.refusals.extend(beside_data_drawers(plan, manifest));
     }
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
