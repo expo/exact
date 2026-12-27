@@ -15,7 +15,11 @@
 //! A document that a guard refuses is empty by then. It opens the page that the guard names as a
 //! document of its own.
 //! A document loads its own routes before activation.
+//! A change of login does not wait for a view: the old login's page and requests end at once. The
+//! page then draws without the view (`turn.bare`) until it arrives, and tries a failed fetch
+//! again each second (`view-late.js`).
 use super::data_library::{read, splice, through};
+use crate::control_emission::pick;
 use crate::{census::Census, plan::Plan};
 use exact_plan::{Opcode as O, RegionKind, Stdlib, StrId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,7 +32,7 @@ pub(super) const ARM_EXPORT: &str = "export function regionArm($a){";
 pub(super) const ARM_BYTES: usize = 1_024;
 const HEAD: &str = "function regionLibrary($c){";
 /// The names the moved views add to the library and read from the runtime module.
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 16] = [
     "regionTurn",
     "regionWait",
     "regionArm",
@@ -42,6 +46,9 @@ const NAMES: [&str; 13] = [
     "regionTurns",
     "regionSeen",
     "regionFailed",
+    "regionBare",
+    "regionLate",
+    "regionFill",
 ];
 
 pub(super) const GROUP: &str = "$group:";
@@ -456,6 +463,7 @@ pub(super) fn split(
         return Ok(None);
     }
     let blur = declares.contains_key("routeBlur");
+    let login = crate::admission::auth::declared(plan);
     let fields = a.context_fields(&declares, &context);
     let mut out = if plan.facts.route_options.client_shell {
         "function regionLibrary(regionModule,$c){".to_owned()
@@ -465,9 +473,11 @@ pub(super) fn split(
     for (i, s) in a.statements.iter().enumerate() {
         if let Some(route) = stubs.get(&i) {
             out.push_str(&format!(
-                "function {0}(...a){{return regionArm({1}).{0}(...a)}}",
+                "function {0}(...a){{return regionArm({1}){2}.{0}(...a){3}}}",
                 s.names[0],
-                crate::resource::quote(route)
+                crate::resource::quote(route),
+                pick(login, "?"),
+                pick(login, "??[]"),
             ));
             continue;
         }
@@ -478,7 +488,10 @@ pub(super) fn split(
             let failed = include_str!("view-failed.js");
             out.extend(failed.lines().map(str::trim));
             let guards = !plan.route_guards.is_empty();
-            if blur || guards {
+            if login {
+                out.push_str(include_str!("view-late.js"));
+            }
+            if blur || guards || login {
                 // A guarded visit can outlive a session change even without a field.
                 // Capture clears the old wait before the entry listener installs the new one.
                 let retry = include_str!("blur-retry.js");
@@ -486,6 +499,7 @@ pub(super) fn split(
                 // The start of a guarded shell attaches these listeners after its question.
                 let asked = guards && plan.facts.route_options.client_shell;
                 let retry = crate::routes::select_template(&retry, "asked", asked);
+                let retry = crate::routes::select_template(&retry, "login", login);
                 out.push_str(&crate::routes::select_template(&retry, "guards", guards));
             } else {
                 // `turn.reads` belongs to one wait (LLP 1172.007.001 D3).
@@ -505,8 +519,15 @@ pub(super) fn split(
             out.push_str(concat!(
                 "const regionArms=new Map();",
                 "function regionArm(name){let f=regionArms.get(name);if(!f){const m=regionLoaded.get(name);",
-                "if(!m)throw{regionPending:regionModule(name),to:routeTop()[2]+(routeTop()[5]?'#'+routeTop()[5]:'')};",
+                "if(!m)",
             ));
+            out.push_str(pick(
+                login,
+                "if(turn.bare)return regionFill(regionModule(name));else ",
+            ));
+            out.push_str(
+                "throw{regionPending:regionModule(name),to:routeTop()[2]+(routeTop()[5]?'#'+routeTop()[5]:'')};",
+            );
             out.push_str(&format!(
                 "regionArms.set(name,f=m.regionArm(regionScope??={{{fields}}}));}}return f}}"
             ));

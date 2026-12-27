@@ -224,7 +224,7 @@ export function staticPublication(dist) {
   }
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !shape.test(policy)
-        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
+        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
         || (worker && policy.includes(" blob:"))
         || policy.includes(" 'wasm-unsafe-eval'") !== ((!!reader || split?.client_shell === true && gestures) && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);

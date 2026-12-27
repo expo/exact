@@ -444,6 +444,8 @@ pub(crate) fn record_policies(
     import_map: &crate::chunk_api::ImportMap,
     head: &crate::chunk_api::HeadSources,
 ) -> Result<(), String> {
+    let workers =
+        plan.facts.modules.local_workers || crate::admission::auth::has_worker(plan, census);
     if let Some(regions) = &mut census.regions {
         regions["policies"] = crate::chunk_api::policies(
             &split.scripted,
@@ -451,7 +453,7 @@ pub(crate) fn record_policies(
             import_map,
             split.verified_template_modules,
             plan.facts.motion.links_wasm(),
-            plan.facts.modules.local_workers,
+            workers,
             head,
         )?;
         #[cfg(test)]

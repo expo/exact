@@ -8,11 +8,15 @@
 // names that start as one more module.
 // The address and the session can change while a view loads. The page then opens as if they had been
 // so from the start, and a request that the document sent is still taken over.
+// A sign-in through auth.web opens its account channel once the page's view has arrived. A change of
+// login never waits for a view: the private page goes at once and the sign-in page fills in later. A
+// tool that opens another page answers when that page shows, and each tool is registered once.
 import assert from 'node:assert/strict';
 import {beforeAll, test} from 'bun:test';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {policyOf, withPublicationHost} from './publication-host.mjs';
+import {login} from '../auth-cookie/login.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
 const names = ['home', 'verify', ...Array.from({length: 42}, (_, i) => 'page' + (i + 2))];
@@ -122,6 +126,29 @@ ${names.slice(2, 10).map(name => `  ${name} "/${name}" render=client\n    when s
         text "Long" height=400
 ${names.slice(0, 10).map(view).join('')}`;
 
+// The guard asks the account that auth.web keeps.
+const account = text => text.replace(' persist', '').replace('routes nav', `type Account = { state: string, subject: string, error: string }
+type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+routes nav`).replace('  state count', `  resource account = exactAccount() as shape Account
+  mutation entered as shape AuthOutcome
+  mutation left as shape AuthOutcome
+  state count`).replace(/    session = "in"\n.*/, '    send entered = exactSignIn()')
+  .replace(/(  action leave:\n.*\n)?  action add/, `  action leave:
+    send left = exactSignOut()
+  action add`).replace(/(.*testId="leave"\n)?      link href/, `      button "Leave" press=leave testId="leave"
+      text account.state testId="state"
+      link href`);
+const signed = account(source('account.state == "signed-in"', '', names.slice(0, 10)));
+const members = '    when account.state == "signed-in" else redirect verify\n';
+const {auth} = JSON.parse(readFileSync(new URL('../auth-cookie/app.json', import.meta.url)));
+
+const tooled = source('session == "in"', `  tool openPage writes "Open a page." = visit
+    returns top(nav).name
+  tool addOne writes additive "Add one." = add
+    returns count
+    available when top(nav).name == "page3"
+`, names.slice(0, 10));
+
 // `publish` writes the app at a directory beside `work()` and returns where and its regions.
 export function clientShellTests(engines, work, publish) {
   let sites;
@@ -158,6 +185,12 @@ export function clientShellTests(engines, work, publish) {
         'modules/hardware/module.contract': 'type DeviceInfo = {\n  os: string,\n}\n\nmodule:\n  async getInfo() -> DeviceInfo\n',
         'modules/hardware/web/index.mjs': readFileSync(new URL('../../../modules/packages/device/web/device.mjs', import.meta.url)),
       }),
+      signed: site('signed', signed, {auth}),
+      panels: site('panels', account(tabbed(stacks(' role="tabpanel"'), members)), {auth}),
+      browser: site('browser', signed, {auth: {...auth, web: {kind: 'oauth2-pkce', origin: 'https://account.example', clientId: 'web'},
+        issuer: 'https://account.example', authorizationEndpoint: 'https://account.example/authorize',
+        tokenEndpoint: 'https://account.example/token', userInfoEndpoint: 'https://account.example/userinfo'}}),
+      tooled: site('tooled', tooled, {intents: {tools: {openPage: {title: 'Open Page'}, addOne: {title: 'Add One'}}}}),
       asked: site('asked', source('who.id == "me"', '  resource who = whoami() as shape Who else empty()\n')),
     };
   }, 60000);
@@ -175,7 +208,7 @@ export function clientShellTests(engines, work, publish) {
             page.on('pageerror', error => errors.push(error.message));
             page.on('request', request => {
               const {pathname} = new URL(request.url());
-              if (pathname.startsWith('/regions/')) asked.push(holds.get(pathname) ?? 'runtime');
+              if (pathname.startsWith('/regions/') && request.method() === 'GET') asked.push(holds.get(pathname) ?? 'runtime');
             });
             const at = async (name, path = '/' + name) => {
               await page.locator('[data-testid=title]:not([inert] *)').filter({hasText: new RegExp(`^${name}$`)}).waitFor();
@@ -396,6 +429,137 @@ export function clientShellTests(engines, work, publish) {
       await page.getByTestId('info').waitFor();
       assert.equal(hosts.length, 1);
       assert.deepEqual(asked, ['runtime', 'page2']);
+      assert.deepEqual(errors, []);
+    });
+
+    // Answers the account paths from a login that `account.current` holds.
+    const accounts = async context => {
+      const account = {current: null, posts: []};
+      await context.route('**/auth/*', async route => {
+        const path = new URL(route.request().url()).pathname, headers = {'exact-login': account.current?.generation ?? 'none', 'cache-control': 'no-store'};
+        if (path === '/auth/session') {
+          await account.held;
+          return route.fulfill({headers, json: {state: account.current ? 'signed-in' : 'signed-out', subject: account.current?.subject ?? '', error: ''}});
+        }
+        account.posts.push(path);
+        account.current = path === '/auth/sign-in' ? login('alice') : null;
+        return route.fulfill({headers, json: {ok: true, code: '', message: '', retryable: false}});
+      });
+      return account;
+    };
+
+    run('opens the account channel once the view of the page arrives', 'signed', async ({page, asked, errors, at, origin, module}) => {
+      const account = await accounts(page.context()), held = Promise.withResolvers(), waits = Promise.withResolvers();
+      await page.addInitScript(() => {
+        const Channel = BroadcastChannel;
+        globalThis.channels = [];
+        globalThis.BroadcastChannel = class extends Channel {
+          constructor(name) { super(name); if (name.startsWith('exact-auth:')) channels.push(name); }
+        };
+      });
+      await page.route(module('verify'), async route => {
+        waits.resolve();
+        await held.promise;
+        await route.fallback();
+      });
+      await page.goto(origin + 'verify', {waitUntil: 'commit'});
+      await waits.promise;
+      assert.deepEqual(await page.evaluate(() => channels), []);
+      held.resolve();
+      await at('verify');
+      await page.getByTestId('state').filter({hasText: 'signed-out'}).waitFor();
+      assert.equal(await page.evaluate(() => channels.length), 1);
+      assert.deepEqual(asked, ['runtime', 'verify']);
+      await page.getByTestId('open').click();
+      await at('verify', '/verify?next=%2Fpage2');
+      assert.deepEqual(asked, ['runtime', 'verify']);
+      asked.length = 0;
+      await page.getByTestId('enter').click();
+      await page.getByTestId('state').filter({hasText: 'signed-in'}).waitFor();
+      await page.getByTestId('open').click();
+      await at('page2');
+      assert.deepEqual(asked, ['page2']);
+      assert.equal(await page.evaluate(() => channels.length), 1);
+      assert.deepEqual(account.posts, ['/auth/sign-in']);
+      assert.deepEqual(errors, []);
+    });
+
+    for (const [site, name, path] of [['signed', 'page2', '/page2'], ['panels', 'order', '/account/order']]) run(`signs out at once while the view of the next page loads (${site})`, site, async ({page, asked, errors, at, origin, module}) => {
+      const account = await accounts(page.context()), held = Promise.withResolvers(), waits = Promise.withResolvers();
+      await page.goto(origin);
+      await page.getByTestId('enter').click();
+      await page.getByTestId('state').filter({hasText: 'signed-in'}).waitFor();
+      await page.getByTestId('open').click();
+      await at(name, path);
+      let tries = 0;
+      await page.route(module('verify'), async route => {
+        if (route.request().method() === 'HEAD') return route.fallback();
+        if (!tries++) return route.abort();
+        waits.resolve();
+        await held.promise;
+        await route.fallback();
+      });
+      asked.length = 0;
+      await page.getByTestId('leave').click();
+      await page.getByText(`Screen ${name} row 0`).waitFor({state: 'detached'});
+      await waits.promise;
+      await page.getByTestId('state').filter({hasText: 'signed-out'}).waitFor();
+      // A turn meanwhile keeps the page waiting for its view.
+      await page.getByTestId('add').click();
+      await page.getByTestId('add').filter({hasText: '1'}).waitFor();
+      assert.equal(await page.locator('[data-testid=title]:not([inert] *)').count(), 0);
+      held.resolve();
+      await at('verify', '/verify?next=' + encodeURIComponent(path));
+      assert.deepEqual(account.posts, ['/auth/sign-in', '/auth/sign-out']);
+      assert.deepEqual(asked, ['verify', 'verify']);
+      assert.deepEqual(errors, []);
+    });
+
+    run('runs the worker of a browser sign-in under its policy', 'browser', async ({page, asked, errors, at, origin}) => {
+      page.on('console', message => { if (/Content.Security.Policy/i.test(message.text())) errors.push(message.text()); });
+      await page.goto(origin + 'page2');
+      await at('verify', '/verify?next=%2Fpage2');
+      await page.getByTestId('state').filter({hasText: 'signed-out'}).waitFor();
+      assert.deepEqual(asked, ['runtime', 'verify']);
+      assert.deepEqual(errors, []);
+    });
+
+    run('answers a tool when the page that it opens shows', 'tooled', async ({page, asked, errors, at, origin, module}) => {
+      await page.addInitScript(() => {
+        const tools = globalThis.tools = new Map();
+        globalThis.registered = [];
+        document.modelContext = {async registerTool(tool, {signal}) {
+          registered.push(tool.name);
+          tools.set(tool.name, tool);
+          signal.addEventListener('abort', () => tools.delete(tool.name));
+        }};
+        globalThis.call = (name, input) => tools.get(name).execute(input, {signal: new AbortController().signal});
+      });
+      const call = (name, input = {}) => page.evaluate(([name, input]) => globalThis.call(name, input), [name, input]);
+      await page.goto(origin);
+      await at('home', '/');
+      asked.length = 0;
+      assert.equal((await call('addOne')).reason, 'unavailable');
+      // The guard refuses page2, so its view is never requested.
+      const refused = await call('openPage', {url: '/page2'});
+      assert.deepEqual([refused.outcome, refused.value], ['ok', 'verify']);
+      await page.getByTestId('enter').click();
+      await at('page3');
+      assert.deepEqual([(await call('addOne')).value, await page.getByTestId('add').textContent()], [1, '1']);
+      let tries = 0;
+      await page.route(module('page4'), route => route.request().method() === 'HEAD' || tries++ ? route.fallback() : route.abort());
+      const failed = await call('openPage', {url: '/page4'});
+      assert.deepEqual([failed.outcome, failed.certainty], ['refused', 'none']);
+      await at('page3');
+      // Two calls at once: the second waits for the page of the first.
+      const both = await Promise.all([call('openPage', {url: '/page4'}), call('openPage', {url: '/page5'})]);
+      assert.deepEqual(both.map(reply => [reply.outcome, reply.value]), [['ok', 'page4'], ['ok', 'page5']]);
+      await at('page5');
+      assert.equal((await call('addOne')).reason, 'unavailable');
+      assert.deepEqual(asked, ['verify', 'page3', 'page4', 'page4', 'page5']);
+      assert.deepEqual(await page.evaluate(() => registered), ['openPage', 'addOne']);
+      await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
+      assert.equal(await page.evaluate(() => tools.size), 0);
       assert.deepEqual(errors, []);
     });
 

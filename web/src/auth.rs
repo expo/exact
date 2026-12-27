@@ -90,6 +90,11 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
         .any(|(name, _)| plan.fetch_named(name).is_some())
 }
 
+/// Whether the page signs in through a worker, which keeps the tokens (`auth-public.js`).
+pub(crate) fn has_worker(plan: &exact_plan::Plan, census: &crate::census::Census) -> bool {
+    declared(plan) && (census.web_auth.as_ref()).is_some_and(|web| web.pkce.is_some())
+}
+
 /// All visits share the live document's account and request book.
 pub(crate) fn refusal(
     plan: &Plan,
@@ -177,6 +182,7 @@ const ACCOUNT_RUNTIME: &str = "/*account.runtime*/";
 pub(crate) fn runtime(
     plan: &Plan,
     web: Option<&contract::WebAuth>,
+    views: bool,
     mut template: String,
 ) -> Result<String, String> {
     use crate::active::events::replace_once;
@@ -207,6 +213,7 @@ pub(crate) fn runtime(
         ("source-host", host),
         ("partition", settings || host),
         ("development", plan.facts.development),
+        ("views", views),
         ("routed", plan.router.is_some()),
         ("observers", !plan.conditional_mutations().is_empty()),
         ("instances", plan.repeated_mutations()),

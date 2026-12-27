@@ -23,11 +23,13 @@ if (document.modelContext?.registerTool) {
   // `returns` and `fails` read the page's caches, which belong to a turn.
   const finish = call => turn(() => {
     if (running !== call) return;
+    /*views{*/held = null;/*}else{*//*}views*/
     const {returns, fails} = call.tool;
     let value = null, failed = false;
     settle = verdict => verdict !== 'Accepted'
       ? end('failed', 'uncertain', 'refused-commit', null, turn.error.message + '. ' + uncertain)
       : failed ? end('failed', 'uncertain', '', value, uncertain) : end('ok', 'applied', '', value);
+    /*views{*/settle.again = () => finish(call);/*}else{*//*}views*/
     if (returns) value = returns() ?? null;
     if (fails) failed = fails();
   });
@@ -82,10 +84,30 @@ if (document.modelContext?.registerTool) {
     }
   };
   /*}else{*//*}work*/
+  /*views{*/
+  // The turn of a call that waits for the view of the page it opens. The page runs it again once the
+  // view has loaded. If the person opens another page first, the page drops it, and it runs after that
+  // page's turn.
+  let held = null;
+  const wait = (own, missing) => {
+    held = own;
+    missing.catch(error => {
+      if (held !== own) return;
+      held = null;
+      turn.error = error;
+      own('CommitRefused');
+    });
+  };
+  /*}else{*//*}views*/
   // Each turn of the page ends with this call (`webmcp.rs`).
   turn.settled = verdict => {
     const own = settle;
     settle = null;
+    /*views{*/
+    const missing = verdict !== 'Accepted' && turn.error.regionPending;
+    if (missing) return own && wait(own, missing);
+    if (held && !own && verdict === 'Accepted') queueMicrotask(() => held?.again());
+    /*}else{*//*}views*/
     own?.(verdict);
     /*work{*/follow();
     // A refused reply can be marked failed without a turn.
@@ -93,9 +115,13 @@ if (document.modelContext?.registerTool) {
   };
   // A turn can put its body off, so the body takes the call.
   const next = () => {
-    if (!running && waiting.length) turn((...mode) => {
-      if (running || !waiting.length) return;
-      const call = running = waiting.shift(), {tool} = call;
+    if (!running && waiting.length) start();
+  };
+  const start = () => {
+    turn((...mode) => {
+      if (/*views{*/running ? !held : /*}else{*/running || /*}views*/!waiting.length) return;
+      /*views{*/held = null;/*}else{*//*}views*/
+      const call = running ??= waiting.shift(), {tool} = call;
       let refusal;
       settle = verdict => {
         // A refused turn has put back everything it changed.
@@ -106,6 +132,7 @@ if (document.modelContext?.registerTool) {
           call.timer = setTimeout(() => end('timeout', 'uncertain', '', null, uncertain), 10000);
         }/*}else{*/else queueMicrotask(() => finish(call));/*}work*/
       };
+      /*views{*/settle.again = start;/*}else{*//*}views*/
       if (tool.available && !tool.available()) {
         refusal = ['unavailable', 'The tool is not available now'];
         return;

@@ -606,7 +606,7 @@ pub(crate) fn script(
         if transport.ranges {
             runtime.push_str(&crate::text_ranges::script(plan));
         }
-        crate::admission::auth::runtime(plan, census.web_auth.as_ref(), runtime)?
+        crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;
     let shaped = plan
@@ -775,7 +775,7 @@ pub(crate) fn script(
     }
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
-    let tools = crate::webmcp::runtime(plan)?;
+    let tools = crate::webmcp::runtime(plan, data_module)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
             plan,

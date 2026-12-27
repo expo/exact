@@ -541,6 +541,8 @@ test('the tools of an app with routes stay while the reader moves between them',
       return answer(page, started);
     };
     await page.goto('https://app.test/');
+    // The page registers its tools once its modules arrive.
+    await page.waitForFunction(() => agent.list().length);
     expect(await add()).toEqual(ok('1 trips'));
     await page.getByRole('link', {name:'About'}).click();
     await show('About this app');

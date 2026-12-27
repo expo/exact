@@ -139,6 +139,12 @@ function accountReaders(raw){
     for(const j of row.members||[])Object.assign(resources[j],state);
   }
 }
+/*views{*/
+// A row drawn without its view keeps its inputs when the view arrives.
+function accountRedraw(){
+  if(typeof bindingCache!=='undefined')for(const row of bindingCache.values())row.inputs=[Symbol()];
+  if(typeof regionCache!=='undefined')for(const row of regionCache.values())row.inputs=[Symbol()];
+}/*}else{*//*}views*/
 // A draft can copy any answer, so a fence resets state, visit locals and cached bindings with
 // the answers. A queued or outstanding send fails as login-changed and is never sent again.
 function accountFence(error=''){
@@ -149,7 +155,8 @@ function accountFence(error=''){
       for(const [key,local] of routeLocals)if(local.mutation===undefined)routeLocals.delete(key);
     }/*}else{*/routeLocals.clear();/*}observers*/
     if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
-  }
+  }/*views{*/
+  turn.bare=accountRedraw;/*}else{*//*}views*/
   accountGen++;/*esm{*/
   $appMod=$appModP=null;/*}else{*//*}esm*/
   accountAsked++;
@@ -225,7 +232,8 @@ function accountConfirm(request,raw,error){
   return result;
 }
 function accountSeen(raw,login/*settings{*/,partition/*}else{*//*}settings*/){
-  const moved=accountLogin!==login;
+  const moved=accountLogin!==login;/*views{*/
+  if(moved)turn.bare=accountRedraw;/*}else{*//*}views*/
   if(moved&&!accountHold){accountFence();accountTell=!accountVerify;}
   accountReaders(raw);
   accountLogin=login;

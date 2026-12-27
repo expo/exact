@@ -1,6 +1,6 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
-use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, RUN_TIME_DIAL, TOOLS, WINDOW_MODE};
+use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, RUN_TIME_DIAL, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
@@ -127,7 +127,6 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
         (!shell && crate::window_mode::enabled(plan), WINDOW_MODE),
         (!shell && crate::dial::enabled(plan), RUN_TIME_DIAL),
         (crate::height_drag::releases(plan), HEIGHT_DRAG),
-        (crate::webmcp::enabled(plan), TOOLS),
     ])
 }
 

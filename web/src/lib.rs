@@ -889,7 +889,7 @@ fn prepare_inner(
     let account = admission::auth::declared(&plan);
     let split_shell = cache_session && snapshot.is_none() && !uses_sdui;
     census.data_regions = (full_documents || split_shell)
-        && !account
+        && (!account || client_shell)
         && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed
         && !(options.development || census.split_regions || tx_split || census.edit_only)
@@ -1108,9 +1108,7 @@ fn prepare_inner(
         }
     }
     files.extend((census.offline).then(|| (offline::WORKER.into(), Vec::new())));
-    if admission::auth::declared(&plan)
-        && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
-    {
+    if admission::auth::has_worker(&plan, census) {
         admission::auth::publish_client(&mut files)
             .map_err(input_error("Move the colliding route or asset"))?;
     }
@@ -1217,7 +1215,7 @@ fn prepare_inner(
         let split = census.split_regions || tx_split || census.data_regions;
         let app_rules = [
             (
-                account,
+                account && !client_shell,
                 "Cookie sign-in needs every request on the page's first script",
             ),
             (uses_sdui, "The app has server-driven views"),

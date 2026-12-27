@@ -37,7 +37,8 @@ pub(crate) fn actions<'a>(plan: &'a Plan) -> impl Iterator<Item = ActionsId> + '
     tools.map(|(index, _)| plan.tools[*index].action)
 }
 
-pub(crate) fn runtime(plan: &Plan) -> Result<String, String> {
+/// `views` says that a turn can wait for the view of the page it opens (`data_arms`).
+pub(crate) fn runtime(plan: &Plan, views: bool) -> Result<String, String> {
     let mut rows = String::new();
     for (index, tool) in offered(plan).as_ref().map_err(String::clone)? {
         let row = &plan.tools[*index];
@@ -77,6 +78,7 @@ pub(crate) fn runtime(plan: &Plan) -> Result<String, String> {
         ("reads", reads),
         ("writes", writes),
         ("work", reads || writes),
+        ("views", views),
     ] {
         source = select_template(&source, part, kept);
     }
