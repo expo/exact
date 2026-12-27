@@ -37,10 +37,9 @@ fn fixed_position_names_the_hosts_that_draw_it_and_stays_outside_virtual_rows() 
     box position=(pinned ? "fixed" : "absolute") right=16
 "#;
     let inactive = check("ios", choice);
-    assert!(inactive
-        .findings
-        .iter()
-        .any(|f| f.message.contains("drawn on the web and in Linux windows only")));
+    assert!(inactive.findings.iter().any(|f| f
+        .message
+        .contains("drawn on the web and in Linux windows only")));
     let list = r#"component App:
   view:
     list virtualized=true height=240:
@@ -93,10 +92,9 @@ component Badge:
     }
     let native = check("ios", guarded);
     assert!(
-        native
-            .findings
-            .iter()
-            .any(|f| f.message.contains("drawn on the web and in Linux windows only")),
+        native.findings.iter().any(|f| f
+            .message
+            .contains("drawn on the web and in Linux windows only")),
         "{:?}",
         native.findings
     );
