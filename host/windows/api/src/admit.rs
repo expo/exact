@@ -450,6 +450,7 @@ const STANDARD: &[&str] = &[
     "focus targets",
     "event streams",
     "packed fonts",
+    "the marks of a slider",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.

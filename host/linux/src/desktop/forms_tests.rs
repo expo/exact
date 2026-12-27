@@ -1,4 +1,4 @@
-use super::super::layers::tests::{in_window, labelled, Hand};
+use super::super::layers::tests::{in_app, in_window, labelled, Hand};
 use super::*;
 use std::time::Duration;
 
@@ -556,7 +556,41 @@ async fn fit_thumbs() {
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_slider_without_a_height_fits_its_thumb_in_a_real_window() {
     let name = "forms::tests::a_slider_without_a_height_fits_its_thumb_in_a_real_window";
-    in_window(name, contract::compile(LEVELS).unwrap(), fit_thumbs());
+    let plan = contract::compile(LEVELS).unwrap();
+    // An installed app with a slider starts here.
+    in_app(name, plan, fit_thumbs(), |app, plan| {
+        windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
+}
+
+#[cfg(feature = "origin")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_slider_without_a_height_fits_its_thumb_beside_a_collection() {
+    let name = "forms::tests::a_slider_without_a_height_fits_its_thumb_beside_a_collection";
+    let plan = contract::compile(LEVELS).unwrap();
+    in_app(name, plan, fit_thumbs(), |shown, _| {
+        let root = tempfile::tempdir().unwrap();
+        let notes = "type Note = {\n  id: string,\n}\ncollection notes: Note key id origin:\n  order (id)\n";
+        let list = "      list virtualized=true height=48 estimated-item-height=48:\n        for n in notes:\n          text n.id\n";
+        let source = format!("{notes}{LEVELS}{list}");
+        let (app, envelope) = origin::tests::compiled(root.path(), &source);
+        let options = Options::collection(&app.id, true, envelope.plan(), false);
+        let store = root.path().join("data");
+        window(shown.name, options, move |font, channels| {
+            origin::run(
+                store,
+                app,
+                envelope,
+                Default::default(),
+                font,
+                channels,
+                false,
+                #[cfg(feature = "notifications")]
+                None,
+            )
+        })
+    });
 }
 
 const TINT: &str = r##"component App:
