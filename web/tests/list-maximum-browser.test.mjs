@@ -116,7 +116,7 @@ afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-function build(name, source, dev, inputs = {}, flags = []) {
+function build(name, source, dev, inputs = {}, flags = [], install) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), '{"name":"Bounds","app":{"id":"dev.exact.bounds","name":"Bounds"}}');
@@ -125,6 +125,10 @@ function build(name, source, dev, inputs = {}, flags = []) {
     const path = join(app, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, bytes);
+  }
+  if (install) {
+    const result = Bun.spawnSync([cli, 'module', 'install', install], {cwd: app});
+    expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
   }
   const out = join(app, 'out');
   const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags, ...(dev ? ['--dev'] : [])], { cwd: root });

@@ -2,6 +2,7 @@ use super::*;
 
 const APP: &str = r#"use { AddressEntry, findContacts } from "local/contacts"
 use listFiles from "local/storage"
+use gamepadShortcuts from "local/gamepad"
 use addReminder from "local/reminders"
 use { requestCamera, camera-preview } from "local/camera"
 use { startListening, stopListening } from "local/speech"
@@ -16,6 +17,7 @@ component App:
   mutation words as shape string
   mutation reading as shape SpeechUtteranceInfo
   resource word = speechSynthesisState() as shape SpeechSynthesisState
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
   state message = ""
   action search:
     send names = listFiles(cache=false)
@@ -44,6 +46,7 @@ component App:
       button "Read" press=read
       button "Stop" press=stop
       text word.utterance
+      text shortcuts.length.toString()
       camera-preview(width="100%", height=160, unavailable=unavailable)
       text message
 "#;
@@ -53,6 +56,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let app = dir.path();
     for name in [
         "contacts",
+        "gamepad",
         "reminders",
         "camera",
         "speech",
@@ -68,7 +72,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     }
     let manifest = serde_json::json!({
         "app":{"name":"Device","id":"dev.exact.device"},
-        "packages":["local/contacts", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
+        "packages":["local/contacts","local/gamepad", "local/reminders", "local/camera", "local/speech","local/speech-synthesis","local/storage"],
         "grants":["contacts.read","reminders.write","media.camera","speech.recognize","media.microphone","storage.files"],
         "apple":{"permissions":{
             "NSContactsUsageDescription":"Find a delivery contact.",
@@ -93,7 +97,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
             macos(&plan, app)
         }
         .unwrap();
-        assert_eq!(selected.providers.len(), 6);
+        assert_eq!(selected.providers.len(), 7);
         assert_eq!(selected.purposes.len(), 5);
         assert!(selected.calls && selected.views);
         check(host, &selected);

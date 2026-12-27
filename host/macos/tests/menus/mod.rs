@@ -205,20 +205,11 @@ component App:
         r#"{"app":{"name":"Pads","id":"org.example.pads"},"packages":["local/gamepad"]}"#,
     )
     .unwrap();
-    let module = app.path().join("modules/gamepad");
-    std::fs::create_dir_all(module.join("apple")).unwrap();
-    let source = workspace_root().join("modules/schema/src/local/install/gamepad");
-    std::fs::copy(
-        source.join("module.contract"),
-        module.join("module.contract"),
-    )
-    .unwrap();
-    std::fs::write(
-        module.join("apple/Provider.swift"),
-        include_str!("../../../../apple/keyboard/PadInputs.swift").to_owned()
-            + &std::fs::read_to_string(source.join("Provider.swift")).unwrap(),
-    )
-    .unwrap();
+    for (file, text) in exact_module_schema::local::install::files("gamepad").unwrap() {
+        let path = app.path().join("modules/gamepad").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
     exercise_window(
         app.path(),
         &workspace_root().join("target/macos-pads-window"),

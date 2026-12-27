@@ -79,7 +79,7 @@ function startPad(pad) {
   padFrame ||= requestAnimationFrame(readPads);
 }
 addEventListener('gamepadconnected', event => startPad(event.gamepad));
-addEventListener('gamepaddisconnected', event => padsDown.delete(event.gamepad.index));
+addEventListener('gamepaddisconnected', event => padsDown.delete(event.gamepad?.index));
 // A controller can connect before this script runs. A page can also be denied the API.
 try { navigator.getGamepads().forEach(startPad); } catch {}
 /*}else{*//*}pads*/

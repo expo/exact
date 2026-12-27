@@ -355,15 +355,14 @@ export async function padShortcuts(build, visit) {
 }
 
 export async function gamepadHints(build, visit) {
-  const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
-  const module = '../../../modules/schema/src/local/install/gamepad/';
-  const {result, out} = build('pad-hints', read(module + 'card.contract'), false, {
-    'app.json': JSON.stringify({app:{id:'dev.exact.hints',name:'Hints'}, packages:['local/gamepad'], web_shortcuts:{}}),
-    'modules/gamepad/module.contract': read(module + 'module.contract'),
-    'modules/gamepad/web/index.mjs': read('../../src/pad-names.js') + read(module + 'index.mjs'),
-  });
+  const card = new URL('../../../modules/schema/src/local/install/gamepad/card.contract', import.meta.url);
+  const {result, out} = build('pad-hints', readFileSync(card, 'utf8'), false, {
+    'app.json': JSON.stringify({app:{id:'dev.exact.hints',name:'Hints'}, web_shortcuts:{}}),
+  }, [], 'gamepad');
   expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
   await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => {
       const small = {index: 1, connected: true, mapping: 'standard', buttons: [{pressed: false}]};
       const devices = [null, small, {...small, index: 2, mapping: '', buttons: [{}, {}]}];
@@ -379,7 +378,7 @@ export async function gamepadHints(build, visit) {
     const hints = async (good, easy) => {
       for (const name of [good, easy]) await page.getByRole('button', {name, exact: true}).waitFor();
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      expect(await page.getByTestId('grades').textContent()).toBe('0');
+      expect((await page.locator('body').innerText()).replaceAll(/\s+/g, '')).toBe((good + easy).replaceAll(/\s+/g, ''));
     };
     await hints('A · Good', 'Easy');
     await page.evaluate(() => changePad(0));
@@ -388,6 +387,8 @@ export async function gamepadHints(build, visit) {
     await hints('A · Good', 'Easy');
     await page.evaluate(() => changePad(1));
     await hints('Good', 'Easy');
+    await page.evaluate(() => dispatchEvent(new GamepadEvent('gamepaddisconnected', {gamepad: null})));
+    expect(errors).toEqual([]);
   }, path => path.endsWith('.mjs') ? new Response(readFileSync(join(out, path)), {
     headers: {'content-type': 'text/javascript'},
   }) : undefined);

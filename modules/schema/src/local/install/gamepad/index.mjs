@@ -1,9 +1,9 @@
-export function implementation() {
+export function implementation(context, host = globalThis) {
   const readers = new Set();
   function available() {
     // The browser may hide the API or withhold a controller until the person uses it.
     let devices;
-    try { devices = navigator.getGamepads(); } catch { return []; }
+    try { devices = host.navigator.getGamepads(); } catch { return []; }
     return pads.filter((_, i) => devices.some(pad =>
       pad?.connected && pad.mapping === 'standard' && pad.buttons[i]));
   }
@@ -26,15 +26,15 @@ export function implementation() {
         },
         return() {
           readers.delete(reader);
-          removeEventListener('gamepadconnected', update);
-          removeEventListener('gamepaddisconnected', update);
+          host.removeEventListener('gamepadconnected', update);
+          host.removeEventListener('gamepaddisconnected', update);
           wake?.();
           return {done: true};
         },
       };
       readers.add(reader);
-      addEventListener('gamepadconnected', update);
-      addEventListener('gamepaddisconnected', update);
+      host.addEventListener('gamepadconnected', update);
+      host.addEventListener('gamepaddisconnected', update);
       return reader;
     },
     destroy() {
