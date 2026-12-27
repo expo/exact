@@ -1307,9 +1307,18 @@ TypeScript imports use the declared operation name. Since
 Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
 published values and view bindings in Contract.
 
-On iOS and macOS, a Swift operation can throw `ModuleCallError.busy`,
-`ModuleCallError.invalidArgument` or `ModuleCallError.permissionDenied`. In an
-app session, check the rejected error's `code` in TypeScript or `Failure.code`
+On iOS and macOS, a Swift operation can throw one of these errors. `exact module
+new` writes the import that they need:
+
+```swift
+import enum ExactModules.ModuleCallError
+
+throw ModuleCallError.busy(resource: "printer")
+throw ModuleCallError.invalidArgument(field: "copies", detail: "Ask for 1 to 99.")
+throw ModuleCallError.permissionDenied(detail: "No access to printers.")
+```
+
+In an app session, check the rejected error's `code` in TypeScript or `Failure.code`
 in Contract for `busy`, `invalidArgument` or `PermissionDenied`. For example,
 offer a retry for `busy`. The resource, field and detail stay private. Other Swift errors have no TypeScript code
 and use `error` in Contract. An iOS background handler receives the same
@@ -1441,7 +1450,10 @@ strings in its events.
 
 For a view prop, you can declare a default in `module.contract` with
 `prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
-value such as `card=parseId<Card>("02")` to override it.
+value such as `card=parseId<Card>("02")` to override it. The provider always
+gets a value on every host: after `prop paused: boolean = false`, `props.paused`
+is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
+`prop note: option<string> = null`, which Swift reads as `String?`.
 
 ### Read a picked file in place
 

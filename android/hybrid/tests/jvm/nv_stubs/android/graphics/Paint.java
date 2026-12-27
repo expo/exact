@@ -23,23 +23,32 @@ public class Paint {
         public float ascent = -16, descent = 4, leading;
     }
     public FontMetrics getFontMetrics() { return new FontMetrics(); }
-    public static class FontMetricsInt { public int ascent, descent; }
+    public static class FontMetricsInt { public int ascent, descent, leading; }
     public int getFontMetricsInt(FontMetricsInt out) {
-        out.ascent = -16;
-        out.descent = 4;
+        if (out != null) {
+            out.ascent = -16;
+            out.descent = 4;
+        }
         return 20;
+    }
+    public FontMetricsInt getFontMetricsInt() {
+        var metrics = new FontMetricsInt();
+        getFontMetricsInt(metrics);
+        return metrics;
     }
     public float ascent() { return -16; }
     public float descent() { return 4; }
     /** Every letter is 10 pixels wide and a capital 8 tall. */
     public float measureText(String text) { return text.length() * 10f; }
+    public float getRunAdvance(char[] text, int start, int end, int from, int to, boolean rtl, int offset) { return (offset - start) * 10f; }
     public void getTextBounds(String text, int start, int end, Rect out) { out.set(0, -8, 10 * (end - start), 0); }
     public float getTextSize() { return size; }
     public void setTextSize(float value) { size = value; }
     public Typeface setTypeface(Typeface face) { return face; }
     public float getLetterSpacing() { return 0; }
     public void setUnderlineText(boolean value) {}
-    public void setStrikeThruText(boolean value) {}
+    private boolean strike;
+    public void setStrikeThruText(boolean value) { strike = value; }
 
     public void setAntiAlias(boolean value) {}
     public void setLetterSpacing(float value) {}
@@ -49,7 +58,7 @@ public class Paint {
     public android.os.LocaleList getTextLocales() { return null; }
     public void setTextLocales(android.os.LocaleList value) {}
     public boolean isUnderlineText() { return false; }
-    public boolean isStrikeThruText() { return false; }
+    public boolean isStrikeThruText() { return strike; }
 
     public Paint() {}
     public Paint(int flags) {}

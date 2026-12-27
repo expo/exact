@@ -1097,13 +1097,13 @@ impl<'a> Checker<'a> {
 pub(crate) fn scheme_differs(values: &[Value]) -> bool {
     values.iter().filter_map(Value::color).any(|v| match v {
         Folded::One(_) => false,
-        Folded::Pair(light, dark) => !same(*light, *dark),
+        Folded::Pair(light, dark) => !same(light, dark),
         Folded::Host(_) => true,
     })
 }
 
 /// The same colour, whatever its form: `#ffffff` is `color(srgb 1 1 1)`.
-fn same(a: Half, b: Half) -> bool {
+fn same(a: &Half, b: &Half) -> bool {
     // One that follows a dial is another's equal only as the same formula.
     if matches!(a, Half::Dial(_)) || matches!(b, Half::Dial(_)) {
         return a == b;

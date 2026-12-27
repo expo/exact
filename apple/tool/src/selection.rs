@@ -1211,12 +1211,7 @@ pub fn middle_ellipsis(plan: &Plan) -> bool {
         .any(|b| exact_core_plan::cuts_middle(plan, &b))
 }
 
-/// Whether a text can have room between lines that keep their height.
-pub fn line_room(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| exact_core_plan::gaps_lines(plan, &b))
-}
+pub use exact_core_plan::line_room;
 
 pub use exact_core_plan::needs_dialogs as alerts;
 
