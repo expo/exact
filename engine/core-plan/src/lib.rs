@@ -945,8 +945,12 @@ impl Links {
     }
 
     fn admission_host(self) -> AdmissionHost {
-        // The test runner can select UIKit without a presenter. Linux can select GTK.
-        #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
+        // The test runner can select UIKit and Linux can select GTK. An APK always
+        // uses its compiled presenter, even when it can load another plan.
+        #[cfg(all(
+            not(target_os = "android"),
+            any(not(exact_core_product), not(exact_native), target_os = "linux")
+        ))]
         if let Some(host) = self.native.and_then(|t| t.host) {
             return host;
         }
@@ -1198,7 +1202,7 @@ impl Links {
         inspect_selected::<DATA, SELECT, false>(
             p.into(),
             self.target_lookup::<SELECT>(host),
-            host,
+            |_| host,
             &mut code::Scan::default(),
             self,
             site,
@@ -1246,7 +1250,7 @@ impl Links {
         inspect_selected::<DATA, SELECT, DOCUMENT>(
             input,
             self.lookup::<SELECT>(),
-            self.admission_host(),
+            Self::admission_host,
             &mut code::Scan::default(),
             self,
             |_, _| {},
