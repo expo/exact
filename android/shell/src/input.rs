@@ -301,9 +301,11 @@ impl Moves {
     }
 }
 
-/// A hat's up, down, left and right, as axes that are 0 or 1. Each is a control of its own, so a
-/// centered hat releases no button that a key event holds.
+/// A hat's up, down, left and right, as axes that are 0 or 1. A key event can hold the same
+/// direction, whose button is up again when neither holds it.
 pub(crate) const HAT_AXES: u8 = 6;
+/// The button of the hat's first direction.
+const HAT_BUTTONS: u8 = 12;
 
 /// Each queue books a slot for removal and one for every button up or
 /// axis return it may owe. Only the session interprets the controls.
@@ -350,9 +352,13 @@ impl PadReservations {
         true
     }
 
-    fn holds_axis(&self, device: i32, axis: u8) -> bool {
+    fn holds_button(&self, device: i32, button: u8) -> bool {
         let held = self.controls.get(&device).copied().unwrap_or(0);
-        held & (1_u64 << (32 + axis)) != 0
+        held & (1_u64 << button) != 0
+    }
+
+    fn holds_axis(&self, device: i32, axis: u8) -> bool {
+        self.holds_button(device, 32 + axis)
     }
 
     pub fn remove(&mut self, device: i32) -> bool {
@@ -539,6 +545,10 @@ impl Inputs {
                 if !self.pads.admit(input, self.spare()) {
                     return Refused;
                 }
+                let direction = sample.button.checked_sub(HAT_BUTTONS).filter(|d| *d < 4);
+                if direction.is_some_and(|d| self.pads.holds_axis(sample.device, HAT_AXES + d)) {
+                    return Queued;
+                }
                 // The world sorts by stamp. A replacement's first samples
                 // may predate the callback that freed its device ID.
                 sample.at_ns = sample.at_ns.max(self.last_removal_ns);
@@ -555,11 +565,15 @@ impl Inputs {
                 if !self.pads.admit(input, self.spare()) {
                     return Refused;
                 }
+                if direction.is_some_and(|d| self.pads.holds_button(sample.device, HAT_BUTTONS + d))
+                {
+                    return Queued;
+                }
                 sample.at_ns = sample.at_ns.max(self.last_removal_ns);
                 self.push(match direction {
                     Some(direction) => Input::PadButton(PadButtonSample {
                         device: sample.device,
-                        button: 12 + direction,
+                        button: HAT_BUTTONS + direction,
                         down: held,
                         at_ns: sample.at_ns,
                     }),

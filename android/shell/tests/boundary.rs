@@ -218,4 +218,14 @@ fn world_text_is_drawn_below_api_31() {
         let body = body.split_once(end).expect(end).0;
         assert!(body.contains(below), "{method} draws nothing below API 31");
     }
+    // A device's font can draw an emoji such as U+26BD as plain text, which takes the text color.
+    let intern = WORLD_GLYPHS_JAVA
+        .split_once("private int internCluster(")
+        .expect("internCluster")
+        .1;
+    let intern = intern.split_once("byte[] rasterizeGlyph(").unwrap().0;
+    assert!(
+        intern.contains("rasterizeGlyph(face, id,") && !WORLD_GLYPHS_JAVA.contains("UProperty"),
+        "the color flag must come from the picture"
+    );
 }

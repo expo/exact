@@ -33,6 +33,7 @@ Following `LLP 1236` and `LLP 1239`, two owner-waived follow-ups close the remai
     Android 10 and 11 give an app no glyphs. There each grapheme cluster is one glyph, measured with
     [`Paint.getTextWidths`](https://developer.android.com/reference/android/graphics/Paint#getTextWidths(java.lang.String,%20float[]))
     and drawn with `Canvas.drawText`. Clusters do not join, so connected scripts show their separate forms.
+    A cluster counts as color when its picture has colors, because the system picks its font.
   - **Linux game trial.** Enable `system-text` only for the GTK build.
     Shape a line in visual order with Pango at absolute pixel sizes.
     Rasterize each new glyph with the resolved font and Cairo. Use

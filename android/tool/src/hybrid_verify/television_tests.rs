@@ -3,6 +3,15 @@ use crate::hybrid_verify::{
 };
 use std::fs;
 
+/// The lines about the banner that `aapt2 dump badging` prints.
+const BADGE: &str = "application: label='TV' icon='' banner='res/drawable-xhdpi-v4/exact_tv_banner.png'
+leanback-launchable-activity: name='exact.android.ExactActivity'  label='' icon='' banner=''
+";
+
+fn tv_tree(tree: &str, declared: Option<bool>) -> Result<String, String> {
+    television_tree(tree, BADGE, declared)
+}
+
 const PACKAGED: &str = r#"N: android=http://schemas.android.com/apk/res/android (line=2)
   E: manifest (line=2)
       E: uses-feature (line=8)
@@ -26,11 +35,11 @@ const PACKAGED: &str = r#"N: android=http://schemas.android.com/apk/res/android 
 
 #[test]
 fn a_tv_app_is_listed_on_a_tv_and_needs_no_touchscreen() {
-    let phone = television_tree(PACKAGED, Some(true)).unwrap();
+    let phone = tv_tree(PACKAGED, Some(true)).unwrap();
     assert!(!phone.contains("LEANBACK") && !phone.contains("banner"));
     assert!(!phone.contains("uses-feature"));
     assert!(phone.contains("intent.category.LAUNCHER"));
-    assert_eq!(television_tree(&phone, Some(false)).unwrap(), phone);
+    assert_eq!(tv_tree(&phone, Some(false)).unwrap(), phone);
 
     for (from, to, lacks) in [
         ("LEANBACK_LAUNCHER", "HOME", "LEANBACK_LAUNCHER"),
@@ -43,7 +52,7 @@ fn a_tv_app_is_listed_on_a_tv_and_needs_no_touchscreen() {
         ("software.leanback", "software.other", "optional leanback"),
     ] {
         let seeded = PACKAGED.replace(from, to);
-        let error = television_tree(&seeded, Some(true)).unwrap_err();
+        let error = tv_tree(&seeded, Some(true)).unwrap_err();
         assert!(error.contains(lacks), "{from}: {error}");
     }
 }
@@ -55,12 +64,12 @@ fn a_phone_app_is_not_listed_on_a_tv() {
             "LEANBACK_LAUNCHER" => PACKAGED.replace("android:banner(", "android:logo("),
             _ => PACKAGED.replace("LEANBACK_LAUNCHER", "HOME"),
         };
-        assert!(television_tree(&seeded, Some(false)).is_err(), "{kept}");
+        assert!(tv_tree(&seeded, Some(false)).is_err(), "{kept}");
     }
     let library = PACKAGED
         .replace("LEANBACK_LAUNCHER", "HOME")
         .replace("android:banner(", "android:logo(");
-    assert_eq!(television_tree(&library, Some(false)).unwrap(), library);
+    assert_eq!(tv_tree(&library, Some(false)).unwrap(), library);
 }
 
 /// Only the entry and the banner that the packager adds are taken out of the tree. The checks that
@@ -73,22 +82,36 @@ fn a_tv_declaration_in_another_place_is_not_the_packagers() {
     let banner = PACKAGED.replace("E: application (", "E: instrumentation (");
     for (tree, lacks) in [(moved, "LEANBACK_LAUNCHER"), (banner, "a banner")] {
         for declared in [Some(true), None] {
-            let error = television_tree(&tree, declared).unwrap_err();
+            let error = tv_tree(&tree, declared).unwrap_err();
             assert!(error.contains(lacks), "{error}");
         }
     }
     let other = PACKAGED
         .replace("android:banner(", "android:logo(")
         .replace("category.LAUNCHER", "category.DEFAULT");
-    assert_eq!(television_tree(&other, Some(false)).unwrap(), other);
+    assert_eq!(tv_tree(&other, Some(false)).unwrap(), other);
+}
+
+/// The home screen shows the picture that the reference finds, and nothing when it finds none.
+#[test]
+fn a_tv_banner_is_the_picture_of_the_app() {
+    let banner = "res/drawable-xhdpi-v4/exact_tv_banner.png";
+    let icon = BADGE.replace(banner, "res/mipmap-anydpi-v26/exact_app_icon.xml");
+    let own = BADGE.replace("icon='' banner=''", "icon='' banner='res/drawable/a.png'");
+    for badge in [icon, BADGE.replace(banner, ""), own] {
+        for declared in [Some(true), None] {
+            let error = television_tree(PACKAGED, &badge, declared).unwrap_err();
+            assert!(error.contains("banner"), "{error}");
+        }
+    }
 }
 
 #[test]
 fn an_apk_checked_without_its_app_declares_all_of_tv_or_none() {
-    let phone = television_tree(PACKAGED, None).unwrap();
-    assert_eq!(television_tree(&phone, None).unwrap(), phone);
+    let phone = tv_tree(PACKAGED, None).unwrap();
+    assert_eq!(tv_tree(&phone, None).unwrap(), phone);
     let partial = PACKAGED.replace("LEANBACK_LAUNCHER", "HOME");
-    let error = television_tree(&partial, None).unwrap_err();
+    let error = tv_tree(&partial, None).unwrap_err();
     assert!(error.contains("LEANBACK_LAUNCHER"), "{error}");
 }
 

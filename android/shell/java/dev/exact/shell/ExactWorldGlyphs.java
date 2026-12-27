@@ -10,8 +10,6 @@ import android.graphics.fonts.Font;
 import android.graphics.fonts.FontVariationAxis;
 import android.graphics.text.PositionedGlyphs;
 import android.graphics.text.TextRunShaper;
-import android.icu.lang.UCharacter;
-import android.icu.lang.UProperty;
 import android.icu.text.BreakIterator;
 import android.os.Build;
 import java.io.File;
@@ -228,14 +226,9 @@ final class ExactWorldGlyphs {
             for (int i = start; i < end; i++) advance += widths[i];
             if (count < MAX_LINE_GLYPHS) {
                 String cluster = text.substring(start, end);
-                int id = internCluster(cluster);
-                if (id < 0) return null;
-                // U+FE0F asks for the emoji form of a character that is text by default.
-                boolean emoji = cluster.indexOf('\uFE0F') >= 0
-                        || UCharacter.hasBinaryProperty(
-                                cluster.codePointAt(0), UProperty.EMOJI_PRESENTATION);
-                buf.putInt(face).putShort((short) id);
-                buf.putShort((short) (emoji ? FLAG_COLOR_FONT : 0));
+                int glyph = internCluster(cluster, face);
+                if (glyph < 0) return null;
+                buf.putInt(face).putShort((short) glyph).putShort((short) (glyph >> 16));
                 buf.putFloat(x).putFloat(0.0f).putFloat(advance);
                 count++;
             }
@@ -248,15 +241,20 @@ final class ExactWorldGlyphs {
         return line;
     }
 
-    private int internCluster(String cluster) {
+    /** The cluster's glyph ID, with its flags in the upper half, or -1 when the table is full. */
+    private int internCluster(String cluster, int face) {
         synchronized (lock) {
             Integer known = clusterIds.get(cluster);
             if (known != null) return known;
             int id = clusters.size();
             if (id > 0xFFFF) return -1;
             clusters.add(cluster);
-            clusterIds.put(cluster, id);
-            return id;
+            // The system picks the font, so only the picture tells whether it has its own colors.
+            byte[] drawn = rasterizeGlyph(face, id, 32.0f);
+            boolean color = drawn != null && drawn[16] == 1;
+            int glyph = id | (color ? FLAG_COLOR_FONT << 16 : 0);
+            clusterIds.put(cluster, glyph);
+            return glyph;
         }
     }
 

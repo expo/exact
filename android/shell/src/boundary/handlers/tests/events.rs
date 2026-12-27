@@ -1143,6 +1143,35 @@ fn a_centered_hat_releases_no_directional_key() {
     assert_eq!(buttons(frame.drain().inputs), [(12, true)]);
 }
 
+/// A direction is up again when neither the hat nor a key holds it.
+#[test]
+fn a_hat_and_a_key_hold_one_direction_together() {
+    for hat_first in [false, true] {
+        let (surface, mut frame) = focused();
+        let post = |input| surface.main.input(input);
+        let mut turn = |hat: bool, down: bool| {
+            if hat {
+                let axes = |axis| if axis == 16 && down { -1.0 } else { 0.0 };
+                let taken = decode_pad_axes(JOYSTICK_SOURCE_BITS, true, 19, 9, axes, post);
+                assert!(taken);
+            } else {
+                let up = Key {
+                    source: 0x0401,
+                    key_code: 19,
+                    action: i32::from(!down),
+                    ..key_event()
+                };
+                assert!(decode_world_key!(up, true, claims_test_key, post));
+            }
+            buttons(frame.drain().inputs)
+        };
+        assert_eq!(turn(hat_first, true), [(12, true)]);
+        assert_eq!(turn(!hat_first, true), []);
+        assert_eq!(turn(!hat_first, false), [], "the other still holds it");
+        assert_eq!(turn(hat_first, false), [(12, false)]);
+    }
+}
+
 /// The activity offers an event to other views when the world takes none of it.
 #[test]
 fn a_centered_hat_claims_no_event_that_the_queue_refused() {

@@ -43,11 +43,15 @@ pub(crate) fn rtl_tree(tree: &str) -> Result<String> {
         .collect())
 }
 
+/// Where `aapt2` puts the banner that `stage_icon` writes. It adds the version of the density.
+pub(crate) const TV_BANNER: &str = "res/drawable-xhdpi-v4/exact_tv_banner.png";
+
 /// Require the TV declarations of an app that opts in and remove them. Refuse the launcher entry
 /// or banner of one that does not. `None` is an APK checked without its app's folder, which has
 /// all of them or neither of those two. A launcher entry that does not follow `LAUNCHER`, and a
-/// banner outside `<application>`, stay in the tree for the checks after this one.
-pub(crate) fn television_tree(tree: &str, declared: Option<bool>) -> Result<String> {
+/// banner outside `<application>`, stay in the tree for the checks after this one. `badge` tells
+/// which picture the banner is.
+pub(crate) fn television_tree(tree: &str, badge: &str, declared: Option<bool>) -> Result<String> {
     const FEATURE: &str = "      E: uses-feature ";
     const CATEGORY: &str = "                  E: category ";
     const BANNER: &str = "        A: http://schemas.android.com/apk/res/android:banner(";
@@ -106,6 +110,13 @@ pub(crate) fn television_tree(tree: &str, declared: Option<bool>) -> Result<Stri
             reject_if!(!seen.contains(part) =>
                 "The APK of an app with host.android.television lacks {part}. Rebuild the APK.");
         }
+        let banners: Vec<_> = badge
+            .lines()
+            .filter_map(|line| line.split_once(" banner='")?.1.split('\'').next())
+            .filter(|file| !file.is_empty())
+            .collect();
+        reject_if!(banners != [TV_BANNER] =>
+            "The APK's TV banner is {banners:?} and must be {TV_BANNER} alone. Rebuild the APK.");
         return Ok(rest);
     }
     reject_if!(listed =>
