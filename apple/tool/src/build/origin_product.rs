@@ -194,6 +194,7 @@ pub(super) fn account_archive<'a>(
         access_focus: hooks.access_focus,
         press_detail: hooks.press_detail,
         pointer_events: hooks.pointer_events,
+        pointer_samples: hooks.pointer_samples,
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
         popover_side: hooks.popover_side,
@@ -269,6 +270,9 @@ pub(super) fn command(
     if hooks.pointer_events {
         directory.as_mut_os_string().push("-pointer");
     }
+    if hooks.pointer_samples {
+        directory.as_mut_os_string().push("-samples");
+    }
     if hooks.context_events {
         directory.as_mut_os_string().push("-context");
     }
@@ -328,6 +332,7 @@ pub(super) fn command(
         (hooks.popover_anchor, "exact_popover_anchor"),
         (hooks.background_layers, "exact_background_layers"),
         (hooks.pointer_events, "exact_pointer_events"),
+        (hooks.pointer_samples, "exact_pointer_samples"),
         (hooks.context_events, "exact_context_events"),
         (hooks.button_hints, "exact_advisory"),
         (hooks.access_options, "exact_access_options"),

@@ -207,11 +207,7 @@ impl SwiftHooks {
         self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
-        self.pointer_samples = self.pointer_events
-            && (shared
-                || plan
-                    .optional_fields("PointerEvent")
-                    .any(|field| field == "samples"));
+        self.pointer_samples = shared || plan.names_samples();
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance
             || selection::group_opacity(plan)

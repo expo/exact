@@ -27,11 +27,13 @@ final class Snapshot {
 }
 class SessionView: UIView {
   var events: [SceneNativeEvent] = []
+  var interruptOnMove = false
   var payloads: [String] = []
   var snapshot: Snapshot? = Snapshot()
   func nativeInput(_ target: NativeTarget, _ event: SceneNativeEvent, value: String) {
     events.append(event)
     payloads.append(value)
+    if interruptOnMove && event == .pointermove { interruptPointer(self) }
   }
 }
 class Finger: UITouch {
@@ -82,9 +84,43 @@ class History: UIEvent {
       point.split(separator: ",").compactMap { Double($0) }
     }
     precondition(batch == [[0, 30, 1], [20, 30, 2], [50, 30, 3]], "lost or repeated a sample")
+
+    // The 65th point flushes the first batch before the display link can run.
+    for interrupt in [false, true] {
+      event.points = (1...65).map { x in
+        let point = Finger()
+        point.point.x = CGFloat(x)
+        point.time = touch.time + Double(x) / 1000
+        return point
+      }
+      original.reset()
+      host.events = []
+      host.payloads = []
+      host.interruptOnMove = interrupt
+      original.touchesBegan([touch], with: event)
+      touch.point.x = 65
+      touch.time = event.points.last!.timestamp
+      original.touchesMoved([touch], with: event)
+      precondition(
+        host.events.starts(with: [.pointerdown, .pointermove]), "full batch did not flush")
+      precondition(host.payloads[1].split(separator: ";").count == 65)
+      original.touchesEnded([touch], with: event)
+      if interrupt {
+        precondition(host.events == [.pointerdown, .pointermove, .pointercancel])
+      } else {
+        precondition(host.events == [.pointerdown, .pointermove, .pointermove, .pointerup])
+        let positions = host.payloads[1...2].flatMap { payload in
+          payload.split(separator: ";").dropFirst().map { Double($0.prefix { $0 != "," })! }
+        }
+        precondition(positions == (1...65).map(Double.init))
+      }
+    }
+    host.interruptOnMove = false
+    event.points = []
     original.reset()
     host.events = []
     original.touchesBegan([touch], with: event)
+    precondition(host.payloads.last!.split(separator: ";").count == 2, "cancel leaked a point")
     original.touchesMoved([touch], with: event)
     resetLinkedView(host, 1, view)
     precondition(host.events == [.pointerdown, .pointercancel])

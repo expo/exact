@@ -37,9 +37,12 @@ test('a pointer batch keeps the corner once, then lift and cancellation separate
     expect(first.slice(1,3).map(p => p[2])).toEqual([10,11]);
     await page.mouse.move(x + 95, y + 10);
     await page.mouse.down();
-    await page.mouse.move(x + 110, y + 10);
+    // The first move leaves the pad before it can capture the pointer.
+    await page.mouse.move(x + 320, y + 10);
+    expect(await page.getByTestId('status').textContent()).toBe('1 saved, 2 pending');
     await page.mouse.up();
-    expect((await points()).map(p => p[0])).toEqual([95,110]);
+    expect((await points()).map(([x,y]) => [x,y])).toEqual([[95,10],[320,10]]);
+    await page.mouse.move(x + 110, y + 10);
     await page.mouse.down();
     await page.mouse.move(x + 110, y + 80);
     expect(await page.getByTestId('status').textContent()).toBe('2 saved, 2 pending');
@@ -47,5 +50,42 @@ test('a pointer batch keeps the corner once, then lift and cancellation separate
       {bubbles: true, isPrimary: true, pointerId: 1})));
     await page.mouse.up();
     expect(await page.getByTestId('status').textContent()).toBe('2 saved, 0 pending');
+  });
+}, 30000);
+
+test('menus, cancellations and lost capture have no samples, even on a fallback lift', async () => {
+  await withBrowserApp('pointer-end', async (app, browser) => {
+    await Bun.write(resolve(app, 'app.json'), JSON.stringify({app: {id: 'org.exact.press', name: 'Press'}}));
+    await Bun.write(resolve(app, 'app.contract'), `component Pad:
+  state result = ""
+  action report(tag: string, e: PointerEvent):
+    result = \`\${tag}:\${e.samples.length}\`
+  view:
+    column padding=30:
+      view testId="pad" width=100 height=80 pointerdown=report("down") pointermove=report("move") pointerup=report("up") pointercancel=report("cancel") contextmenu=report("menu")
+      view testId="fallback" width=100 height=80 pointerdown=report("down") pointerup=report("up")
+      text result testId="result"
+`);
+    const page = await publishedPage(app, resolve(app, 'site'), browser);
+    const result = () => page.getByTestId('result').textContent();
+    const pad = page.getByTestId('pad');
+    const dispatch = (target, type) => target.evaluate((node, type) =>
+      node.dispatchEvent(new PointerEvent(type, {bubbles: true, isPrimary: true, pointerId: 1})), type);
+    await dispatch(pad, 'contextmenu');
+    expect(await result()).toBe('menu:0');
+    for (const [target, type, expected] of [
+      [pad, 'pointercancel', 'cancel:0'],
+      [pad, 'lostpointercapture', 'cancel:0'],
+      [page.getByTestId('fallback'), 'pointercancel', 'up:0'],
+    ]) {
+      await target.hover();
+      await page.mouse.down();
+      expect(await result()).toBe('down:1');
+      await dispatch(target, type);
+      await page.mouse.up();
+      expect(await result()).toBe(expected);
+    }
+    await pad.click();
+    expect(await result()).toBe('up:1');
   });
 }, 30000);

@@ -84,8 +84,7 @@ extension SessionView {
   var row: ExactScenePointerTarget
   private var finger: UITouch?
   private var target: NativeTarget?
-  private var point = ""
-  private var samples = PointerSamples()
+  private var point = (position: "", samples: PointerSamples())
   private var pressure: CGFloat = 0
   private var device = 0
   private var frame: CADisplayLink?
@@ -105,17 +104,20 @@ extension SessionView {
   private func sample(_ touch: UITouch, keep: Bool = true) {
     let local = PointerSamples.location(touch, in: view)
     let client = PointerSamples.location(touch, in: host)
-    if keep { samples.append(local, touch) }
-    point = "\(local.x),\(local.y),\(client.x),\(client.y)"
-    pressure =
-      touch.maximumPossibleForce > 0 && touch.force > 0
-      ? min(1, touch.force / touch.maximumPossibleForce) : 0.5
+    if keep { point.samples.append(local, touch) }
+    point.position = "\(local.x),\(local.y),\(client.x),\(client.y)"
+    let maximum = touch.maximumPossibleForce
+    let force = maximum > 0 ? touch.force : 0
+    pressure = force > 0 ? min(1, force / maximum) : 0.5
   }
 
   private func post(_ event: SceneNativeEvent, ending: Bool = false) {
-    guard let host, let target else { return }
-    let payload = "\(point),\(ending ? 0 : pressure),\(ending ? 0 : 1),\(device),\(contacts.id)"
-    host.nativeInput(target, event, value: payload + samples.take())
+    guard let target else { return }
+    host?.nativeInput(
+      target, event,
+      value:
+        "\(point.position),\(ending ? 0 : pressure),\(ending ? "0" : "1"),\(device),\(contacts.id)"
+        + point.samples.take())
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -136,23 +138,19 @@ extension SessionView {
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
     guard let finger, touches.contains(finger) else { return }
-    guard row.motion != 0 else {
-      sample(finger, keep: false)
-      return
-    }
-    if let history = PointerSamples.history(event, finger) {
+    if row.motion != 0, let history = PointerSamples.history(event, finger) {
       // UIKit includes the current point in its history.
       for touch in history {
-        if samples.full {
+        if point.samples.full {
           post(.pointermove)
           guard self.finger === finger else { return }
         }
         sample(touch)
       }
     } else {
-      sample(finger)
+      sample(finger, keep: false)
     }
-    if frame == nil {
+    if row.motion != 0 && frame == nil {
       frame = CADisplayLink(target: self, selector: #selector(flush))
       frame?.add(to: .main, forMode: .common)
     }
@@ -190,7 +188,7 @@ extension SessionView {
     guard finger != nil else { return }
     frame?.invalidate()
     frame = nil
-    samples = PointerSamples()
+    point.samples = PointerSamples()
     finish(.pointercancel)
     (view as? UIControl)?.cancelTracking(with: nil)
     if state == .began || state == .changed { state = .cancelled }

@@ -380,7 +380,7 @@ fn contact_ids_are_nonzero_u32s_and_preserve_the_optional_character_slot() {
 }
 
 #[test]
-#[cfg(exact_pointer_events)]
+#[cfg(all(exact_pointer_samples, exact_pointer_events))]
 fn touch_batches_preserve_the_corner_and_refuse_malformed_points() {
     use NativeEvent::{PointerCancel, PointerDown, PointerMove, PointerUp};
     let parse =
@@ -435,14 +435,16 @@ fn touch_batches_preserve_the_corner_and_refuse_malformed_points() {
 }
 
 #[test]
-#[cfg(exact_pointer_events)]
-fn a_cancelled_lift_has_no_samples_even_when_only_pointerup_listens() {
+#[cfg(all(exact_pointer_samples, exact_pointer_events))]
+fn a_bordered_pad_receives_local_samples_and_cancellation_clears_them() {
     use NativeEvent::{PointerCancel, PointerDown, PointerUp};
 
     let mut host = crate::measured_tests::open(
         r#"component Pad:
   state locked = false
   state result = -1
+  action read(e: PointerEvent):
+    result = match e.samples.at(0) { case some(p) => p.offsetX + 100 * p.offsetY, case none => -2 }
   action lock:
     locked = true
   action end(tag: number, e: PointerEvent):
@@ -451,9 +453,18 @@ fn a_cancelled_lift_has_no_samples_even_when_only_pointerup_listens() {
     column:
       button "Pad" testId="pad" disabled=locked pointerdown=lock pointerup=end(10) pointercancel=end(20)
       button "Fallback" testId="fallback" disabled=locked pointerup=end(30)
+      view testId="border" width=50 height=50 border="3px solid black" pointerdown=read pointermove=read pointerup=read
 "#,
     );
     for (name, kind, value, result) in [
+        ("border", PointerDown, "8,10,40,50,1,1,32,17;8,10,1", 705.),
+        (
+            "border",
+            NativeEvent::PointerMove,
+            "9,11,41,51,1,1,32,17;9,11,2",
+            806.,
+        ),
+        ("border", PointerUp, "10,12,42,52,0,0,32,17;10,12,3", 907.),
         ("fallback", PointerCancel, "8,10,40,50,0,0,32,17", 30.),
         ("fallback", PointerUp, "8,10,40,50,0,0,32,18;8,10,3", 31.),
         ("pad", PointerDown, "8,10,40,50,1,1,32,19;8,10,4", 31.),
@@ -476,4 +487,29 @@ fn a_cancelled_lift_has_no_samples_even_when_only_pointerup_listens() {
             "{name} {kind:?}"
         );
     }
+}
+
+#[test]
+#[cfg(all(exact_pointer_samples, exact_context_events))]
+fn a_context_menu_carries_no_stroke_samples() {
+    let mut host = crate::measured_tests::open(
+        r#"component Pad:
+  state count = -1
+  action menu(e: PointerEvent):
+    count = e.samples.length
+  view:
+    text "Pad" testId="pad" contextmenu=menu
+"#,
+    );
+    let node = host.node("pad");
+    let generation = host.scene.item(node).unwrap().node.generation;
+    let event = Event::Native {
+        target: Target::new(host.scene.header.revision, node, generation),
+        kind: NativeEvent::Contextmenu,
+        request: 0,
+        value: "8,10,40,50,0,0,16".into(),
+    };
+    assert_eq!(host.engine.post(event), Verdict::Queued);
+    assert_eq!(host.engine.run(), Verdict::Accepted);
+    assert_eq!(host.engine.slot_by_name("count"), Some(&Value::Number(0.)));
 }

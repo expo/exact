@@ -308,7 +308,13 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         ("rust-typography", "inputs"),
         &host,
     );
-    for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
+    for cfg in [
+        SELECTS,
+        DYNAMIC,
+        IOS_DEVELOPMENT,
+        "exact_typography",
+        "exact_pointer_samples",
+    ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");

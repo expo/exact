@@ -91,7 +91,7 @@ pub(super) fn hover_args(entered: bool, value: &str) -> Option<[Value; 2]> {
 }
 
 /// The touch header gives the position of the last sample. Never append it twice.
-#[cfg(exact_pointer_events)]
+#[cfg(all(exact_pointer_samples, exact_pointer_events))]
 fn pointer_samples(
     kind: NativeEvent,
     history: &str,
@@ -147,14 +147,10 @@ fn gesture_args(
         }
         #[cfg(any(exact_host_appkit, exact_context_events, exact_pointer_events))]
         PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu => {
-            #[cfg(exact_pointer_events)]
-            let (value, history) = if cfg!(any(target_os = "ios", test)) {
-                value
-                    .split_once(';')
-                    .map_or((value, None), |(v, h)| (v, Some(h)))
-            } else {
-                (value, None)
-            };
+            #[cfg(all(exact_pointer_samples, exact_pointer_events))]
+            let (value, history) = value
+                .split_once(';')
+                .map_or((value, None), |(v, h)| (v, Some(h)));
             // A host that measures text ends the value with the character's offsets, or -1 twice.
             // The development host always does, also for a plan whose record has no such field.
             let contact = cfg!(exact_pointer_events)
@@ -189,7 +185,7 @@ fn gesture_args(
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
             };
-            let at = if contact {
+            let at = if cfg!(exact_pointer_samples) && contact {
                 [x - edge[0], y - edge[1]]
             } else {
                 [x, y]
@@ -217,7 +213,7 @@ fn gesture_args(
             // As in a browser, only a pointer's own events have a primary pointer.
             let primary = names_primary.then_some(Value::Bool(kind != Contextmenu));
             let optional = primary.into_iter().chain(character);
-            #[cfg(any(exact_pointer_events, exact_context_events))]
+            #[cfg(exact_pointer_samples)]
             let optional = optional.chain(if _names_samples {
                 #[cfg(exact_pointer_events)]
                 if contact && kind != PointerCancel {
@@ -351,13 +347,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        #[cfg(all(target_os = "ios", exact_pointer_events))]
-        let edge = self.view.scene.snapshot().padding_edge(target.node);
-        #[cfg(not(all(target_os = "ios", exact_pointer_events)))]
-        let edge = [0.; 2];
         let cancelled =
-            kind == NativeEvent::PointerCancel || self.live_native_slot(target, true).is_none();
-        let Some(args) = gesture_args(kind, value, edge, self.pointer_names(), cancelled) else {
+            || kind == NativeEvent::PointerCancel || self.live_native_slot(target, true).is_none();
+        #[cfg(exact_pointer_samples)]
+        let cancelled = cancelled();
+        #[cfg(exact_pointer_samples)]
+        let parsed = gesture_args(
+            kind,
+            value,
+            self.view.scene.snapshot().padding_edge(target.node),
+            self.pointer_names(),
+            cancelled,
+        );
+        #[cfg(not(exact_pointer_samples))]
+        let parsed = parse_core_gesture_commit(kind, value, [0.; 2], self.pointer_names());
+        let Some(args) = parsed else {
             return Verdict::AppRefused;
         };
         let Some(id) = self.navigable(target, kind) else {
@@ -365,6 +369,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let session = self.session.as_ref().expect("mounted target");
         let hears = |event: &EventKind| session.handler(id, *event).is_some();
+        #[cfg(not(exact_pointer_samples))]
+        let cancelled = cancelled();
         let ends = [EventKind::Pointercancel, EventKind::Pointerup];
         let Some(event) = ends.into_iter().skip(usize::from(!cancelled)).find(hears) else {
             return Verdict::Dropped;
@@ -475,15 +481,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let measures = cfg!(any(
             exact_mac_characters,
             exact_context_events,
-            exact_pointer_events
+            exact_pointer_samples
         ));
-        let samples = cfg!(all(
-            any(target_os = "ios", test),
-            any(exact_context_events, exact_pointer_events)
-        )) && self
-            .plan
-            .optional_fields("PointerEvent")
-            .any(|name| name == "samples");
+        let samples = cfg!(exact_pointer_samples) && self.plan.names_samples();
         [sends, measures && self.plan.names_character(), samples]
     }
 
@@ -497,7 +497,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
         let local = kind == NativeEvent::DoubleTap && !value.is_empty();
-        #[cfg(all(target_os = "ios", exact_pointer_events))]
+        #[cfg(all(exact_pointer_samples, exact_pointer_events))]
         let local = local || matches!(kind, NativeEvent::PointerDown | NativeEvent::PointerMove);
         let edge = if local {
             self.view.scene.snapshot().padding_edge(target.node)
