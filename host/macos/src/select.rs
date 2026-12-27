@@ -374,6 +374,8 @@ selection_flags! {
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        face_options: true from selection::face_options(plan),
+        symbol_variants: true from selection::symbol_variants(plan),
         item_order: true from has_style(plan, StyleId::Order),
         field: true from selection::native(plan, "Field"),
         // The engine's submit site is part of the native input layer.

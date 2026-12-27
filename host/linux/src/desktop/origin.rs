@@ -367,7 +367,7 @@ impl Backend for Device {
     }
 
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         let accepted = self
             .view
             .pick_files(&mut self.session.engine.0, target, wire)?;
@@ -764,13 +764,13 @@ impl Display {
         &mut self,
         engine: &mut Collecting,
         target: Target,
-        wire: &str,
+        wire: Option<&str>,
     ) -> Result<bool, String> {
         if !engine.engine().posted_is_empty() {
             return Ok(false);
         }
         let before = engine.next_turn_index();
-        self.shown_field(engine, target, FieldAction::Files(wire.to_owned()))?;
+        self.shown_field(engine, target, FieldAction::Files(wire.map(str::to_owned)))?;
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();

@@ -473,7 +473,8 @@ final class SessionView: UIView {
         return image
       }
     #endif
-    return key.isEmpty ? nil : UIImage(systemName: key, compatibleWith: traitCollection)
+    if key.isEmpty { return nil }
+    return symbolNamed(key) { UIImage(systemName: $0, compatibleWith: traitCollection) }
   }
   #if IMAGES
     let imageLoader = ImageLoader()

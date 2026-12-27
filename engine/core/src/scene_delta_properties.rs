@@ -765,8 +765,13 @@ impl DisplayFields {
 }
 pub struct ImageFields {
     pub kind: u32,
+    /// A symbol's name ends in `+fill` when a style asks for its filled form.
     pub source: alloc::string::String,
     pub tint: Option<[u32; 2]>,
+}
+#[cfg(exact_face_options)]
+fn filled(symbol: &str) -> bool {
+    symbol.split('.').any(|part| part == "fill")
 }
 impl super::TextNode {
     pub fn image(&self, resolve: fn(&str) -> &str) -> Result<Option<ImageFields>, CoreFault> {
@@ -785,10 +790,19 @@ impl super::TextNode {
             .and(self.layout)
             .filter(|l| l.text.colour())
             .map(|l| l.text.ink(l.color, l.dark));
+        #[cfg(exact_face_options)]
+        let can_fill = symbol.is_some() && !source.starts_with(env!("EXACT_BUTTON_SPINNER"));
         let source = symbol
             .map(resolve)
             .map(alloc::string::String::from)
             .unwrap_or(source);
+        #[cfg(exact_face_options)]
+        let source = match self.layout {
+            Some(l) if can_fill && l.text.face.numeric & 8 != 0 && !filled(&source) => {
+                source + "+fill"
+            }
+            _ => source,
+        };
         Ok(Some(ImageFields { kind, source, tint }))
     }
     fn typography(&self, heading: bool) -> Option<Typography> {
