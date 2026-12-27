@@ -242,6 +242,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "-exact-fallback-title",
         "a `button` with an `-exact-button-role`",
     ),
+    ("-exact-max-zoom", "a `scroll` with one child"),
     ("-exact-lift-shape", "a draggable link"),
     ("-exact-lift-background", "a draggable link"),
     ("draggable", "`link` with `href` and `dataTransfer`"),

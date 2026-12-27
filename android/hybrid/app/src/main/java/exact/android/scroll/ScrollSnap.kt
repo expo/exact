@@ -10,7 +10,7 @@ internal const val SCROLL_SNAP = true
 // UIKit's own paging ignores 200 and follows 300.
 private const val FLICK_SPEED = 250f
 
-open class ScrollSnapHost : PullRefreshHost() {
+open class ScrollSnapHost : ScrollZoomHost() {
     internal class Port(
         val axes: Int, val mandatory: Boolean, val top: Float, val right: Float, val bottom: Float, val left: Float,
     )

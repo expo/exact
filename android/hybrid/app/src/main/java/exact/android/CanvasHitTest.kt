@@ -99,6 +99,11 @@ internal class CanvasHitResult(
 
     fun owns(node: SceneNode?) = node != null && candidates.any { it.id == node.id && it.live(node) }
 
+    /** Leave the drag to the scrollers around this one. */
+    fun pass(id: Int) {
+        for (candidate in candidates) if (candidate.id == id) candidate.axes = 0
+    }
+
     fun live(scene: SceneState, id: Int, root: Int, captured: Boolean = false): Boolean {
         val node = scene.nodes[id] ?: return false
         return root == rootOverride && owns(node) && scene.canReplayScroll(node, root, captured)
