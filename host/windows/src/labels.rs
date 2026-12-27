@@ -183,6 +183,8 @@ type Shape = (Style, Option<f32>, i32, i32, bool, u32, bool);
 
 /// Per-window DirectWrite metrics and drawing on the window's STA thread.
 pub struct Labels {
+    /// A toolbar that shares the window backdrop with the panel.
+    pub toolbar: Option<u32>,
     /// Map layout units to the client pixels of the next frame.
     pub grid: Grid,
     /// An embedded editor paints its own text, placeholder and selection.
@@ -203,6 +205,7 @@ impl Labels {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let apartment = Apartment;
             Ok(Self {
+                toolbar: None,
                 grid: Grid::ONE,
                 owns_edit: |_, _| false,
                 selection_fills: [None; 2],
@@ -501,6 +504,10 @@ fn blend(pixel: &mut u32, bgra: &[u8], opacity: u32) {
 }
 
 impl Native for Labels {
+    fn is_backdrop(&self, node: u32) -> bool {
+        self.toolbar == Some(node)
+    }
+
     fn selection_fill(&self, dark: bool) -> Option<u32> {
         self.selection_fills[dark as usize]
     }

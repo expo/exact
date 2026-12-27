@@ -1,6 +1,4 @@
-//! A frame of whole pixels and the few shapes the painter draws into it. Every edge is on
-//! a pixel boundary and a pixel is in a shape when its centre is, so nothing is
-//! antialiased: the display shows each pixel as it is stored.
+//! A frame of whole pixels. Pictures under a circular clip blend the rim into the frame.
 
 use crate::font;
 
@@ -27,12 +25,9 @@ impl Rect {
     /// boxes that share an edge in layout share it on the display.
     pub fn snap(x: f32, y: f32, w: f32, h: f32) -> Self {
         let [left, top, right, bottom] = [x, y, x + w, y + h].map(pixel);
-        Self {
-            x: left,
-            y: top,
-            w: right.saturating_sub(left).max(0),
-            h: bottom.saturating_sub(top).max(0),
-        }
+        let w = right.saturating_sub(left).max(0);
+        let h = bottom.saturating_sub(top).max(0);
+        Self::new(left, top, w, h)
     }
 
     pub fn intersect(self, other: Self) -> Self {
@@ -137,12 +132,11 @@ impl Grid {
     }
 
     pub fn clip(self, clip: Clip) -> Clip {
-        Clip {
-            rect: self.rect(clip.rect),
-            round: clip
-                .round
-                .map(|(rect, radii)| (self.rect(rect), self.radii(radii))),
-        }
+        let rect = self.rect(clip.rect);
+        let round = clip
+            .round
+            .map(|(r, corners)| (self.rect(r), self.radii(corners)));
+        Clip { rect, round }
     }
 }
 
@@ -238,18 +232,11 @@ pub(crate) fn fitted(rect: Rect, radii: Radii) -> Radii {
         .iter()
         .filter(|(side, sum)| sum > side)
         .min_by(|a, b| (i64::from(a.0) * i64::from(b.1)).cmp(&(i64::from(b.0) * i64::from(a.1))));
-    match over {
-        Some(&(side, sum)) => {
-            let (side, sum) = (i64::from(side.max(0)), i64::from(sum));
-            [tl, tr, br, bl].map(|(rx, ry)| {
-                (
-                    (i64::from(rx) * side / sum) as i32,
-                    (i64::from(ry) * side / sum) as i32,
-                )
-            })
-        }
-        None => [tl, tr, br, bl],
-    }
+    let Some(&(side, sum)) = over else {
+        return [tl, tr, br, bl];
+    };
+    let scale = |n: i32| (i64::from(n) * i64::from(side.max(0)) / i64::from(sum)) as i32;
+    [tl, tr, br, bl].map(|(x, y)| (scale(x), scale(y)))
 }
 
 /// The columns of `rect` inside its rounded shape on row `y`.
@@ -320,6 +307,19 @@ impl Clip {
         }
         (from, to)
     }
+}
+
+// Only the one-pixel band at the rim needs a distance. Interior samples
+// keep the original opacity, including when a picture is partially visible.
+fn circle_alpha(radius: f32, x: usize, y: usize, alpha: u32) -> u32 {
+    let x = x as f32 + 0.5 - radius;
+    let y = y as f32 + 0.5 - radius;
+    let d = x * x + y * y;
+    if d <= (radius - 0.5).powi(2) {
+        return alpha;
+    }
+    let covered = (radius + 0.5 - d.sqrt()).max(0.);
+    (alpha as f32 * covered).round() as u32
 }
 
 /// A picture an app gives for an image: its pixels row by row from the top left, each a
@@ -540,13 +540,25 @@ impl Frame {
         if w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len()) {
             return;
         }
+        let circle = |&(r, corners): &(Rect, Radii)| {
+            r == dest && r.w == r.h && r.w >= 2 && fitted(r, corners) == [(r.w / 2, r.h / 2); 4]
+        };
+        // Remove only the circle we blend below. Keep the rectangular crop
+        // and any independent parent clip or border.
+        let round = clip.round.as_ref().is_some_and(circle);
+        let clip = if round { Clip::to(clip.rect) } else { clip };
+        let own = mask.first().is_some_and(circle);
+        let mask = if own { &mask[1..] } else { mask };
         let width = dest.w as usize;
+        let radius = (round || own).then_some(dest.w as f32 * 0.5);
         self.rows(mask, clip.within(dest), |x, y, row| {
-            let src_y = (y - dest.y) as usize * h / dest.h as usize;
+            let dy = (y - dest.y) as usize;
+            let src_y = dy * h / dest.h as usize;
             let samples = &src.pixels[src_y * w..][..w];
             for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
                 let src_x = if w == width { dx } else { dx * w / width };
-                blend(pixel, faded(samples[src_x], alpha));
+                let opacity = radius.map_or(alpha, |r| circle_alpha(r, dx, dy, alpha));
+                blend(pixel, faded(samples[src_x], opacity));
             }
         });
     }
@@ -581,14 +593,11 @@ impl Frame {
     /// The frame as a binary PPM image, for a person or a test to look at.
     pub fn ppm(&self) -> Vec<u8> {
         let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
-        if let Some(ink) = self.solid() {
-            for _ in 0..self.width * self.height {
-                out.extend_from_slice(&ink.to_be_bytes()[1..]);
-            }
-        } else {
-            for pixel in &self.pixels {
-                out.extend_from_slice(&pixel.to_be_bytes()[1..]);
-            }
+        let write = |pixel: u32| out.extend_from_slice(&pixel.to_be_bytes()[1..]);
+        let count = (self.width * self.height) as usize;
+        match self.solid() {
+            Some(ink) => std::iter::repeat_n(ink, count).for_each(write),
+            None => self.pixels.iter().copied().for_each(write),
         }
         out
     }

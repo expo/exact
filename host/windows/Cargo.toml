@@ -53,9 +53,11 @@ post-attention = ["local-form", "display/post-attention"]
 local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_System_IO"]
 local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
+titlebar = ["windows-sys/Win32_Graphics_Dwm", "windows-sys/Win32_UI_Controls", "windows-sys/Win32_UI_Shell"]
 system-theme = ["windows/UI_ViewManagement", "windows-sys/Win32_Graphics_Dwm"]
 fields = [
     "clipboard-paste",
+    "dep:exact-plan-fields",
     "dep:exact-windows-editor",
     "dep:exact-windows-password",
     "dep:windows-core",
@@ -114,7 +116,7 @@ text-export = [
     "windows/Win32_UI_Shell_Common",
     "windows/Win32_UI_WindowsAndMessaging",
 ]
-range-text = ["fields", "display/range-text"]
+range-text = ["fields", "display/range-text", "exact-plan-fields/range-text"]
 slider = ["display/slider"]
 before-unload = ["exact-core-plan/before-unload"]
 sheet = ["paired-arrows", "file-picker", "range-text", "script-file", "list-seek", "text-export", "before-unload"]
@@ -171,6 +173,7 @@ exact-grants = { path = "../../grants", optional = true }
 getrandom = { version = "0.4", optional = true }
 display = { package = "exact-linux", path = "../linux" }
 exact-plan = { path = "../../plan" }
+exact-plan-fields = { path = "../../plan/analysis/fields", optional = true }
 exact-scene = { path = "../../scene" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }

@@ -333,6 +333,11 @@ impl Label<'_> {
 }
 
 pub trait Native {
+    /// Additional boxes that share the panel backdrop.
+    fn is_backdrop(&self, _node: u32) -> bool {
+        false
+    }
+
     fn selection_fill(&self, _dark: bool) -> Option<u32> {
         None
     }
@@ -657,15 +662,15 @@ fn node<'scene, const HARDWARE: bool>(
                 || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
-    if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
-        let mut paint = palette.resolve(snapshot, id, *p);
-        if meta.and_then(|m| m.background_material.as_deref()) == Some("selection") {
-            if let Some(ink) = native.selection_fill(palette.dark) {
-                paint.background_light = ink;
-            }
-        }
+    let selection = meta
+        .filter(|m| m.background_material.as_deref() == Some("selection"))
+        .and_then(|_| native.selection_fill(palette.dark));
+    if !moving && (fill.is_some() || selection.is_some()) && !navigation.transparent(id) {
+        let mut paint = fill
+            .map(|p| palette.resolve(snapshot, id, *p))
+            .unwrap_or_default();
         radii = corners(&paint);
-        if let Some(background) = change.background {
+        if let Some(background) = change.background.or(selection) {
             paint.background_light = background;
         }
         widths = boxed::<HARDWARE>(
@@ -678,8 +683,11 @@ fn node<'scene, const HARDWARE: bool>(
             native,
         );
     }
-    if from.surface.is_some_and(|s| s.backdrop == Some(id))
-        && kind == Kind::Box
+    if kind == Kind::Box
+        && from
+            .surface
+            .and_then(|s| s.backdrop)
+            .is_some_and(|panel| panel == id || native.is_backdrop(id))
         && !delegated
         && alpha != 0
     {
@@ -937,14 +945,11 @@ impl Palette {
     }
 
     pub fn text_ink(self, scene: &Snapshot, id: u32) -> Option<u32> {
-        scene
-            .row::<exact_scene::ColourRoles>(id)
-            .and_then(|(r, _)| self.role(r.text))
-            .or_else(|| {
-                scene
-                    .row::<TextColour>(id)
-                    .map(|(r, _)| self.pick([r.light, r.dark]))
-            })
+        let role = scene.row::<exact_scene::ColourRoles>(id);
+        role.and_then(|(r, _)| self.role(r.text)).or_else(|| {
+            let (ink, _) = scene.row::<TextColour>(id)?;
+            Some(self.pick([ink.light, ink.dark]))
+        })
     }
 
     pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {
@@ -1201,13 +1206,8 @@ fn boxed<const HARDWARE: bool>(
         if fraction != [0.0; 4] {
             let (inset, radii) = inner(area, corners, whole);
             let ink = std::array::from_fn(|i| covered(colours[i], fraction[i]));
-            frame.border(
-                inset,
-                radii,
-                fraction.map(|f| i32::from(f > 0.0)),
-                ink,
-                clip,
-            );
+            let edge = fraction.map(|f| i32::from(f > 0.0));
+            frame.border(inset, radii, edge, ink, clip);
         }
     }
     widths
@@ -1262,11 +1262,9 @@ fn face<const HARDWARE: bool>(
             let authored = view.snapshot.row::<Authored>(id).map(|(row, _)| *row);
             if let Some(row) = authored.filter(|row| row.state & state::VALUED != 0) {
                 let inside = grid.rect(bounds.inset([2; 4]));
-                let done = i64::from(inside.w) * i64::from(row.value.min(1_000_000)) / 1_000_000;
-                let bar = Rect {
-                    w: done as i32,
-                    ..inside
-                };
+                let fraction = i64::from(row.value.min(1_000_000));
+                let w = (i64::from(inside.w) * fraction / 1_000_000) as i32;
+                let bar = Rect { w, ..inside };
                 frame.fill(bar, SQUARE, clip, ink);
             }
             SQUARE
