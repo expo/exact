@@ -611,3 +611,52 @@ fn a_large_built_page_starts_its_reads_before_whole_scripts() {
     assert!(html.contains("function startupBoundary("));
     assert!(!html.contains("<script defer src="));
 }
+
+/// LLP 1172.007.001 D4: a request that can write waits for its commit.
+#[test]
+fn only_reads_that_cannot_write_leave_with_a_views_script() {
+    let compiled = contract::compile(
+        r#"type Reply = { value: string }
+fn read() -> string = "query A { a }"
+fn write() -> string = "mutation A { a }"
+source got() -> Reply:
+  url "https://requests.example/got"
+source posted(query: string) -> Reply:
+  url "https://requests.example/posted"
+  method "POST"
+  body json
+source bare(id: string) -> Reply:
+  url "https://requests.example/bare/{id}"
+  method "POST"
+source patched(id: string) -> Reply:
+  url "https://requests.example/patched/{id}"
+  method "PATCH"
+component App:
+  state typed = "query A { a }"
+  resource plain = got() as shape Reply else empty()
+  resource query = posted(read()) as shape Reply else empty()
+  resource mutates = posted(write()) as shape Reply else empty()
+  resource unknown = posted(typed) as shape Reply else empty()
+  resource post = bare("1") as shape Reply else empty()
+  resource patch = patched("1") as shape Reply else empty()
+  action type(value: string):
+    typed = value
+  view:
+    column:
+      input value=typed input=type aria-label="Query"
+      text plain.value
+      text query.value
+      text mutates.value
+      text unknown.value
+      text post.value
+      text patch.value
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let admitted: Vec<_> = split_reads(&plan)
+        .into_iter()
+        .map(|id| plan.str(plan.resources[id].name))
+        .collect();
+    assert_eq!(admitted, ["plain", "query"]);
+}
