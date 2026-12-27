@@ -1,6 +1,5 @@
-use crate::{
-    artifact, ledger, root, run, run_swift, sdk_tool, selection, strings, Failure, Result,
-};
+use crate::selection;
+use crate::{artifact, ledger, root, run, run_swift, sdk_tool, strings, Failure, Result};
 use exact_op::Outcome;
 use exact_plan::EventKind;
 use prebuilt::ResidentKind;
@@ -1496,7 +1495,3 @@ mod origin_product_tests;
 
 #[cfg(test)]
 mod prebuilt_reader_tests;
-
-#[cfg(test)]
-#[path = "../tests/appearance/hit.rs"]
-mod hit;

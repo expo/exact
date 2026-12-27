@@ -1,6 +1,6 @@
-use super::core_product::Own;
-use super::prebuilt_reader_tests::{included_sources, Linked};
-use super::{BuildAction, Options};
+use super::super::core_product::Own;
+use super::super::{BuildAction, Options};
+use super::{included_sources, Linked};
 use crate::{build, root, simulator::Simulator, Result};
 use std::fs;
 

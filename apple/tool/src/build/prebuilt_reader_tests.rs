@@ -94,7 +94,7 @@ component App
 /// which includes further files whole and turns readers of the host on.
 pub(super) struct Linked {
     pub(super) out: tempfile::TempDir,
-    pub(super) names: BTreeSet<String>,
+    names: BTreeSet<String>,
     links: String,
 }
 
@@ -188,7 +188,7 @@ fn files(dir: &str, extension: &str) -> Vec<PathBuf> {
     found
 }
 
-pub(super) fn included_sources() -> Included {
+fn included_sources() -> Included {
     let mut included = Included::new();
     for path in files("apple", "swift") {
         let text = fs::read_to_string(&path).unwrap();
@@ -374,3 +374,6 @@ fn tab_menu_readers_follow_the_presentation_and_action() {
         );
     }
 }
+
+#[path = "../../tests/appearance/hit.rs"]
+mod hit;
