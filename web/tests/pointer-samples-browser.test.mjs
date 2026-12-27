@@ -9,7 +9,6 @@ test('a pointer batch keeps the corner once, then lift and cancellation separate
     const pad = page.getByTestId('pad');
     // Keep the browser's capture and release. Supply the pen history that an automated mouse lacks.
     await pad.evaluate(node => {
-      node.style.border = '3px solid';
       const box = node.getBoundingClientRect();
       let first = true;
       node.addEventListener('pointermove', e => {
@@ -23,7 +22,7 @@ test('a pointer batch keeps the corner once, then lift and cancellation separate
       }, true);
     });
     const {x: left, y: top} = await pad.boundingBox();
-    const x = left + 3, y = top + 3;
+    const x = left + 6, y = top + 6;
     const points = async () => (await page.getByTestId('points').textContent())
       .split('/').map(row => row.split(',').map(Number));
     await page.mouse.move(x + 20, y + 10);

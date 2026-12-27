@@ -7,9 +7,10 @@ final class Observe: XCTestCase {
     defer { app.terminate() }
     let pad = app.descendants(matching: .any)["pad"]
     XCTAssertTrue(pad.waitForExistence(timeout: 10))
+    let inner = pad.frame.insetBy(dx: 6, dy: 6)
     var previous = 0
     for n in 1...2 {
-      let start = CGPoint(x: pad.frame.minX + CGFloat(n * 70), y: pad.frame.minY + 60)
+      let start = CGPoint(x: inner.minX + CGFloat(n * 70), y: inner.minY + 60)
       let corner = CGPoint(x: start.x, y: start.y + 120)
       let end = CGPoint(x: start.x + 80, y: corner.y)
       try touches([[(start, 0), (corner, 0.08), (end, 0.16)]])

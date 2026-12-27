@@ -2038,7 +2038,7 @@ view width=280 height=240 touch-action="none" pointerdown=start pointermove=move
 
 Read `e.samples` in an action that takes `e: PointerEvent`. Each `PointerSample` gives `offsetX` and `offsetY` from the pad's inner border and `timeStamp` in milliseconds on the host's clock. A move gives all the measured points in order, including the latest one. Append the list once. A browser without coalesced events gives just the current point.
 
-Start a fresh list on `pointerdown` and keep the event's `pointerId` until that contact ends. Down and up each give one sample. If the lift repeats the last position, keep just one for a path. Commit on `pointerup` and clear the unfinished path on `pointercancel`, which has no samples. The [drawing pad](../../@main/apple/tool/tests/gestures/strokes/app.contract) shows a complete example.
+Start a fresh list on `pointerdown` and keep the event's `pointerId` until that contact ends. A press and a normal lift each give one sample. If the lift repeats the last position, keep just one for a path. Commit on lift and clear the unfinished path on cancellation. A cancellation gives an empty list, even when it goes to `pointerup` because the pad has no `pointercancel` handler. The [drawing pad](../../@main/apple/tool/tests/gestures/strokes/app.contract) shows a complete example.
 
 On Android, an element with one of the four events hears a finger, a pen or the main button of a mouse. It keeps the pointer until the end, also outside its bounds. `e.pointerType` is `"touch"`, `"pen"` or `"mouse"`, and `e.pressure` is 0.5 on a screen that can't measure it. `pointermove` comes only during a hold, when the point has changed. Android gathers the moves of a frame, so you usually get one for each frame, with its last point.
 

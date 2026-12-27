@@ -24,7 +24,7 @@ component Pad:
     contact = -1
   view:
     column padding=36 gap=12:
-      view testId="pad" aria-label="Pad" width=280 height=240 background-color="-exact-fill" touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+      view testId="pad" aria-label="Pad" width=280 height=240 border="6px solid red" background-color="-exact-fill" touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
       text `${strokes} saved, ${pending.length} pending` testId="status"
       text saved testId="points"
       text `${lastContact}` testId="last-contact"

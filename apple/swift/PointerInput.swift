@@ -103,8 +103,8 @@ extension SessionView {
   }
 
   private func sample(_ touch: UITouch, keep: Bool = true) {
-    let local = touch.preciseLocation(in: view)
-    let client = touch.preciseLocation(in: host)
+    let local = PointerSamples.location(touch, in: view)
+    let client = PointerSamples.location(touch, in: host)
     if keep { samples.append(local, touch) }
     point = "\(local.x),\(local.y),\(client.x),\(client.y)"
     pressure =

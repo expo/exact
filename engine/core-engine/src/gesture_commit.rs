@@ -123,7 +123,17 @@ pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
     edge: [f64; 2],
+    names: [bool; 3],
+) -> Option<Vec<Value>> {
+    gesture_args(kind, value, edge, names, false)
+}
+
+fn gesture_args(
+    kind: NativeEvent,
+    value: &str,
+    edge: [f64; 2],
     [names_primary, names_character, _names_samples]: [bool; 3],
+    _cancelled: bool,
 ) -> Option<Vec<Value>> {
     use exact_scene::NativeEvent::*;
     let pixel = |v: f64| (v as f32).is_finite();
@@ -211,7 +221,13 @@ pub(super) fn parse_core_gesture_commit(
             let optional = optional.chain(if _names_samples {
                 #[cfg(exact_pointer_events)]
                 if contact && kind != PointerCancel {
-                    Some(pointer_samples(kind, history?, edge, at)?)
+                    // Validate the lift even if the pad became disabled before delivery.
+                    let points = pointer_samples(kind, history?, edge, at)?;
+                    Some(if _cancelled {
+                        Value::list(Vec::new())
+                    } else {
+                        points
+                    })
                 } else {
                     if history.is_some() {
                         return None;
@@ -335,7 +351,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let edge = self.view.scene.snapshot().padding_edge(target.node);
         #[cfg(not(all(target_os = "ios", exact_pointer_events)))]
         let edge = [0.; 2];
-        let Some(args) = parse_core_gesture_commit(kind, value, edge, self.pointer_names()) else {
+        let cancelled =
+            kind == NativeEvent::PointerCancel || self.live_native_slot(target, true).is_none();
+        let Some(args) = gesture_args(kind, value, edge, self.pointer_names(), cancelled) else {
             return Verdict::AppRefused;
         };
         let Some(id) = self.navigable(target, kind) else {
@@ -343,8 +361,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let session = self.session.as_ref().expect("mounted target");
         let hears = |event: &EventKind| session.handler(id, *event).is_some();
-        let cancelled =
-            kind == NativeEvent::PointerCancel || self.live_native_slot(target, true).is_none();
         let ends = [EventKind::Pointercancel, EventKind::Pointerup];
         let Some(event) = ends.into_iter().skip(usize::from(!cancelled)).find(hears) else {
             return Verdict::Dropped;
@@ -458,7 +474,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             exact_pointer_events
         ));
         let samples = cfg!(all(
-            target_os = "ios",
+            any(target_os = "ios", test),
             any(exact_context_events, exact_pointer_events)
         )) && self
             .plan

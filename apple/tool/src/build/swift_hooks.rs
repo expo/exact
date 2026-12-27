@@ -818,11 +818,14 @@ struct HistoryPop {
         out.when(
             self.pointer_events && !self.pointer_samples,
             r#"
-struct PointerSamples {
-  static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
-  var full: Bool { false }
-  func append(_: CGPoint, _: UITouch) {}
-  func take() -> String { "" }
+@MainActor struct PointerSamples {
+  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
+    touch.location(in: view)
+  }
+  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
+  @inline(__always) var full: Bool { false }
+  @inline(__always) func append(_: CGPoint, _: UITouch) {}
+  @inline(__always) func take() -> String { "" }
 }
 "#,
         );

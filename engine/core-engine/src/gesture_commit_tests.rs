@@ -401,6 +401,9 @@ fn touch_batches_preserve_the_corner_and_refuse_malformed_points() {
     let header = "8,10,40,50,0,1,32,17";
     let end = "8,10,40,50,0,0,32,17";
     let batch = format!("{header};6,10,2;8,10,3");
+    // A reloadable host can send history to a plan that does not read it.
+    let plain = |value| parse_core_gesture_commit(PointerMove, value, [2., 3.], [false; 3]);
+    assert_eq!(plain(&batch).unwrap(), plain(header).unwrap());
     assert_eq!(
         parse(PointerMove, &batch),
         pen(-1., 1., vec![sample(4., 7., 2.), sample(6., 7., 3.)])
@@ -429,4 +432,48 @@ fn touch_batches_preserve_the_corner_and_refuse_malformed_points() {
     let full = format!("{header}{}", ";8,10,2".repeat(64));
     assert!(parse(PointerMove, &full).is_some());
     assert_eq!(parse(PointerMove, &format!("{full};8,10,3")), None);
+}
+
+#[test]
+#[cfg(exact_pointer_events)]
+fn a_cancelled_lift_has_no_samples_even_when_only_pointerup_listens() {
+    use NativeEvent::{PointerCancel, PointerDown, PointerUp};
+
+    let mut host = crate::measured_tests::open(
+        r#"component Pad:
+  state locked = false
+  state result = -1
+  action lock:
+    locked = true
+  action end(tag: number, e: PointerEvent):
+    result = tag + e.samples.length
+  view:
+    column:
+      button "Pad" testId="pad" disabled=locked pointerdown=lock pointerup=end(10) pointercancel=end(20)
+      button "Fallback" testId="fallback" disabled=locked pointerup=end(30)
+"#,
+    );
+    for (name, kind, value, result) in [
+        ("fallback", PointerCancel, "8,10,40,50,0,0,32,17", 30.),
+        ("fallback", PointerUp, "8,10,40,50,0,0,32,18;8,10,3", 31.),
+        ("pad", PointerDown, "8,10,40,50,1,1,32,19;8,10,4", 31.),
+        ("pad", PointerUp, "8,10,40,50,0,0,32,19;8,10,5", 20.),
+        ("fallback", PointerUp, "8,10,40,50,0,0,32,20;8,10,6", 30.),
+    ] {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted, "{name} {kind:?}");
+        assert_eq!(
+            host.engine.slot_by_name("result"),
+            Some(&Value::Number(result)),
+            "{name} {kind:?}"
+        );
+    }
 }

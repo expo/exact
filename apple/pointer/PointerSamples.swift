@@ -5,6 +5,10 @@ import UIKit
   private var points = ""
   private var count = 0
 
+  static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
+    touch.preciseLocation(in: view)
+  }
+
   static func history(_ event: UIEvent, _ finger: UITouch) -> [UITouch]? {
     guard let points = event.coalescedTouches(for: finger), !points.isEmpty else { return [finger] }
     return points
