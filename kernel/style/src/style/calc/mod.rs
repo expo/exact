@@ -553,13 +553,13 @@ impl Comparison {
         if let Entry::Text { text, row } = &self.0.value {
             if text.contains(env::KEYBOARD_BOTTOM)
                 || env::reads_local_region(text)
-                || env::reads_window_insets(text)
+                || env::reads_optional_insets(text)
             {
                 let resolved = substitute::substitute(text, env)?;
                 // Owner measurements stay live until Core knows the box's frame.
                 if resolved.contains(env::KEYBOARD_BOTTOM)
                     || env::reads_local_region(&resolved)
-                    || env::reads_window_insets(&resolved)
+                    || env::reads_optional_insets(&resolved)
                 {
                     return Some(Dimension::Compare(Self::substitution(&resolved, *row)));
                 }

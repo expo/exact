@@ -147,6 +147,7 @@ mod multiple_select;
 mod named_host;
 mod named_windows;
 mod names;
+mod native_panes;
 mod native_slot;
 mod navigation_bar;
 mod navigation_detent;

@@ -962,7 +962,29 @@ component App:
       text "Each line keeps to a width that is comfortable to read."
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
+Use the same style on a full-width row and a nested row to line up their contents with the margins of the page, sheet or pane.
+
+```contract
+style PageMargins:
+  padding-inline="var(--exact-container-margins-inset-start, 16px) var(--exact-container-margins-inset-end, 16px)"
+
+component App:
+  view:
+    column gap=8:
+      row class=PageMargins:
+        text "Across the page"
+      column padding=10:
+        row class=PageMargins:
+          text "Inside a box with 10 pixels of its own"
+```
+
+On iOS 26 and later, each side gets the part of the system margin that the parent hasn't already supplied. If the left margin is 20 points, the first row gets 20 points and the nested row gets 10. Both start at 20. If the parent already clears the margin, that side gets zero. The two margins can differ and change as the phone turns.
+
+A vertical `scroll` around a row preserves the margins. In a horizontal `scroll`, each full-width page gets the margins. Narrower cards move across the screen, so they read zero. To inset the whole strip, put the style on the `scroll` itself.
+
+Each value needs a fallback in pixels. On earlier iOS versions and other hosts the fallback is fixed, so the nested row starts 10 pixels further in.
+
+These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 
 On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
 
