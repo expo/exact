@@ -2,7 +2,7 @@ import AVKit
 import UIKit
 
 enum SceneNativeEvent {
-  case play, pause, ended, mediaerror, timeupdate, durationchange, ratechange
+  case play, pause, ended, mediaerror, timeupdate, durationchange, ratechange, seeked
 }
 struct ExactSceneVideoMedia { let flags, fit: UInt32, volume, rate, position: Float }
 enum SceneTable: UInt32 { case videomedia }
@@ -97,6 +97,30 @@ struct VideoReportsProbe {
       player().seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    func decode() {
+      let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+      output.suppressesPlayerRendering = true
+      player().currentItem!.add(output)
+    }
+    author(paused: true, position: 0)
+    precondition(view.resumeAt == nil)
+    precondition(player().currentItem!.status == .unknown)
+    decode()
+    view.seek(to: 2)
+    view.seek(to: 4)
+    precondition(player().currentItem!.status == .unknown)
+    expect(["durationchange 8.0", "timeupdate 4.0", "seeked"], "the last move while loading")
+
+    view.seek(to: 3)
+    author(paused: true, loop: true, position: 0)
+    author(paused: true, position: 0)
+    decode()
+    expect(["timeupdate 3.0", "seeked"], "a pending move across loop changes")
+    view.resetRecycledVideo()
+    author(paused: true, position: 1)
+    decode()
+    expect(["durationchange 8.0", "timeupdate 1.0", "seeked"], "an initial currentTime")
+    view.resetRecycledVideo()
     author(paused: true)
     expect(["durationchange 8.0"], "a loaded video")
     author(paused: false)
@@ -113,14 +137,18 @@ struct VideoReportsProbe {
     author(paused: true)
     expect([], "the app heard of its own state")
 
+    // A command-line simulator probe has no scene to present a paused frame.
+    // Give the decoder an output so AVFoundation can finish the seek.
+    decode()
+    view.seek(to: 4)
     for _ in 0..<2 {
       view.seek(to: 2)
-      expect(["timeupdate 2.0"], "a move of a paused video")
+      expect(["timeupdate 2.0", "seeked"], "a move of a paused video")
     }
     scrub(5)
     expect(["timeupdate 5.0"], "a move with the controls")
     author(paused: true, position: 7.7)
-    expect(["timeupdate 7.7"], "a new currentTime")
+    expect(["timeupdate 7.7", "seeked"], "a new currentTime")
     player().play()
     wait("no end") { session.log.contains("ended") }
     run(0.4)
@@ -173,14 +201,16 @@ struct VideoReportsProbe {
     session.log = []
     author(paused: false, loop: true, position: 7.6)
     wait("no second pass") {
-      session.log.contains { $0.hasPrefix("timeupdate 0") || $0.hasPrefix("timeupdate 1") }
+      session.log.contains("seeked")
+        && session.log.contains { $0.hasPrefix("timeupdate 0") || $0.hasPrefix("timeupdate 1") }
     }
-    precondition(session.log.allSatisfy { $0.hasPrefix("timeupdate") }, "\(session.log)")
+    precondition(session.log.filter { !$0.hasPrefix("timeupdate") } == ["seeked"], "\(session.log)")
     author(paused: true)
     wait("no pause with a new loop") { session.log.contains("pause") }
     run(0.4)
     session.log = []
 
+    view.seek(to: 5)
     for (name, loop) in [
       ("が", false), ("か\u{3099}", false), ("broken", false), ("clip", false), ("broken", true),
     ] {

@@ -644,6 +644,36 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
     }
 }
 
+/// Without Xcode the link itself stops, so the test compiles nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_build_from_a_checkout_links_an_app_that_no_prebuilt_host_holds() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    fs::create_dir_all(app.path().join("assets")).unwrap();
+    fs::write(app.path().join("assets/a.m4a"), "sound").unwrap();
+    let source = "component App:\n  view:\n    audio \"assets/a.m4a\" paused=true\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for (args, stamps) in [
+        (&["--sdk", "simulator"][..], false),
+        (&["--sdk", "device", "--unsigned"], false),
+        (&["--profile", "app-drop", "--unsigned"], true),
+        (&["--sdk", "simulator", "--host-pack", "missing"], true),
+    ] {
+        let output = Command::new(exact_bin())
+            .current_dir(app.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .env("DEVELOPER_DIR", app.path())
+            .args(["build", "ios", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let id = envelope["findings"][0]["id"].as_str().unwrap();
+        assert_eq!(id == "build.stamp-refused", stamps, "{args:?}: {envelope}");
+    }
+}
+
 #[test]
 fn a_host_pack_that_cannot_hold_an_app_names_the_whole_build() {
     let app = TempDir::new().unwrap();

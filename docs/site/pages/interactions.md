@@ -948,7 +948,7 @@ The action runs once for each call. Its last parameter is one of these words:
 
 To tell calls apart, pass values: `then=finished(ticket)` calls `action finished(ticket: number, outcome: string)` with the `ticket` of that call, even if the state has changed since. The action has to declare the types of its parameters. If a component passes `then=` an action from its props, a text value written where the prop is set, as in `Card(done=finished("intro"))`, counts as a `string`, so declare that parameter `string` and not an enum. When an element is inside several scrollers, the action runs after the last one stops. An action that uses the state of its component does not run if the component is gone by then.
 
-This works on iOS and macOS. The other hosts refuse `then=`.
+This works on the web, iOS, macOS and Android. Linux and Windows refuse `then=`. On the web, an action cannot name itself with `then=`: start the next `scrollIntoView` from a `task` whose `key` the action changes.
 
 ### Keep a gesture inside a nested scroll
 

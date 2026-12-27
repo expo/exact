@@ -8,7 +8,7 @@ import java.nio.ByteOrder
 // Decoding a scene delta: truncated tails are refused and a whole delta keeps the scroll offset.
 
 internal fun emptyScene(): ByteBuffer {
-    val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+    val buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
     buf.putLong(1L) // revision
     buf.putInt(1) // generation
     buf.put(1.toByte()) // whole

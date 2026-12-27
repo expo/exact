@@ -52,6 +52,7 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
             finishRows()
             // The row can still glide to a stop. The place where that ends is no rest.
             if (view.movingScroll == row.id) view.stopScroll(held = true)
+            if (SCROLL_SNAP) view.settles?.take(row)
             view.reports.slid(row, rested = false)
             closing = ScrollOwner(row)
             at = row.scrollX
