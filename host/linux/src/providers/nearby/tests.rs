@@ -289,6 +289,16 @@ fn seeded_a_refused_search_and_a_missing_network_are_not_an_empty_list() {
     window.shows(&[("status", "denied")]);
     avahi.refuse.store(false, Ordering::Release);
     window.shows(&[("status", "unavailable")]);
-    fs::write(links.path().join("wlan0/operstate"), "up\n").unwrap();
+    let wifi = links.path().join("wlan0/operstate");
+    fs::write(&wifi, "up\n").unwrap();
+    window.shows(&[("status", "searching")]);
+
+    // The network leaves and returns while the only device has no address to show.
+    avahi.browser("ItemNew", "Kitchen", V6);
+    while !avahi.call().starts_with("ServiceResolverNew") {}
+    avahi.found("Kitchen", "fe80::1", 80, &[]);
+    fs::write(&wifi, "down\n").unwrap();
+    window.shows(&[("status", "unavailable")]);
+    fs::write(&wifi, "up\n").unwrap();
     window.shows(&[("status", "searching")]);
 }

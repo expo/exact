@@ -122,7 +122,8 @@ impl Search {
         let mut shown = None;
         loop {
             // Nothing reports that a network came back or that the system lifted its refusal.
-            let idle = self.browser.is_none() || self.places.is_empty();
+            let found = self.places.values().any(|(_, found)| found.is_some());
+            let idle = self.browser.is_none() || !found;
             let next = if idle && shown.is_some() {
                 let wait = glib::timeout_future(RETRY);
                 match select(heard.next(), wait).await {
