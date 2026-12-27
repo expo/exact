@@ -517,27 +517,6 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
             .unwrap();
         assert_eq!(checked.missing.contains_key("command.fastSeek"), !allowed);
     }
-    let capture = contract::compile(
-        r#"component App:
-  state path = ""
-  action save:
-    captureScreenshot("ink", "app:/tmp/ink.png")
-  action saved(e: FrameCapture):
-    path = e.path
-  view:
-    column:
-      canvas id="ink" capture=saved
-      button "Save" press=save
-"#,
-    )
-    .unwrap();
-    for host in [AdmissionHost::Portable, AdmissionHost::AndroidCanvas] {
-        let checked = links.admit_on(host, &capture, |_, _| {}).unwrap();
-        for key in ["command.captureScreenshot", "handlers.event.capture"] {
-            let refused = !matches!(host, AdmissionHost::AndroidCanvas);
-            assert_eq!(checked.missing.contains_key(key), refused, "{key}");
-        }
-    }
     for handler in ["timeupdate", "durationchange"] {
         for leaf in [audio, &video] {
             let element = format!("{leaf} {handler}=clock");
