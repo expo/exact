@@ -37,7 +37,7 @@ fn check_standalone(
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     // A check that names no host pack also serves the store build of such an app.
     let linked = request.verb == "build" || arg("host-pack").is_some();
-    let widgets = |m: &contract::Manifest| m.json["widgets"].get(0).is_some();
+    let lists = |m: &contract::Manifest, key: &str| m.json[key].get(0).is_some();
     let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = matches!(host, "ios" | "macos" | "preview")
@@ -69,7 +69,8 @@ fn check_standalone(
                         && (m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
                             || m.runs_at_launch()
-                            || widgets(m)
+                            || lists(m, "widgets")
+                            || lists(m, "live_activities")
                             || bundle(m)))))
     }) else {
         return Ok(None);
@@ -90,7 +91,8 @@ fn check_standalone(
                 manifest.json.get("event_streams").is_some(),
             ),
             ("share_target", manifest.json.get("share_target").is_some()),
-            ("widgets", widgets(manifest)),
+            ("widgets", lists(manifest, "widgets")),
+            ("live_activities", lists(manifest, "live_activities")),
             ("host.ios.widgetBundle", bundle(manifest)),
             (LAUNCH, manifest.runs_at_launch()),
         ]
@@ -472,7 +474,8 @@ fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnos
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
 }
 
-/// The refusals of the iPhone's widgets, or a warning for each that gets no values.
+/// The refusals of the iPhone's widgets and Live Activities, or a warning for each that shows
+/// nothing of the app.
 fn widgets(
     app_dir: &Path,
     manifest: &contract::Manifest,
@@ -488,15 +491,20 @@ fn widgets(
             .then_some("canvas drawers")
     };
     let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
-    let missing = entries.keys().filter(|kind| !valued(kind));
+    let missing = entries.iter().filter(|(kind, _)| !valued(kind));
     Ok(missing
-        .map(|kind| {
+        .filter_map(|(kind, entry)| {
+            if let contract::snapshot::Declaration::Activity(_) = entry.declaration {
+                let message = format!("live activity {kind}: an iPhone app with a collection cannot start it yet.");
+                let warning = Diagnostic::new(ids::CHECK_WARNING, message);
+                return collection.then(|| warning.actual("live_activities"));
+            }
             let reason = match product {
                 Some(product) => format!("An app with {product} gives its widgets no values yet."),
                 None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
             };
             let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
-            Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets")
+            Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
         })
         .collect())
 }
@@ -1191,6 +1199,10 @@ fn check_report(
                     }
                     refuse(r.message, r.key, r.guidance, r.sites);
                 }
+            } else if let Err(message) = exact_macos::MacosAppConfig::load(app_dir)
+                .and_then(|config| config.check_containers(app_dir))
+            {
+                refuse(message, Some("host.macos.manifest".into()), None, [].into());
             }
         }
         if preview || host == "android" {
