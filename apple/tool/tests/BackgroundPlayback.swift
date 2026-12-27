@@ -570,6 +570,47 @@ extension StoryPlayback {
   }
 }
 
+extension AudioPlayer {
+  fileprivate func checkSentence() {
+    var completions = 0
+    var last = 0.0
+    report = { event, seconds, source in
+      precondition(source == "chapter.wav")
+      if event == .ended { completions += 1 }
+      if event == .timeupdate { last = seconds }
+    }
+    func line(_ start: Double, _ end: Double, paused: Bool = false) {
+      let fields = [start, end].map { String($0.bitPattern, radix: 16) }
+      let raw = (["chapter.wav", "Lesson", "", "", ""] + fields).joined(separator: "\0")
+      configure(source: raw, flags: 1024 | 128 | (paused ? 1 : 0), volume: 1, rate: 0.5)
+    }
+    resume()
+    line(12.4, 13.05)
+    wait("first sentence") { last >= 12.4 }
+    let old = player!.currentItem!
+    precondition(old.forwardPlaybackEndTime.seconds == 13.05)
+    wait("exclusive sentence end") { completions == 1 }
+    precondition(abs(last - 13.05) < 0.01 && player!.rate == 0)
+    line(12.4, 13.05, paused: true)
+    line(12.4, 13.05)
+    wait("replay from sentence start") { last >= 12.4 && last < 13.05 }
+    precondition(player!.currentItem === old)
+    seek(to: 12.4)
+    seek(to: 12.4)
+    line(14, 14.6)
+    NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: old)
+    suspend(playingOn: true)
+    wait("sentence ended in background") { completions > 1 }
+    precondition(phase == .background && player!.rate == 0 && completions == 2)
+    precondition(abs(last - 14.6) < 0.01, "stopped at \(last)")
+    resume()
+    configure(source: "chapter.wav", flags: 0, volume: 1, rate: 1, position: 14.5)
+    wait("whole lesson") { last > 14.6 }
+    precondition(completions == 2 && !player!.currentItem!.forwardPlaybackEndTime.isValid)
+    stop()
+  }
+}
+
 @main
 struct BackgroundPlayback {
   @MainActor static func main() throws {
@@ -584,6 +625,7 @@ struct BackgroundPlayback {
     AudioPlayer().checkDuration(assets.appendingPathComponent("clip.mp4"))
     checkSourcePaths()
     try silence(seconds: 120, at: assets.appendingPathComponent("chapter.wav"))
+    AudioPlayer().checkSentence()
     try checkRemoteArtwork(assets)
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()

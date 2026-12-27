@@ -87,11 +87,35 @@ import AVFoundation
     source: String, flags: UInt32, volume: Float, rate: Float, position: Float = -1,
     bundle: URL = Bundle.main.bundleURL
   ) {
-    let source = story.source(source, flags)
+    var raw = source
+    var start = CMTime.invalid
+    var end = CMTime.invalid
+    if MediaPlayback.audioPart && flags & 1024 != 0 {
+      let fields = raw.components(separatedBy: "\0")
+      guard fields.count >= 3 else { return failed() }
+      raw = fields.dropLast(2).joined(separator: "\0")
+      let times = fields.suffix(2).map { UInt64($0, radix: 16).map(Double.init(bitPattern:)) }
+      start = CMTime(seconds: times[0] ?? 0, preferredTimescale: 48_000)
+      if let limit = times[1] { end = CMTime(seconds: limit, preferredTimescale: 48_000) }
+      guard start.isNumeric, start >= .zero,
+        times[1] == nil || (end.isNumeric && end > start)
+      else {
+        stop()
+        send(.mediaerror, address: story.source(raw, flags))
+        return
+      }
+    }
+    let source = story.source(raw, flags)
     let (previousRate, previousPosition) = (self.rate, self.position)
     let wasPaused = paused
     let pressedPlay = wasPaused && flags & 1 == 0
-    let changed = !self.source.utf8.elementsEqual(source.utf8) || (pressedPlay && needsRetry)
+    // A replacement owns a new item so a late end from the same URL cannot stop it.
+    let item = player?.currentItem
+    let replaced =
+      MediaPlayback.audioPart && item != nil
+      && (item?.reversePlaybackEndTime != start || item?.forwardPlaybackEndTime != end)
+    let changed =
+      replaced || !self.source.utf8.elementsEqual(source.utf8) || (pressedPlay && needsRetry)
     let stops = changed && !pressedPlay && (isStopped || owesPause)
     if changed { unload() }
     self.source = source
@@ -102,7 +126,12 @@ import AVFoundation
     if stops { hold() }
     if changed && !source.isEmpty {
       guard let url = Self.url(source, bundle: bundle) else { return send(.mediaerror) }
-      install(AVPlayerItem(url: url))
+      let next = AVPlayerItem(url: url)
+      if MediaPlayback.audioPart && start.isNumeric {
+        next.reversePlaybackEndTime = start
+        next.forwardPlaybackEndTime = end
+      }
+      install(next)
     }
     guard let player else { return }
     if MediaPlayback.background && player.defaultRate != rate { player.defaultRate = rate }
@@ -119,10 +148,16 @@ import AVFoundation
     if player.volume != volume { player.volume = volume }
     if pressedPlay && ended {
       ended = false
-      player.seek(to: .zero)
+      if MediaPlayback.audioPart && start.isNumeric {
+        seek(to: start.seconds)
+      } else {
+        player.seek(to: .zero)
+      }
     }
     if MediaPlayback.audioReports && position >= 0 && (changed || position != previousPosition) {
       seek(to: Double(position))
+    } else if MediaPlayback.audioPart && changed && start.isNumeric {
+      seek(to: start.seconds)
     }
     // Defer a new Play to the foreground. Leave a system pause on the continuing item alone.
     if phase == .background
@@ -147,8 +182,9 @@ import AVFoundation
 
   private func install(_ item: AVPlayerItem) {
     let player = AVPlayer(playerItem: item)
-    // The end is handled here, so that a rate of zero always is a stop.
-    player.actionAtItemEnd = .none
+    // A sentence must stop even while the main queue is busy.
+    player.actionAtItemEnd =
+      MediaPlayback.audioPart && item.reversePlaybackEndTime.isNumeric ? .pause : .none
     self.player = player
     measure(item)
     observe(AVPlayerItem.didPlayToEndTimeNotification, item) { $0.reachedEnd() }
@@ -223,6 +259,10 @@ import AVFoundation
     guard item.status == .readyToPlay else { return }
     if ended { (ended, held) = (false, true) }
     var time = CMTime(seconds: max(0, seconds), preferredTimescale: 48_000)
+    if MediaPlayback.audioPart && item.reversePlaybackEndTime.isNumeric {
+      time = max(time, item.reversePlaybackEndTime)
+      if item.forwardPlaybackEndTime.isNumeric { time = min(time, item.forwardPlaybackEndTime) }
+    }
     if item.duration.isNumeric { time = min(time, item.duration) }
     let (current, seek) = (load, seeks)
     player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -233,13 +273,14 @@ import AVFoundation
   private func landed() {
     goal = nil
     guard let player, let item = player.currentItem else { return }
-    let atEnd = item.duration.isNumeric && player.currentTime() >= item.duration
+    let atEnd = item.duration.isNumeric && player.currentTime() >= item.duration || atBoundary
     if ended {
       // The end overtook this seek and has reported the time.
       if atEnd { return }
       (ended, held) = (false, true)
     }
     // The end reports the time itself, unless the player goes on from the beginning.
+    if atBoundary && started { return reachedEnd() }
     if atEnd && player.rate != 0 && !looping { return reachedEnd() }
     reportTime()
     guard atEnd else {
@@ -281,9 +322,26 @@ import AVFoundation
       })
   }
 
+  private var atBoundary: Bool {
+    guard MediaPlayback.audioPart, let item = player?.currentItem,
+      item.reversePlaybackEndTime.isNumeric
+    else { return false }
+    let time = item.currentTime()
+    return (item.forwardPlaybackEndTime.isNumeric && time >= item.forwardPlaybackEndTime)
+      || (item.duration.isNumeric && time >= item.duration)
+  }
+
   private func reachedEnd() {
     guard let player, !ended else { return }
-    if looping { return player.seek(to: .zero) }
+    if MediaPlayback.audioPart && player.currentItem?.reversePlaybackEndTime.isNumeric == true {
+      guard goal == nil && atBoundary else { return }
+      if looping {
+        seek(to: 0)
+        return start()
+      }
+    } else if looping {
+      return player.seek(to: .zero)
+    }
     ended = true
     story.follow(nil)
     playback = .idle
@@ -309,7 +367,7 @@ import AVFoundation
 
   /// Headphones that come off, a call and another app all stop a player that should run.
   private var isStopped: Bool {
-    started && player?.rate == 0 && player?.currentItem?.status != .failed
+    started && player?.rate == 0 && player?.currentItem?.status != .failed && !atBoundary
   }
 
   private func holdIfStopped() {
@@ -328,9 +386,11 @@ import AVFoundation
   }
 
   /// Report after the scene update or the callback that is running now.
-  private func send(_ event: SceneNativeEvent, _ seconds: Double = 0) {
+  private func send(_ event: SceneNativeEvent, _ seconds: Double = 0, address: String? = nil) {
     guard MediaPlayback.audioReports else { return }
-    later(load) { [source] in
+    let seek = seeks
+    later(load) { [source = address ?? source] in
+      if MediaPlayback.audioPart && event == .ended && $0.seeks != seek { return }
       if event == .pause { $0.owesPause = false }
       $0.report?(event, seconds, source)
     }
