@@ -335,6 +335,7 @@ if [ -z "$play_input" ]; then
     host_tool exact-android-tool stage-icon "$app_dir" "$icon_res"
     if [ -d "$icon_res" ]; then export EXACT_ANDROID_ICON="$icon_res"; fi
 fi
+. "$root/android/hybrid/widgets.sh"
 set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
@@ -649,6 +650,7 @@ for option in \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock" \
+    "$has_widgets:widget_values" \
     "$has_transforms:transforms" \
     "$has_gradients:gradients" \
     "$has_background_layers:background_layers" \
@@ -775,7 +777,8 @@ for option in \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
     "$has_surfaces:surfaces:Java_exact_android_SurfaceNative_*;" \
     "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
-    "$has_sounds:sounds:Java_exact_android_SoundNative_*;"
+    "$has_sounds:sounds:Java_exact_android_SoundNative_*;" \
+    "$has_widgets:widgets:Java_exact_android_WidgetValuesNative_read;"
 do
     if [ "${option%%:*}" = 1 ]; then
         option=${option#*:}
@@ -957,6 +960,7 @@ strip_library android
 
 delivery_library
 sound_library
+widget_library
 if [ -f "$nv_stage/src/RustModule.kt" ]; then
     . "$root/android/hybrid/rust-modules.sh"
 fi
@@ -1076,6 +1080,7 @@ for f in "$host_dir"/*.kt; do
             ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
+        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetViews.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
         ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;
         DescriptionStub.kt) [ "$has_descriptions" = 0 ] || f="$host_dir/controls/Description.kt" ;;
@@ -1447,6 +1452,9 @@ else
         fi
         if [ "$has_delivery" = 1 ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
+        fi
+        if [ "$has_widgets" = 1 ]; then
+            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-widgets.pro"
         fi
         if [ -f "$nv_stage/src/consumer-marker" ]; then
             python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \

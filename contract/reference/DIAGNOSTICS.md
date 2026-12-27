@@ -12321,6 +12321,8 @@ the iPhone widget does not draw `…`; …
 the iPhone widget draws a `text` in one style; put the pieces beside each other in a `row`
 ```
 
+A check for Android says `the Android widget`, and also refuses what only an iPhone draws, such as a border.
+
 ### `snapshot-value`
 
 ```text

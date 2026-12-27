@@ -1,0 +1,65 @@
+package android.content
+
+import java.io.File
+import java.io.InputStream
+
+class ComponentName(val context: Context, val name: String) {
+    constructor(context: Context, type: Class<*>) : this(context, type.name)
+}
+
+class Intent(val action: String? = null) {
+    var target: ComponentName? = null
+    var route: String? = null
+    var flags = 0
+    fun setComponent(component: ComponentName) = apply { target = component }
+    fun setAction(action: String) = this
+    fun setData(data: android.net.Uri) = apply { route = data.text }
+    fun addFlags(more: Int) = apply { flags = flags or more }
+
+    companion object {
+        const val ACTION_VIEW = "android.intent.action.VIEW"
+        const val FLAG_ACTIVITY_SINGLE_TOP = 0x20000000
+        const val FLAG_ACTIVITY_CLEAR_TOP = 0x04000000
+    }
+}
+
+class Context(val filesDir: File) {
+    val packageName = "test.trains"
+    val packageManager = Packages()
+    val applicationInfo = Application()
+    val assets = Assets()
+    val resources = Resources()
+    val alarms = android.app.AlarmManager()
+    val sent = ArrayList<String>()
+    fun <T> getSystemService(type: Class<T>): T = type.cast(alarms)
+    fun sendBroadcast(intent: Intent) { sent.add(intent.target!!.name) }
+}
+
+class Packages {
+    fun getLaunchIntentForPackage(name: String) = Intent()
+}
+
+class Application {
+    fun loadLabel(packages: Packages): CharSequence = "Trains"
+}
+
+class Assets {
+    fun open(name: String): InputStream {
+        check(name == "widgets/61.plan") { name }
+        return ByteArray(1).inputStream()
+    }
+}
+
+/** An id is the hash of its name, which [name] gives back. */
+class Resources {
+    val displayMetrics = android.util.DisplayMetrics()
+    fun getIdentifier(name: String, type: String, of: String): Int {
+        names[name.hashCode()] = name
+        return name.hashCode()
+    }
+
+    companion object {
+        private val names = HashMap<Int, String>()
+        fun name(id: Int) = names[id] ?: "$id"
+    }
+}

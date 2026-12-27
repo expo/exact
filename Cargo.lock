@@ -1645,6 +1645,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-widget"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-plan",
+ "exact-plan-observe",
+ "exact-scene",
+ "exact-schema",
+ "jni",
+]
+
+[[package]]
 name = "exact-apple-account-origin"
 version = "0.1.0"
 dependencies = [

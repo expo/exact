@@ -1,5 +1,5 @@
-//! What the iPhone's widget extension draws (LLP 1126.000 D4). The general admission also serves
-//! drivers that draw more.
+//! What the iPhone's widget extension and the Android home screen draw (LLP 1126.000 D4, D16). The
+//! general admission also serves drivers that draw more.
 use super::{entry::reached, *};
 use crate::{sources, Manifest, PreflightDiagnostic};
 use std::{collections::BTreeMap, path::Path};
@@ -17,8 +17,9 @@ const FONTS: [&str; 8] = [
 const LEFT_OUT: &str = "the iPhone widget does not draw it; remove it";
 
 /// The edit that replaces an element without a drawing.
-fn element(tag: &str) -> Option<&'static str> {
+fn element(tag: &str, android: bool) -> Option<&'static str> {
     match tag {
+        "progress" if android => Some("use a `view` with a width and a `background-color`"),
         "hr" => Some("use a `view` with a height and a `background-color`"),
         _ => None,
     }
@@ -83,6 +84,58 @@ fn content<'a>(tag: &str, attrs: &[&'a Attr], first: Option<&'a Expr>) -> Option
     }
 }
 
+/// What the iPhone draws and an Android home screen does not.
+fn beyond_android(tag: &str, attrs: &[&Attr], first: Option<&Expr>) -> Option<&'static str> {
+    let value = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
+    let asset = |e: &Expr| match e {
+        Expr::Str(s, _) => !s.starts_with("symbol:"),
+        Expr::Template(parts, _) => {
+            !matches!(parts.first(), Some(TemplatePart::Text(s)) if s.starts_with("symbol:"))
+        }
+        _ => true,
+    };
+    let ticks = |e: &Expr| !matches!(e, Expr::Str(s, _) if s == "relative");
+    match tag {
+        "image"
+            if !value("src")
+                .or(first)
+                .is_none_or(|e| values::choices(e, &asset)) =>
+        {
+            Some("the Android widget draws no `symbol:`; use a picture of `assets/`")
+        }
+        "time" if !value("format").is_none_or(|e| values::choices(e, &ticks)) => {
+            Some("Android has no `relative` time that ticks; write `timer` or `countdown`")
+        }
+        _ => None,
+    }
+}
+
+/// The edit that a style needs which the iPhone draws and an Android home screen does not.
+fn style_beyond_android(tag: &str, rows: &[(StyleId, Expr)]) -> Option<&'static str> {
+    let named = |part: &str| rows.iter().find(|(row, _)| row.name().contains(part));
+    if let Some((_, first)) = named("radius") {
+        let text = |e: &Expr| match e {
+            Expr::Str(s, _) => s.clone(),
+            other => format!("{other:?}"),
+        };
+        let same = rows.iter().all(|(_, value)| text(value) == text(first));
+        if rows.len() < 4 || !same {
+            return Some(
+                "the Android widget rounds all four corners alike; write one `border-radius`",
+            );
+        }
+        return None;
+    }
+    if rows
+        .iter()
+        .any(|(row, _)| row.name().starts_with("border_"))
+    {
+        return Some("the Android widget draws no border; put the box in one with a `padding` and a `background-color`");
+    }
+    (tag == "time" && named("font_style").is_some())
+        .then_some("the Android widget draws a time upright; remove it")
+}
+
 /// The edit that a style on `tag` needs, if the extension does not draw it.
 fn style(tag: &str, row: StyleId, value: &Expr) -> Option<&'static str> {
     let name = row.name();
@@ -120,18 +173,21 @@ fn style(tag: &str, row: StyleId, value: &Expr) -> Option<&'static str> {
 fn attributes<'a>(
     tag: &str,
     attrs: impl IntoIterator<Item = &'a Attr>,
+    android: bool,
     out: &mut Vec<CompileError>,
 ) {
     for attr in attrs {
         let rows = contract_lower::style_values(&attr.name, &attr.value).unwrap_or_default();
-        if let Some(edit) = rows.iter().find_map(|(row, value)| style(tag, *row, value)) {
+        let edit = rows.iter().find_map(|(row, value)| style(tag, *row, value));
+        let beyond = || android.then(|| style_beyond_android(tag, &rows))?;
+        if let Some(edit) = edit.or_else(beyond) {
             let message = format!("`{}` on `{tag}`: {edit}", attr.name);
             out.push(refusal("snapshot-undrawn", message, attr.span));
         }
     }
 }
 
-fn component(file: &File, view: &[Node], out: &mut Vec<CompileError>) {
+fn component(file: &File, view: &[Node], android: bool, out: &mut Vec<CompileError>) {
     for node in Node::walk(view) {
         let (tag, attrs, first, children, span) = match node {
             Node::Element {
@@ -143,16 +199,16 @@ fn component(file: &File, view: &[Node], out: &mut Vec<CompileError>) {
                 ..
             } => (tag, attrs, positional.first(), children, span),
             Node::WithStyle { attrs, .. } => {
-                attributes("with style", attrs, out);
+                attributes("with style", attrs, android, out);
                 continue;
             }
             Node::Section { attrs, .. } => {
-                attributes("section", attrs, out);
+                attributes("section", attrs, android, out);
                 continue;
             }
             _ => continue,
         };
-        if let Some(edit) = element(tag) {
+        if let Some(edit) = element(tag, android) {
             let message = format!("the iPhone widget does not draw `{tag}`; {edit}");
             out.push(refusal("snapshot-undrawn", message, *span));
             continue;
@@ -165,20 +221,27 @@ fn component(file: &File, view: &[Node], out: &mut Vec<CompileError>) {
             }
         }
         let variants = values::variants(file, attrs);
-        if let Some(edit) = variants.iter().find_map(|attrs| content(tag, attrs, first)) {
+        let edit = |attrs: &Vec<&'_ Attr>| {
+            let beyond = || beyond_android(tag, attrs, first);
+            android
+                .then(beyond)
+                .flatten()
+                .or_else(|| content(tag, attrs, first))
+        };
+        if let Some(edit) = variants.iter().find_map(edit) {
             out.push(refusal(
                 "snapshot-undrawn",
                 format!("`{tag}`: {edit}"),
                 *span,
             ));
         }
-        attributes(tag, attrs, out);
+        attributes(tag, attrs, android, out);
         for class in attrs.iter().filter(|a| a.name == "class") {
             // The general admission reports a class that it cannot read.
             let names = contract_syntax::class::alternatives(&class.value).unwrap_or_default();
             for name in names.into_iter().flatten() {
                 let named = file.styles.iter().filter(|s| s.name == name);
-                attributes(tag, named.flat_map(|s| &s.attrs), out);
+                attributes(tag, named.flat_map(|s| &s.attrs), android, out);
             }
         }
     }
@@ -215,17 +278,45 @@ fn public(view: &[Node]) -> [bool; 8] {
 }
 
 /// Compile the app's widgets and Live Activities, and refuse at its place in the source what the
-/// extension does not draw.
+/// iPhone's extension does not draw.
 pub fn compile_drawn(
     app: &Path,
     manifest: &Manifest,
 ) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
+    compile_for(app, manifest, false)
+}
+
+/// Compile the widgets that the app offers for an Android home screen, and refuse at its place in
+/// the source what they do not draw.
+pub fn compile_android(
+    app: &Path,
+    manifest: &Manifest,
+) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
+    let mut entries = compile_for(app, manifest, true);
+    for error in entries.as_mut().err().into_iter().flatten() {
+        // The two hosts share the rest of the words.
+        error.message = error
+            .message
+            .replace("the iPhone widget", "the Android widget");
+    }
+    entries
+}
+
+fn compile_for(
+    app: &Path,
+    manifest: &Manifest,
+    android: bool,
+) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
     let declared = |key: &str| manifest.json[key].get(0).is_some();
-    if !declared("widgets") && !declared("live_activities") {
+    if !declared("widgets") && (android || !declared("live_activities")) {
         return Ok(BTreeMap::new());
     }
     let mut entries = compile_entries(app, manifest)?;
-    entries.retain(|_, entry| !matches!(entry.declaration, Declaration::Watch(_)));
+    entries.retain(|_, entry| match &entry.declaration {
+        Declaration::Widget(widget) => !android || widget.on_home_screen(),
+        Declaration::Activity(_) => !android,
+        Declaration::Watch(_) => false,
+    });
     let located = |all: Vec<PreflightDiagnostic>| {
         all.into_iter()
             .map(PreflightDiagnostic::compile_error)
@@ -241,7 +332,12 @@ pub fn compile_drawn(
             Declaration::Activity(activity) => (&[][..], &activity.component),
             Declaration::Watch(_) => continue,
         };
-        if families.iter().any(|f| f == "accessoryCorner") {
+        // The name of a widget's files has two digits for each letter.
+        if android && kind.len() > 100 {
+            let message = format!("widget {kind}: on Android a `kind` has at most 100 letters");
+            errors.push(refusal("snapshot-manifest", message, Span::default()));
+        }
+        if !android && families.iter().any(|f| f == "accessoryCorner") {
             let message = format!(
                 "widget {kind}: `accessoryCorner` is a family of the watch; move it to `watchFamilies`"
             );
@@ -253,7 +349,7 @@ pub fn compile_drawn(
             entry.public = public(&part.view);
         }
         for part in file.components.iter().filter(|c| names.contains(&c.name)) {
-            component(&file, &part.view, &mut errors);
+            component(&file, &part.view, android, &mut errors);
         }
     }
     // Two widgets can share a component, and two elements a style.
@@ -272,6 +368,12 @@ mod tests {
 
     /// The refusals of a widget with `view`, whose first line is line 6 of the file.
     fn refusals(view: &str) -> Vec<(u32, String)> {
+        refusals_of(view, compile_drawn)
+    }
+
+    type Compile = fn(&Path, &Manifest) -> Result<BTreeMap<String, Entry>, Vec<CompileError>>;
+
+    fn refusals_of(view: &str, compile: Compile) -> Vec<(u32, String)> {
         let view = view.replace('\n', "\n    ");
         let source = format!("component Card\n  props\n    title: string\n    at: number\n  view\n    {view}\nstyle Faint\n  opacity=0.5\ntype Props = {{ title: string, at: number }}\ncomponent App\n  view\n    text \"App\"\nroutes nav:\n  home \"/\":\n    train \"/trains/:id\"\n");
         let manifest = serde_json::json!({
@@ -285,7 +387,7 @@ mod tests {
         ];
         let app = crate::watch::tests::App::new(&files);
         let manifest = Manifest::read(&app.0).unwrap();
-        let errors = compile_drawn(&app.0, &manifest).err().unwrap_or_default();
+        let errors = compile(&app.0, &manifest).err().unwrap_or_default();
         errors
             .into_iter()
             .map(|e| (e.span.line, e.message))
@@ -380,6 +482,71 @@ mod tests {
             ),
         ] {
             let found = refusals(view);
+            assert!(
+                matches!(&found[..], [(at, message)] if *at == line && message.contains(said)),
+                "{view}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn android_refuses_at_its_line_what_only_the_iphone_draws() {
+        for view in [
+            "column gap=8 padding=6 border-radius=8 background-color=\"light-dark(white, black)\"\n  text title font-weight=600 font-style=\"italic\" line-clamp=2",
+            "time datetime=at format=\"countdown\" font-variant-numeric=\"tabular-nums\"",
+            "link href=`/trains/${title}` aria-label=\"Train\"\n  image \"assets/a.png\" width=20 height=20 border-radius=\"50%\"",
+        ] {
+            assert_eq!(refusals_of(view, compile_android), [], "{view}");
+        }
+        for (view, line, said) in [
+            (
+                "column\n  video \"clip.mp4\"",
+                7,
+                "`video` has no snapshot drawing",
+            ),
+            ("column\n  hr", 7, "the Android widget does not draw `hr`"),
+            (
+                "column\n  progress value=1 max=2",
+                7,
+                "the Android widget does not draw `progress`",
+            ),
+            (
+                "column border=\"1px solid red\"\n  text title",
+                6,
+                "draws no border",
+            ),
+            (
+                "column border-radius=\"8px 0\"\n  text title",
+                6,
+                "all four corners alike",
+            ),
+            (
+                "column border-top-left-radius=8\n  text title",
+                6,
+                "all four corners alike",
+            ),
+            (
+                "image (at > 0 ? \"assets/a.png\" : \"symbol:sf/train\") width=20 height=20",
+                6,
+                "draws no `symbol:`",
+            ),
+            (
+                "time datetime=at format=\"relative\"",
+                6,
+                "write `timer` or `countdown`",
+            ),
+            (
+                "time datetime=at format=\"timer\" font-style=\"italic\"",
+                6,
+                "upright",
+            ),
+            (
+                "text title font-family=\"Papyrus\"",
+                6,
+                "the Android widget has only the system's fonts",
+            ),
+        ] {
+            let found = refusals_of(view, compile_android);
             assert!(
                 matches!(&found[..], [(at, message)] if *at == line && message.contains(said)),
                 "{view}: {found:?}"

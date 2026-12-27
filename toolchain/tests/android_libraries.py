@@ -52,13 +52,13 @@ class AndroidLibraries:
                 with self.assertRaisesRegex(ValueError, "ExactModules.json"):
                     self.preview_module(root, meta, unbound | {name: b"unbound"})
 
-    def test_play_links_the_sounds_of_channels(self):
+    def test_play_links_the_sounds_of_channels_and_the_widgets(self):
         raw = self.root / "raw"
         raw.mkdir()
         (raw / "AndroidManifest.xml").write_text("<manifest><application/></manifest>")
         meta = {"id": "test.sounds", "build": "1", "version": "1.0", "name": "Sounds"}
         sounds = raw / "sounds.zip"
-        for expected in ([], [sounds]):
+        for expected in ([], [sounds], [sounds, raw / "widgets.zip"]):
             for path in expected:
                 path.write_bytes(b"compiled")
             with patch.dict("os.environ", ANDROID_HOME=str(self.root)), patch.object(worker, "latest", lambda path: path), \

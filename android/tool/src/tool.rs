@@ -38,6 +38,8 @@ pub use plan::{
     reads_viewport_scheme, uses_ime,
 };
 mod verify;
+mod widgets;
+pub use widgets::stage_widgets;
 mod world_table;
 
 use exact_toolchain_api::android_sdk::TARGET_SDK;

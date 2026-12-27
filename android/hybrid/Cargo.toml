@@ -72,7 +72,7 @@ exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
 [target.'cfg(exact_app_secrets)'.dependencies]
 exact-grants = { path = "../../grants" }
 
-[target.'cfg(exact_root_settings)'.dependencies]
+[target.'cfg(any(exact_root_settings, exact_widget_values))'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
@@ -120,6 +120,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
   'cfg(exact_root_settings)',
+  'cfg(exact_widget_values)',
   'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
   'cfg(exact_android_open_url)',
