@@ -28,10 +28,20 @@ fn unavailable() -> Reply {
     Reply::Called(Err(failed(None)))
 }
 
-/// The app reads `code` from the failure, or `error` without one.
-fn failed(code: Option<&str>) -> CallFailure {
+/// The app reads `code` from the failure, or `error` without one. A reason can follow the code
+/// after a space.
+fn failed(failure: Option<&str>) -> CallFailure {
+    let (code, reason) = match failure.map(|text| text.split_once(' ').unwrap_or((text, ""))) {
+        Some((code, reason)) => (Some(code), reason),
+        None => (None, ""),
+    };
     let message = match code {
+        _ if !reason.is_empty() => reason,
         Some("targetGone") => "View command target is gone",
+        Some("TooLarge") => "The call is too large for Android to pass on",
+        Some("PermissionDenied") => {
+            "The app has no permission for this call. The person can allow it in Settings"
+        }
         _ => "Android module operation failed",
     };
     CallFailure::with_source_code(
@@ -310,7 +320,7 @@ impl Session {
         self.answer_local_call(id, bytes.ok_or(None), now_ms)
     }
 
-    /// The error is the code of the failure, if the call has one.
+    /// The error is the code of the failure, if the call has one, and can have a reason after a space.
     pub fn answer_local_call(
         &mut self,
         id: u64,

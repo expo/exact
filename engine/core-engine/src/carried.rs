@@ -1162,7 +1162,7 @@ pub(crate) fn image_edges(
     };
     let dir = if row
         .layout
-        .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl)
+        .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl)
     {
         exact_schema::Direction::Rtl
     } else {

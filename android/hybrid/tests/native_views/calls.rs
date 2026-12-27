@@ -339,7 +339,7 @@ fn clipboard_buttons_send_the_format_and_the_preview_flag() {
 }
 
 /// Kotlin answers with null for a call that failed, and with no bytes for one that it clears.
-/// A failure that has a code of its own reaches the app with it.
+/// A failure that has a code of its own reaches the app with it, and with what the module says about it.
 #[cfg(exact_android_open_url)]
 #[test]
 fn a_failed_call_reaches_the_app() {
@@ -356,18 +356,36 @@ fn a_failed_call_reaches_the_app() {
             now: i64,
         ) -> u8;
     }
+    // A `byte[]` is a `Vec` here. The table has the three JNI functions that read one.
+    extern "C" fn length(_env: *const c_void, array: &Vec<u8>) -> i32 {
+        array.len() as i32
+    }
+    extern "C" fn elements(_env: *const c_void, array: &Vec<u8>, _copied: *const u8) -> *const u8 {
+        array.as_ptr()
+    }
+    extern "C" fn release(_env: *const c_void, _array: &Vec<u8>, _data: *const u8, _mode: i32) {}
+    let mut functions = [null::<c_void>(); 193];
+    functions[171] = length as *const c_void;
+    functions[184] = elements as *const c_void;
+    functions[192] = release as *const c_void;
+    let table = functions.as_ptr();
+    let env = (&raw const table).cast::<c_void>();
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/native-calls-demo/app.contract");
     let greeting = r#"text (greeting ?? "Waiting")"#;
-    let problem = r#"text (match failure(greeting) { case some(f) => f.code, case none => "none" }) testId="problem""#;
+    let problem = r#"text (match failure(greeting) { case some(f) => `${f.code}: ${f.message}`, case none => "none" }) testId="problem""#;
     let text = std::fs::read_to_string(&source).unwrap();
     assert!(text.contains(greeting));
     let plan = contract::compile_path_source(&source, &text.replace(greeting, problem)).unwrap();
-    for (failure, code) in [
-        (0, "error"),
-        (1, "targetGone"),
-        (2, "TooLarge"),
-        (3, "PermissionDenied"),
+    let generic = "error: Android module operation failed";
+    for (failure, reply, shown) in [
+        (0, None, generic),
+        (1, None, "targetGone: View command target is gone"),
+        (2, None, "TooLarge: The call is too large for Android to pass on"),
+        (3, None, "PermissionDenied: The app has no permission for this call. The person can allow it in Settings"),
+        (4, Some("Unavailable Try the café later"), "Unavailable: Try the café later"),
+        (4, Some("Busy "), "Busy: Android module operation failed"),
+        (4, None, generic),
     ] {
         let inset = SafeAreaInsets::default();
         let mut session =
@@ -380,14 +398,16 @@ fn a_failed_call_reaches_the_app() {
         let ticket = i64::from_le_bytes(frame[4..12].try_into().unwrap());
         let handle = &raw mut session as i64;
         let none = null();
-        // SAFETY: the handle is a live session, and a null reply reads nothing from the environment.
+        let reply = reply.map(|text| text.as_bytes().to_vec());
+        let array = reply.as_ref().map_or(none, |bytes| (&raw const *bytes).cast());
+        // SAFETY: the handle is a live session, and `env` has the functions that read `array`.
         let accepted = unsafe {
-            Java_exact_android_LocalCalls_complete(none, none, handle, ticket, none, failure, 20)
+            Java_exact_android_LocalCalls_complete(env, none, handle, ticket, array, failure, 20)
         };
         assert_eq!(accepted, 1);
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         let problem = mirror.by_test_id("problem").unwrap();
-        assert_eq!(mirror.nodes[&problem].text, code);
+        assert_eq!(mirror.nodes[&problem].text, shown);
     }
 }
 

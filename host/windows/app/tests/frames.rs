@@ -310,6 +310,7 @@ fn seeded_tab_goes_through_the_documents_of_a_page() {
   view:
     column:
       iframe src="pages/links.html" sandbox="" width=300 height=60 testId="links"
+      iframe src="pages/empty.html" sandbox="" tabindex=-1 width=300 height=60
       box inert=true:
         iframe src="pages/empty.html" sandbox="" width=300 height=60
 "#;
@@ -435,4 +436,54 @@ fn seeded_the_app_hears_what_a_web_page_does() {
     // An address that no web page has goes to the window, which says so in its turn.
     click(&mut app, "refuse");
     assert_eq!(app.asks(), [(next.document, Ask::Refused)]);
+}
+
+#[test]
+fn seeded_a_frame_can_come_before_an_earlier_button() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tab");
+    let source = r#"component App:
+  view:
+    column:
+      button "Before" testId="before"
+      iframe src="pages/links.html" sandbox="" tabindex=1 width=300 height=60 border="1px solid black" testId="links"
+      iframe src="pages/empty.html" sandbox="" tabindex=0 width=300 height=0 border="1px solid black" testId="hidden"
+      button "After" testId="after" tabindex=2
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut app = launch(&root, describe(&root, false).unwrap(), plan, None, || {});
+    let links = shown(&mut app, "links").document;
+    assert!(shown(&mut app, "hidden").area.is_empty());
+    for (back, at, next) in [(false, At::Start, "after"), (true, At::End, "before")] {
+        send(&mut app, Input::Stroke("Tab", held(back), false));
+        assert_eq!(shown(&mut app, "links").entry.unwrap().at, at);
+        hear(
+            &mut app,
+            Heard::Left {
+                document: links,
+                back,
+            },
+        );
+        assert_eq!(app.host.focus(), app.host.find(next));
+    }
+}
+
+#[test]
+fn seeded_a_dialog_opens_at_a_frame_only_when_its_document_has_room() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tab");
+    for (height, first) in [(60, "frame"), (0, "after")] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Ask" testId="open" commandfor="ask" command="show-modal"
+      dialog id="ask" aria-label="Ask":
+        iframe src="pages/links.html" sandbox="" tabindex=0 width=300 height={height} border="1px solid black" testId="frame"
+        button "After" testId="after"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut app = launch(&root, describe(&root, false).unwrap(), plan, None, || {});
+        click(&mut app, "open");
+        assert_eq!(app.host.focus(), app.host.find(first), "{height}");
+    }
 }

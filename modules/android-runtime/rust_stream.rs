@@ -83,7 +83,7 @@ pub unsafe fn next(env: Env, line: i64) -> Object {
         return null_mut();
     };
     let mut bytes = Vec::new();
-    if write(&value, &mut bytes).is_none() {
+    if write(&value, &mut bytes, &mut None).is_none() {
         bytes.clear();
     }
     unsafe { array(env, &bytes) }

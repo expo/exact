@@ -7,10 +7,12 @@ import android.graphics.Insets
 import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.view.WindowInsets
+import android.widget.FrameLayout
 import android.widget.TextView
 import exact.android.ExactModuleContext
 import exact.android.ExactNativeEvents
@@ -268,6 +270,8 @@ private fun markers(test: Test) {
     val flat = test.pin("flat")
     // The middle of what the bar leaves free.
     check(flat.translationX == 360f && flat.translationY == 254f) { "the marker is not on its place" }
+    val place = flat.layoutParams as FrameLayout.LayoutParams
+    check(place.gravity == (Gravity.LEFT or Gravity.TOP)) { "a right-to-left window mirrors the marker's place" }
     check(flat.getAccessibilityClassName() == "android.widget.Button" && flat.isFocusable) { "the marker is no button" }
     test.tap(400f, 286f)
     check(said("markerpress") == "flat") { "a tap has the wrong ID" }

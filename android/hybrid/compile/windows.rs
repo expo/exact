@@ -39,6 +39,7 @@ pub(crate) struct Features {
     inline_controls: bool,
     link_role: bool,
     progress: bool,
+    dials: bool,
     decoration: bool,
     language: bool,
     overflow: bool,
@@ -234,6 +235,7 @@ impl Features {
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
+            dials: plan.has_dials(),
             decoration,
             language,
             colours,
@@ -367,6 +369,7 @@ impl Features {
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
+            (self.dials, "text", "DialPaints"),
             (self.decoration, "text", "TextDecoration"),
             (self.language, "text", "TextLanguage"),
             (self.text_groups, "text", "TextGroups"),
@@ -736,12 +739,7 @@ fn compile_for(
             "Android resource linking requires a plain Contract app with text or images.".into(),
         );
     }
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let providers = scratch.path().join("providers");
-    crate::stage_android_native_views(&plan, app, &providers)?;
-    if providers.exists() {
-        return Err("Android resource linking does not support generated host providers.".into());
-    }
+    crate::native_views::stage_or_check(&plan, app, None, None)?;
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
     images(app, &plan, None)?;
     Ok((plan, pack))

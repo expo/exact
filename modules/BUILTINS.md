@@ -477,8 +477,9 @@ component App:
 
 On iOS, macOS and the web, a `paste=` handler can read the HTML that the reader copied beside
 its text, such as the address of a link. `e.html` is `none` for a copy
-without HTML, for one over 1 MiB, and for Paste and Match Style. The field
-still inserts plain text.
+without HTML, for one over 1 MiB, and for Paste and Match Style. On macOS,
+it is also `none` when the pasteboard holds several items. Use `e.text` to
+read their combined text. The field still inserts plain text.
 
 ```contract
 component App:

@@ -272,7 +272,7 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCame
             val metrics = resources.displayMetrics
             val width = image?.getScaledWidth(metrics) ?: FrameLayout.LayoutParams.WRAP_CONTENT
             val height = image?.getScaledHeight(metrics) ?: FrameLayout.LayoutParams.WRAP_CONTENT
-            layoutParams = FrameLayout.LayoutParams(width, height)
+            layoutParams = FrameLayout.LayoutParams(width, height, Gravity.LEFT or Gravity.TOP)
             // The place needs the size before the next layout.
             measure(spec(width), spec(height))
         }
