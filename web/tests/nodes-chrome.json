@@ -708,6 +708,10 @@
   {
    "property": "accessibilityValue",
    "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "sliderThumbless",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],
  "View": {
