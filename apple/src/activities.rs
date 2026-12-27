@@ -40,8 +40,8 @@ pub unsafe extern "C" fn exact_session_activities(
 }
 
 /// `["7", "startActivity", "departure", { … }]`: the ticket, the name and the arguments.
-fn row(plan: &Plan, send: &ActivitySend) -> Vec<Json> {
-    let ticket = send.capability.ticket().to_string();
+fn row<C>(plan: &Plan, send: &ActivitySend<C>) -> Vec<Json> {
+    let ticket = send.ticket.to_string();
     let args = send.args.iter().map(|(value, ty)| {
         let shape = Shape::from_plan(plan, *ty).ok();
         let json = shape.and_then(|shape| to_json(value, &shape).ok());
@@ -74,7 +74,8 @@ pub unsafe extern "C" fn exact_session_activity_sends(
     }
     let plan = loaded.engine.plan();
     let rows: Vec<_> = sends.iter().map(|send| row(plan, send)).collect();
-    let waiting = sends.into_iter().map(|send| send.capability);
+    let waiting = sends.into_iter();
+    let waiting = waiting.map(|send| (send.ticket, send.capability));
     session.activity_sends.extend(waiting);
     let bytes = session.output(json!(rows).to_string());
     (*text, *size) = (bytes.as_ptr(), bytes.len());
@@ -109,11 +110,11 @@ pub unsafe extern "C" fn exact_session_activity_answer(
 ) -> bool {
     let session = &mut *raw.cast::<Session>();
     let waiting = &mut session.activity_sends;
-    let at = waiting.iter().position(|c| c.ticket() == ticket);
+    let at = waiting.iter().position(|(waits, _)| *waits == ticket);
     let (Some(at), Ok(text)) = (at, crate::read(text, len)) else {
         return false;
     };
-    let capability = waiting.swap_remove(at);
+    let (_, capability) = waiting.swap_remove(at);
     let answer = if done {
         Ok(Value::record(vec![Value::str(text)]).to_bytes())
     } else {

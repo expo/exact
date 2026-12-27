@@ -145,3 +145,27 @@ component App:
     assert_eq!(stopped, json!(["endActivity", "a1", last, "immediate"]));
     assert!(shown.contains("a1 fine"), "{shown}");
 }
+
+/// An app at the limit of its activities ends one before it starts the next.
+#[test]
+fn the_sends_of_one_turn_keep_their_order() {
+    let source = r#"type Fast = { endsAt: number }
+type Started = { id: string }
+component App:
+  mutation ended as shape Started
+  mutation started as shape Started
+  action next:
+    send ended = endActivity("a1", Fast(endsAt=5), "immediate")
+    send started = startActivity("fast", Fast(endsAt=6))
+  view:
+    button "Next" press=next testId="next"
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    session.engine().unwrap().open("/").unwrap();
+    presented(&mut session);
+    assert_eq!(pressed(&mut session, "next"), Verdict::Accepted);
+    let rows = sends(&mut session);
+    assert_eq!([&rows[0][1], &rows[1][1]], ["endActivity", "startActivity"]);
+}
