@@ -899,7 +899,34 @@ After input and before each observation, Exact waits two animation frames for a 
 
 If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. An asynchronous call has 10 seconds to finish before the next step.
 
-The page’s clock starts at zero and moves only with `clock`. It drives `task … after` and `task … every`, request time limits, `exactTime()`, and `Date` and `setTimeout` in the page. An `every(frame, …)` task runs 60 times in each second of this clock, as in a hostless test. CSS transitions and animations keep the browser’s time, so check a moving box after it has come to rest.
+A step also ends when only `clock` can let the call go on: no reply is on its way, the browser has no work left to do for the page, and a `setTimeout` or `setInterval` of the page is waiting. So you can test a function that pauses before it tries again:
+
+```ts
+export const grants = "net.fetch https://api.example.com";
+
+export async function loadTitle(): Promise<string> {
+  for (;;) {
+    try {
+      return await (await fetch("https://api.example.com/title")).text();
+    } catch {
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+  }
+}
+```
+
+```contract-test
+test "The second try succeeds" on web:
+  fail fetch "https://api.example.com/title" times 1
+  expect fetch "https://api.example.com/title" times == 1
+  answer fetch "https://api.example.com/title" with 200 "Tea"
+  clock +1000
+  expect state title == "Tea"
+```
+
+If a call is still running after 10 seconds, the test is `unknown`. The message names the requests without a reply or the next timer of a page that stayed busy, or says that there is neither. While a `setTimeout` or `setInterval` is waiting, Exact cannot tell that a call will never finish. The step ends, and your next check has to find it.
+
+The page’s clock starts at zero and moves only with `clock`. It drives `task … after` and `task … every`, request time limits, `exactTime()`, and `Date`, `setTimeout` and `setInterval` in the page. An `every(frame, …)` task runs 60 times in each second of this clock, as in a hostless test. CSS transitions and animations keep the browser’s time, so check a moving box after it has come to rest.
 
 The app’s HTTP requests stay in the page until the test answers them. After the launch, each input and each `resize`, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. A stream declared in `event_streams` counts as a request and stays open without events until `answer events` gives it some. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted. To open it signed in, use `answer call "exactAccount"`, as in a [hostless test](#test-an-account-collection). After a sign-in the page asks for the account again, and `fail call "exactAccount"` gives an account whose state is `"error"`. In a hostless test the account keeps its first answer, and the failure makes the resource `Failed`.
 
@@ -923,7 +950,7 @@ test "Save a note and log the visit" on web:
 ```
 
 - **Another origin:** the request needs a reply. Without one the function gets a lost connection, and the test fails and names the method and URL. If `app.ts` asks while it loads, the test fails once a function has waited ten seconds.
-- **The page’s own origin:** name the path. The step then replaces a published file at that path, and any other request gets the published files. `defer fetch` holds only a reply that `answer fetch` or `fail fetch` gives, so a published file is never held. `"/"` leaves the page’s files in `/assets/` and `/exact-texts/` alone.
+- **The page’s own origin:** name the path. The step then replaces a published file at that path, and any other request gets the published files and is not counted. `defer fetch` holds only a reply that `answer fetch` or `fail fetch` gives, so a published file is never held. `"/"` leaves the page’s files in `/assets/` and `/exact-texts/` alone.
 - **A `ReadableStream` as the body:** the request counts once the app has sent the last chunk, and `expect request` compares the whole body.
 - **`XMLHttpRequest`:** its `timeout` runs on the test’s clock. A synchronous request throws a `NetworkError`.
 - **`navigator.sendBeacon`:** it returns at once. It is `false` for more than 64 KiB, and such a beacon counts for no check. A beacon that no step answers fails the test, whichever origin it goes to.

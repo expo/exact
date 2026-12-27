@@ -508,7 +508,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         list.setChildren(new int[]{5});
         scene.getNodes().put(5, row);
         var batch = ByteBuffer.allocate(24).putInt(5).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
-        canvas.revealRows$main(batch.flip(), true);
+        canvas.revealRows$main(batch.flip(), true, null);
         var frame = canvas.frameForTest;
         expect(frame != null && list.getScrollY() == 65, "missing sheet glide");
         row.setY(254);
@@ -557,14 +557,12 @@ final class CanvasHandoffTest extends CanvasDragTest {
         registerSheet(false);
         registerSheet(true);
         send(ACTION_POINTER_UP | (1 << 8), 11, 100, 7, 260);
-        settled(40);
         send(ACTION_MOVE, 11, 60, -1, 0);
         send(ACTION_CANCEL, 11, 60, -1, 0);
-        settled(40);
         // Sheet coordinates are relative to its center at y=350.
         expect(Native.received.equals(List.of("7:0:-34", "7:3:-90")),
                 "duplicate sheet input " + Native.received);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void interruptedAfterRemoval() {
@@ -742,21 +740,18 @@ final class CanvasHandoffTest extends CanvasDragTest {
         owner(ACTION_MOVE, 320);
         settled(0);
         owner(ACTION_CANCEL, 320);
-        settled(0);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void cancelledOwnerSnap() {
         enableSnap();
+        VelocityTracker.yForTest.put(7, -1200f);
         drag();
         send(ACTION_POINTER_DOWN, 11, 100, 7, 260);
         cancelPointer(1, 11, 100, 7, 260);
-        expect(canvas.frameForTest == null, "cancelled owner started a snap");
-        settled(40);
         send(ACTION_MOVE, 11, 70, -1, 0);
         send(ACTION_UP, 11, 70, -1, 0);
-        settled(40);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void cancelledOwnerFling() {
@@ -795,10 +790,17 @@ final class CanvasHandoffTest extends CanvasDragTest {
     }
 
     private void cancelledDrag() {
-        enableSnap();
+        VelocityTracker.yForTest.put(7, -400f);
         drag();
         owner(ACTION_CANCEL, 260);
         settled(40);
+        freshTap();
+    }
+
+    // A mandatory list never stays off its stop, and a lost finger has no velocity to give it.
+    private void settlesOnItsStop() {
+        scrollFrame(false);
+        expect(list.getScrollY() == 100 && canvas.frameForTest == null, "off its stop");
         freshTap();
     }
 
@@ -846,7 +848,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         list.setChildren(new int[]{5});
         scene.getNodes().put(5, row);
         var batch = ByteBuffer.allocate(24).putInt(5).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
-        canvas.revealRows$main(batch.flip(), true);
+        canvas.revealRows$main(batch.flip(), true, null);
         scrollFrame(true);
         expect(list.getScrollY() == 130, "the correction bounded a reveal");
         scrollFrame(false);
