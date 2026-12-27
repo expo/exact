@@ -222,18 +222,7 @@ extension SessionView {
     #if SCROLL || NOTES
       var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       var rests = SnapRests(self, snapshot, revision)
-      func scrollPort(_ view: UIView?) -> UIScrollView? {
-        guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
-        return scroll
-      }
-      func scrollAncestor(_ id: UInt32) -> UInt32? {
-        var at = snapshot.parent(id)
-        while at >= 0 {
-          if scrollPort(views[UInt32(at)]) != nil { return UInt32(at) }
-          at = snapshot.parent(at)
-        }
-        return nil
-      }
+      let readers = whole ? [] : revision.scroll_extents.compactMap(readingPosition)
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
     #endif
     let trackReadouts = chromeReadoutsEnabled(self)
@@ -569,6 +558,8 @@ extension SessionView {
       #if VIEWPORT && SCROLL
         var positions: [UInt32: ViewportScrollInsets.Position] = [:]
         let followCaret = followVisibleCaret(in: self, framing: frameSet)
+      #else
+        let followCaret: (() -> Void)? = nil
       #endif
       let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
@@ -817,10 +808,11 @@ extension SessionView {
         #else
           applyScrollInsets(cover: cover, barChanges: [], positions: positions)
         #endif
-        followCaret?()
       #endif
     #endif
     #if SCROLL || NOTES
+      for reader in readers { reader.restore(in: self) }
+      followCaret?()
       placeField?()
     #endif
     #if VIEWPORT

@@ -248,9 +248,14 @@ session_jni!(Java_exact_android_Native_gestureObserveStyle(
     prop_code: JInt,
     x: JDouble,
     y: JDouble,
+    z: JDouble,
+    w: JDouble,
+    width: JDouble,
+    height: JDouble,
     now_s: JDouble,
 ) -> JBoolean, fallback(0), reject(prop_code < 0) {
-    u8::from(session.observe_style(node_id as u64, prop_code as u32, x, y, now_s))
+    let (value, size) = ([x, y, z, w], (width, height));
+    u8::from(session.observe_box_style(node_id as u64, prop_code as u32, value, size, now_s))
 });
 
 #[no_mangle]

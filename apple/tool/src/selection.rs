@@ -1188,6 +1188,20 @@ pub fn typography(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a text sets its capitals or how its line is cut.
+pub fn face_options(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::FontVariantCaps) || b.is_style(StyleId::AllowsTightening))
+}
+
+/// Whether a symbol can take the filled form of its name.
+pub fn symbol_variants(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::SymbolVariant))
+}
+
 /// Whether a text can keep both ends of a line that is too long for its box.
 pub fn middle_ellipsis(plan: &Plan) -> bool {
     plan.bindings

@@ -8,6 +8,10 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 mod product;
 
 fn main() {
+    println!(
+        "cargo:rustc-env=EXACT_BUTTON_SPINNER={}",
+        exact_schema::BUTTON_SPINNER
+    );
     let [inline_sides, ..] = product::style_readers();
     product::marked("exact_text_language", product::code_links::TEXT_LANGUAGE);
     product::marked("exact_run_room", product::code_links::RUN_ROOM);

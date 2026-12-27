@@ -816,7 +816,9 @@ Add `--json` for each test's file, inputs, failures, injected replies and checkp
 
 ### Run the tests as another platform
 
-`exact test` gives the same result on every machine. A `use … by platform` line loads the file it names, such as `links.contract`, and `exactPage().platform` is `"web"`. `exact open` and `exact verify` do the same.
+Run `exact test` on macOS or Linux, even when you test an app for Windows. The command needs a Unix app session.
+
+By default, a `use … by platform` line loads the file it names, such as `links.contract`, and `exactPage().platform` is `"web"`. `exact open` and `exact verify` do the same.
 
 To load a platform's own files and answer with its name, use `--target`. Suppose `links.macos.contract` opens a link with [`openBrowser`](../../@main/modules/PACKAGES.md#exactin-app-browser) and `links.contract` shows a plain link. This test covers the Mac's file:
 
