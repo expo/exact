@@ -249,6 +249,7 @@ fn only_a_standalone_app_that_hears_its_video_links_the_reports() {
         ("play=stop", false),
         ("pause=stop", false),
         ("ended=stop", false),
+        ("seeked=stop", false),
         ("error=told", false),
         ("durationchange=sized", false),
         ("timeupdate=sized", true),
@@ -278,6 +279,7 @@ fn only_a_standalone_app_that_hears_its_video_links_the_reports() {
             (playback.video_reports, playback.video_ticks),
             (hears, ticks)
         );
+        assert_eq!(links.contains("videoSeeked = true"), event == "seeked=stop");
         assert_eq!(links.contains("videoTicks = true"), ticks, "{event}");
     }
     let stray = app("    column pause=stop:\n      video src=\"https://media.example/clip.mp4\"\n");

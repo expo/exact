@@ -109,7 +109,7 @@ private final class PlayerObservers {
     ) { [weak self] _ in
       MainActor.assumeIsolated {
         self?.statusChanged()
-        self?.reportTime()
+        self?.reportTime(periodic: true)
       }
     }
     observers.ticker = (player, token)
@@ -186,11 +186,13 @@ private final class PlayerObservers {
     return item.currentTime() != (end.isNumeric ? min(goal, end) : goal)
   }
 
-  private func reportTime(atEnd: Bool = false) {
+  private func reportTime(atEnd: Bool = false, periodic: Bool = false) {
     guard MediaPlayback.videoTicks, !isMoving, let item = player?.currentItem else { return }
     let seconds =
       atEnd && item.duration.isNumeric ? item.duration.seconds : item.currentTime().seconds
     guard seconds.isFinite else { return }
+    // Playback can start between reading the status and sampling the clock.
+    if periodic && !running && player?.rate != 0 { return }
     let position = max(0, partTime(view, seconds))
     guard position != time else { return }
     time = position
@@ -198,9 +200,10 @@ private final class PlayerObservers {
   }
 
   /// A move is reported once, also to the second that the app knows.
-  func moves(arrived: Bool) {
+  func moves(arrived: Bool, seeked: Bool) {
     if !arrived { time = -1 }
     reportTime()
+    if MediaPlayback.videoSeeked && seeked { send(.seeked) }
   }
 
   private func send(_ event: SceneNativeEvent, _ seconds: Double = 0) {
@@ -223,6 +226,6 @@ func watchVideo(
 @MainActor private func partRests<T>(_: T) -> Bool? { nil }
 @MainActor private func partTime<T>(_: T?, _ seconds: Double) -> Double { seconds }
 
-@MainActor func videoMoves(_ view: SceneVideoView, arrived: Bool) {
-  VideoReports.of(view)?.moves(arrived: arrived)
+@MainActor func videoMoves(_ view: SceneVideoView, arrived: Bool, seeked: Bool) {
+  VideoReports.of(view)?.moves(arrived: arrived, seeked: seeked)
 }

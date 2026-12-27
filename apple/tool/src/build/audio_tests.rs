@@ -184,6 +184,7 @@ fn foreground_audio_agrees_at_check_and_build() {
         "play=finish",
         "pause=finish",
         "ended=finish",
+        "seeked=finish",
         "error=failed",
         "timeupdate=tick",
         "durationchange=tick",
@@ -197,6 +198,7 @@ fn foreground_audio_agrees_at_check_and_build() {
             .unwrap();
         let playback = own.config.playback;
         assert!(playback.video_reports && !playback.audio_reports, "{event}");
+        assert_eq!(playback.video_seeked, event == "seeked=finish");
         assert_eq!(playback.video_ticks, event == "timeupdate=tick");
         assert!(!playback.audio_ticks);
         crate::admit_ios_plan(&plan, dir.path(), false).unwrap();

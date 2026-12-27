@@ -246,6 +246,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | E::Pause
             | E::Ended
             | E::MediaError
+            | E::Seeked
             | E::TimeUpdate
             | E::DurationChange => native_kind(kind),
             #[cfg(any(not(exact_core_product), exact_video_picture))]
@@ -928,6 +929,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::Pause
             | NativeEvent::Ended
             | NativeEvent::MediaError
+            | NativeEvent::Seeked
             | NativeEvent::TimeUpdate
             | NativeEvent::Waiting
             | NativeEvent::Playing

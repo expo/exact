@@ -74,9 +74,13 @@ extension ExactMacAppDelegate {
     press("toggle")
     clear()
 
+    // The offscreen window cannot present a paused frame to complete a seek.
+    let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+    output.suppressesPlayerRendering = true
+    player().currentItem!.add(output)
     for _ in 0..<2 {
       press("last")
-      expect(["7.7"], "a move of a paused video")
+      expect(["7.7", "seeked"], "a move of a paused video")
     }
     press("toggle")
     until("the end") { log().contains("ended") }
@@ -96,7 +100,7 @@ extension ExactMacAppDelegate {
       let times = log().compactMap(Double.init)
       return times.contains { $0 > 7 } && times.last! < 2
     }
-    guard log().allSatisfy(isTime) else { fatalError("a new loop: \(log())") }
+    guard log().filter({ !isTime($0) }) == ["seeked"] else { fatalError("a new loop: \(log())") }
     press("toggle")
     until("a pause of a looping video") { log().contains("pause") }
     run(0.4)

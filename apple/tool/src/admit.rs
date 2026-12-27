@@ -107,6 +107,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
         ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder. Only the web takes other types and lists of them."),
+        ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
@@ -473,6 +474,7 @@ pub struct Playback {
     pub video_seek: bool,
     pub video_reports: bool,
     pub video_ticks: bool,
+    pub video_seeked: bool,
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
@@ -599,6 +601,10 @@ pub(crate) fn playback(
         audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),
+        video_seeked: plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Seeked),
         video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
         video_policy: policy.is_some(),
         part: part.is_some(),

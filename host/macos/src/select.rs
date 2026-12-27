@@ -892,6 +892,7 @@ pub(crate) fn select_with_modules(
             part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,
+            video_seeked: s.video_reports && handles(plan, &[EventKind::Seeked]),
             video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),
             ..Default::default()
         },

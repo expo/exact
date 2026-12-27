@@ -10,7 +10,10 @@ component App:
     paused = !paused
   action cycle:
     looping = !looping
+  action arrived:
+    log = `${log} seeked`
   action last:
+    fastSeek("clip", 2)
     fastSeek("clip", 7.7)
   action next:
     film = film + 1
@@ -50,5 +53,5 @@ component App:
       video(
         src=(film == 1 ? "app:/data/missing.mp4" : film == 2 ? "assets/broken.mp4" : film == 3 ? `assets/${name}.mp4` : "assets/clip.mp4"),
         id="clip", testId="clip", paused=paused, muted=true, loop=looping, width=160, height=90,
-        play=ran, pause=halted, ended=finished, error=failed, durationchange=sized, timeupdate=moved
+        play=ran, pause=halted, ended=finished, error=failed, durationchange=sized, timeupdate=moved, seeked=arrived
       )

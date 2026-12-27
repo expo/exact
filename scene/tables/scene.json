@@ -6733,6 +6733,10 @@
     [
       "playing",
       72
+    ],
+    [
+      "seeked",
+      73
     ]
   ],
   "geometry_events": [

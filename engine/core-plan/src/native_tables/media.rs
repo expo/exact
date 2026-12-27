@@ -247,11 +247,14 @@ pub fn video_parts(
         })
 }
 
+fn playback_event(event: EventKind) -> bool {
+    matches!(event, EventKind::Error | EventKind::Seeked) || player_event(event)
+}
+
 /// Whether the app listens to the player of this video or audio.
 pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
-    node.node_type == NodeType::Video as u8
-        && events.any(|event| event == EventKind::Error || player_event(event))
+    node.node_type == NodeType::Video as u8 && events.any(playback_event)
 }
 
 /// Whether a video or an audio of the app has a handler.
@@ -274,7 +277,7 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
             .iter()
             .map(|id| plan.handler(id).event)
             // The host checks support for each event separately from the audio element.
-            .all(|event| event == EventKind::Error || player_event(event) || buffer_event(event))
+            .all(|event| playback_event(event) || buffer_event(event))
         && node_bindings(plan, node).all(|b| {
             b.kind != BindingKind::Prop
                 || match crate::vocab::PropId::from_wire(b.id) {
