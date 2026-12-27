@@ -163,6 +163,8 @@ macro_rules! selection_flags {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
                     // The Mac has no shared text session: a fixed text compiles its own record.
                     text_root: _, uikit: _,
+                    // `mac_reader` selects the reader of this host.
+                    reader: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
@@ -171,6 +173,7 @@ macro_rules! selection_flags {
                 $(add(concat!("core.", stringify!($core)), *$core);)*
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
+                add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
                 add("video_ticks", self.archive_plan.playback.video_ticks);
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);
@@ -235,7 +238,7 @@ selection_flags! {
         mac_focus: true derived(base.focus_events),
         mac_characters: true derived(base.character_ranges),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
-        mac_frames: false from exact_core_link::reader::selected(plan)
+        document_commands: false from exact_core_link::reader::selected(plan)
             && exact_core_plan::document_commands_required(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
             || exact_core_plan::declares_text_export(plan)),
@@ -261,7 +264,7 @@ selection_flags! {
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
-        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels]),
+        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
@@ -404,8 +407,8 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
-        vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan)),
-        vector_loops: true derived(base.vectors && exact_vector::has_loops(plan)),
+        vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Appkit)),
+        vector_loops: true derived(base.vectors && exact_vector::has_loops(plan, exact_vector::Catalogue::Appkit)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from selection::frame_timers(plan),
@@ -462,7 +465,7 @@ selection_flags! {
             || plan_uses_window_links(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
-            || base.archive_plan.mac_text_export || base.archive_plan.mac_frames || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
+            || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
@@ -551,6 +554,7 @@ selection_flags! {
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
         video_seeks: false from exact_core_link::plan_uses_video(plan)
             && exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
+        video_part: false [shown] from exact_core_plan::native_tables::video_parts(plan).next().is_some(),
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
             && (exact_core_plan::native_tables::drives_picture(plan)
                 || exact_core_plan::native_tables::picture_button(plan, true)),
@@ -867,6 +871,7 @@ pub(crate) fn select_with_modules(
         },
         playback: exact_apple_tool::admit::Playback {
             video_seek: s.video_seeks,
+            part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,
             video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),

@@ -472,7 +472,7 @@ fn compile_loaded_once(
             related: Box::new([]),
         }]);
     }
-    if let Err(error) = manifest.check_sockets(&file, sources.allow_web_options) {
+    if let Err(error) = manifest.check_sockets(&file, host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
@@ -510,6 +510,20 @@ fn compile_loaded_once(
             };
             let source = &file.sources[at];
             streamed.push(at);
+            let serving = source.lines.iter().find(|l| l.key == "origin");
+            if let (Some(line), Some(host)) = (serving, host.filter(|_| native)) {
+                let known = &exact_plan::page::PLATFORMS;
+                let closes =
+                    |gate| contract_syntax::platform_closes(&file, root, gate, host, known);
+                if !resource.gate.as_ref().is_some_and(closes) {
+                    let error = contract_lower::LowerError {
+                        id: "source-line",
+                        message: format!("Event stream `{}` cannot open `{}` on `{host}`, where no server serves the app. Remove `origin serving` and write an absolute `url`, such as `https://api.example.com/events`.", resource.name, source.name),
+                        span: line.span,
+                    };
+                    return Err(vec![sources.resolve(error.into())]);
+                }
+            }
             let live = contract_syntax::SourceForm::Live.word();
             if let Some(line) = source.lines.iter().find(|l| l.key == live) {
                 let error = contract_lower::LowerError {

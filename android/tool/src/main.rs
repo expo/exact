@@ -85,7 +85,7 @@ fn run() -> Result<()> {
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;
             let manifest = contract::Manifest::read(Path::new(app))?;
-            print!("{}", manifest.native_streams(&plan, true)?);
+            print!("{}", manifest.native_streams(&plan, true, false)?);
         }
         [command, plan_file, out_file, streams @ ..]
             if command == "gen-launch-exls" && streams.len() <= 1 =>
@@ -136,7 +136,10 @@ fn run() -> Result<()> {
             flag("material_backdrop", host::needs_material_backdrop(&plan));
             flag("gestures", host::needs_gestures(&plan));
             flag("bound_shapes", exact_vector::lower::binds_shapes(&plan));
-            flag("bound_dashes", exact_vector::has_live_dashes(&plan));
+            flag(
+                "bound_dashes",
+                exact_vector::has_live_dashes(&plan, exact_vector::Catalogue::Android),
+            );
             flag("bound_outlines", exact_vector::lower::binds_outlines(&plan));
             flag(
                 "tap_positions",

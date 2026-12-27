@@ -15,7 +15,7 @@ impl SwiftHooks {
         let covered =
             self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
         swift_sources! { out;
-            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { child is SurfaceView && child.isAccessibilityElement }\n"];
+            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { (child as? SurfaceView)?.isSpoken == true }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
@@ -144,6 +144,16 @@ impl SwiftHooks {
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
         out.when(self.tier2_text, "@MainActor @inline(__always) func isGlyphTextHook(_ view: SessionView, _ child: UIView) -> Bool { child is GlyphTextView }\n");
         self.emit_media_hooks(out);
+        // These views have content that the scene does not describe.
+        let contained = [
+            (self.native_views, "child is SceneNativeViewContainer"),
+            (self.reader.is_some(), "isReader(child)"),
+        ];
+        let contained: Vec<_> = contained.iter().filter(|c| c.0).map(|c| c.1).collect();
+        if !contained.is_empty() {
+            let contained = contained.join(" || ");
+            let _ = writeln!(out, "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}");
+        }
         swift_sources! { out;
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
                 else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n\

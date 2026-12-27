@@ -22,6 +22,7 @@ private func withOptional<R>(
 @inline(__always) private func geometryPage<T: UIView>(_: T, _: UInt32) -> UIView? { nil }
 @inline(__always) private func arrangementState<T: UIView>(_: T, _: UInt32) -> UInt8 { 0 }
 @inline(__always) private func barGuideInsets<T: UIView>(_: T) -> ExactSafeAreaInsets? { nil }
+@inline(__always) private func refreshReadableLines<T: UIView>(_: T, _: UInt32) {}
 
 // Use the same settled revision as scroll geometry. Reading a view never
 // writes a margin, changes its constraints or requests a layout pass.
@@ -45,7 +46,7 @@ private func withOptional<R>(
     }
     var regions =
       fields & 1 == 0
-      ? ExactLayoutRegions() : FoldHost.sampleRegions(of: view, families: fields >> 2 & 15)
+      ? ExactLayoutRegions() : FoldHost.sampleRegions(of: view, families: fields >> 2)
     let guide = fields & 2 == 0 ? nil : readableGuideInsets(view)
     let arrangement = fields & 64 == 0 ? 0 : arrangementState(host, id.node)
     let bar = fields & 128 == 0 ? nil : barGuideInsets(view)
@@ -55,7 +56,10 @@ private func withOptional<R>(
           session, revision, id, &regions, guide, $0, arrangement)
       }
     }
-    if result > 0 { changed = true }
+    if result > 0 {
+      changed = true
+      if fields & 2 != 0 { refreshReadableLines(host, id.node) }
+    }
   }
   return changed
 }

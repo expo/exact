@@ -53,8 +53,9 @@ class GestureController(
 
     private var handle: Long = 0L
     internal val canvasRoot get() = (hostView as? ExactCanvasView)?.renderRootOverride ?: 0
-    private class StyleSlot(
-        val generation: Int, val style: CanvasMotion, val opacity: Float, val sample: TransformState,
+    /** [from] is the opacity that a fade to [opacity] leaves, or NaN. */
+    internal class StyleSlot(
+        val generation: Int, val style: CanvasMotion, val opacity: Float, val sample: TransformState, val from: Float,
     ) {
         var pending = true
         var active = false
@@ -227,7 +228,9 @@ class GestureController(
         (LAYOUT_PANS && hasActivePan) || registrations.isNotEmpty() || handoffMode != HandoffMode.NONE ||
             hasReorderLists() || reorderActive || liftedActive
 
-    fun transformFor(nodeId: Int): TransformState? {
+    fun transformFor(nodeId: Int): TransformState? = scene.zoomed(nodeId, ownTransform(nodeId))
+
+    private fun ownTransform(nodeId: Int): TransformState? {
         if (transforms.isEmpty() && styles.isEmpty() && reorderSiblingOffsets.isEmpty()) {
             return scene.transforms.visual(nodeId, null)
         }
@@ -236,6 +239,8 @@ class GestureController(
         // A direct gesture already observes the authored angle through the engine.
         return if (direct && sample != null) sample else scene.transforms.visual(nodeId, sample)
     }
+
+    internal fun fadesFrom(id: Int): Float = styles[id]?.from ?: Float.NaN
 
     private fun dynamicTransform(nodeId: Int, direct: Boolean): TransformState? {
         val photo = photos[nodeId]
@@ -293,6 +298,7 @@ class GestureController(
         if (h == 0L) return
 
         val now = nowSeconds()
+        Native.gestureSetStill(h, reducedMotion())
         val still = MOTION_TRANSACTION && scene.still
         val next = HashMap<Int, MotionBinding>()
         for (id in ids) {
@@ -357,7 +363,8 @@ class GestureController(
         sheets.clear()
         for ((id, binding) in next) {
             val node = scene.nodes[id] ?: continue
-            if (id !in registrations) {
+            val fresh = id !in registrations
+            if (fresh) {
                 val gid = Native.gestureRegisterDsl(h, id.toLong(), binding.spec, binding.kind == HEIGHT_HANDLE)
                 if (gid <= 0) continue
                 registrations[id] = binding
@@ -375,26 +382,24 @@ class GestureController(
                 if (other != null || next[binding.target]?.kind == 0) {
                     android.util.Log.w("Exact", "Competing gesture handles for node ${binding.target}")
                 }
-                val live = registrations.getValue(id)
+            }
+            val live = registrations.getValue(id)
+            if (binding.kind == PHOTO_HANDLE) queueGeometry(id, live)
+            val motion = if (binding.kind == PHOTO_HANDLE) scene.nodes[binding.target]?.motion else node.motion
+            if (fresh) {
+                // The first pose takes no time. A photo goes on from the scale that its own style showed.
+                check(Native.gestureSetClocks(h, id.toLong(), null, now))
+                syncAuthored(node, live, now)
                 if (binding.kind == PHOTO_HANDLE) {
-                    queueGeometry(id, live)
                     priorScales[binding.target]?.let { setStyle(id.toLong(), 1, null, now, it.first) }
                 }
-                syncTarget(id, live, now, still)
-                continue
             }
-            val smask = node.gestureStyleMask
-            if (smask != 0 && registrations.containsKey(id)) {
-                val nowS = nowSeconds()
-                var wake = syncTransform(node, nowS, still)
-                if ((smask and (1 shl 3)) != 0) {
-                    if (observe(id, 3, node.gestureAuthoredOpacity, 0f, nowS, still)) wake = true
-                }
-                if ((smask and (1 shl 4)) != 0) {
-                    if (observe(id, 4, node.gestureAuthoredHeight, 0f, nowS, still)) wake = true
-                }
-                if (wake) ensureAnimating()
+            val clocks = motion.clocks()
+            if (!clocks.contentEquals(live.clocks)) {
+                check(Native.gestureSetClocks(h, id.toLong(), clocks, now))
+                live.clocks = clocks
             }
+            if (syncAuthored(node, live, now, still)) ensureAnimating()
         }
 
         for (id in styleIds) {
@@ -411,7 +416,14 @@ class GestureController(
             if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
                 setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
             }
-            styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState())
+            val from = when {
+                old == null -> Float.NaN
+                old.opacity == node.opacity -> old.from
+                // Reversing a fade to or from zero keeps the same halfway point.
+                old.from == 0f || old.opacity == 0f -> old.opacity
+                else -> old.sample.opacityOr(old.opacity)
+            }
+            styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState(), from)
         }
         syncReorderToNative(h)
         if (sampleVisuals(now)) ensureAnimating()
@@ -452,6 +464,17 @@ class GestureController(
     private fun syncTransform(node: SceneNode, now: Double, still: Boolean = false) =
         node.observeTransform { property, x, y -> observe(node.id, property, x, y, now, still) }
 
+    private fun syncAuthored(node: SceneNode, binding: MotionBinding, now: Double, still: Boolean = false): Boolean {
+        if (binding.kind != 0) {
+            syncTarget(node.id, binding, now, still)
+            return false
+        }
+        var wake = syncTransform(node, now, still)
+        if (node.gestureStyleMask and 8 != 0 && observe(node.id, 3, node.gestureAuthoredOpacity, 0f, now, still)) wake = true
+        if (node.gestureStyleMask and 16 != 0 && observe(node.id, 4, node.gestureAuthoredHeight, 0f, now, still)) wake = true
+        return wake
+    }
+
     private fun syncTarget(id: Int, binding: MotionBinding, now: Double, still: Boolean = false) {
         val node = scene.nodes[binding.target] ?: return
         if (binding.kind == HEIGHT_HANDLE) {
@@ -483,6 +506,12 @@ class GestureController(
         for ((id, sample) in transforms) {
             if (Native.gestureSampleTransform(handle, id.toLong(), now, sampled)) active = true
             sample.readSample(sampled)
+            val photo = registrations[id]?.takeIf { it.kind == PHOTO_HANDLE }?.target ?: continue
+            // The scene applies the authored translation of a photo to the sample.
+            if (scene.transforms.hasTransform(photo)) scene.nodes[photo]?.motion?.let {
+                sample.tx -= it.tx
+                sample.ty -= it.ty
+            }
         }
         if (styles.isEmpty()) return active
         val animate = !reducedMotion()
