@@ -824,6 +824,20 @@ component Chapters:
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
+### Center a short answer and keep the first line in reach
+
+Put the answer and its explanation in a single `column`. With just one child, `justify-content="space-around"` splits any spare height equally above and below it.
+
+```contract
+component App:
+  view:
+    scroll display="flex" flex-direction="column" height=300 justify-content="space-around":
+      column flex-shrink=0:
+        text "A short answer" font="-exact-body"
+```
+
+`flex-shrink=0` keeps the column at its full height. If the explanation or a [larger font](styles.md#font-sizes) makes the column taller than the card, it starts at the top and you can scroll to the last line. The answer centers again as soon as it fits. Plain `center` can put the first line above the scrollable area.
+
 ### Keep the last row and scroll indicator above a bottom bar on iOS
 
 Let the rows scroll behind the bar. Measure the bar with [`exactGeometry`](geometry.md) and bind both bottom insets to its height. The content inset lets the last row scroll clear of the bar. The indicator inset shortens the track by the same amount.
