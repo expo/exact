@@ -110,7 +110,6 @@ pub(super) fn product_literal(
     if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
-    let apple_written = literal_colours && b.written;
     let calculation = value.as_str().and_then(calc::math_function).is_some();
     if (calculation || b.written)
         && b.style_id().is_some_and(|id| {

@@ -1,9 +1,24 @@
 //! A state that hides a text or clips a box must match the app that writes the same value.
 use super::*;
 
-const IDS: [&str; 10] = [
-    "note", "part", "box", "tall", "wide", "edge", "mixed", "line", "one-note", "two-box",
+const IDS: [&str; 13] = [
+    "still-box",
+    "still-hidden",
+    "still-line",
+    "note",
+    "part",
+    "box",
+    "tall",
+    "wide",
+    "edge",
+    "mixed",
+    "line",
+    "one-note",
+    "two-box",
 ];
+
+/// The first ids, whose boxes no state moves.
+const STILL: usize = 3;
 
 /// The frame, visibility and clip of each node.
 fn look(engine: &mut impl Engine, scene: &Snapshot) -> Vec<(&'static str, [f32; 4], bool, String)> {
@@ -41,7 +56,15 @@ fn check(mut engine: impl Engine, name: &str) {
         let at = IDS.iter().position(|other| *other == id).unwrap();
         written[state][at].3.as_str()
     };
-    for id in ["box", "wide", "mixed", "line"] {
+    for id in [
+        "still-box",
+        "still-hidden",
+        "still-line",
+        "box",
+        "wide",
+        "mixed",
+        "line",
+    ] {
         assert_eq!([clip(0, id), clip(1, id)], ["0 0 40 20", ""], "{id}");
     }
     assert_eq!([clip(0, "edge"), clip(1, "edge")], ["2 2 40 20", ""]);
@@ -49,15 +72,20 @@ fn check(mut engine: impl Engine, name: &str) {
 
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
-    for turn in 0..3 {
+    let mut state = [0, 0];
+    // `flip` moves no box, so only the clips of the first nodes can report it.
+    for (turn, press) in ["", "flip", "toggle", "flip", "toggle"].iter().enumerate() {
         if turn > 0 {
-            let node = find(&mut engine, "toggle");
+            let node = find(&mut engine, press);
             assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
             assert_eq!(engine.run(), Verdict::Accepted);
+            state[usize::from(*press == "flip")] ^= 1;
         }
         drain_scene(&mut engine, &mut scene);
         let found = look(&mut engine, &scene);
-        assert_eq!(found, written[turn % 2], "{name} at turn {turn}");
+        let [toggled, flipped] = state.map(|state| &written[state]);
+        let expected = [&flipped[..STILL], &toggled[STILL..]].concat();
+        assert_eq!(found, expected, "{name} at turn {turn}");
     }
 }
 

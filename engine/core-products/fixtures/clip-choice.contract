@@ -2,9 +2,18 @@ component App:
   state on = true
   action toggle:
     on = !on
+  state still = true
+  action flip:
+    still = !still
   view:
     column:
       button "Toggle" testId="toggle" press=toggle
+      button "Flip" testId="flip" press=flip
+      view testId="still-box" width=40 height=20 overflow=(still ? "clip" : "visible"):
+        view width=80 height=60
+      view testId="still-hidden" width=40 height=20 overflow=(still ? "hidden" : "visible"):
+        view width=80 height=60
+      text "A longer line of words" testId="still-line" width=40 height=20 overflow=(still ? "hidden" : "visible")
       text "Note" testId="note" margin-top=5 display=(on ? "block" : "none")
       Note(shown=on)
       view testId="box" width=40 height=20 overflow=(on ? "hidden" : "visible"):

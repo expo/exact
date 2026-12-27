@@ -48,16 +48,12 @@ pub enum Clips {
 }
 
 impl Clips {
-    /// The scene clips both axes or neither. Beside `hidden`, the other axis computes to a
-    /// clipped value (CSS Overflow 3 §3.1), and `clip` leaves it as it is.
+    /// The scene clips both axes or neither.
     pub fn now(self, style: Option<&exact_core::style_ir::ComputedStyle>) -> bool {
-        const HIDDEN: u16 = crate::vocab::Overflow::Hidden as u16;
-        const CLIP: u16 = crate::vocab::Overflow::Clip as u16;
         match self {
             Self::Never => false,
             Self::Always => true,
-            Self::Chosen => style
-                .is_some_and(|s| matches!(s.overflow, [HIDDEN, _] | [_, HIDDEN] | [CLIP, CLIP])),
+            Self::Chosen => style.is_some_and(|s| s.clips()),
         }
     }
 }
@@ -77,7 +73,7 @@ pub(crate) fn clips(link: Option<&'static crate::ClipUnit>, p: &Plan, n: &NodesR
 
 /// Whether a box or paragraph chooses between values that show and clip its overflow. A choice
 /// that can scroll would need a scroll view on one of its arms.
-pub(crate) fn clip_choice(p: &Plan, n: &NodesRow) -> bool {
+pub fn clip_choice(p: &Plan, n: &NodesRow) -> bool {
     let clips = |word: &str| {
         matches!(word, "visible" | "hidden" | "clip") && crate::theme::any_token(p, word).is_none()
     };

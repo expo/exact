@@ -328,8 +328,17 @@ pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
     const {
         &ClipUnit {
             horizontal_ports: Some(sites::horizontal_ports::<LISTS>),
-            choice: Some(sites::clip_choice),
             ..*CLIPS
+        }
+    }
+}
+
+/// The bound axes of an app that also has a [`sites::clip_choice`].
+pub const fn chosen_clips<const LISTS: bool>() -> &'static ClipUnit {
+    const {
+        &ClipUnit {
+            choice: Some(sites::clip_choice),
+            ..*bound_clips::<LISTS>()
         }
     }
 }

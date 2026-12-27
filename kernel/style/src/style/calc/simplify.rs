@@ -158,30 +158,20 @@ pub(super) fn negate(child: Node) -> Node {
     }
 }
 
-/// The unit of a calculation of a template's input and constants alone, a number or px. With the
-/// input written out it folds to one value, so it takes that value's place in a sum.
+/// The unit of a calculation of a template's input and constants of that unit alone, a number
+/// where they have none. With the input written out it folds to one value, so it takes that
+/// value's place in a sum.
 fn settled(node: &Node) -> Option<Unit> {
+    let found = std::cell::Cell::new(Unit::Number);
     let foreign = |n: &Node| match n {
-        Node::Value(_, unit) | Node::Env(EnvTerm::Input(unit)) => {
-            !matches!(unit, Unit::Number | Unit::Px)
+        Node::Value(_, unit) | Node::Env(EnvTerm::Input(unit)) if *unit != Unit::Number => {
+            !matches!(found.replace(*unit), was if was == Unit::Number || was == *unit)
         }
+        Node::Env(EnvTerm::Input(_)) => false,
         Node::Env(_) => true,
         _ => false,
     };
-    if node.inputs() == 0 || node.any(&foreign) {
-        return None;
-    }
-    let px = |n: &Node| {
-        matches!(
-            n,
-            Node::Value(_, Unit::Px) | Node::Env(EnvTerm::Input(Unit::Px))
-        )
-    };
-    Some(if node.any(&px) {
-        Unit::Px
-    } else {
-        Unit::Number
-    })
+    (node.inputs() != 0 && !node.any(&foreign)).then(|| found.get())
 }
 
 /// Gather the values that a sum adds to a settled child into one child, in the order written: the

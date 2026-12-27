@@ -261,7 +261,7 @@ fn terms_near_the_largest_number_match_the_full_engine() {
     const L: Links = include!(concat!(env!("OUT_DIR"), "/extreme-math.links.rs"));
     let plan = include_bytes!(concat!(env!("OUT_DIR"), "/extreme-math.plan"));
     let plan = Plan::decode(plan).unwrap();
-    let presses = ["small", "huge", "negative", "small"];
+    let presses = ["small", "uneven", "huge", "negative", "small"];
     let ids = [
         "inset",
         "ordered",
@@ -269,15 +269,24 @@ fn terms_near_the_largest_number_match_the_full_engine() {
         "undefined",
         "between",
         "both",
+        "relative",
+        "infinite",
+        "zeroed",
+        "percent",
+        "below",
+        "signed",
     ];
     let top = |scene: &Snapshot, node| scene.item(node).unwrap().node.y;
     const LARGEST: f32 = 33554432.;
     let expected = [
-        [16., 0., 40., 0., 0., 23.],
-        [4., 0., 40., 0., 0., 10.],
-        [LARGEST, LARGEST, 40., 0., 0., LARGEST],
-        [4., 0., 1., 0., 0., 0.],
-        [4., 0., 40., 0., 0., 10.],
+        [16., 0., 40., 0., 0., 23., 0., 0., 5., 19., 20., 4.],
+        [4., 0., 40., 0., 0., 10., 0., 0., 5., 6., 33., 4.],
+        [LARGEST, 0., 40., 0., 0., LARGEST, 0., 0., 5., 39., 2., 4.],
+        [
+            LARGEST, LARGEST, 40., 0., 0., LARGEST, LARGEST, 40., 0., 39., 2., 0.,
+        ],
+        [4., 0., 1., 0., 0., 0., 0., 0., 5., 0., 39., 0.],
+        [4., 0., 40., 0., 0., 10., 0., 0., 5., 6., 33., 4.],
     ];
     let full = CoreEngine::new(&plan, 7, measured()).unwrap();
     assert_eq!(trace(full, &presses, &ids, top), expected);

@@ -592,8 +592,8 @@ pub fn math_px_sum(
     for &(term, live) in terms {
         px += if live { term * numbers.next()?? } else { term };
     }
-    // The table takes finite amounts. Layout clamps the largest one as it does infinity.
-    Some((px.clamp(f64::MIN, f64::MAX) + 0.).to_le_bytes())
+    // An infinite sum stays so: the calculation around it can still bring it into range.
+    Some((px + 0.).to_le_bytes())
 }
 
 // Keep the kernel and the wide-colour machinery out of generated products.

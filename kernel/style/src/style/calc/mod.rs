@@ -905,6 +905,17 @@ mod tests {
                 vec![(8., false), live(-1.), (-2., false), live(1.), (1., false)]
             ))
         );
+        for unit in [Unit::Rem, Unit::Percent] {
+            let name = unit.name();
+            assert_eq!(
+                read(&[
+                    "calc(",
+                    &format!("{name} + "),
+                    &format!("{name} - 1e16{name})")
+                ]),
+                Some((input(unit), vec![live(1.), live(1.), (-1e16, false)]))
+            );
+        }
         for pieces in [
             ["calc(", "px * 2 + ", "px)"],
             ["calc(", "px + ", "rem)"],

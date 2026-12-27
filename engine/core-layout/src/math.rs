@@ -632,6 +632,14 @@ pub fn eval_ops<'a>(
                 LengthValue::Percent(p / 100.0)
             })
         }
+        MathOp::Calc(p, v) if p != 0. => {
+            let expr = CalcValue::Linear(linear(f64::from(p), f64::from(v)));
+            Some(LengthValue::Calc(intern_calc(if signed {
+                expr
+            } else {
+                at_least_zero(expr)?
+            })))
+        }
         MathOp::Viewport(axis, n) => clamp_px(vp_basis(axis, env.viewport) * n / 100.0, signed),
         _ => expression(ops, root, env, signed, intern_calc),
     }
@@ -714,6 +722,11 @@ fn zero_percent(px: f32) -> CalcValue {
     .into()
 }
 
+fn at_least_zero(value: CalcValue) -> Option<CalcValue> {
+    let zero = CalcValue::Linear(CalcExpression::default());
+    CalcValue::compare(CalcFunction::Max, vec![zero, value]).ok()
+}
+
 // Evaluate all terms before narrowing a length or clamping a size.
 fn expression(
     ops: &[MathOp],
@@ -746,11 +759,7 @@ fn expression(
     } else if signed {
         calc
     } else {
-        CalcValue::compare(
-            CalcFunction::Max,
-            vec![CalcValue::Linear(CalcExpression::default()), calc],
-        )
-        .ok()?
+        at_least_zero(calc)?
     };
     Some(LengthValue::Calc(intern_calc(val)))
 }
