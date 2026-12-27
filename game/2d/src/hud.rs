@@ -12,6 +12,7 @@ use exact_game_render_core::{
     Batch, Blend as CoreBlend, Changes, ClipId, Draw, Filter, GeometryId, Pass, Pipeline,
     PipelineId, Placed, Producer, Records, Registrar, Reported, Role, VertexFormat, ViewMath,
 };
+use std::collections::BTreeMap;
 
 const HUD_KIND_RECT: u32 = 0;
 const HUD_KIND_SPRITE: u32 = 1;
@@ -304,10 +305,10 @@ fn hud_fragment(in: HudVertexOut) -> @location(0) vec4f {
 type ClipKey = [u32; 4];
 type SingleHud = ([f32; 4], [f32; 4], u32, [u8; 4], i16, i32, Option<[f32; 4]>);
 
+type HeldSlots = BTreeMap<(Owner, u8), HeldSlot>;
+
+#[derive(Default)]
 struct HeldSlot {
-    scope: Option<ViewId>,
-    owner: Owner,
-    slot: u8,
     parts: u32,
     clip: Option<ClipKey>,
 }
@@ -318,7 +319,7 @@ pub struct ScreenHud {
     drawn: Option<(PipelineId, GeometryId)>,
     clips: Vec<(ClipKey, ClipId, u32)>,
     pending_views: Vec<ViewId>,
-    held: Vec<HeldSlot>,
+    held: BTreeMap<Option<ViewId>, HeldSlots>,
 }
 
 impl Sprites {
@@ -336,7 +337,7 @@ impl ScreenHud {
             drawn: None,
             clips: Vec::new(),
             pending_views: Vec::new(),
-            held: Vec::new(),
+            held: BTreeMap::new(),
         }
     }
 
@@ -359,14 +360,8 @@ impl ScreenHud {
         ]
     }
 
-    fn find_held(&self, scope: Option<ViewId>, owner: &Owner, slot: u8) -> Option<usize> {
-        self.held
-            .iter()
-            .position(|h| h.scope == scope && h.slot == slot && &h.owner == owner)
-    }
-
     fn acquire_clip(
-        &mut self,
+        clips: &mut Vec<(ClipKey, ClipId, u32)>,
         out: &mut Records<'_>,
         old_key: Option<ClipKey>,
         new_rect: Option<[f32; 4]>,
@@ -374,7 +369,7 @@ impl ScreenHud {
         let new_key = new_rect.map(|r| r.map(f32::to_bits));
         if new_key == old_key {
             let id = new_key.and_then(|k| {
-                self.clips
+                clips
                     .iter()
                     .find(|(key, _, _)| *key == k)
                     .map(|(_, id, _)| *id)
@@ -382,28 +377,27 @@ impl ScreenHud {
             return (id, new_key, None);
         }
         if let (Some(ok), Some(rect), Some(nk)) = (old_key, new_rect, new_key) {
-            let new_exists = self.clips.iter().any(|(k, _, _)| *k == nk);
+            let new_exists = clips.iter().any(|(k, _, _)| *k == nk);
             if !new_exists {
-                if let Some(pos) = self
-                    .clips
+                if let Some(pos) = clips
                     .iter()
                     .position(|(k, _, count)| *k == ok && *count == 1)
                 {
-                    let id = self.clips[pos].1;
+                    let id = clips[pos].1;
                     out.update_clip(id, rect);
-                    self.clips[pos].0 = nk;
+                    clips[pos].0 = nk;
                     return (Some(id), Some(nk), None);
                 }
             }
         }
         let id = match (new_rect, new_key) {
             (Some(rect), Some(nk)) => {
-                if let Some(entry) = self.clips.iter_mut().find(|(k, _, _)| *k == nk) {
+                if let Some(entry) = clips.iter_mut().find(|(k, _, _)| *k == nk) {
                     entry.2 += 1;
                     Some(entry.1)
                 } else {
                     let id = out.alloc_clip(rect);
-                    self.clips.push((nk, id, 1));
+                    clips.push((nk, id, 1));
                     Some(id)
                 }
             }
@@ -458,29 +452,14 @@ impl ScreenHud {
         }
     }
 
-    fn update_held(
-        &mut self,
-        scope: Option<ViewId>,
-        owner: &Owner,
-        slot: u8,
-        parts: u32,
-        clip: Option<ClipKey>,
-    ) {
-        if let Some(pos) = self.find_held(scope, owner, slot) {
-            if parts == 0 && clip.is_none() {
-                self.held.remove(pos);
-            } else {
-                self.held[pos].parts = parts;
-                self.held[pos].clip = clip;
-            }
-        } else if parts > 0 || clip.is_some() {
-            self.held.push(HeldSlot {
-                scope,
-                owner: owner.clone(),
-                slot,
-                parts,
-                clip,
-            });
+    fn remove_slot(&mut self, out: &mut Records<'_>, owner: &Owner, slot: u8) {
+        if let Some(old) = self
+            .held
+            .get_mut(&out.view())
+            .and_then(|slots| slots.remove(&(owner.clone(), slot)))
+        {
+            Self::remove_parts(out, owner, Self::base_part(slot), 0, old.parts);
+            self.release_clip(out, old.clip);
         }
     }
 
@@ -531,15 +510,10 @@ impl ScreenHud {
         };
         if let Some(pos) = self.pending_views.iter().position(|&v| v == scope) {
             self.pending_views.swap_remove(pos);
-            let mut i = 0;
-            while i < self.held.len() {
-                if self.held[i].scope == Some(scope) {
-                    let removed = self.held.swap_remove(i);
-                    let base = Self::base_part(removed.slot);
-                    Self::remove_parts(out, &removed.owner, base, 0, removed.parts);
-                    self.release_clip(out, removed.clip);
-                } else {
-                    i += 1;
+            if let Some(slots) = self.held.remove(&Some(scope)) {
+                for ((owner, slot), held) in slots {
+                    Self::remove_parts(out, &owner, Self::base_part(slot), 0, held.parts);
+                    self.release_clip(out, held.clip);
                 }
             }
         }
@@ -554,18 +528,14 @@ impl ScreenHud {
         part: u32,
         item: Option<SingleHud>,
     ) {
-        let scope = out.view();
-        let old = self
-            .find_held(scope, owner, slot)
-            .map(|i| (self.held[i].parts, self.held[i].clip))
-            .unwrap_or((0, None));
         let Some((pos_size, uv_rect, kind, color, layer, order, clip_rect)) = item else {
-            Self::remove_parts(out, owner, part, 0, old.0);
-            self.release_clip(out, old.1);
-            self.update_held(scope, owner, slot, 0, None);
+            self.remove_slot(out, owner, slot);
             return;
         };
-        let (clip_id, new_key, to_release) = self.acquire_clip(out, old.1, clip_rect);
+        let slots = self.held.entry(out.view()).or_default();
+        let held = slots.entry((owner.clone(), slot)).or_default();
+        let (clip_id, new_key, to_release) =
+            Self::acquire_clip(&mut self.clips, out, held.clip, clip_rect);
         let bytes = encode_payload(pos_size, uv_rect, [0.0, 0.0], 0, 0);
         Self::upsert_record(
             out,
@@ -576,8 +546,11 @@ impl ScreenHud {
             &bytes,
             clip_id,
         );
+        *held = HeldSlot {
+            parts: 1,
+            clip: new_key,
+        };
         self.release_clip(out, to_release);
-        self.update_held(scope, owner, slot, 1, new_key);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -596,18 +569,14 @@ impl ScreenHud {
         order: i32,
         clip_rect: Option<[f32; 4]>,
     ) {
-        let scope = out.view();
-        let old = self
-            .find_held(scope, owner, slot)
-            .map(|i| (self.held[i].parts, self.held[i].clip))
-            .unwrap_or((0, None));
         let Some(text) = text else {
-            Self::remove_parts(out, owner, base_part, 0, old.0);
-            self.release_clip(out, old.1);
-            self.update_held(scope, owner, slot, 0, None);
+            self.remove_slot(out, owner, slot);
             return;
         };
-        let (clip_id, new_key, to_release) = self.acquire_clip(out, old.1, clip_rect);
+        let slots = self.held.entry(out.view()).or_default();
+        let held = slots.entry((owner.clone(), slot)).or_default();
+        let (clip_id, new_key, to_release) =
+            Self::acquire_clip(&mut self.clips, out, held.clip, clip_rect);
         let unit = size / font::LINE_HEIGHT;
         let glyph_w = 5.0 * unit;
         let glyph_h = 7.0 * unit;
@@ -642,11 +611,18 @@ impl ScreenHud {
                 count += 1;
             }
         }
-        if count < old.0 {
-            Self::remove_parts(out, owner, base_part, count, old.0);
+        if count < held.parts {
+            Self::remove_parts(out, owner, base_part, count, held.parts);
+        }
+        if count == 0 && new_key.is_none() {
+            slots.remove(&(owner.clone(), slot));
+        } else {
+            *held = HeldSlot {
+                parts: count,
+                clip: new_key,
+            };
         }
         self.release_clip(out, to_release);
-        self.update_held(scope, owner, slot, count, new_key);
     }
 }
 
