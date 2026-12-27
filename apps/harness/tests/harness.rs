@@ -484,3 +484,23 @@ fn harness_border_box_right_edge_and_modal_arrow_navigation() {
         "ArrowDown + Enter in /model should switch model to mock-fast:\n{after}"
     );
 }
+
+#[test]
+fn a_table_shows_the_characters_that_begin_a_block_elsewhere() {
+    let plan = contract::compile_path_terminal(&terminal_contract_path())
+        .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
+    let data = HarnessData::new(Options::offline(None));
+    let mut host = terminal_links::boot(plan, "/", data, (), Mode::Fullscreen, 90, 30)
+        .expect("boot harness fullscreen");
+    let mut vt = Vt::new(&host);
+    vt.render(&mut host);
+    submit_prompt(
+        &mut host,
+        "`\n\n| # h | B |\n| - | - |\n| - x | > **q** |\n\n`",
+    );
+    vt.render(&mut host);
+    let screen = vt.text(false);
+    for row in ["# h │ B", "- x │ > q"] {
+        assert!(screen.contains(row), "{row}:\n{screen}");
+    }
+}

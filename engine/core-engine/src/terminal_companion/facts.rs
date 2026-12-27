@@ -391,6 +391,9 @@ pub struct TerminalCompanion {
     /// Requested speed for elements with an explicit playbackRate.
     #[cfg(feature = "desktop-audio")]
     pub audio_rate: BTreeMap<u32, f64>,
+    /// What each Markdown text shows. Its `Text` row holds the same words without their looks.
+    #[cfg(feature = "markdown-pieces")]
+    pub markdown: BTreeMap<u32, Vec<exact_markdown::Piece>>,
     pub insets: BTreeMap<u32, [f32; 4]>,
     pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
 }
