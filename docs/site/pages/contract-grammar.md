@@ -1865,7 +1865,7 @@ These events end a drag that resizes or moves an element:
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, iOS without a `canvas` drawer or `worlds`, Android. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. |
-| `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, iOS without a `canvas` drawer or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
+| `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, iOS without a `canvas` drawer or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
 
 ### Drag, drop and reorder

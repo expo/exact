@@ -374,7 +374,7 @@ pub fn symbol(source: &str) -> Option<&'static str> {
 }
 
 use exact_core_plan::native_tables::NativeTables;
-const WINDOW: NativeTables = NativeTables::GTK.with_full_screen();
+const WINDOW: NativeTables = NativeTables::GTK.with_full_screen().with_intersections();
 
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
@@ -1292,6 +1292,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ListRows
                         | ListItemKey
                         | ReachMargin
+                        | IntersectMargin
                 ) && prop.widget_aria().is_none()
                 {
                     return Err(format!("unsupported Linux property {prop:?}"));

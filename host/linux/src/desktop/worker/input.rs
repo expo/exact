@@ -192,6 +192,7 @@ pub(in crate::desktop) enum Action {
     Kept(bool, u16),
     Submit(Target, u64),
     Hover(Target, bool),
+    Intersect(Target, exact_core_engine::Intersection),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.

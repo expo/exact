@@ -563,6 +563,23 @@ fn seeded_collection_hover_writes_only_from_live_pointer_targets() {
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_collection_hears_an_element_in_view_once() {
+    let saved = saved_by_controls(
+        r#"  action seen(e: IntersectionObserverEntry):
+    write notes.add(Note(title=`${e.isIntersecting ? "in" : "out"} ${e.intersectionRatio}`, updatedAt=1))"#,
+        // An inert box is in view too.
+        r#"column width=40 height=20 inert=true intersect=seen:
+          text "Mark""#,
+        |list, input| {
+            let shown = Action::Presented(list.receipt.id + 1);
+            input.send(shown).unwrap();
+        },
+    );
+    assert_eq!(saved, ["in 1"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_range_saves_each_normalized_commit_before_close() {
     use exact_core_engine::forms::ControlEdit::{Adjust, Commit};
     let saved = saved_by_controls(

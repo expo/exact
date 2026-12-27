@@ -1106,7 +1106,7 @@ component Slides:
 - "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
 - `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
 - An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
-- The web, macOS and iOS send `intersect`. `exact check` refuses it for Android, Linux and Windows, and for an iOS app with a `canvas` drawer or `worlds`. For the rows of a list on Android, [read their keys](#know-which-rows-show). `exact test` accepts it and never runs its action.
+- The web, macOS, Linux and iOS send `intersect`. Linux does not count a `transform`: the element counts where the layout put it. `exact check` refuses `intersect` for Android and Windows, and for an iOS app with a `canvas` drawer or `worlds`. For the rows of a list on Android, [read their keys](#know-which-rows-show). `exact test` accepts it and never runs its action.
 
 ### Pull to refresh
 
@@ -1280,7 +1280,7 @@ component Words:
 - Android does not count a `transform` on a row, on the list or on a box around it. The row counts where the layout put it.
 - Declare `visibleKeys` as `string[]`, or as `number[]` for a `for` with number keys. `exact check` compares the two if the `id` of the list is written in place. If the `id` is computed, keys of the other type are left out, and a development build on the web or Android logs a warning. Read other fields of `scroll` with a second resource.
 - `exact test` has no layout. `scroll` is `none` there.
-- `exact check` refuses `visibleKeys` for iOS, macOS, Linux and Windows. On iOS and macOS, put [`intersect`](#know-when-an-element-comes-into-view) on each row. On Linux, the `scroll` event reports the first row as `firstVisibleKey`.
+- `exact check` refuses `visibleKeys` for iOS, macOS, Linux and Windows. On iOS, macOS and Linux, put [`intersect`](#know-when-an-element-comes-into-view) on each row. On Linux, the `scroll` event also reports the first row as `firstVisibleKey`.
 
 ### Let people swipe a card to delete it
 

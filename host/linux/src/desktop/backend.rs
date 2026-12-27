@@ -388,6 +388,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Gesture(t, _, kind) => self.gesture(t.node, t.generation, kind),
             Action::Hover(t, entered) => self.hover(t.node, entered),
+            Action::Intersect(t, seen) => {
+                (self.engine).terminal_intersect(t.node, seen.inside, seen.ratio)?;
+                self.settle()
+            }
             Action::Back(_) => self.key(Key::Back).map(|_| ()),
             Action::Dismiss(_, _, depth) => {
                 self.dismiss_menu(depth);

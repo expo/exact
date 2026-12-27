@@ -729,6 +729,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
     }
 
+    /// Report that an element entered or left its viewport.
+    #[cfg(feature = "intersections")]
+    pub fn terminal_intersect(
+        &mut self,
+        node: u32,
+        inside: bool,
+        ratio: f64,
+    ) -> Result<(), String> {
+        let entry = crate::intersections::entry(inside, ratio);
+        self.companion_dispatch(node, EventKind::Intersect, None, &[entry])
+    }
+
     /// Send a mouse event to the element that the host chose.
     #[cfg(feature = "pointer-events")]
     pub fn terminal_pointer(

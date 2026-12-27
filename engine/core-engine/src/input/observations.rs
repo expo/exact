@@ -27,34 +27,6 @@ fn measure(
     site.content_height = (height - top - bottom - bt - bb).max(0.);
 }
 
-fn root_margin(plan: &Plan, node: &exact_plan::NodesRow, site: &mut Site) {
-    for binding in node.bindings.iter().map(|id| plan.binding(id)) {
-        if binding.kind != exact_plan::BindingKind::Prop
-            || binding.id != exact_schema::PropId::IntersectMargin as u16
-        {
-            continue;
-        }
-        let Some(value) = exact_core_plan::literal_value(plan, &binding) else {
-            return;
-        };
-        let Some(text) = value.as_str() else { return };
-        let mut parts = text.split_ascii_whitespace();
-        let Some(top) = parts.next() else { return };
-        let right = parts.next().unwrap_or(top);
-        let bottom = parts.next().unwrap_or(top);
-        let left = parts.next().unwrap_or(right);
-        for (i, part) in [top, right, bottom, left].iter().enumerate() {
-            let number = if let Some(percent) = part.strip_suffix('%') {
-                site.margin_percent |= 1 << i;
-                percent
-            } else {
-                part.trim_end_matches("px")
-            };
-            site.margin[i] = number.parse::<f64>().unwrap_or_default().clamp(-1e30, 1e30) as f32;
-        }
-    }
-}
-
 pub(crate) fn project(
     plan: &Plan,
     declaration: u32,
@@ -79,7 +51,8 @@ pub(crate) fn project(
         measure(core, row, &mut site);
     }
     if site.intersect != 0 {
-        root_margin(plan, &item, &mut site);
+        let margin = crate::root_margin::RootMargin::read(plan, &item);
+        (site.margin, site.margin_percent) = (margin.sides, margin.percent);
     }
     site.observer_root = u32::from(
         core.computed_style(row.id)

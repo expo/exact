@@ -520,7 +520,11 @@ pub(super) fn project<const MOTION: bool>(
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
                     leftward: flags & flag::LAYOUTRTL != 0,
-                    quiet: host.engine.scroll_quiet_interval(node),
+                    quiet: if host.engine.scroll_moves_observers(node) {
+                        None
+                    } else {
+                        host.engine.scroll_quiet_interval(node)
+                    },
                     joins_press: host.joins_press,
                     program,
                     rows: list.and_then(|_| {

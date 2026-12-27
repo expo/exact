@@ -919,6 +919,10 @@ impl Display {
             {
                 return self.field(engine, t, FieldAction::Hover(entered));
             }
+            Action::Intersect(t, seen) => {
+                let (inside, ratio) = (seen.inside, seen.ratio);
+                return self.field(engine, t, FieldAction::Intersect { inside, ratio });
+            }
             #[cfg(feature = "context-menus")]
             Action::Dismiss(_, _, depth) => {
                 self.menus.dismiss(depth);

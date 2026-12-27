@@ -40,6 +40,8 @@ shortcut-menu = []
 pointer-events = []
 # A secondary click as an input with writes, for a window that shows a collection.
 context-input = ["exact-engine-api/context-input"]
+# `intersect` from a host that keeps no geometry of its own.
+intersections = ["exact-core-plan/intersections", "exact-engine-api/intersect-input"]
 dialog-facts = []
 web-links = ["exact-core-plan/web-links"]
 kept-window = ["exact-core-plan/kept-window"]

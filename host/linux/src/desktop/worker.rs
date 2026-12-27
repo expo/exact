@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 mod input;
+mod intersect;
 mod project;
 use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
@@ -296,6 +297,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
+        let mut watch = intersect::Watch::default();
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
@@ -375,6 +377,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
                     shown = None;
+                    watch = Default::default();
                     displayed = paint::Palette::default();
                     #[cfg(feature = "commands")]
                     {
@@ -418,6 +421,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if MOTION && pending.is_none() && queued.is_empty() {
                 host.advance_height(clock())?;
             }
+            // What shows is known once the display has the last frame.
+            if receipt.id > 0 && pending.is_none() && !host.stale() {
+                for (target, seen) in watch.crossings(&host.surface(), visits.active) {
+                    host.input(Action::Intersect(target, seen))?;
+                }
+            }
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
             let can_stage = pending.is_none() && !std::mem::take(&mut resume_input);
@@ -436,6 +445,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 if step == Step::Replace {
                     detailed = None;
                     shown = None;
+                    watch = Default::default();
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
