@@ -5,7 +5,7 @@ use exact_plan::{
         stack::{Detail, Input, Operand, StackTypes},
         Instruction,
     },
-    ActionsId, ArmsId, Code, Opcode as Op, Plan, Stdlib, StrId, TypeKind,
+    ActionsId, ArmsId, BindingsId, Code, Opcode as Op, Plan, Stdlib, StrId, TypeKind, TypesId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,13 +16,14 @@ enum Scope {
     Action(usize),
 }
 
-/// The value that a body supplies: its result, what it stores in a slot, or an argument that it
-/// passes to an action prop.
+/// The value that a body supplies: its result, what it stores in a slot, an argument that it
+/// passes to an action prop, or the named field of each record that it builds.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Output {
     Returned,
     Stored(u32),
     Passed(u32, usize),
+    Field(u32),
 }
 
 type Body = (Code, Output, Scope);
@@ -142,6 +143,16 @@ impl Traced {
                         let first = stack.len().saturating_sub(step.args[1] as usize);
                         if let Output::Passed(prop, at) = output {
                             results.extend(stack[first..].get(at).filter(|_| prop == id));
+                        }
+                        return;
+                    }
+                    (Op::Record, _) => {
+                        if let Output::Field(name) = output {
+                            let ty = TypesId(id);
+                            let count = plan.type_(ty).fields.len as usize;
+                            let at = plan.field_index(ty, plan.str(StrId(name)));
+                            let fields = &stack[stack.len().saturating_sub(count)..];
+                            results.extend(at.and_then(|at| fields.get(at)));
                         }
                         return;
                     }
@@ -316,6 +327,8 @@ pub(super) struct Text {
     /// The text with a mark for each piece that a guard can keep out of the length. A guard can
     /// choose between texts of one form only.
     pub form: String,
+    /// It joins one of several texts to one of several others, which can exclude each other.
+    pub mixed: bool,
 }
 
 /// More alternatives than this stay with the readers of their parts.
@@ -347,20 +360,24 @@ impl Texts<'_> {
                     head: plan.str(id).into(),
                     tail: None,
                     form: plan.str(id).into(),
+                    mixed: false,
                 }),
                 Source::Digits(Some(n)) => texts.push(Text {
                     head: n.to_string(),
                     tail: None,
                     form: n.to_string(),
+                    mixed: false,
                 }),
                 Source::Digits(None) => texts.push(Text {
                     head: String::new(),
                     tail: Some(String::new()),
                     form: "\0".into(),
+                    mixed: false,
                 }),
                 Source::Join(left, right) => {
                     let mut side = |d| self.of(body, scope, (TypeKind::String, d));
                     let (left, right) = (side(left)?, side(right)?);
+                    let several = left.len() > 1 && right.len() > 1;
                     for a in &left {
                         for b in &right {
                             let (head, tail) = match (&a.tail, &b.tail) {
@@ -372,7 +389,12 @@ impl Texts<'_> {
                                 _ => return None,
                             };
                             let form = format!("{}{}", a.form, b.form);
-                            texts.push(Text { head, tail, form });
+                            texts.push(Text {
+                                head,
+                                tail,
+                                form,
+                                mixed: several || a.mixed || b.mixed,
+                            });
                         }
                     }
                 }
@@ -411,6 +433,41 @@ impl Texts<'_> {
         texts.dedup();
         (texts.len() <= MAX_TEXTS).then_some(texts)
     }
+}
+
+/// The texts that the plan writes for `field` in the records that a binding builds, and whether
+/// each is certain. A condition can rule out one that is not. A value from elsewhere adds none.
+pub fn record_texts(plan: &Plan, binding: BindingsId, field: &str) -> Vec<(String, bool)> {
+    let Some(name) = plan.strings.iter().position(|s| *s == *field) else {
+        return Vec::new();
+    };
+    let expr = plan.binding(binding).expr;
+    let body = (expr, Output::Field(name as u32), Scope::Binding);
+    let index = binding.0 as usize;
+    let traced = Traced::new(plan, index, body);
+    let mut values = traced.results.clone();
+    let mut found = Vec::new();
+    while let Some(value) = values.pop() {
+        if let Some(parts) = traced.parts(plan, value) {
+            values.extend(parts);
+            continue;
+        }
+        let mut texts = Texts {
+            plan,
+            index,
+            // Only a line height has a guard of its own.
+            property: StyleId::Width,
+            bodies: 256,
+            active: vec![body],
+        };
+        let texts = texts.of(&traced, Scope::Binding, value);
+        let whole = texts.into_iter().flatten().filter(|t| t.tail.is_none());
+        found.extend(whole.map(|t| {
+            let certain = t.form == t.head && !t.mixed;
+            (t.head, certain)
+        }));
+    }
+    found
 }
 
 /// Return each whole word, template, fragment or unknown text and whether a guard can

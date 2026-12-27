@@ -5473,6 +5473,17 @@
         ["min", "f32", "finite"],
         ["max", "f32", "finite"]
       ]
+    },
+    {
+      "name": "Suggestion",
+      "rows": "suggestions",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["text", "str", "The list id on a field or datalist, or the subtitle on an option."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -6412,6 +6423,7 @@
     ]
   },
   "native_props": [
+    "list",
     "scrollLeft",
     "scrollTop",
     "placeholder",
@@ -6713,6 +6725,14 @@
     [
       "capture",
       70
+    ],
+    [
+      "waiting",
+      71
+    ],
+    [
+      "playing",
+      72
     ]
   ],
   "geometry_events": [

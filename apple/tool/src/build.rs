@@ -457,6 +457,7 @@ fn build_at(
         own.config.slider_neutral = hooks.slider_neutral;
         own.config.uikit.slider_thumbless = hooks.slider_thumbless;
         own.config.slider_limits = hooks.slider_limits;
+        own.config.suggestions = hooks.suggestions;
         own.config.bound_path = plan
             .nodes
             .iter()
@@ -597,6 +598,8 @@ fn build_at(
         let field_input = limited || selection::field_handles(&plan, EventKind::Input);
         flags.field_input = field_input || flags.field_change || own.config.composition;
         hooks.select_gestures(&plan, &own, resident);
+        hooks.review_checks = options.simulator && app == "review-cues" && hooks.gestures;
+        sources.swift(hooks.review_checks, "tool/tests/gestures/ReviewChecks");
         own.config.gestures = hooks.gestures;
         let separator_keys = shared_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "accessibility/Separator");
@@ -691,6 +694,10 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         let navigation = router || dynamic_core;
+        sources.swift(
+            hooks.native_tab_bar && selection::tab_fade(&plan, navigation, reloadable),
+            "tabs/TabFade",
+        );
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         let reserved = owner.insets.reserved || owner.reloadable;
         sources.sdk_swift(reserved, "panes/ReservedRegions", &sdk)?;
@@ -934,6 +941,13 @@ fn build_at(
         }
         if hooks.slider {
             emit_slider_limits(hooks.slider_limits, companion, &mut header, &mut registry);
+        }
+        if hooks.suggestions {
+            let prefix = if companion { "exact_images_" } else { "exact_" };
+            header += &format!(
+                "const uint8_t *{prefix}snapshot_suggestion(const void *, uint32_t, size_t *);\n"
+            );
+            registry += &format!("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {prefix}snapshot_suggestion(scene.raw, id, $0) }} }}\n");
         }
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
@@ -1306,7 +1320,7 @@ fn build_at(
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),
-            press_feedback || hooks.gestures || !app_worlds.is_empty(),
+            press_feedback || hooks.gesture_cues || !app_worlds.is_empty(),
             &mut header,
             &mut registry,
             &mut sources,

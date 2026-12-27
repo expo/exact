@@ -1,7 +1,7 @@
 //! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
 use super::*;
 use exact_module_schema::local::{
-    clipboard, links_call, provider_interface, request_slice, NOTIFICATIONS,
+    clipboard, links_call, local_network, provider_interface, request_slice, NOTIFICATIONS,
 };
 
 pub fn reminders(plan: &Plan) -> bool {
@@ -142,6 +142,12 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
                 return m.live != (declared == clipboard::CHANGES)
                     || !links_call(clipboard::PACKAGE_ID, slice, declared, "linux");
             }
+            if provider_interface(plan.str(m.package)) == local_network::PACKAGE_ID {
+                return !plan.str(m.package).starts_with("local/")
+                    || !m.live
+                    || declared != local_network::NEARBY
+                    || !plan.str(m.request).starts_with("schema:core:");
+            }
             let own = plan.str(m.package).starts_with("local/");
             (m.live && !own)
                 || !(own || exact_core_plan::clipboard_module(plan, m))
@@ -149,12 +155,12 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         })
     {
         return Err(
-            "Use Linux providers for the operations, streams and views of local modules, for local reminders or for the clipboard.".into(),
+            "Use Linux providers for the operations, streams and views of local modules, for local reminders, for the clipboard or for nearbyServices.".into(),
         );
     }
     if data.collection.is_some() || data.module.is_some() {
-        if !reminders(plan) {
-            return Err("Use only local reminders with Linux collections or app.ts.".into());
+        if data.collection.is_some() && !reminders(plan) {
+            return Err("Use only local reminders with Linux collections.".into());
         }
         #[cfg(not(feature = "script"))]
         if data.module.is_some() {
