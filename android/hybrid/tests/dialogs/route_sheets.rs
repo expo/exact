@@ -64,6 +64,7 @@ routes nav:
     filters "/filters" modal detents="large,50%":
       range "/filters/range"
     note "/note" modal detents="fit-content"
+    plain "/plain" modal
   notfound
 
 component App:
@@ -86,6 +87,7 @@ component App:
             column height=40 testId="home-top"
             button "Filters" press=open("/filters") testId="home-filters"
             button "Note" press=open("/note") testId="home-note"
+            button "Plain" press=open("/plain") testId="home-plain"
         if e.name == "filters":
           column navigationKey=`${e.id}` navigationSelectedDetent=stop navigationDetentRequest=serial navigationGrabber=(writes == 0 ? "visible" : (writes == 1 ? "hidden" : "auto")) testId="page-filters" position="absolute" inset=0 padding-top="var(--exact-safe-area-inset-top)":
             column height=40 testId="filters-top"
@@ -101,6 +103,9 @@ component App:
         if e.name == "note":
           column navigationKey=`${e.id}` testId="page-note" position="absolute" top=0 left=0 right=0 padding-top="var(--exact-safe-area-inset-top)":
             column height=40 testId="note-top"
+        if e.name == "plain":
+          column navigationKey=`${e.id}` testId="page-plain" position="absolute" inset=0 padding-top="var(--exact-safe-area-inset-top)":
+            column height=40 testId="plain-top"
         if e.name == "notfound":
           column navigationKey=`${e.id}`:
             text "No page"
@@ -285,6 +290,14 @@ fn a_page_in_a_sheet_reads_the_insets_of_the_sheet() {
     assert_eq!(app.1.nodes[&app.page("note")].frame[3], 40.0, "fitted");
     assert!(app.leave(true));
     assert_eq!(top(&app, "home"), 24.0);
+
+    app.press("home-plain");
+    assert_eq!(app.sheets(), []);
+    assert_eq!(
+        top(&app, "plain"),
+        24.0,
+        "a modal without heights fills the window"
+    );
 }
 
 #[test]
