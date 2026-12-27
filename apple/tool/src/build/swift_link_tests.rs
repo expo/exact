@@ -1029,7 +1029,7 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
 }
 
 #[test]
-fn inert_tabs_link_only_beside_a_native_bar_in_an_app_with_inert() {
+fn native_tabs_link_only_the_behavior_the_list_uses() {
     let page = |tabs: &str| {
         format!(
             r#"
@@ -1070,14 +1070,17 @@ component App:
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),
+            linked("tabs/TabFade.swift"),
         )
     };
-    assert_eq!(selects(&page(""), false), (true, false));
-    assert_eq!(selects(&page(""), true), (true, true));
+    assert_eq!(selects(&page(""), false), (true, false, false));
+    assert_eq!(selects(&page(""), true), (true, true, true));
     let inert = page(r#" inert=(nav.tab == "more")"#);
-    assert_eq!(selects(&inert, false), (true, true));
+    assert_eq!(selects(&inert, false), (true, true, false));
     let drawn = page(r#" appearance="none" inert=true"#);
-    assert_eq!(selects(&drawn, false), (false, false));
+    assert_eq!(selects(&drawn, false), (false, false, false));
+    let hidden = page(r#" display=(nav.tab == "more" ? "none" : "flex")"#);
+    assert_eq!(selects(&hidden, false), (true, false, true));
 }
 
 #[test]

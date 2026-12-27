@@ -847,3 +847,35 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
     ];
     check_seeded(LIST_PLACE_PROBE_SWIFT, "LIST_PLACE", &seeds);
 }
+
+#[test]
+fn the_bar_fades_with_the_pages() {
+    let probe = concat!(
+        include_str!("../../../tabs/TabFade.swift"),
+        include_str!("TabFadeProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "TAB_FADE",
+        &[
+            (
+                "no-copy",
+                "fade && hidden ?",
+                "false ?",
+                "missing bar snapshot",
+            ),
+            (
+                "instant",
+                "holder.alpha = 0",
+                "holder.alpha = 1",
+                "bar appeared at once",
+            ),
+            (
+                "misses-back",
+                "hidden = previous",
+                "_ = previous",
+                "bar appeared at once",
+            ),
+        ],
+    );
+}
