@@ -226,8 +226,7 @@ fn a_size_the_source_writes_is_linked_whatever_chooses_it() {
     }
 }
 
-/// A chosen theme length has the value of a literal declaration. Both Apple hosts open a session
-/// in the web column.
+/// A chosen theme length has the value of a literal declaration.
 #[test]
 fn a_theme_length_behind_a_call_is_linked_in_the_column_of_the_session() {
     let value = "(tag.length > 8 ? \"space.lg\" : \"4px\")";
@@ -235,11 +234,17 @@ fn a_theme_length_behind_a_call_is_linked_in_the_column_of_the_session() {
     for (field, value) in [("padding-top", value), ("gap", value), ("width", "kept")] {
         let plan = compile(value, field, state, "    kept = \"space.lg\"\n");
         assert_eq!(refusals(&plan), [""; 0], "{field}");
-        for links in [
-            exact_core_link::emit_uikit(&plan, false, false, true, false),
-            exact_core_link::emit_appkit(&plan, false, false, true, true),
+        for (links, length) in [
+            (
+                exact_core_link::emit_uikit(&plan, false, false, true, false),
+                20,
+            ),
+            (
+                exact_core_link::emit_appkit(&plan, false, false, true, true),
+                24,
+            ),
         ] {
-            let arm = format!("Some(\"space.lg\") => Some(Set(Length({})))", 24 * 64);
+            let arm = format!("Some(\"space.lg\") => Some(Set(Length({})))", length * 64);
             assert!(links.unwrap().contains(&arm), "{field}");
         }
     }

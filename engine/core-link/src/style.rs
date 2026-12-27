@@ -109,9 +109,7 @@ pub(super) fn product_literal(
                 || matches!(super::paint::field(id.name()), Some(PaintField::Corner(_)))
         })
     {
-        // Apple sessions use the web column for authored lengths, including painted corners.
-        let column = if apple_written { Column::Web } else { session };
-        return parse_in_column(plan, b, value, column);
+        return parse_in_column(plan, b, value, session);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
