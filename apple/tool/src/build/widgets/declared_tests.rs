@@ -264,6 +264,22 @@ card 0
 58,157 40x17 done 0.75
 10,157 20x10 symbol train ff0000ff fit 0 ''
 fast 0
+0,0 140x17 ground 102030ff border 0.0
+0,0 140x17
+0,0 16x17 Eat 10/0 0
+20,0 40x17 done 0.25
+fast 1
+0,0 16x16
+0,0 16x16 symbol flame 0 fit 0 ''
+fast 2
+0,0 14x12
+0,0 14x12 opens exact3:///fast
+0,0 14x12 1 h 10/0 88ffff
+fast 7
+0,0 140x12 ground 405060ff border 0.0
+0,0 140x12 b 10/0 0
+fast 0
+error: the state has another shape
 ";
     assert_eq!(drawn, expected, "{output:?}");
 }
