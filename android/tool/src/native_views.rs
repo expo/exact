@@ -198,7 +198,7 @@ fn bindings(
         ));
     }
     let owner = provider.map_or(String::new(), |(_, name)| format!("{name}."));
-    src.push_str(&format!("internal suspend fun {owner}invokeExact(context: ExactModuleContext, operation: String, bytes: ByteArray, command: ExactCommand, emit: suspend (ByteArray, Boolean) -> Unit): ByteArray {{\n    val args = Arguments(bytes)\n    val out = Answer()\n    when (operation) {{\n"));
+    src.push_str(&format!("internal suspend fun {owner}invokeExact(context: ExactModuleContext, operation: String, bytes: ByteArray, command: ExactCommand, emit: suspend (ByteArray, Boolean) -> Unit): ByteArray {{\n    val args = Arguments(bytes)\n    val out = args.answer()\n    when (operation) {{\n"));
     for (name, (args, result, command)) in calls {
         let count = args.len();
         src.push_str(&format!(
@@ -448,6 +448,17 @@ pub fn stage_hybrid(
     out: &Path,
     module: Option<&[u8]>,
 ) -> Result<(usize, u32)> {
+    stage_or_check(plan, app, Some(out), module)
+}
+
+/// Without an output directory, check whether the resource linker can build the
+/// manifest on its own. It can set supportsRtl but cannot generate providers.
+pub(crate) fn stage_or_check(
+    plan: &exact_plan::Plan,
+    app: &Path,
+    out: Option<&Path>,
+    module: Option<&[u8]>,
+) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, world.is_some())?;
@@ -472,11 +483,13 @@ pub fn stage_hybrid(
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let plain_http = network::sends(module)?;
     let picture = exact_core_plan::native_tables::drives_picture(plan);
+    let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let needs_activity =
-        orientation.is_some() || open_url.is_some() || folds || plain_http || picture;
+        orientation.is_some() || open_url.is_some() || folds || plain_http || picture || rtl;
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
+    let out = out.ok_or("Android resource linking does not support generated host providers.")?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let parent = out
         .parent()
@@ -749,7 +762,7 @@ pub fn stage_hybrid(
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
-    let (mut contributions, package) = libraries.publish(dir, permissions, playback)?;
+    let (mut contributions, package) = libraries.publish(dir, permissions, playback, rtl)?;
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
     }
@@ -875,6 +888,11 @@ pub fn stage_hybrid(
         let class = libraries::release_source(&marker, &contributions);
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
+    }
+    if rtl {
+        // After the preview, so that the release covers only what a library adds.
+        let manifest = crate::hybrid_verify::with_rtl(&manifest);
+        write(dir, "AndroidManifest.xml", &manifest)?;
     }
     fs::rename(dir, out).map_err(|e| format!("cannot publish Android sources: {e}"))?;
     Ok((sources, min_sdk))

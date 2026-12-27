@@ -8,6 +8,7 @@ use super::{
 };
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{vec, vec::Vec};
+use exact_sort::SmallSort;
 
 const EMPTY_REGION: u32 = u32::MAX;
 
@@ -36,7 +37,7 @@ impl RegionMap {
         if let Self::Sparse(pairs) = &mut self {
             // Keep the last owner of a repeated region, as the dense map does.
             pairs.reverse();
-            pairs.sort_by_key(|&(k, _)| k);
+            pairs.small_sort_by_key(|&(k, _)| k);
             pairs.dedup_by_key(|pair| pair.0);
         }
         self

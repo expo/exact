@@ -1,6 +1,7 @@
 package exact.android;
 
 import android.content.res.AssetManager;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -1020,6 +1021,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
             var lp = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
             test.expect(lp != null && lp.leftMargin == 40 && lp.topMargin == 20 && edit.getParent() == root
                     && edit.getScaleX() == 2 && edit.getScaleY() == 2, "editor missed the frame");
+            test.expect(lp.gravity == (Gravity.LEFT | Gravity.TOP), "a right-to-left window mirrors the editor's place");
             var draw = new android.graphics.Canvas();
             root.drawFields(draw, 3);
             test.expect(draw.ops.stream().anyMatch(op -> op.op.equals("scale") && op.l == .5f && op.t == .5f),

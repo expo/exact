@@ -34,7 +34,7 @@ component App:
         text "Updated today"
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
@@ -684,7 +684,7 @@ component App:
       text "The text of the chapter, in Inter." class=Body
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux.
+This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux.
 
 - The one-line form reads the weights from a variable font's `wght` axis. A font without that axis is weight 400.
 - The block form, `font "Inter":`, gives one file per line for a weight or a range of weights, with `italic` for an italic face: `400 = "assets/fonts/Inter-Regular.ttf"`, `700 italic = "assets/fonts/Inter-BoldItalic.ttf"` or `100 900 = "assets/fonts/InterVariable.ttf"`.
@@ -692,7 +692,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. Linux accepts the declaration, but does not load bundled font files yet.
 
 ## Reserve space for changing text
 
@@ -962,7 +962,29 @@ component App:
       text "Each line keeps to a width that is comfortable to read."
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
+Use the same style on a full-width row and a nested row to line up their contents with the margins of the page, sheet or pane.
+
+```contract
+style PageMargins:
+  padding-inline="var(--exact-container-margins-inset-start, 16px) var(--exact-container-margins-inset-end, 16px)"
+
+component App:
+  view:
+    column gap=8:
+      row class=PageMargins:
+        text "Across the page"
+      column padding=10:
+        row class=PageMargins:
+          text "Inside a box with 10 pixels of its own"
+```
+
+On iOS 26 and later, each side gets the part of the system margin that the parent hasn't already supplied. If the left margin is 20 points, the first row gets 20 points and the nested row gets 10. Both start at 20. If the parent already clears the margin, that side gets zero. The two margins can differ and change as the phone turns.
+
+A vertical `scroll` around a row preserves the margins. In a horizontal `scroll`, each full-width page gets the margins. Narrower cards move across the screen, so they read zero. To inset the whole strip, put the style on the `scroll` itself.
+
+Each value needs a fallback in pixels. On earlier iOS versions and other hosts the fallback is fixed, so the nested row starts 10 pixels further in.
+
+These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 
 On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
 

@@ -4,7 +4,7 @@ hourly_seconds = 435.0
 builds = "Builds the delivery unit's Rust archive through the device recipe's wrapper snapshot in the row's own compiler directory, and links plain Hello, signed Hello, a signed Check Now screen and a signed app with two drawings as Simulator release apps."
 
 prebuilt = ["cache:apple-simulator"]
-exclusive = ["simulator"]
+exclusive = ["cache:apple-session", "simulator"]
 simulator_slots = 1
 
 gate = false

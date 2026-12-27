@@ -214,11 +214,11 @@ pub use state::LayoutReads;
 pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
-    geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
+    geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
     geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view, is_carryable_root_slot,
     mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
     Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
-    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
+    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 
@@ -548,6 +548,12 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a slider limits selection independently of its track.
+pub fn slider_limits(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::EnabledMin)
+        || binds_property(plan, crate::vocab::PropId::EnabledMax)
+}
+
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
@@ -567,8 +573,8 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
-/// Whether an app builds its own list box, tree or grid, or describes the place of an element
-/// in a list, a tree or a grid. A role that the plan does not close can be one of them.
+/// Whether an app has a table, builds its own list box, tree or grid, or describes the place of an
+/// element in one. A role that the plan does not close can be one of them.
 pub fn access_sets(plan: &Plan) -> bool {
     use crate::vocab::PropId;
     plan.bindings.iter().any(|b| {
@@ -580,12 +586,38 @@ pub fn access_sets(plan: &Plan) -> bool {
             let closed = closed_words(plan, &b, |words| {
                 set |= words
                     .split_ascii_whitespace()
-                    .any(|word| matches!(word, "listbox" | "tree" | "grid" | "treegrid"));
+                    .any(|word| matches!(word, "listbox" | "table" | "tree" | "grid" | "treegrid"));
             });
             set |= !closed;
         }
+        // The plan inspection refuses a table whose tag is not fixed.
+        if prop == PropId::SemanticTag {
+            closed_words(plan, &b, |word| set |= word == "table");
+        }
         set
     })
+}
+
+/// Whether an element is on or off: a checkbox, a switch, or an element that has or can get a role of one.
+pub fn two_states(plan: &Plan) -> bool {
+    needs_toggle(plan)
+        || plan.bindings.iter().any(|b| {
+            let mut found = false;
+            b.is_prop(crate::vocab::PropId::AccessibilityRole)
+                && (!closed_words(plan, &b, |words| {
+                    found |= words.split_ascii_whitespace().any(|word| {
+                        matches!(
+                            word.to_ascii_lowercase().as_str(),
+                            "checkbox" | "switch" | "radio" | "menuitemcheckbox" | "menuitemradio"
+                        )
+                    });
+                }) || found)
+        })
+}
+
+/// Whether an element has a description that assistive technology reads after its name.
+pub fn descriptions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityHint)
 }
 
 /// Whether an element offers a description list to assistive technology.

@@ -1199,8 +1199,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(not(any(exact_host_appkit, exact_context_events)))]
                     return self.deliver_action(id, event_kind, None, writes);
                 }
-                let Some((payload, input_record)) = self.control_value(id, value) else {
-                    return Verdict::CommitRefused;
+                let (payload, input_record) = match self.control_value(id, value) {
+                    Ok(args) => args,
+                    Err(verdict) => return verdict,
                 };
                 self.deliver_action_args(id, event_kind, &[payload, input_record], writes)
             }

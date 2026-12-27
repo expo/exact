@@ -99,8 +99,11 @@ final class SceneSlider: UISlider {
 
   @objc private func moved() {
     if isTracking && drag == nil { begin() }
-    let next = steps?.snapped(value) ?? value
-    if steps != nil {
+    var next = steps?.snapped(value) ?? value
+    if let limits = sliderLimits(host?.snapshot, identity.node) {
+      next = limits.min > limits.max ? lastValue : min(limits.max, max(limits.min, next))
+    }
+    if steps != nil || next != value {
       // UIKit can read back a different Float even after setting the exact maximum.
       value = next
     }

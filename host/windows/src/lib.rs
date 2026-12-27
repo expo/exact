@@ -47,6 +47,10 @@ pub use artwork::Artwork;
 #[cfg(feature = "fields")]
 pub mod field;
 #[cfg(feature = "forms")]
+mod fonts;
+#[cfg(feature = "forms")]
+pub use fonts::Fonts;
+#[cfg(feature = "forms")]
 pub mod forms;
 #[cfg(feature = "web")]
 pub mod frames;
@@ -924,6 +928,8 @@ impl<C: Sources> Display<C> {
             .then(labels::Labels::new)
             .transpose()
             .map_err(|e| e.to_string())?;
+        #[cfg(all(windows, feature = "forms"))]
+        let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
         #[cfg(all(windows, feature = "directwrite"))]
         let platform = match &labels {
             Some(labels) => labels.platform(),

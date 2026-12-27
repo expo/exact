@@ -519,6 +519,7 @@ impl Libraries {
         dir: &Path,
         permissions: BTreeSet<String>,
         playback: bool,
+        rtl: bool,
     ) -> Result<(Vec<BundleContribution>, Option<String>)> {
         self.approvals.selected.extend(
             permissions
@@ -530,6 +531,12 @@ impl Libraries {
             self.approvals
                 .selected
                 .retain(|item| !approvals::playback_permission(item));
+        }
+        // The host declares this one itself for an app with a right-to-left language.
+        if rtl {
+            self.approvals.selected.retain(|item| {
+                !matches!(item, BundleContribution::AndroidApplication { attribute, .. } if attribute == "supportsRtl")
+            });
         }
         let package = self
             .approvals

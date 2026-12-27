@@ -49,7 +49,41 @@ fn lines(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
     (entries.len() <= ENTRIES && text.len() <= BYTES).then_some(text)
 }
 
-/// Put the saved text of a value in `text`, which lives until the session's next output. `names`
+/// The rows of the Edit Widget sheet as JSON. A row without an `id` or with that of an earlier
+/// one cannot be chosen.
+fn rows(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
+    let row = plan.type_(plan.type_(ty).elem?);
+    let names = row.fields.iter().map(|id| plan.str(plan.field(id).name));
+    let names: Vec<_> = names.collect();
+    let Value::List(list) = value else {
+        return None;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rows = Vec::new();
+    for row in list.iter() {
+        let Value::Record(values) = row else {
+            return None;
+        };
+        let texts = values.iter().map(|value| match value {
+            Value::Option(text) => text.as_ref().and_then(|text| text.as_str()),
+            value => value.as_str(),
+        });
+        let fields = names.iter().zip(texts);
+        let fields = fields.filter_map(|(name, text)| Some((*name, text?)));
+        let row: std::collections::BTreeMap<_, _> = fields.collect();
+        if row
+            .get("id")
+            .is_some_and(|id| !id.is_empty() && !id.contains('\0') && seen.insert(*id))
+        {
+            rows.push(serde_json::json!(row));
+        }
+    }
+    let text = serde_json::Value::Array(rows).to_string();
+    (text.len() <= BYTES).then_some(text)
+}
+
+/// Put the saved text of a value in `text`, which lives until the session's next output: the dated
+/// props of a widget, or the rows that its Edit Widget sheet offers. `names`
 /// holds the value and the resources that it reads, separated by NUL. Answers 0 while a resource
 /// has no answer, and -1 for a value that is too large.
 ///
@@ -74,10 +108,15 @@ pub unsafe extern "C" fn exact_session_widget_values(
     let Some((ty, value)) = answered.then(|| named(engine, name)).flatten() else {
         return 0;
     };
-    let Some(lines) = lines(engine.plan(), ty, value) else {
+    let plan = engine.plan();
+    let entry = plan.type_(ty).elem.map(|elem| plan.type_(elem));
+    let mut fields = entry.into_iter().flat_map(|entry| entry.fields.iter());
+    let dated = fields.any(|id| plan.str(plan.field(id).name) == "props");
+    let save = if dated { lines } else { rows };
+    let Some(saved) = save(plan, ty, value) else {
         return -1;
     };
-    let bytes = session.output(lines);
+    let bytes = session.output(saved);
     (*text, *size) = (bytes.as_ptr(), bytes.len());
     1
 }
