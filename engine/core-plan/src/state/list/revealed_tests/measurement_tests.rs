@@ -969,7 +969,11 @@ fn percentage_rows_measure_the_margin_box_after_clamping() {
             .layout
             .unwrap()
             .rect;
-        assert_eq!((row.y, row.height), (top * 64, height * 64), "{style}");
+        assert_eq!(
+            (row.y, row.height, row.width),
+            (top * 64, height * 64, 120 * 64),
+            "{style}"
+        );
         assert_eq!(s.window_extent(id), Some(extent), "{style}");
     }
 }

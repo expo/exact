@@ -22,18 +22,18 @@ fn spacer_fields(height: f64) -> Vec<(Field, Option<Value>)> {
 }
 
 pub(super) fn fields(list: &List, child: Child) -> Vec<(Field, Option<Value>)> {
-    let width = style(P::WIDTH, Value::str("100%"));
     let shrink = style(P::SHRINK, Value::Number(0.));
     match child {
         Child::Space(_, height) => spacer_fields(height),
         Child::Row(i) => {
-            let sizing = if list.options.row_height.is_some() {
-                "content-box"
+            // Automatic width leaves room for the selection inset outside the content box.
+            let (width, sizing) = if list.options.row_height.is_some() {
+                ("auto", "content-box")
             } else {
-                "border-box"
+                ("100%", "border-box")
             };
             let mut fields = vec![
-                width,
+                style(P::WIDTH, Value::str(width)),
                 shrink,
                 style(P::DISPLAY, Value::str("flex")),
                 style(P::FLEX_DIRECTION, Value::str("column")),
