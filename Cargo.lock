@@ -2399,6 +2399,7 @@ dependencies = [
  "exact-scroll-placement",
  "libm",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

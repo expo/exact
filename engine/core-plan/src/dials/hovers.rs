@@ -1,7 +1,10 @@
 //! The declarations whose look under a pointer follows a dial.
 use crate::{sites::BindingKey, vocab::StyleId};
-use alloc::{collections::BTreeSet, vec::Vec};
-use exact_plan::{BindingsId, NodesId, Plan};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
+use exact_plan::{ArmsId, BindingsId, NodesId, Plan};
 
 /// Each declaration with a dial that its look can read.
 #[derive(Default)]
@@ -23,11 +26,20 @@ impl Hovers {
             }
         }
         if inks.iter().any(|(_, dials)| !dials.is_empty()) {
-            let above = p.node_above();
-            for id in (0..p.nodes.len() as u32).map(NodesId) {
-                let boxes = core::iter::successors(Some(id), |id| above(*id));
-                let found = ink(p, &inks, boxes);
-                reads.extend(found.into_iter().map(|dial| (id.0, dial)));
+            let inside = inside(p);
+            let writes = |id: NodesId| {
+                let mut bindings = p.node(id).bindings.iter().map(|id| p.binding(id));
+                inks.iter().any(|(node, _)| *node == id)
+                    || bindings.any(|b| b.is_style(StyleId::TextColor))
+            };
+            for (node, dials) in inks.iter().filter(|(_, dials)| !dials.is_empty()) {
+                let mut seen = BTreeSet::from([*node]);
+                let mut pending = Vec::from([*node]);
+                while let Some(id) = pending.pop() {
+                    reads.extend(dials.iter().map(|dial| (id.0, *dial)));
+                    let inner = inside.get(&id).into_iter().flatten();
+                    pending.extend(inner.filter(|id| !writes(**id) && seen.insert(**id)));
+                }
             }
         }
         Self(reads)
@@ -39,23 +51,41 @@ impl Hovers {
     }
 }
 
-/// The dials of the text colour that the innermost of `boxes` takes under a pointer. Around a
-/// component's outermost box can be any element that uses it.
-fn ink(p: &Plan, inks: &[(NodesId, Vec<u8>)], boxes: impl Iterator<Item = NodesId>) -> Vec<u8> {
-    for id in boxes {
-        let mut own = inks.iter().filter(|(node, _)| *node == id).peekable();
-        if own.peek().is_some() {
-            return own.flat_map(|(_, dials)| dials).copied().collect();
-        }
-        let mut bindings = p.node(id).bindings.iter().map(|id| p.binding(id));
-        if bindings.any(|b| b.is_style(StyleId::TextColor)) {
-            return Vec::new();
+/// The declarations directly inside each one, in any mount of them. A component's outermost box
+/// is inside each element that uses it, and what fills a slot is inside the element around the slot.
+fn inside(p: &Plan) -> BTreeMap<NodesId, Vec<NodesId>> {
+    let mut outer = BTreeMap::<ArmsId, Vec<(Option<NodesId>, Option<ArmsId>)>>::new();
+    for site in &p.component_uses {
+        let body = p.component_def(site.def).arm;
+        outer.entry(body).or_default().push((site.parent, site.arm));
+    }
+    for frame in &p.component_use_frames {
+        let Some(fill) = frame.slot_arm else { continue };
+        let def = p.component_use(frame.use_id).def;
+        let slots = p.component_slots.iter().filter(|slot| slot.def == def);
+        let slots = slots.map(|slot| (slot.parent, slot.arm));
+        outer.entry(fill).or_default().extend(slots);
+    }
+    let mut inside = BTreeMap::<NodesId, Vec<NodesId>>::new();
+    for id in (0..p.nodes.len() as u32).map(NodesId) {
+        let node = p.node(id);
+        let mut seen = BTreeSet::new();
+        let mut pending = Vec::from([(node.parent, node.arm)]);
+        while let Some((parent, arm)) = pending.pop() {
+            if let Some(parent) = parent {
+                inside.entry(parent).or_default().push(id);
+            } else if let Some(arm) = arm.filter(|arm| seen.insert(*arm)) {
+                match outer.get(&arm) {
+                    Some(places) => pending.extend(places),
+                    None => {
+                        let region = p.region(p.arm(arm).region);
+                        pending.push((region.parent, region.arm));
+                    }
+                }
+            }
         }
     }
-    if p.component_uses.is_empty() {
-        return Vec::new();
-    }
-    inks.iter().flat_map(|(_, dials)| dials).copied().collect()
+    inside
 }
 
 /// The dials that the tokens of a literal follow, in any mode.

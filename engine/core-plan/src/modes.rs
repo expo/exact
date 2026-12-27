@@ -225,11 +225,15 @@ pub(crate) fn open(p: &Plan, parse: Option<StyleLink>, window: u8) -> Modes {
     #[cfg(exact_dials)]
     if p.has_dials() {
         modes.dials = crate::dials::initial(p);
-        modes.dialled = (p.theme.iter())
-            .map(|row| row.kind == 0 && slices(p, row).any(exact_color::dial::follows))
-            .collect();
+        modes.dialled = (p.theme.iter()).map(|row| dialled(p, row)).collect();
     }
     modes
+}
+
+/// Whether the colour of a token follows a dial in some mode.
+#[cfg(exact_dials)]
+pub(crate) fn dialled(p: &Plan, row: &exact_plan::ThemeRow) -> bool {
+    row.kind == 0 && slices(p, row).any(exact_color::dial::follows)
 }
 
 /// What a text reads for each token in each packed mode, in the order of [`Modes::inks`].

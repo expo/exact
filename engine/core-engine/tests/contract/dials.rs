@@ -362,7 +362,7 @@ fn a_step_visits_and_publishes_only_the_boxes_that_read_the_dial() {
 }
 
 /// A look under a pointer has the formula of each colour that it writes, also in the text and
-/// the component inside the element, and a step publishes no other look.
+/// the component inside the element, and a step visits no other box.
 #[test]
 fn a_look_under_a_pointer_follows_the_dial() {
     let source = r#"component App:
@@ -383,8 +383,23 @@ fn a_look_under_a_pointer_follows_the_dial() {
         :hover:
           background-color="brand.fill"
         Label(name="other")
+        text "Plain"
+      Frame():
+        text "First" testId="first"
+      Frame():
+        text "Second" testId="second"
       button "120" press=pick(120) testId="120"
       button "Dim" press=dim testId="dim"
+
+component Frame:
+  slot
+  view:
+    column:
+      text "Beside"
+      column:
+        :hover:
+          color="surface.page"
+        children
 
 component Label:
   props:
@@ -394,13 +409,10 @@ component Label:
       text name testId=name
 "#;
     let plan = compile(source);
-    assert_eq!(
-        plan.component_uses.len(),
-        2,
-        "one declaration is shown twice"
-    );
+    let shared = (plan.component_uses.len(), plan.component_slots.len());
+    assert_eq!(shared, (4, 1), "each component has one declaration");
     let mut app = Shown::open(&plan);
-    let ids = ["card", "text", "label", "label box"].map(|id| app.node(id));
+    let ids = ["card", "text", "label", "label box", "first", "second"].map(|id| app.node(id));
     let look = |app: &Shown, node| app.scene.row::<exact_scene::HoverFeedback>(node).unwrap().0;
     let check = |app: &Shown, bar: &str, hue: f64| {
         let card = look(app, ids[0]);
@@ -414,8 +426,41 @@ component Label:
     let node = app.node("120");
     let revision = app.post(Event::Press { node }).unwrap();
     let published: BTreeSet<_> = revision.hover_feedback.iter().map(|row| row.node).collect();
-    assert_eq!(published, ids.into());
+    let frames: BTreeSet<_> = published.difference(&ids.into()).copied().collect();
+    assert_eq!(
+        (published.len(), frames.len()),
+        (8, 2),
+        "and a box in each frame"
+    );
+    // The other label shares its declarations with the one in the card.
+    let (rows, ..) = app.engine.work().unwrap();
+    assert_eq!(rows.delta_row_reads, 10);
     check(&app, "fill", 120.);
     assert!(app.press("dim"));
     check(&app, "dim", 120.);
+}
+
+/// Turns can settle while no frame is drawn, and the next frame shows the last of them.
+#[test]
+fn steps_that_no_frame_showed_reach_the_next_one() {
+    // Nothing of the box but its paint follows the dial.
+    let source = r#"component App:
+  action pick(value: number):
+    setDial("hue", value)
+  view:
+    column background-color="surface.page" testId="page":
+      input type="range" min=0 max=360 step=1 value=dial("hue") input=pick aria-label="Hue" testId="hue"
+"#;
+    let plan = compile(source);
+    for steps in [1, 2, 3, 64] {
+        let mut app = Shown::open(&plan);
+        let node = app.node("hue");
+        for hue in 1..=steps {
+            let text = hue.to_string();
+            assert_eq!(app.engine.post(Event::Text { node, text }), Verdict::Queued);
+            assert_eq!(app.engine.run(), Verdict::Accepted);
+        }
+        app.take();
+        assert_eq!(app.background("page"), at("page", steps.into()), "{steps}");
+    }
 }

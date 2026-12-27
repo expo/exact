@@ -175,7 +175,7 @@ impl LayoutRow {
             #[cfg(exact_theme_modes)]
             mode: style.mode,
             #[cfg(exact_dials)]
-            dial: self.dial_steps(),
+            dial: self.dial_turn(),
             text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)

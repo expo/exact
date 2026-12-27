@@ -14,13 +14,13 @@ pub(crate) struct Readers {
 }
 
 /// What a row keeps: whether its paint can read a dial, whether it is marked, and in the
-/// other bits a count of the steps that changed its paint, which its output shows.
+/// other bits a turn that its output shows: 0 until a step changes its paint, then 1 and 2 by turns.
 const PAINTS: u8 = 1;
 const MARKED: u8 = 2;
 const STEP: u8 = 4;
 
 impl LayoutRow {
-    pub(super) fn dial_steps(&self) -> u8 {
+    pub(super) fn dial_turn(&self) -> u8 {
         self.dial / STEP
     }
 }
@@ -146,7 +146,8 @@ impl Turn<'_> {
                 let node = s.nodes.get(id);
                 if node.is_some_and(|(_, properties)| paints(declaration, properties, mode)) {
                     let row = layout.edit(id, journal)?;
-                    row.dial = row.dial.wrapping_add(STEP);
+                    let turn = if row.dial_turn() == 1 { 2 } else { 1 };
+                    row.dial = row.dial % STEP + turn * STEP;
                 }
             }
             Ok(())

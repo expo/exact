@@ -317,7 +317,7 @@ pub(crate) fn readers(p: &Plan, paint: Option<&PaintRows>, order: &[NodesId]) ->
         return None;
     }
     let names: Vec<_> = (p.theme.iter())
-        .filter(|row| modes::follows(p, row))
+        .filter(|row| modes::dialled(p, row))
         .map(|row| p.str(row.name))
         .collect();
     let hovers = hovers::Hovers::of(p);
@@ -359,5 +359,51 @@ pub(crate) fn carried(
 pub(crate) fn refill(styles: &mut Option<Box<dyn Operands>>, core: &CoreSession) {
     if let Some(paint) = styles.as_mut().and_then(|styles| styles.paint_mut()) {
         paint.refill(&core.modes().dials);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A token that only a mode changes needs no visit in a step of a dial.
+    #[test]
+    fn a_step_visits_no_box_for_a_colour_that_only_a_mode_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let design = "forma dials
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+axes
+  dark-style = black | dim
+
+theme
+  surface.page = oklch(0.6 0.1 hue)
+  surface.bar = #112233
+    when dark-style=dim: #445566
+";
+        std::fs::write(dir.path().join("app.forma"), design).unwrap();
+        let app = dir.path().join("app.contract");
+        let source = r#"component App:
+  action pick:
+    setDial("hue", 120)
+  action dim:
+    setMode("dark-style", "dim")
+  view:
+    column background-color="surface.page":
+      column background-color="surface.bar" height=9
+      button "120" press=pick
+      button "Dim" press=dim
+"#;
+        std::fs::write(&app, source).unwrap();
+        let p = contract::compile_path(&app).unwrap();
+        let links = crate::tests::DYNAMIC;
+        let unit = links.styles.unwrap();
+        let prepare = unit.paint.unwrap().prepare;
+        let paint = prepare(&p, unit.parse, unit.metric, links.style_column);
+        let read = readers(&p, paint.as_ref(), &[]).unwrap();
+        let read = (0..p.nodes.len() as u32).filter(|&id| read(0, Some(id)).is_some());
+        assert_eq!(read.collect::<Vec<_>>(), [0]);
     }
 }
