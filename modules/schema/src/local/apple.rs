@@ -93,7 +93,7 @@ const RECORDING: &str = "geolocation.background-updates";
 pub const LAUNCH: &str = "app.launch";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
-pub(super) fn check_background_requirements(
+pub(super) fn check_provider_requirements(
     grants: &[GrantSpec],
     target: Target,
 ) -> Result<(), String> {
@@ -102,6 +102,13 @@ pub(super) fn check_background_requirements(
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
+    if target == Target::Macos && requires("fs.write") {
+        return Err(
+            "Remove `requires fs.write` from the macOS provider. To release a picked file, \
+             declare `requires fs.read`, grant `fs.read app:/tmp` and call `releasePickedFile`."
+                .into(),
+        );
+    }
     for (capability, base) in [
         (RECORDING, Some("geolocation")),
         (CALLS, Some("media.microphone")),
@@ -479,7 +486,7 @@ pub fn apple_access(
     if required.is_empty() {
         return Ok(result);
     }
-    check_background_requirements(required, target)?;
+    check_provider_requirements(required, target)?;
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {
