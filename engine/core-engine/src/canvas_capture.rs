@@ -42,7 +42,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
-    /// The canvas can be under a dialog by now, so only its mount is checked.
     #[cfg(exact_native)]
     pub(super) fn finish_capture(
         &mut self,
@@ -50,19 +49,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let event = EventKind::Capture;
-        let slot = self.session.as_ref().and_then(|session| {
-            session
-                .shown_target(&self.view.numbers, target.node, target.generation)
-                .filter(|&slot| session.handler(slot, event).is_some())
-        });
-        let Some(slot) = slot else {
+        let Some(slot) = self.navigable(target, exact_scene::NativeEvent::Capture) else {
             return Verdict::Dropped;
         };
         let Some(record) = answer(value) else {
             return Verdict::AppRefused;
         };
-        self.deliver_action(slot, event, Some(record), writes)
+        self.deliver_action(slot, EventKind::Capture, Some(record), writes)
     }
 }
 

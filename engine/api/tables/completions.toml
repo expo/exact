@@ -595,7 +595,7 @@ in_turn = "queued"
 status = "carried"
 interim = "native events from mounted views"
 evidence = "engine/core-engine/src/submit.rs: queue_shown, admit_shown_input; engine/core-engine/src/input.rs: navigable; engine/api/tests/completions/native.rs; engine/core-engine/src/input/media.rs; engine/core-engine/src/canvas_capture.rs"
-scope = "The captured native queue checks the issuing session and construction, the displayed revision and the mounted owner generation. The raw field receiver also accepts the final blur when a field becomes disabled. The report of an audio player names the source that the player loaded and drops when the element binds another. The end of a reveal names the ticket that the session issued with it, and a ticket answers once. The answer to `captureScreenshot` also reaches a canvas that a dialog has covered since."
+scope = "The captured native queue checks the issuing session and construction, the displayed revision and the mounted owner generation. The raw field receiver also accepts the final blur when a field becomes disabled. The report of an audio player names the source that the player loaded and drops when the element binds another. The end of a reveal names the ticket that the session issued with it, and a ticket answers once. The answer to `captureScreenshot` also reaches a canvas that became inert since."
 finding = []
 
 [[row]]

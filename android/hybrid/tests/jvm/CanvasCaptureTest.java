@@ -21,7 +21,7 @@ import static exact.android.SceneKt.*;
 /** Saves the elements inside a canvas of 100 by 50 at twice the size, and reads the files. */
 final class CanvasCaptureTest {
     private static final int GREY = 0xFF808080, RED = 0xFFFF0000;
-    private static final String GRANT = "app:/tmp";
+    private static final List<String> GRANTS = List.of("app:/tmp", "app:/data/out");
 
     private final SceneState scene = new SceneState();
     private final SceneNode ink = box(1, 0, 0, 0, 100, 50, GREY);
@@ -42,7 +42,7 @@ final class CanvasCaptureTest {
                 (revision, id, generation, kind, value) -> Unit.INSTANCE, () -> Unit.INSTANCE);
         var main = Thread.currentThread();
         var files = AppFiles.Companion.forApp(storage.resolve("files").toFile(), storage.resolve("cache").toFile());
-        captures = new CanvasCaptures(scene, List.of(GRANT), () -> files, node -> view, (revision, node, generation, value) -> {
+        captures = new CanvasCaptures(scene, GRANTS, () -> files, node -> view, (revision, node, generation, value) -> {
             answers.add((Thread.currentThread() == main ? "main " : "") + node + " " + generation + " " + value);
             return Unit.INSTANCE;
         });
@@ -121,7 +121,7 @@ final class CanvasCaptureTest {
 
     private void refuses() throws Exception {
         refuses("NotAllowedError", new Request("app:/data/out.png"));
-        refuses("NotAllowedError", new Request("app:/tmpx/out.png"));
+        refuses("NotAllowedError", new Request("app:/data/outside.png"));
         refuses("NotAllowedError", new Request("app:/tmp/../../files/out.png"));
         refuses("IndexSizeError", new Request("app:/tmp/out.png", 90, 0, 20, 10));
         refuses("IndexSizeError", new Request("app:/tmp/out.png", 0, 0, Float.NaN, 10));

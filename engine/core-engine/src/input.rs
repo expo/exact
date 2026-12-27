@@ -373,7 +373,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
-            // The file of a canvas can be ready after a dialog has covered it.
+            // The file is ready after the app can have covered the canvas or made it inert.
             #[cfg(exact_canvas_capture)]
             E::Capture => native_kind(kind),
             _ => None,

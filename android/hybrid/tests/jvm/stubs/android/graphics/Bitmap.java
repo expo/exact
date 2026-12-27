@@ -82,14 +82,6 @@ public class Bitmap {
         }
     }
 
-    void fill(float left, float top, float right, float bottom, int color) {
-        for (int y = Math.max(0, Math.round(top)); y < Math.min(height, Math.round(bottom)); y++) {
-            for (int x = Math.max(0, Math.round(left)); x < Math.min(width, Math.round(right)); x++) {
-                setPixel(x, y, color);
-            }
-        }
-    }
-
     public void recycle() {}
 
     public void prepareToDraw() {}

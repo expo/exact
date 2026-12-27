@@ -141,8 +141,16 @@ public class Canvas {
         ops.add(new DrawOp("scale", sx, sy, px, py, 0, 255, false, false));
     }
 
+    private void fill(float l, float t, float r, float b, int color) {
+        for (int y = Math.max(0, Math.round(t)); y < Math.min(picture.getHeight(), Math.round(b)); y++) {
+            for (int x = Math.max(0, Math.round(l)); x < Math.min(picture.getWidth(), Math.round(r)); x++) {
+                picture.setPixel(x, y, color);
+            }
+        }
+    }
+
     public void drawRect(float l, float t, float r, float b, Paint p) {
-        if (picture != null) picture.fill(left + l, top + t, left + r, top + b, p.getColor());
+        if (picture != null) fill(left + l, top + t, left + r, top + b, p.getColor());
         ops.add(new DrawOp("drawRect", l, t, r, b, p != null ? p.getColor() : 0, 255,
             isClearPaint(p), p != null && p.getStyle() == Paint.Style.STROKE));
     }
