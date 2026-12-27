@@ -887,15 +887,15 @@ component App:
     }
 
     #[test]
-    fn a_page_that_starts_later_keeps_no_early_presses() {
+    fn a_page_that_starts_later_keeps_early_presses() {
         let source = include_str!("../../../apps/web-fixture/delivery-turn/startup/app.contract");
         let rows = "      for tab in nav.tabs";
         let (files, built) = publish(&source.replacen(rows, &(text(600) + rows), 1));
         assert!(!files["routes/1.html"].contains("_log"));
         let needs = &built.result["control_needs"];
-        // The first turn of this page waits for a request.
-        assert!(!files["index.html"].contains("_log"));
-        assert_eq!(needs["index.html"]["early_presses"]["kept"], false);
+        // The first turn of this page can come after the end of the parse.
+        assert!(files["index.html"].contains("if(!r._late){r._log="));
+        assert_eq!(needs["index.html"]["early_presses"]["kept"], true);
         assert!(needs["routes/1.html"]["early_presses"].is_null());
     }
 }

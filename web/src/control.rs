@@ -129,6 +129,8 @@ pub(crate) struct ColdControls {
     /// A visit that the history restores can show another page, or other state of its pages,
     /// than that document.
     pub reopens: bool,
+    /// The script of that document can plan its start for a later task.
+    pub late: bool,
     /// A document outside admission shows a choice that an action reads.
     pub picked: Option<Picks>,
     /// That document is large, so it keeps the choices made before its script.

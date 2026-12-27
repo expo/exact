@@ -88,8 +88,7 @@ component App:
 }
 
 /// The document of a live reader or an editor carries a policy, also when it has no inline
-/// script. The editor's small page keeps early presses, because it is painted before its file
-/// arrives.
+/// script. A shell keeps early presses at any size, because it is painted before its file arrives.
 #[test]
 fn seeded_client_shell_with_live_markdown_names_its_script_under_its_policy() {
     let lines: String = (0usize..600)
@@ -129,7 +128,7 @@ component App:
       button `Add ${n}` press=add
       textarea value=draft input=edit markup="markdown" aria-label="Draft"
 "#;
-    for (app, lines, queue) in [(reader, lines.as_str(), false), (editor, "", true)] {
+    for (app, lines) in [(reader, lines.as_str()), (editor, "")] {
         let source = format!("routes nav:\n  home \"/\"\n    item \"/items/:id\"\n{app}{lines}");
         let (_temp, mut request) = regressions_tests::fixture(&source);
         request.development = false;
@@ -146,15 +145,15 @@ component App:
         assert!(html.contains(&format!(
             r#"<script src="/{path}" integrity="sha256-{integrity}"></script>"#
         )));
-        assert_eq!(html.contains("const q=r._log=[];"), queue);
+        assert!(html.contains("const q=r._log=[];"));
         let script = std::str::from_utf8(script).unwrap();
-        assert_eq!(script.contains("function drain("), queue);
+        assert!(script.contains("function drain("));
         let policies = site.reader_policies.unwrap().0;
         let policy = policies["index.html"].as_str().expect("a policy");
         assert!(policy.starts_with("script-src 'self' "), "{policy}");
         let inline = html.matches("<script").count() - 1;
         assert_eq!(policy.matches("'sha256-").count(), inline);
-        assert_eq!(inline, usize::from(queue));
+        assert_eq!(inline, 1);
         assert!(!policy.contains(&integrity));
     }
 }

@@ -310,6 +310,15 @@ component App:`).replace('  view:\n    column:\n', `  action go:
       button "Go" press=go
       text top(nav).name
 `);
+const live = source => source.replace('text saved testId', 'text saved markup="markdown" testId');
+const nodes = count => Array.from({length: count}, (_, i) =>
+  `      text "${createHash('sha256').update(`node ${i}`).digest('base64url').slice(0, 12)}"\n`).join('');
+// The request at the start and the many nodes of this page plan its first turn for a later task.
+const asking = source => source.replace('component App:', `source load() -> string:
+  url "https://feed.example/note"
+
+component App:
+  resource note = load() as shape string else empty()`) + nodes(1250);
 // Text that compression cannot shorten to less than half.
 const filler = Array.from({length: 24}, (_, i) => Array.from({length: 32}, (_, j) =>
   createHash('sha256').update(`${i}/${j}`).digest('base64url')).join(' '))
@@ -329,7 +338,13 @@ const rows = '      for row in range(60) key=row:\n        button `Row ${row}` p
 const deferred = buttons + rows;
 
 let work;
-const pages = {}, browsers = {};
+const pages = {}, browsers = {}, scripts = {
+  shell: [shell, {web_routes: {client_shell: true}}],
+  'large shell': [shell + filler, {web_routes: {client_shell: true}}],
+  'live shell': [live(shell) + filler, {web_live_markdown: true, web_routes: {client_shell: true}}],
+  'asking shell': [asking(shell), {web_routes: {client_shell: true}}],
+  'asking live shell': [asking(live(shell)), {web_live_markdown: true, web_routes: {client_shell: true}}],
+};
 beforeAll(async () => {
   const exact = tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
   work = mkdtempSync(join(tmpdir(), 'large-presses-'));
@@ -338,15 +353,15 @@ beforeAll(async () => {
     if (built.exitCode) throw Error(`${name}: ${built.stdout}${built.stderr}`);
     pages[name] = readFileSync(join(work, name, 'index.html'), 'utf8');
   };
-  for (const [name, source] of Object.entries({
+  for (const [name, source, manifest] of [...Object.entries(scripts).map(([name, app]) => [name, ...app]), ...Object.entries({
     small: buttons, large: buttons + filler, sites: sites + filler, asked: asked + filler,
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
     form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler,
-  })) {
+  })]) {
     const app = join(work, 'app-' + name);
     mkdirSync(app);
-    writeFileSync(join(app, 'app.json'), '{"name":"Presses","app":{"name":"Presses","id":"dev.exact.presses"}}');
+    writeFileSync(join(app, 'app.json'), JSON.stringify({name: 'Presses', app: {name: 'Presses', id: 'dev.exact.presses'}, ...manifest}));
     writeFileSync(join(app, 'app.contract'), source);
     publish(name, app);
   }
@@ -360,15 +375,21 @@ afterAll(async () => {
 
 // Opens a page on a connection that stalls after its first flight and presses `early` in that
 // time. Then the rest arrives and `late` is pressed. With `before`, an earlier visit presses
-// those, and this one is its reload, or with `back` the return to it.
-async function visit(engine, html, early, late, read, {refused = [], before, chosen, back, stops, query = ''} = {}) {
+// those, and this one is its reload, or with `back` the return to it. With `site`, the script files
+// of that page wait too, and with `whole` only they do.
+async function visit(engine, html, early, late, read, {refused = [], before, chosen, back, stops, query = '', site, whole} = {}) {
   const rest = Promise.withResolvers(), bytes = gzipSync(html);
   let stalls = !before;
-  const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, fetch(request) {
-    if (new URL(request.url).pathname !== '/') return new Response('Elsewhere', {status: 404});
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, async fetch(request) {
+    const {pathname} = new URL(request.url);
+    if (site && /^\/(assets|regions)\/[\w.-]+\.js$/.test(pathname)) {
+      if (stalls) await rest.promise;
+      return new Response(readFileSync(join(work, site, pathname)), {headers: {'content-type': 'text/javascript'}});
+    }
+    if (pathname !== '/') return new Response('Elsewhere', {status: 404});
     return new Response(new ReadableStream({async start(body) {
       body.enqueue(bytes.subarray(0, flight));
-      if (stalls) await rest.promise;
+      if (stalls && !whole) await rest.promise;
       body.enqueue(bytes.subarray(flight));
       body.close();
     }}), {headers: {'content-type': 'text/html', 'content-encoding': 'gzip',
@@ -378,6 +399,8 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
   const page = await browsers[engine].newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  if (site) await page.route('https://feed.example/**', route =>
+    route.fulfill({json: 'note', headers: {'access-control-allow-origin': '*'}}));
   try {
     if (before) {
       await page.goto(server.url.href);
@@ -402,7 +425,8 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
       }
       else await page.getByTestId(id).first().click();
     }
-    expect(await page.evaluate(() => document.readyState), 'the script is still missing').toBe('loading');
+    // A deferred script runs once the page has been parsed.
+    expect(whole ? ['loading', 'interactive'] : ['loading'], 'the script is still missing').toContain(await page.evaluate(() => document.readyState));
     if (stops) await page.evaluate(() => stop());
     rest.resolve();
     // A visit that is stopped gets no load event.
@@ -713,6 +737,24 @@ for (const engine of engines) test(`${engine}: a press on a label runs its actio
     expect(await run(twice, ['tick']), 'both clicks').not.toEqual(['add,flip,', true]);
   }
 }, 60000);
+
+for (const engine of engines) test(`${engine}: a page whose script is in a file keeps early presses`, async () => {
+  for (const name of Object.keys(scripts)) {
+    expect(pages[name]).toContain('<script src="/assets/session.');
+    const run = async (html, early, options) => (await visit(engine, html, early, ['add'], written, {site: name, whole: true, ...options}));
+    expect(await run(pages[name], ['add', 'add']), name).toEqual([['add,add,', ''], ['add,add,add,', '']]);
+    const form = [['draft one,save one,', ''], ['draft one,save one,add,', '']];
+    expect(await run(pages[name], [type('one'), 'save']), name).toEqual(form);
+    expect(await run(pages[name], [type('one'), 'save'], {before: ['add'], back: true}), `${name}, a return`).toEqual(form);
+    expect((await run(once(pages[name], "'))q.push(", "')&&0)q.push("), ['add', 'add']))[0], 'no queue').toEqual(['', '']);
+  }
+  // The start of these pages can come after the end of the parse, and the queue waits for it.
+  const slow = once(pages['asking shell'], '<head>', '<head><script>const later = setTimeout; setTimeout = (run, time = 0) => later(run, time + 300);</script>');
+  const started = `document.querySelector('[data-testid=add]').onclick && ${written}`;
+  const start = async html => (await visit(engine, html, [type('one'), 'add', 'add'], [], started, {site: 'asking shell', whole: true}))[0];
+  expect(await start(slow)).toEqual(['draft one,add,add,', 'one']);
+  expect(await start(once(slow, 'if(!r._late)', '')), 'a queue that ends with the parse').not.toEqual(['draft one,add,add,', 'one']);
+}, 90000);
 
 test('a page of one flight keeps no presses', () => {
   expect(gzipSync(pages.small).length).toBeLessThan(flight);

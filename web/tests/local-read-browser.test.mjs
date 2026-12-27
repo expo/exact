@@ -462,7 +462,7 @@ test('the host requires the policy of a client shell whose only script is a file
   try {
     writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.exact.shell', name: 'Shell'}, name: 'Shell',
       web_live_markdown: true, web_routes: {client_shell: true}}));
-    // This much markup keeps a page without an editor from recording early presses inline.
+    // The button uses the route, so its press waits for the script and nothing inline records it.
     writeFileSync(join(app, 'app.contract'), `routes nav:
   home "/"
 
@@ -471,19 +471,15 @@ source answer() -> Reply:
   url "https://feed.example/answer"
 
 component App:
-  state n = 0
   state asked = false
   resource reply = answer() when asked as shape Reply else empty()
   action ask:
     asked = true
-  action add:
-    n = n + 1
+    nav = select(nav, "home")
   view:
     column:
-      button \`Add \${n}\` press=add
       button "Ask" press=ask
       text reply.text markup="markdown"
-${Array.from({length: 600}, (_, line) => `      text "Line ${line}"`).join('\n')}
 `);
     const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
     expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);

@@ -218,8 +218,9 @@ pub(crate) fn cold_doors(
         if cold.queued || cold.picks.is_some() {
             // The script has run by the end of the parse. If it did not get to deliver these, or
             // if the person stopped the load, they are lost.
+            let late = pick(cold.late, "if(!r._late)");
             script.push_str(&format!(
-                "document.addEventListener('readystatechange',()=>{{{}}},{{once:true}});",
+                "document.addEventListener('readystatechange',()=>{{{late}{{{}}}}},{{once:true}});",
                 large_presses::forget(cold)
             ));
         }
