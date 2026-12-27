@@ -3,7 +3,7 @@ use exact_core::style_ir::{literal, CalcExpr, StylePropId as P, StyleValue as V}
 use exact_kernel_style::{Dimension, RowValue, StyleId, StyleProps};
 
 pub(super) fn supports(p: P) -> bool {
-    matches!(p, P::DISPLAY | P::OVERFLOW_X)
+    matches!(p, P::DISPLAY | P::OVERFLOW_X | P::OVERFLOW_Y)
         || (p != P::LETTER_SPACING && exact_core_plan::Declaration::supports_box_value(p))
 }
 

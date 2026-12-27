@@ -52,10 +52,11 @@ mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
     bind_selected_style, bind_style, colour_text, display_forms, flex_columns, forms, guard_calls,
-    guarded_forms, inherits_family, literal_value, math_px, math_px_sum, may_return_unit, needs_guard_calls,
-    open_line_height, open_style_supported, parse_scalar_open, parse_scalar_open_with,
-    parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
-    LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
+    guarded_forms, inherits_family, literal_value, math_px, math_px_sum, may_return_unit,
+    needs_guard_calls, open_line_height, open_style_supported, parse_scalar_open,
+    parse_scalar_open_with, parse_scalar_open_with_numbers, solvers, themed_line_height,
+    BoundStyle, Declaration, GridLink, LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite,
+    SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{

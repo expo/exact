@@ -680,7 +680,10 @@ fn set(
     if id == K::Display && !matches!(value.as_str(), Some("block" | "flex" | "none")) {
         return None;
     }
-    if id == K::OverflowX && !matches!(value.as_str(), Some("auto" | "scroll")) {
+    // A computed vertical axis can clip and cannot turn a box into a scroll view.
+    let scrolls = matches!(value.as_str(), Some("auto" | "scroll"));
+    let clips = matches!(value.as_str(), Some("visible" | "hidden" | "clip"));
+    if (id == K::OverflowX && !scrolls || id == K::OverflowY) && !clips {
         return None;
     }
     // A placeholder keeps one pair, whatever accent is around it.

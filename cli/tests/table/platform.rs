@@ -708,6 +708,29 @@ fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
 }
 
 #[test]
+fn a_native_host_names_the_overflow_that_a_state_cannot_choose() {
+    let app = |other: &str| {
+        format!("component App:\n  state open = false\n  view:\n    list:\n      section:\n        row:\n          view height=20 overflow=(open ? \"{other}\" : \"hidden\"):\n            text \"Milk\"\n")
+    };
+    for command in [
+        "exact check ios",
+        "exact check macos",
+        "exact check android",
+    ] {
+        let out = run_app(command, &app("visible"));
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        for scrolls in ["auto", "scroll"] {
+            let out = run_app(command, &app(scrolls));
+            let refused = finding(&out, "style-binding.computed").unwrap();
+            let fix = format!(
+                "Take `{scrolls}` out of the choice and put content that scrolls in a `scroll`."
+            );
+            assert!(refused.message.contains(&fix), "{command}: {refused:?}");
+        }
+    }
+}
+
+#[test]
 fn a_native_host_names_a_grid_template_that_changes_and_what_to_write() {
     let wide = "type Page = { width: number }\n\ncomponent App:\n  resource page = exactViewport() as shape Page\n  derive wide = page.width > 700\n  view:\n    column:\n";
     let grid = |tracks: &str| {

@@ -9,7 +9,7 @@ pub fn needs_clips(p: &Plan, n: &NodesRow) -> bool {
             .any(|b| b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
 }
 
-/// The bound horizontal axes used by nodes and whether any belongs to a list.
+/// The bound axes used by nodes and whether any belongs to a list.
 /// Binding ranges can overlap or leave rows in the wire table unused.
 pub fn bound_overflows(p: &Plan) -> (Vec<bool>, bool) {
     let mut used = Vec::new();
@@ -28,13 +28,76 @@ pub fn bound_overflows(p: &Plan) -> (Vec<bool>, bool) {
     (used, lists)
 }
 
-/// Only a computed X axis can defer admission until a node uses it.
+/// A computed axis defers admission until a node uses it.
 pub fn bound_overflow(p: &Plan, b: &BindingsRow) -> bool {
-    b.is_style(StyleId::OverflowX)
+    (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
         && matches!(
             crate::code::Scan::default().literal(&p.code_at(b.expr)),
             Err(crate::code::ExpressionError::Opcode(_))
         )
+}
+
+/// What a node clips to its padding box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clips {
+    #[default]
+    Never,
+    Always,
+    /// The live overflow decides.
+    Chosen,
+}
+
+impl Clips {
+    /// The scene clips both axes or neither. Beside `hidden`, the other axis computes to a
+    /// clipped value (CSS Overflow 3 §3.1), and `clip` leaves it as it is.
+    pub fn now(self, style: Option<&exact_core::style_ir::ComputedStyle>) -> bool {
+        const HIDDEN: u16 = crate::vocab::Overflow::Hidden as u16;
+        const CLIP: u16 = crate::vocab::Overflow::Clip as u16;
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            Self::Chosen => style
+                .is_some_and(|s| matches!(s.overflow, [HIDDEN, _] | [_, HIDDEN] | [CLIP, CLIP])),
+        }
+    }
+}
+
+pub(crate) fn clips(link: Option<&'static crate::ClipUnit>, p: &Plan, n: &NodesRow) -> Clips {
+    let Some(unit) = link else {
+        return Clips::Never;
+    };
+    if unit.choice.is_some_and(|choice| choice(p, n)) {
+        Clips::Chosen
+    } else if (unit.axes)(p, n) == [true; 2] {
+        Clips::Always
+    } else {
+        Clips::Never
+    }
+}
+
+/// Whether a box or paragraph chooses between values that show and clip its overflow. A choice
+/// that can scroll would need a scroll view on one of its arms.
+pub(crate) fn clip_choice(p: &Plan, n: &NodesRow) -> bool {
+    let clips = |word: &str| {
+        matches!(word, "visible" | "hidden" | "clip") && crate::theme::any_token(p, word).is_none()
+    };
+    let (mut axes, mut computed) = ([false; 2], false);
+    let known = node_bindings(p, n).all(|b| {
+        let y = b.is_style(StyleId::OverflowY);
+        if !y && !b.is_style(StyleId::OverflowX) {
+            return true;
+        }
+        let known = if bound_overflow(p, &b) {
+            computed = true;
+            crate::code::closed_values(p, &b, |v| v.as_str().is_some_and(clips).then_some(()))
+                .is_some()
+        } else {
+            b.direct_text(p).is_some_and(clips)
+        };
+        !core::mem::replace(&mut axes[usize::from(y)], true) && known
+    });
+    let kind = NodeType::from_wire(n.node_type);
+    known && computed && matches!(kind, Some(NodeType::View | NodeType::Text))
 }
 
 /// The clipped axes through the product's clip link; a node that needs none clips nothing.

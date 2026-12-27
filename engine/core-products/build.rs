@@ -58,6 +58,7 @@ fn main() {
     }
 
     indexed_plans::write(&output);
+    clip_choice(&output);
     any_expression(&output);
 
     let engine = "../core-engine/tests/fixtures";
@@ -156,6 +157,41 @@ fn main() {
                 write(name, variant, plan, native);
             }
         }
+    }
+}
+
+/// An app that toggles its clips and hidden texts, and the two apps that write each state.
+fn clip_choice(output: &Path) {
+    let path = "fixtures/clip-choice.contract";
+    println!("cargo:rerun-if-changed={path}");
+    let source = fs::read_to_string(path).unwrap();
+    let plan = contract::compile(&source).unwrap();
+    fs::write(output.join("clip-choice.plan"), plan.encode()).unwrap();
+    for (name, links) in [
+        ("generic", emit(&plan)),
+        ("android", exact_core_link::emit_android(&plan)),
+        ("ios", emit_uikit(&plan, false, false, true, false)),
+        ("mac", emit_appkit(&plan, false, false, true, false)),
+    ] {
+        let links = links.unwrap_or_else(|e| panic!("{name}: {e}"));
+        fs::write(output.join(format!("clip-choice.{name}.rs")), links).unwrap();
+    }
+    for (state, arm) in [("on", 0), ("off", 1)] {
+        let fixed = source.lines().map(|line| {
+            let Some((before, choice)) = line.rsplit_once(" ? ") else {
+                return format!("{line}\n");
+            };
+            let (arms, after) = choice.split_once(')').unwrap();
+            let (before, _) = before.rsplit_once("=(").unwrap();
+            let word = arms.split(" : ").nth(arm).unwrap();
+            format!("{before}={word}{after}\n")
+        });
+        let plan = contract::compile(&fixed.collect::<String>()).unwrap();
+        fs::write(
+            output.join(format!("clip-choice.{state}.plan")),
+            plan.encode(),
+        )
+        .unwrap();
     }
 }
 
