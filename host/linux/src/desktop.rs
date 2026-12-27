@@ -381,6 +381,7 @@ impl WindowState {
             .iter()
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
         let mut focus = None;
+        let mut held = None;
         let mut autofocus = None;
         let mut siblings = native::Siblings::new();
         let mut headers = Vec::new();
@@ -466,10 +467,27 @@ impl WindowState {
                 }
                 new
             };
-            if reuse && native.widget.parent().is_none() {
-                self.editors.keep(&native);
-                self.container(c.parent, c.modal)
-                    .put(&native.widget, 0., 0.);
+            let mut joins = !reuse;
+            if reuse && !popup {
+                let home = self.container(c.parent, c.modal);
+                let away = native.widget.parent();
+                if away.as_ref() != Some(home.upcast_ref()) {
+                    // A box or button that changes its role gets a new widget, and what it
+                    // held moves there.
+                    if let Some(away) = away.and_downcast::<Fixed>() {
+                        held = held.or_else(|| {
+                            let inside =
+                                |w: &Widget| *w == native.widget || w.is_ancestor(&native.widget);
+                            gtk4::prelude::GtkWindowExt::focus(&self.window).filter(inside)
+                        });
+                        let restore = disclosure::selection(&native.widget);
+                        away.remove(&native.widget);
+                        restore();
+                    }
+                    self.editors.keep(&native);
+                    home.put(&native.widget, 0., 0.);
+                    joins = true;
+                }
             }
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
@@ -550,7 +568,7 @@ impl WindowState {
                 motion.place(&c, &native.widget);
             }
             native::record(&mut siblings, container, &native.widget);
-            if !reuse && c.parent.is_some() {
+            if joins && c.parent.is_some() {
                 disclosure::yield_clicks(&native.widget, c.kind);
             }
             if let Some(sticky) = c.sticky {
@@ -580,14 +598,14 @@ impl WindowState {
                         .map_or_else(|| native.widget.clone(), |view| view.upcast()),
                 );
             }
-            // A tab change gives the surviving buttons new input identities.
+            // A tab change gives the surviving buttons new input identities, and a button
+            // whose parent changes gets a new widget.
             // Restore the keyboard target when the authored node survives.
             if !modal_changed
                 && c.enabled
+                && !reuse
                 && focused.is_some_and(|old| {
-                    old.visit != target.visit
-                        && old.node == target.node
-                        && old.generation == target.generation
+                    old.node == target.node && old.generation == target.generation
                 })
             {
                 focus = Some(native.widget.clone());
@@ -656,12 +674,13 @@ impl WindowState {
         }
         if frame.blur.is_some_and(|field| self.editors.owns(field)) {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+            held = None;
         }
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
         if let Some(widget) = menu_focus {
             layers::refocus(&widget);
-        } else if let Some(widget) = autofocus.or(focus).or(opener) {
-            widget.grab_focus();
+        } else if let Some(widget) = autofocus.or(focus).or(opener).or(held) {
+            layers::refocus(&widget);
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
                 .return_to
