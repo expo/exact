@@ -1121,6 +1121,11 @@ and use `error` in Contract. An iOS background handler receives the same
 TypeScript codes. When a provider throws, both callers receive the
 message `native provider declined the request`.
 
+On Android, a Kotlin operation can throw
+`exact.android.ExactPermissionDenied(message)` for a refused permission. The
+app gets the code `PermissionDenied` and the message
+`Android module operation failed`. Your own message stays private.
+
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
 `answer call "read" with "A"`. This answers every call to `read` in the
