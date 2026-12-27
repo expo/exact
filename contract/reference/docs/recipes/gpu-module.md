@@ -397,7 +397,7 @@ On Linux, the screen reader reads both when the canvas has no elements inside it
 
 ## Show several at once
 
-On iOS, macOS and Linux, up to four of these canvases can run at a time, as the panes of a terminal.
+On Android, iOS, macOS and Linux, up to four of these canvases can run at a time, as the panes of a terminal.
 Each has its own thread and GPU device, and removing one leaves the others as they are. One more shows
 nothing, and its `error=` hears why:
 
@@ -534,7 +534,7 @@ that `device` makes everything again.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. It gets no fingers and no keys, and no description reaches TalkBack.
 - `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.
-- The app can mount one surface at a time. A second one raises `error`.
+- Up to four surfaces can run at once. A fifth raises `error=` and stays stopped until remounted.
 - Choose either `surfaces` or `worlds`. An app with surfaces cannot use Android signed updates.
 - `exact check android` checks the manifest and canvas names. The build links the surface crate
   and checks the names and types of the arguments against `ARGS`.

@@ -246,10 +246,10 @@ would bring the games' session with it.
 
 ## 6. Several surfaces
 
-**D18. Up to four surfaces run in a session on iOS, macOS and Linux, each with its own device and thread.**
+**D18. Up to four surfaces run in a session on Android, iOS, macOS and Linux, each with its own device and thread.**
 The view that would be the fifth ends with a reason that names it, and `error=` hears it. It does not
 start when another leaves, as no ended surface does. An ended one leaves its place to another. The host
-counts the running surfaces among the session's views, so nothing is process-wide. On Linux the window
+counts the running surfaces among the session's views, so nothing is process-wide. On Android and Linux the window
 hears which canvases a turn of the app removed before it mounts the new ones, so a pane can take the place
 of another in one turn. A browser gives each canvas a worker without a limit, where several have not been
 tried. In the iOS simulator each one more adds 3 to 4 MB

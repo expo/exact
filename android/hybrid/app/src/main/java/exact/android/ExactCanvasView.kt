@@ -967,7 +967,7 @@ class ExactCanvasView(
 
         if (APP_SURFACES && hasSurface(node) && !recordsPage) {
             val corners = if (hasRadius) primitives.roundPath(node, wPx, hPx) else null
-            drawSurface(canvas, wPx, hPx, corners)
+            drawSurface(node, canvas, wPx, hPx, corners)
         } else if (stacked && !recordsPage) {
             val save = canvas.save()
             // The view takes its next frame only when it is drawn, also while the poster hides it.
