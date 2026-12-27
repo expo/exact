@@ -906,3 +906,51 @@ component Boats(catches: Catch[]):
         "{logged:?}"
     );
 }
+
+#[test]
+fn a_live_session_finds_the_element_of_the_open_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"routes nav:
+  tab first "/" First
+  tab second "/second" Second
+  notfound render=build
+
+component App:
+  action openSecond:
+    nav = select(nav, "second")
+  view:
+    column:
+      outlet
+      button "Second" press=openSecond testId="open"
+
+component First:
+  view:
+    column:
+      text "First" testId="page"
+      text "Only here" testId="only"
+
+component Second:
+  view:
+    text "Second" testId="page"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::from_app(&entry, 1).unwrap();
+    engine.open("/").unwrap();
+    let first = find(&mut engine, "page");
+    let only = find(&mut engine, "only");
+    let node = find(&mut engine, "open");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let second = find(&mut engine, "page");
+    assert_ne!(second, first);
+    assert_eq!(engine.texts(second).unwrap(), ["Second"]);
+    assert_eq!(
+        find(&mut engine, "only"),
+        only,
+        "a hidden element is still found"
+    );
+}

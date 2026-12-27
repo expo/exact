@@ -109,6 +109,7 @@ pub(super) fn shrunk_size(units: i32, to: i32, from: i32) -> i32 {
 /// What a point-space host measures: the text, its resolved style and the offered width,
 /// infinite for an unwrapped measurement. When `runs` is non-empty, each entry carries an
 /// inline run's text and style override over the paragraph defaults.
+#[cfg_attr(not(exact_core_product), derive(Default))]
 pub struct TextRequest<'a> {
     pub text: &'a str,
     pub runs: &'a [TextRunSpan<'a>],
@@ -129,6 +130,10 @@ pub struct TextRequest<'a> {
     pub leading: Option<f32>,
     pub width: f32,
     pub min_content: bool,
+    /// Ask for the size of the platform's slider instead of a text's. Its height is 0 where the
+    /// platform keeps the size of the control table.
+    #[cfg(not(exact_core_product))]
+    pub slider: bool,
 }
 pub type MeasurePoints = Rc<dyn Fn(&TextRequest<'_>) -> [f32; 3]>;
 
@@ -139,6 +144,14 @@ impl TextMeasurer for PlatformText {
     }
     fn point_geometry(&self) -> bool {
         true
+    }
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> Option<i32> {
+        let [_, height, _] = (self.0)(&TextRequest {
+            slider: true,
+            ..Default::default()
+        });
+        point_units(height).ok().filter(|&height| height > 0)
     }
     fn receipt(
         &self,
@@ -240,6 +253,8 @@ impl PlatformText {
             typography,
             width: offer,
             min_content,
+            #[cfg(not(exact_core_product))]
+            slider: false,
         });
         if p[2] > p[1] {
             return Err(CoreFault::OutOfBounds);

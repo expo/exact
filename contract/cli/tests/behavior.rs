@@ -498,14 +498,21 @@ component App:
     for &host in contract::MODULE_TARGETS {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if host == "web" {
+        if matches!(host, "web" | "android" | "linux") {
             built.unwrap();
             checked.unwrap();
             continue;
         }
         let errors = built.unwrap_err();
         assert_eq!(errors[0].span.line, 3, "{host}: {errors:?}");
-        assert!(errors[0].message.contains("::backdrop"), "{errors:?}");
+        let message = &errors[0].message;
+        assert!(message.contains(&format!(
+            "`{host}` cannot paint a dialog's `::backdrop` yet"
+        )));
+        assert!(
+            message.contains("target web, Android or Linux"),
+            "{message}"
+        );
         let checked = checked
             .err()
             .expect("native check must refuse the same declaration");
@@ -530,6 +537,53 @@ component App:
     let error = contract::compile(&slider.replace("#00000066", "light-dark(#00000066, #00000099)"))
         .unwrap_err();
     assert_eq!(error.span.line, 5, "{error}");
+}
+
+#[test]
+fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
+    let path = std::path::Path::new("app.contract");
+    let refused = |color: &str, host: &str| {
+        let source = format!("theme:\n  veil=\"light-dark(#00000066, #00000099)\"\n  vivid=\"oklch(0.7 0.2 30)\"\ncomponent App:\n  view:\n    dialog aria-label=\"Editor\":\n      ::backdrop:\n        background-color=\"{color}\"\n      text \"Draft\"\n");
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        contract::check_plan_target(&plan, host, Some(&map), path).err()
+    };
+    for host in ["android", "linux"] {
+        for color in ["veil", "#0006", "rgb(0 0 0 / 40%)", "light-dark(red, blue)"] {
+            assert_eq!(refused(color, host), None, "{host} {color}");
+        }
+        for color in ["vivid", "oklch(0.7 0.2 30)", "Canvas"] {
+            let errors = refused(color, host).expect(color);
+            assert_eq!(errors[0].span.line, 8, "{errors:?}");
+            let named = format!("`{host}` cannot read `{color}`");
+            assert!(errors[0].message.contains(&named), "{errors:?}");
+        }
+    }
+}
+
+#[test]
+fn each_backdrop_block_has_at_most_one_note() {
+    let path = std::path::Path::new("app.contract");
+    let notes = |attrs: &str, rows: &str, host: &str| {
+        let source = format!("component App:\n  view:\n    dialog {attrs} aria-label=\"Editor\":\n      ::backdrop:\n{rows}      text \"Draft\"\n");
+        let (_, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let notes = map.backdrop_notes(host).into_iter();
+        notes.map(|(at, text)| (at.line, text)).collect::<Vec<_>>()
+    };
+    let color = "        background-color=\"#0006\"\n";
+    let both = &format!("{color}        backdrop-filter=\"blur(8px)\"\n");
+    for (attrs, rows, host, line, word) in [
+        ("", both.as_str(), "linux", 6, "does not blur"),
+        ("role=\"alertdialog\"", both, "android", 5, "own dimming"),
+        ("popover=\"auto\"", both, "android", 5, "popover"),
+        ("popover=\"auto\"", both, "linux", 5, "popover"),
+    ] {
+        let found = notes(attrs, rows, host);
+        assert_eq!(found.len(), 1, "{host} {attrs}: {found:?}");
+        assert!(found[0].0 == line && found[0].1.contains(word), "{found:?}");
+    }
+    for (rows, host) in [(color, "linux"), (both, "android"), (both, "web")] {
+        assert_eq!(notes("", rows, host), [], "{host}");
+    }
 }
 
 #[test]
@@ -625,20 +679,31 @@ fn textarea_keyboard_dismissal_is_for_ios_and_ignored_on_the_web() {
     let source = r#"component App:
   state definition = "Acorn"
   view:
-    textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition"
+    scroll height=300 keyboardDismissMode="on-drag":
+      input bind=definition aria-label="Word"
+      textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition"
 "#;
+    let compile = |source: &str| contract::compile_path_source_mapped(path, source).unwrap();
+    let (plan, map) = compile(source);
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
+    // The drag of a scroller around a field needs no text view.
+    let (scroller, _) = compile(&source.replace("keyboardDismissMode=\"interactive\" ", ""));
     for &host in contract::MODULE_TARGETS {
-        let result = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "ios" | "web") {
-            result.unwrap();
-        } else {
-            let errors = result.err().expect(host);
-            let error = &errors[0];
-            assert_eq!(error.span.line, 4);
+        contract::check_plan_target(&scroller, host, None, path).unwrap();
+        let checked = session.check_target(path, Some(host), &mut Default::default());
+        let built = contract::check_plan_target(&plan, host, Some(&map), path);
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        for (result, line) in [(checked.map(drop), 6), (built, 6), (saved, 0)] {
+            if matches!(host, "ios" | "web") {
+                result.unwrap();
+                continue;
+            }
+            let errors = result.unwrap_err();
+            assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+            assert_eq!(errors[0].span.line, line, "{host}");
             for word in [host, "textarea", "keyboardDismissMode", "Omit", "blur()"] {
-                assert!(error.message.contains(word), "{error}");
+                assert!(errors[0].message.contains(word), "{}", errors[0]);
             }
         }
     }

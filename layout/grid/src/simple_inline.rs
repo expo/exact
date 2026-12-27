@@ -347,7 +347,8 @@ pub(crate) fn try_answer_cold_grid(
         || s.uses_ratio()
         || !non_scrolling_overflow(s)
         || s.block.is_some()
-        || s.uses_intrinsic_keyword(0)
+        || s.has_intrinsic_bounds(0)
+        || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || intrinsic_row_bounds(s, kind) != [false; 2]
         || info.has_text
         || info.has_leaf
@@ -507,12 +508,12 @@ pub(crate) fn try_answer_cold_grid(
             }
         }
     }
-    let mut inner_x = finalize_simple_tracks(cols, col_gap, &geom, 0);
+    let mut inner_x = finalize_simple_tracks(cols, col_gap, &geom, 0).0;
     let is_held = |t: &Track| matches!(t.max, Breadth::Flex(_)) && t.base <= held;
     if !fits || held > LayoutUnit::ZERO && cols.iter().any(is_held) {
         init_simple_cols(columns, Some(basis_x), calc, cols)?;
         ask(cols, items, LayoutUnit::MIN)?;
-        inner_x = finalize_simple_tracks(cols, col_gap, &geom, 0);
+        inner_x = finalize_simple_tracks(cols, col_gap, &geom, 0).0;
     }
 
     if any_auto_min_col {
@@ -632,7 +633,7 @@ pub(crate) fn try_answer_cold_grid(
     }
 
     // 5. Finalize row heights and positions (matching `AxisSizing`).
-    let inner_y = finalize_simple_tracks(rows, row_gap, &geom, 1);
+    let (inner_y, fill) = finalize_simple_tracks(rows, row_gap, &geom, 1);
     if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
         if geom.shrinks_rows(
             inner_y,
@@ -839,7 +840,7 @@ pub(crate) fn try_answer_cold_grid(
     let final_overflow = scroll
         .as_deref()
         .map_or(overflow, |sc| sc.border_overflow(total_size));
-    let proof = geom.height_proof(inner_y, proved, false);
+    let proof = geom.height_proof(inner_y, fill, proved, false);
     let frag = Fragment {
         node,
         size: total_size,

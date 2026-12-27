@@ -2,7 +2,7 @@
 use crate::font::{ParagraphFacts, SIZE};
 use crate::frame::{Frame, Grid, Rect};
 use crate::paint::{Label, Native, Quad, View};
-use crate::shaped::{fit, from_meta, language, Caption, Measurer};
+use crate::shaped::{ellipsize, fit, from_meta, language, Caption, Measurer};
 use exact_core_engine::TerminalNodeMeta;
 use exact_scene::{Text, TextStyle};
 use pangocairo::{cairo, pango};
@@ -81,7 +81,8 @@ impl Labels {
         let style = view.snapshot.row::<TextStyle>(label.id);
         let alignment = style.map_or(0, |(row, _)| row.alignment);
         let width = label.width as f32;
-        let align = fit(&layout, paragraph, &face, alignment, width);
+        let cut = ellipsize(paragraph, face.clamp);
+        let align = fit(&layout, paragraph, (&face, cut), alignment, width);
         Caption::lay(layout, (align, &face), width, [0.; 4], room, 0.)
     }
 

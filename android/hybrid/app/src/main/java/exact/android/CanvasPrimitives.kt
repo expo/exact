@@ -29,6 +29,24 @@ internal fun ExactCanvasView.poster(node: SceneNode, wPx: Float, hPx: Float): Bi
         filmShows?.invoke(node.id) != true
     ) imageBitmap(node) else null
 
+internal fun ExactCanvasView.drawPoster(
+    canvas: Canvas, node: SceneNode, poster: Bitmap?, wPx: Float, hPx: Float, hasRadius: Boolean,
+) {
+    val controls = if (EXACT_VIDEO_CONTROLS_ENABLED) scene.videoControls?.invoke(node.id) else null
+    if (poster == null) {
+        controls?.drawOverPoster(null)
+    } else if (controls == null) {
+        primitives.drawFittedBitmap(canvas, poster, node, wPx, hPx, hasRadius)
+    } else {
+        val save = canvas.save()
+        if (hasRadius) canvas.clipPath(primitives.roundPath(node, wPx, hPx))
+        else canvas.clipRect(0f, 0f, wPx, hPx)
+        primitives.drawFittedBitmap(canvas, poster, node, wPx, hPx, hasRadius = false)
+        controls.drawOverPoster(canvas)
+        canvas.restoreToCount(save)
+    }
+}
+
 /** Whether the canvas draws a video itself, so it clears no shape for the view behind it. */
 internal fun ExactCanvasView.drawsVideo(node: SceneNode, wPx: Float, hPx: Float) =
     isStackedVideo(node) || (VIDEO_POSTER && poster(node, wPx, hPx) != null)
@@ -551,19 +569,12 @@ internal class CanvasPrimitives(
             return
         }
         val radii = outerRadii(node)
-        val inset = hasBorder(node)
-        if (inset) {
-            insetRadii(
-                radii, wPx, hPx,
-                node.borderTop * density, node.borderRight * density, node.borderBottom * density, node.borderLeft * density,
-            )
-        }
-        tmpPath.rewind()
-        tmpPath.addRoundRect(left, top, right, bottom, radii, Path.Direction.CW)
+        insetRadii(
+            radii, wPx, hPx,
+            node.borderTop * density, node.borderRight * density, node.borderBottom * density, node.borderLeft * density,
+        )
+        tmpPath.setInnerBox(left, top, right, bottom, radii)
         canvas.clipPath(tmpPath)
-        if (inset && !radiiFit(radii, right - left, bottom - top)) {
-            canvas.clipPath(roundPath(node, wPx, hPx))
-        }
     }
 
     /** An [opacity] below one is for a box that no layer fades. */
@@ -780,24 +791,15 @@ internal class CanvasPrimitives(
     }
 
     private fun uniformRadius(n: SceneNode): Boolean =
-        n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
+        n.radiiY == null && n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
 
-    fun outerRadii(n: SceneNode): FloatArray {
-        // Android squares every corner when one radius is infinite.
-        fun corner(index: Int, radius: Float) =
-            tmpRadii.fill(minOf(radius * density, Float.MAX_VALUE), index, index + 2)
-        corner(0, n.radiusTL)
-        corner(2, n.radiusTR)
-        corner(4, n.radiusBR)
-        corner(6, n.radiusBL)
-        return tmpRadii
-    }
+    fun outerRadii(n: SceneNode): FloatArray = n.radii(tmpRadii, density)
 
     fun clipCorners(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
         canvas.clipPath(roundPath(node, wPx, hPx))
     }
 
-    fun roundPath(n: SceneNode, wPx: Float, hPx: Float): Path {
+    fun roundPath(n: SceneNode, wPx: Float, hPx: Float): BoxPath {
         tmpPath.rewind()
         tmpPath.addRoundRect(0f, 0f, wPx, hPx, outerRadii(n), Path.Direction.CW)
         return tmpPath

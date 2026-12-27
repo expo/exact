@@ -349,6 +349,12 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         cold: &mut ColdContext<'_>,
         budget: &mut Budget,
     ) -> FragmentId {
+        debug_assert!(
+            !height_changed
+                || self.relaxed_block_fixed
+                || self.geom.limits[1][1] == LayoutUnit::MAX,
+            "rows that filled a maximum height, which proves them, keep their heights"
+        );
         let proof = match (
             self.relaxed_block_fixed,
             self.required_fixed_h,

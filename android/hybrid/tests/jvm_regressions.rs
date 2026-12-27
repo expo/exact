@@ -306,6 +306,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             "android/graphics/Matrix",
             "android/graphics/Shader",
             "android/graphics/Typeface",
+            "android/os/Handler",
+            "android/os/LocaleList",
+            "android/os/Looper",
             "android/widget/OverScroller",
             "org/json/JSONArray",
         ]
@@ -352,6 +355,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/DisplayCornerTest.java"));
     gestures
         .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/CornerNative.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -457,6 +461,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "ImageDataStub.kt"
                                 // It needs the page of an iframe.
                                 | "FrameTabsStub.kt"
+                                // Only a linear gradient needs the alias for its single ramp.
+                                | "BackgroundLayersStub.kt"
                                 // They stand in for parts of SelectMenu.kt.
                                 | "OptionGroupsStub.kt"
                                 | "OptionLinesStub.kt"
@@ -712,6 +718,7 @@ object PlainStubParityTest {
         "ContextPressStubKt.class",
         "DescriptionStubKt.class",
         "DialPaintsStubKt.class",
+        "DialogBackdropStubKt.class",
         "DisclosureStubKt.class",
         "DisplayCornerStubKt.class",
         "ElementActionsStubKt.class",
@@ -736,6 +743,7 @@ object PlainStubParityTest {
         "ImageBlurStubKt.class",
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
+        "LaunchingApplicationStubKt.class",
         "ListRevealsStubKt.class",
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
@@ -854,6 +862,7 @@ object PlainStubParityTest {
                 "PressFeedbackStubKt",
                 "KeyframesStubKt",
                 "HoverLookStubKt",
+                "\0\u{22}exact/android/DialogBackdropStubKt",
                 "ScrollDragsStubKt",
                 "SwipeRowsStubKt",
                 "SnapChangesStubKt",
@@ -1264,7 +1273,7 @@ object PlainStubParityTest {
         "java GradientCanvasTest",
     );
     assert!(
-        gradient_stdout.contains("GradientCanvasTest: all 7 suites passed"),
+        gradient_stdout.contains("GradientCanvasTest: all 8 suites passed"),
         "unexpected GradientCanvasTest output: {gradient_stdout}"
     );
     let shapes = stage.0.join("bound-shapes");
@@ -1337,4 +1346,32 @@ fn sounds_end_together_and_start_only_with_a_new_hit() {
     ];
     collect_files(&hybrid.join("tests/jvm/sounds"), "kt", None, &mut sources);
     provider::check("SoundsTest", "exact.android", &sources);
+}
+
+/// The writer's JNI object is in its file. The test has its own, so that no library is needed.
+#[test]
+#[ignore = "compiles the writer of `copyText` against a stand-in activity, clipboard and session"]
+fn a_copy_that_is_too_large_is_refused_once_and_keeps_the_clipboard() {
+    let root = repo_root();
+    let hybrid = root.join("android/hybrid");
+    let writer = hybrid.join("app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt");
+    let source = fs::read_to_string(writer).unwrap();
+    let class = source.find("internal class ExactClipboardWriter").unwrap();
+    let object = source.find("internal object ClipboardNative").unwrap();
+    let stage = TempDir(
+        std::env::temp_dir().join(format!("exact-clipboard-writer-{}", std::process::id())),
+    );
+    fs::create_dir(&stage.0).unwrap();
+    let staged = stage.0.join("ExactClipboardWriter.kt");
+    fs::write(&staged, [&source[..object], &source[class..]].concat()).unwrap();
+    let doubles = root.join("modules/packages/clipboard/tests/android-write");
+    let sources = [
+        staged,
+        root.join("modules/packages/clipboard/android/ClipboardText.kt"),
+        doubles.join("Content.kt"),
+        doubles.join("Framework.kt"),
+        hybrid.join("tests/jvm/url/Log.kt"),
+        hybrid.join("tests/jvm/clipboard/ClipboardWriterTest.kt"),
+    ];
+    provider::check("ClipboardWriterTest", "exact.android", &sources);
 }

@@ -10,7 +10,7 @@ fn launch<const MOTION: bool, const TRANSFER: bool>(
         return Ok(None);
     };
     let (app, plan) = bundle.decode(api::decode_for::<MOTION>)?;
-    entry.check(&plan)?;
+    entry.admit(&plan)?;
     if provider != app.provider(&plan) || (dev && !app.dev) {
         return Err("wrong Linux host or launch mode".into());
     }

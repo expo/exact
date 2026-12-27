@@ -66,7 +66,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         }
         NativeEvent::ControlChange => EventKind::Change,
         NativeEvent::Load => EventKind::Load,
-        NativeEvent::ImageError => EventKind::Error,
+        NativeEvent::ImageError | NativeEvent::FileError => EventKind::Error,
         NativeEvent::Message => EventKind::Message,
         NativeEvent::Capture => EventKind::Capture,
         NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit => {
@@ -78,6 +78,8 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::CompositionStart => EventKind::Compositionstart,
         NativeEvent::CompositionEnd => EventKind::Compositionend,
         NativeEvent::AtomPress => EventKind::Atompress,
+        NativeEvent::Playing => EventKind::Playing,
+        NativeEvent::Waiting => EventKind::Waiting,
         NativeEvent::Play => EventKind::Play,
         NativeEvent::Pause => EventKind::Pause,
         NativeEvent::Ended => EventKind::Ended,

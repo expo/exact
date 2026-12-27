@@ -786,11 +786,21 @@ impl crate::startup::SuiteBuild {
         app: &Path,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
-        faults: Option<&Faults>,
-        mode: CompileMode,
+        native: Option<crate::test_driver::NativeAnswers>,
     ) -> Result<Option<ModuleWorker>, String> {
-        let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
-        answers(module, plan, faults, mode)
+        let mode = CompileMode::Verification;
+        let module = self.module(app, plan, map, keeps_secrets(None, mode), mode)?;
+        match (module, native) {
+            (module, None) => answers(module, plan, None, mode),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            (Module::TypeScript(bytes), Some(provider)) => Ok(Some(
+                script(plan, bytes, None, Some(provider))?.withholding(),
+            )),
+            _ => Err(
+                "a provider answers package calls from app.ts, and this app's calls run elsewhere"
+                    .into(),
+            ),
+        }
     }
 
     /// Answer calls on the session's thread, which also answers their requests to a server.
@@ -807,7 +817,7 @@ impl crate::startup::SuiteBuild {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if !matches!(mode, CompileMode::Verification) {
             if let Module::TypeScript(bytes) = module {
-                let script = script(plan, bytes, faults)?;
+                let script = script(plan, bytes, faults, None)?;
                 let actor = actor(map);
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
                 return Ok(Some(inline_carrier(run, tell)));
@@ -853,7 +863,7 @@ fn script_worker(
 ) -> Result<ModuleWorker, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if matches!(_mode, CompileMode::Verification) {
-        return Ok(script(plan, bytes, _faults)?.withholding());
+        return Ok(script(plan, bytes, _faults, None)?.withholding());
     }
     let config = exact_js_api::EngineConfig::default();
     let worker =
@@ -863,12 +873,13 @@ fn script_worker(
     }))
 }
 
-/// A test's `faults` answer the module operations a function calls. Nothing else does.
+/// Authored tests supply reply tables. A verifier can run a provider instead.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn script(
     plan: &exact_plan::Plan,
     bytes: Vec<u8>,
     faults: Option<&Faults>,
+    native: Option<crate::test_driver::NativeAnswers>,
 ) -> Result<crate::scripts::Script, String> {
     let mut names = HashMap::new();
     for m in crate::test_faults::imported_modules(plan) {
@@ -885,6 +896,10 @@ fn script(
             let name = names.get(&key).ok_or_else(|| {
                 CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
             })?;
+            if let Some(provider) = &native {
+                let (package, operation) = key;
+                return provider(exact_js_ibex::LocalRequest { package, operation, ..request });
+            }
             let Some(table) = &table else {
                 let (package, operation) = key;
                 let why = format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host");

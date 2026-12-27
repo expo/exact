@@ -210,6 +210,11 @@ pub trait TextMeasurer {
     fn min_content(&self, text: &str, size: MeasureFont<'_>) -> Result<Measurement, CoreFault>;
     /// The host answers in points, and positions follow its receipts.
     fn point_geometry(&self) -> bool;
+    /// The height of the platform's slider, where that is not the control table's.
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> Option<i32> {
+        None
+    }
 }
 /// A hostless measurer on the 1/64 grid: one question, no point receipts.
 pub trait GridMeasure {
@@ -614,7 +619,7 @@ impl LayoutSeam {
         let style = row.style.get();
         Some((
             self.row_output(row, &style),
-            row.extended_with_style(&style, borders, self.body),
+            row.extended_with_style(&style, borders, self),
         ))
     }
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
@@ -628,7 +633,7 @@ impl LayoutSeam {
         id: SlotId,
         borders: Option<BorderReader>,
     ) -> Option<Extended> {
-        self.rows.get(id)?.extended(borders, self.body)
+        self.rows.get(id)?.extended(borders, self)
     }
     pub fn style(&self, id: SlotId) -> Option<Ref<'_, ComputedStyle>> {
         self.rows.get(id).map(|r| r.style.get())

@@ -171,6 +171,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
             live_options: false,
+            suggestions: false,
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
@@ -375,6 +376,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             );
             assert_eq!(flags.contains("'exact_switch_control'"), !kind.draws());
             assert_eq!(flags.contains("'exact_live_options'"), !kind.draws());
+            assert_eq!(flags.contains("'exact_suggestions'"), !kind.draws());
             assert_eq!(flags.contains("'exact_grouped_rows'"), !kind.draws());
             assert_eq!(
                 flags.contains("'exact_select_control'"),

@@ -62,8 +62,41 @@ impl Drop for Connection {
     }
 }
 
+impl Heard {
+    fn input(&self) -> StreamInput<'_> {
+        match self {
+            Heard::Open(status, media) => StreamInput::Open(*status, media),
+            Heard::Bytes(bytes) => StreamInput::Bytes(bytes),
+            Heard::Closed => StreamInput::Closed,
+            Heard::Idle => StreamInput::Idle,
+            Heard::Failed(why) => StreamInput::Failed(why),
+            #[cfg(feature = "socket-streams")]
+            Heard::Message(text) => StreamInput::Message(text),
+            #[cfg(feature = "socket-streams")]
+            Heard::Refused(why) => StreamInput::Refused(why),
+            #[cfg(feature = "socket-streams")]
+            Heard::Sent(left) => StreamInput::Sent(*left),
+        }
+    }
+}
+
 impl Connections {
-    fn run(&mut self, command: StreamCommand, mailbox: &Arc<Mailbox>) {
+    pub(crate) fn new(interrupt: fn(&JoinHandle<()>)) -> Self {
+        Self {
+            started: Instant::now(),
+            interrupt,
+            open: HashMap::new(),
+            #[cfg(feature = "socket-streams")]
+            sockets: HashMap::new(),
+        }
+    }
+
+    /// Give `heard` to `input`, with the time that the engine measures a connection by.
+    pub(crate) fn hear(&self, heard: &Heard, input: impl FnOnce(StreamInput<'_>, f64)) {
+        input(heard.input(), self.started.elapsed().as_secs_f64() * 1000.);
+    }
+
+    pub(crate) fn run(&mut self, command: StreamCommand, mailbox: &Arc<Mailbox>) {
         match command {
             #[cfg(feature = "socket-streams")]
             StreamCommand::Start {
@@ -223,13 +256,7 @@ impl<
             return;
         }
         self.engine.declare_event_streams(&rows);
-        self.streams = Some(Box::new(Connections {
-            started: Instant::now(),
-            interrupt,
-            open: HashMap::new(),
-            #[cfg(feature = "socket-streams")]
-            sockets: HashMap::new(),
-        }));
+        self.streams = Some(Box::new(Connections::new(interrupt)));
     }
 
     /// Do what the engine asks of the connections, and return whether it asked for anything.
@@ -247,21 +274,9 @@ impl<
 
     pub(crate) fn hear_stream(&mut self, id: u64, heard: Heard) {
         let Some(streams) = &self.streams else { return };
-        let now = streams.started.elapsed().as_secs_f64() * 1000.;
-        let input = match &heard {
-            Heard::Open(status, media) => StreamInput::Open(*status, media),
-            Heard::Bytes(bytes) => StreamInput::Bytes(bytes),
-            Heard::Closed => StreamInput::Closed,
-            Heard::Idle => StreamInput::Idle,
-            Heard::Failed(why) => StreamInput::Failed(why),
-            #[cfg(feature = "socket-streams")]
-            Heard::Message(text) => StreamInput::Message(text),
-            #[cfg(feature = "socket-streams")]
-            Heard::Refused(why) => StreamInput::Refused(why),
-            #[cfg(feature = "socket-streams")]
-            Heard::Sent(left) => StreamInput::Sent(*left),
-        };
-        self.engine.stream_input(id, input, now);
+        streams.hear(&heard, |input, now| {
+            self.engine.stream_input(id, input, now);
+        });
     }
 }
 

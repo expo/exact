@@ -74,7 +74,7 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
         ("margin", ""),
         ("margin-top", ""),
         ("flex-basis", ""),
-        // A gap takes a number, so no host can read a calculation there.
+        // A gap can fold to points but cannot interpolate a live number.
         ("gap", "column-gap, row-gap"),
         ("line-height", "line-height"),
     ] {
@@ -226,8 +226,7 @@ fn a_size_the_source_writes_is_linked_whatever_chooses_it() {
     }
 }
 
-/// A chosen theme length has the value of a literal declaration. Both Apple hosts open a session
-/// in the web column.
+/// A chosen theme length has the value of a literal declaration.
 #[test]
 fn a_theme_length_behind_a_call_is_linked_in_the_column_of_the_session() {
     let value = "(tag.length > 8 ? \"space.lg\" : \"4px\")";
@@ -235,11 +234,17 @@ fn a_theme_length_behind_a_call_is_linked_in_the_column_of_the_session() {
     for (field, value) in [("padding-top", value), ("gap", value), ("width", "kept")] {
         let plan = compile(value, field, state, "    kept = \"space.lg\"\n");
         assert_eq!(refusals(&plan), [""; 0], "{field}");
-        for links in [
-            exact_core_link::emit_uikit(&plan, false, false, true, false),
-            exact_core_link::emit_appkit(&plan, false, false, true, true),
+        for (links, length) in [
+            (
+                exact_core_link::emit_uikit(&plan, false, false, true, false),
+                20,
+            ),
+            (
+                exact_core_link::emit_appkit(&plan, false, false, true, true),
+                24,
+            ),
         ] {
-            let arm = format!("Some(\"space.lg\") => Some(Set(Length({})))", 24 * 64);
+            let arm = format!("Some(\"space.lg\") => Some(Set(Length({})))", length * 64);
             assert!(links.unwrap().contains(&arm), "{field}");
         }
     }
@@ -637,4 +642,35 @@ fn a_numeric_reader_cannot_cover_a_boolean_or_a_second_input() {
         3
     );
     assert!(messages.iter().any(|m| m.ends_with("for height.")));
+}
+
+#[test]
+fn grouped_class_choices_link_the_fitted_minimum() {
+    let plan = contract::compile(
+        r#"style Tall:
+  height=120
+style Plain:
+  color="red"
+component App:
+  state tall = false
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row class=(tall ? Tall : Plain):
+          text "Trail"
+"#,
+    )
+    .unwrap();
+    let (links, _) = exact_core_link::emit_apple_with_sites(
+        &plan,
+        false,
+        false,
+        exact_core_plan::AdmissionHost::UIKit,
+        Some(true),
+        exact_core_link::Reach::Plan,
+        &mut Default::default(),
+    )
+    .unwrap();
+    assert!(links.contains("LengthRamp("));
+    assert!(links.contains("WITH_LENGTHS") || links.contains("LENGTHS_ONLY"));
 }

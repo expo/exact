@@ -1,5 +1,5 @@
 test "The chosen contacts arrive":
-  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["+1 555 0100"]}]
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["+1 555 0100"],"address":[]}]
   tap "invite"
   expect text "status" == "1 chosen"
 

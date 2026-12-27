@@ -1,7 +1,7 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
 pub use exact_plan_analysis::device::ICLOUD_DOCUMENTS;
-use exact_plan_analysis::device::ICLOUD_GRANTS;
+pub use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -571,16 +571,25 @@ pub fn android_permissions(
 /// Whether an Android module records the location after the user leaves the app. The app grants
 /// that as it does on iOS.
 pub fn records_location(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[apple::RECORDING, "geolocation"])
+}
+
+/// Whether an Android module runs at each start of the process. The app grants that as on iOS.
+pub fn launches(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[LAUNCH])
+}
+
+/// Whether the module requires the first of these capabilities. The app must then approve each one
+/// that the module requires.
+fn approved_together(app: &Path, schema: &ModuleSchema, names: &[&str]) -> Result<bool, String> {
     let grants = &schema.slices[0].grants;
-    let names = |grant: &GrantSpec, wanted| matches!(grant, GrantSpec::Capability { name } if name == wanted);
-    if !grants.iter().any(|grant| names(grant, apple::RECORDING)) {
+    let named = |grant: &GrantSpec, names: &[&str]| matches!(grant, GrantSpec::Capability { name } if names.contains(&name.as_str()));
+    if !grants.iter().any(|grant| named(grant, &names[..1])) {
         return Ok(false);
     }
     let manifest = release::read_manifest(app)?;
-    for grant in grants {
-        if names(grant, "geolocation") || names(grant, apple::RECORDING) {
-            approved_capability(&manifest, &schema.package_id, grant)?;
-        }
+    for grant in grants.iter().filter(|grant| named(grant, names)) {
+        approved_capability(&manifest, &schema.package_id, grant)?;
     }
     Ok(true)
 }
@@ -887,9 +896,11 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-        | (local_network::PACKAGE_ID, local_network::CORE, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
+        }
+        (local_network::PACKAGE_ID, local_network::CORE, _) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
@@ -898,7 +909,9 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => target == "android",
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT | clipboard::WRITE_PNG) => {
+            target == "android"
+        }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
             matches!(target, "android" | "linux")
         }
@@ -961,13 +974,14 @@ pub fn browser_provider(
     )
 }
 
-/// Whether the plan's `writeHtml` runs in a linked provider, which calls the native sanitizer.
-pub fn writes_clipboard_html(plan: &exact_plan::Plan) -> bool {
+/// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
+/// native sanitizer.
+pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
     plan.modules.iter().any(|m| {
         let id = plan.str(m.package);
         id.starts_with("local/")
             && provider_interface(id) == clipboard::PACKAGE_ID
-            && plan.str(m.declared) == clipboard::WRITE_HTML
+            && plan.str(m.declared) == call
     })
 }
 
@@ -984,6 +998,7 @@ pub fn clipboard_provider(
         (CORE, READ_TEXT),
         (CORE, WRITE_TEXT),
         (CORE, WRITE_HTML),
+        (CORE, WRITE_PNG),
         (LINK, WRITE_URL),
         (KINDS, CHANGES),
         (DETECT, HAS_WEB_URL),

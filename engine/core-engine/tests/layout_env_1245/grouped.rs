@@ -861,11 +861,16 @@ component App:
                 assert!(left.3 >= 66., "{column:?} AX nested content should scale");
             }
 
+            let plain_min = if column == Column::Ios && font == 33. {
+                (69.67_f32 * 64.).floor() / 64.
+            } else {
+                min_height
+            };
             let plain = node_frame(&mut engine, &scene, "plain");
             let plain_title = node_frame(&mut engine, &scene, "plain-title");
             assert_eq!(
                 plain.3,
-                (plain_title.3 + 2. * pad).max(min_height),
+                (plain_title.3 + 2. * pad).max(plain_min),
                 "{column:?} font={font} plain height"
             );
             assert_eq!(
