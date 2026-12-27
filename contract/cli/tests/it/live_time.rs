@@ -486,8 +486,18 @@ fn interval_progress_names_the_hosts_that_can_run_it() {
     let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(entry, app);
-    for target in ["ios", "macos", "android", "web", "linux", "windows"] {
-        let checked = session.check_target(entry, Some(target), &mut Default::default());
+    for target in [
+        "ios", "macos", "android", "web", "linux", "windows", "terminal",
+    ] {
+        let checked = if target == "terminal" {
+            contract::compile_terminal(app)
+                .map(|_| ())
+                .map_err(|e| vec![e])
+        } else {
+            session
+                .check_target(entry, Some(target), &mut Default::default())
+                .map(|_| ())
+        };
         let source = contract::check_plan_target(&plan, target, Some(&map), entry);
         let decoded = contract::check_plan_target(&saved, target, None, "app.plan".as_ref());
         if matches!(target, "ios" | "macos" | "android") {
@@ -502,7 +512,7 @@ fn interval_progress_names_the_hosts_that_can_run_it() {
                 message.contains("progress") && message.contains("value="),
                 "{message}"
             );
-            let check = &checked.err().unwrap()[0];
+            let check = &checked.expect_err(target)[0];
             assert_eq!((check.span.line, check.span.col), (3, 14));
             assert_eq!(&check.message, message);
             assert_eq!(&decoded.unwrap_err()[0].message, message);

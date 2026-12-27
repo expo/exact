@@ -299,9 +299,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
             if !intervals && b.is_prop(PropId::Start) {
-                return Some((b, format!(
-                    "`{target}` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android."
-                )));
+                return Some((b, crate::terminal::no_interval_progress(target)));
             }
             if corners && follows_box_around(plan, &b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));

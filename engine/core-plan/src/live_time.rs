@@ -1,5 +1,6 @@
 //! Live time and interval progress share a session's presentation clock (LLP 1190 C4).
 use crate::vocab::{float, PropId};
+use crate::AdmissionHost;
 use alloc::borrow::{Cow, ToOwned};
 use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
 use exact_core::scene_delta::StringProperty;
@@ -85,24 +86,25 @@ fn relative_delay(datetime: f64, now: f64) -> f64 {
     60_000.0 - f64_rem_euclid(now - datetime, 60_000.0) + f64::from(lo - 1) * 60_000.0
 }
 
+fn duration(r: &TimeRequest<'_>, host: AdmissionHost) -> String {
+    let s = seconds(r);
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else if r.format == "countdown"
+        && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+    {
+        format!("{}:{:02}", s / 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
 fn english(r: &TimeRequest<'_>) -> Option<String> {
     if !instant(r.datetime) || !TIME_FORMATS.contains(&r.format) {
         return None;
     }
     if matches!(r.format, "timer" | "countdown") {
-        let s = seconds(r);
-        return Some(if s >= 3600 {
-            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-        } else if r.format == "countdown"
-            && matches!(
-                crate::AdmissionHost::CURRENT,
-                crate::AdmissionHost::UIKit | crate::AdmissionHost::AppKit
-            )
-        {
-            format!("{}:{:02}", s / 60, s % 60)
-        } else {
-            format!("{:02}:{:02}", s / 60, s % 60)
-        });
+        return Some(duration(r, AdmissionHost::CURRENT));
     }
     if r.format == "relative" {
         let (n, unit) = relative(r.datetime - r.now);
