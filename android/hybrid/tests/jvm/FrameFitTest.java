@@ -42,8 +42,8 @@ final class FrameFitTest {
         });
         node.setKind(KIND_FRAME);
         node.setParentId(3);
-        node.setWidth(220);
-        node.setHeight(150);
+        node.setWidth(21);
+        node.setHeight(1);
         node.setBorderLeft(20);
         list.setChildren(new int[]{4});
         scene.getNodes().put(4, node);
@@ -165,7 +165,10 @@ final class FrameFitTest {
     }
 
     void run() {
-        show(128);
+        show(128); // The first inner size matches the 1 px mount.
+        node.setWidth(220);
+        node.setHeight(150);
+        layout();
         var web = web();
         web.documentForTest = 960;
         layout();

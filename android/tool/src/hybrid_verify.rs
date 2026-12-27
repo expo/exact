@@ -429,6 +429,14 @@ pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     )
 }
 
+pub(crate) fn with_rtl(manifest: &str) -> String {
+    manifest.replacen(
+        "<application",
+        r#"<application android:supportsRtl="true""#,
+        1,
+    )
+}
+
 pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
     if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
         Ok(id.to_owned())

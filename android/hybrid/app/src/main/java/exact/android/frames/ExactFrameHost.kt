@@ -171,7 +171,7 @@ internal class ExactFrameHost(
             // With this height WebView lays the document out for its content, not for the view.
             val height = if (page.fits) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
             addView(web, LayoutParams(LayoutParams.MATCH_PARENT, height))
-            root.addView(this, root.indexOfChild(canvas), LayoutParams(1, 1))
+            root.addView(this, root.indexOfChild(canvas), LayoutParams(1, 1, Gravity.LEFT or Gravity.TOP))
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
             canvas.nodeViews[idAtMount] = this
             if (FOCUS_PAIRS) tag = idAtMount

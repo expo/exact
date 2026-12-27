@@ -3,6 +3,7 @@ package exact.android
 import android.app.Activity
 import android.graphics.Rect
 import android.view.ContextThemeWrapper
+import android.view.Gravity
 import android.view.View
 import android.widget.PopupMenu
 import java.nio.ByteBuffer
@@ -111,7 +112,7 @@ internal fun SceneState.showMenu(
     anchor.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     canvas.addView(anchor)
     anchor.layout(bounds.left, bounds.top, bounds.right, bounds.bottom)
-    // The menu opens at the leading edge of the anchor and reads in its direction.
+    // START resolves against the anchor, which can differ from the window.
     val rtl = nodes.getValue(id).flags and FLAG_LAYOUT_RTL != 0
     anchor.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
     val theme = if (dark) android.R.style.Theme_DeviceDefault else android.R.style.Theme_DeviceDefault_Light
@@ -122,7 +123,7 @@ internal fun SceneState.showMenu(
         )
         return true
     }
-    val popup = PopupMenu(ContextThemeWrapper(activity, theme), anchor)
+    val popup = PopupMenu(ContextThemeWrapper(activity, theme), anchor, Gravity.START)
     if (OPTION_GROUPS) {
         popup.menu.addSections(choices)
     } else {
