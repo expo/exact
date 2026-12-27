@@ -172,7 +172,10 @@ component App:
             last: None,
         };
         #[cfg(exact_native)]
-        assert!(host.engine.select_dialog_commands().unwrap());
+        assert_eq!(
+            host.engine.select_dialog_commands().unwrap(),
+            action.contains("showModal(")
+        );
         host.engine.open("/").unwrap();
         #[cfg(not(exact_native))]
         host.engine
