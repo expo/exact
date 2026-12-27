@@ -18,6 +18,9 @@ const LAYERS: usize = 12;
 /// How many tiles are drawn ahead of a scroll, and how many are kept behind it.
 const AHEAD: i32 = 2;
 const BEHIND: i32 = 1;
+/// How many screens' worth of tiles away from what shows are kept too, those shown last. A
+/// scroll back to one draws nothing, and makes none of its pictures again.
+const SPARE: i64 = 4;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted.
@@ -102,12 +105,24 @@ struct Kept {
     /// What the GPU draws for it now, and the number of that frame.
     drawing: Option<(u64, Look, Handle<TextureView>)>,
     waited: u8,
+    /// The number of the last plan that it was near in.
+    near: u64,
 }
 
 impl Kept {
     fn latest(&self) -> Option<Look> {
         let drawing = self.drawing.map(|(_, look, _)| look);
         drawing.or(self.shown.map(|(look, _)| look))
+    }
+
+    /// How many pixels it holds, if it shows all that it should and nothing is drawn for it.
+    fn settled(&self) -> Option<i64> {
+        let (look, shows) = self.shown.filter(|(look, _)| look.whole)?;
+        let [left, top, right, bottom] = look.edges.map(i64::from);
+        self.drawing.is_none().then_some(match shows {
+            Shows::Colour(_) => 0,
+            Shows::Drawn(_) => (right - left) * (bottom - top),
+        })
     }
 }
 
@@ -157,6 +172,8 @@ pub struct Tiles {
     /// Counts the changes to the page and to `placed`.
     read: u64,
     kept: HashMap<(LayerKey, [i32; 2]), Kept>,
+    /// How many plans were made.
+    plans: u64,
     /// Where each layer was, and on each axis whether what shows last moved forward in it.
     moved: HashMap<LayerKey, ([i32; 2], [bool; 2])>,
     /// The number of the last frame planned, and of the last that the GPU has done.
@@ -200,6 +217,7 @@ impl Tiles {
             placed: vec![],
             read: 0,
             kept: HashMap::new(),
+            plans: 0,
             moved: HashMap::new(),
             planned: 0,
             done: 0,
@@ -576,15 +594,32 @@ impl Tiles {
         layer
     }
 
-    /// Lets go of the tiles that are not near what shows.
+    /// Lets go of the tiles that are not near what shows, but for the spare ones.
     fn evict(&mut self, cells: &[Cell]) {
         let near: HashSet<_> = cells
             .iter()
             .filter(|cell| cell.near)
             .map(|cell| cell.key)
             .collect();
+        self.plans += 1;
+        let layers: HashSet<_> = self.planes.iter().map(|plane| plane.key).collect();
+        let mut away = vec![];
+        for (key, kept) in &mut self.kept {
+            if near.contains(key) {
+                kept.near = self.plans;
+            } else if let Some(pixels) = kept.settled().filter(|_| layers.contains(&key.0)) {
+                away.push((kept.near, *key, pixels));
+            }
+        }
+        away.sort_unstable_by_key(|(near, key, _)| (std::cmp::Reverse(*near), key.1));
+        let mut room = SPARE * i64::from(self.size.width) * i64::from(self.size.height);
+        let spare = away.into_iter().take_while(|(.., pixels)| {
+            room -= pixels;
+            room >= 0
+        });
+        let spare: HashSet<_> = spare.map(|(_, key, _)| key).collect();
         self.kept.retain(|key, kept| {
-            let stays = near.contains(key);
+            let stays = near.contains(key) || spare.contains(key);
             if !stays {
                 if let Some((_, Shows::Drawn(view))) = kept.shown {
                     self.free.push(view);
