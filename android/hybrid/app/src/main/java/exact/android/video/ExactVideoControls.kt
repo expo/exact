@@ -619,8 +619,8 @@ internal class ExactVideoControls(
 
     // The native view stays beside the player for touch and accessibility. While the poster
     // covers them both, paint the same controls in the video's place in the page.
-    override fun drawOverPoster(canvas: Canvas) {
-        if (controller.barVisible) overlay.draw(canvas)
+    override fun drawOverPoster(canvas: Canvas?) {
+        overlay.drawBar(canvas)
     }
 
     override fun tap() {
@@ -711,6 +711,20 @@ internal class ExactVideoControls(
 
     private inner class ControlsOverlayView(context: Context) : FrameLayout(context), VideoControlsOverlay {
         private var downTime = -1L
+
+        private var onPoster = false
+
+        fun drawBar(canvas: Canvas?) {
+            if (onPoster != (canvas != null)) {
+                onPoster = canvas != null
+                invalidate()
+            }
+            if (canvas != null && controller.barVisible) super.dispatchDraw(canvas)
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            if (!onPoster) super.dispatchDraw(canvas)
+        }
 
         private fun refreshPoster() {
             if (VIDEO_POSTER && scene.nodes[nodeId]?.imageUrl?.isNotEmpty() == true &&
