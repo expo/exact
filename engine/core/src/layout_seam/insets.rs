@@ -1,4 +1,5 @@
 use super::*;
+use crate::SmallSort;
 use alloc::{boxed::Box, collections::BTreeSet, vec::Vec};
 
 #[derive(Clone, Copy, Default)]
@@ -92,7 +93,7 @@ impl Readers for Subscribed {
             }
         }
         if count > 1 {
-            out.sort_unstable();
+            out.small_sort();
             out.dedup();
         }
         Ok(out)

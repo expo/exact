@@ -6,6 +6,7 @@ use super::TxnState;
 use crate::no_std_prelude::*;
 use crate::*;
 use core::fmt::Write;
+use exact_sort::SmallSort;
 
 impl LayoutJob {
     /// Every member of the job, each named here so that a member added later is
@@ -82,7 +83,7 @@ impl LayoutJob {
             .nodes()
             .filter_map(|(key, cache)| Some((key, cache.observed.as_ref()?)))
             .collect();
-        observed.sort_by_key(|(key, _)| *key);
+        observed.small_sort_by_key(|(key, _)| *key);
         for (key, o) in &observed {
             let _ = writeln!(
                 out,
@@ -105,18 +106,18 @@ impl LayoutJob {
             }
         }
         let mut roots: Vec<_> = accepted_roots.nodes().collect();
-        roots.sort_by_key(|(key, _)| *key);
+        roots.small_sort_by_key(|(key, _)| *key);
         for (key, (space, solver, id)) in &roots {
             let _ = writeln!(out, "root {key:?} {space:?} {solver:?}");
             fragment(&mut out, *id);
         }
         let mut patched: Vec<_> = patched_live.nodes().collect();
-        patched.sort_by_key(|(key, _)| *key);
+        patched.small_sort_by_key(|(key, _)| *key);
         for (key, (id, chain)) in &patched {
             let _ = writeln!(out, "held {key:?} {id:?} below {chain:?}");
         }
         let mut above: Vec<_> = patched_above.nodes().collect();
-        above.sort_by_key(|(key, _)| *key);
+        above.small_sort_by_key(|(key, _)| *key);
         let _ = writeln!(out, "held below {above:?}\naccepted {accepted:?}");
         let waiting = || (deferred.waiting.iter()).flat_map(|r| r.records().map(move |o| (r, o)));
         for (resize, o) in waiting() {
@@ -185,7 +186,7 @@ impl LayoutJob {
             }
         }
         let mut missing: Vec<_> = owned.into_iter().collect();
-        missing.sort();
+        missing.small_sort();
         let _ = writeln!(
             out,
             "references without their owners {unowned:?}; owners of no fragment {missing:?}; releases queued {queued}",

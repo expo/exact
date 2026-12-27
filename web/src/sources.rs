@@ -1222,6 +1222,9 @@ pub(crate) fn family_member(
     Ok(member)
 }
 
+/// `admission` refuses such a resource at its line, as `plan:resource`.
+pub(crate) const UNDECLARED: &str = "resource needs a declared source";
+
 pub(crate) fn fetch_index(plan: &Plan, name: &str) -> Option<usize> {
     plan.fetches
         .iter()
@@ -1247,8 +1250,7 @@ pub(crate) fn scalar_row(
     direct: bool,
 ) -> Checked<String> {
     let initial = resource(plan, row)?;
-    let source =
-        fetch_index(plan, plan.str(row.source)).ok_or("resource needs a declared source")?;
+    let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
     let args = arguments(plan, row)?;
     let request = if !plan.resource_pages.is_empty() {
         format!("inputs:()=>[{args}],request:args=>pageRequest({source},args)")
@@ -1312,8 +1314,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             String::new(),
         )
     } else {
-        let source =
-            fetch_index(plan, plan.str(row.source)).ok_or("resource needs a declared source")?;
+        let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
         if plan.fetches[source].params.len != row.args.len {
             return Err("resource source argument count".into());
         }

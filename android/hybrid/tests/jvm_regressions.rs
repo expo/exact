@@ -32,6 +32,8 @@ mod links;
 mod app_files;
 #[path = "jvm/app_http.rs"]
 mod app_http;
+#[path = "jvm/app_surface.rs"]
+mod app_surface;
 #[path = "jvm/event_streams.rs"]
 mod event_streams;
 #[cfg(exact_orientationlock)]
@@ -189,6 +191,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     // tests/updates.rs compiles the host with updates.
     full_kt.retain(|path| !path.parent().is_some_and(|dir| dir.ends_with("delivery")));
     full_kt.retain(|p| !p.ends_with("RustSources.kt"));
+    // An app has the host of a world or the one of its own surfaces.
+    full_kt.retain(|p| {
+        !p.ends_with("world/ExactSurfaceHost.kt") && !p.ends_with("world/SurfaceNative.kt")
+    });
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
@@ -249,6 +255,32 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&full_classes),
         "kotlinc full + AndroidHybridRegressionTest",
     );
+    let host = root.join("android/hybrid/app/src/main/java/exact/android");
+    let mut surfaces = full_kt
+        .iter()
+        .filter(|file| {
+            file.starts_with(root.join("android/hybrid/app"))
+                && !file.ends_with("world/ExactWorldHost.kt")
+                && !file.ends_with("ExactWorldPostQueue.kt")
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    surfaces.extend([
+        host.join("world/ExactSurfaceHost.kt"),
+        host.join("world/SurfaceNative.kt"),
+    ]);
+    surfaces.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
+    surfaces.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
+    surfaces.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&full_cp)
+            .args(&surfaces)
+            .arg("-d")
+            .arg(stage.0.join("surface-classes")),
+        "kotlinc the activity with the host of an app's own surfaces",
+    );
 
     // Run the compiled controller and canvas with framework, image and JNI stand-ins.
     let gesture_classes = stage.0.join("gesture-classes");
@@ -268,7 +300,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.extend(
         [
             "android/graphics/Bitmap",
+            "android/graphics/BitmapShader",
             "android/graphics/Matrix",
+            "android/graphics/Shader",
             "android/graphics/Typeface",
             "android/widget/OverScroller",
             "org/json/JSONArray",
@@ -277,6 +311,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/PixelGridTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FrameFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/MovingPanelTest.java"));
     gestures.push(
@@ -352,6 +388,20 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.OptionMenusTest"),
         "java OptionMenusTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.ImageFitTest"),
+        "java ImageFitTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.PixelGridTest"),
+        "java PixelGridTest",
     );
     run_checked(
         jdk.command("java")
@@ -655,6 +705,7 @@ object PlainStubParityTest {
         "ElementActionsStubKt.class",
         "EventStreamsStubKt.class",
         "ExactControlsStubKt.class",
+        "ExactWorldHostStubKt.class",
         "ExactDynamicPaletteStubKt.class",
         "ExactExternalLinkStubKt.class",
         "ExactGradientsStubKt.class",

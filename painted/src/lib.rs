@@ -1,8 +1,8 @@
 //! A hostless projection of the scene (LLP 1172.023.000).
 #![forbid(unsafe_code)]
 use exact_scene::{
-    exgl::ExglDocument, BorderPattern, Font, Heading, Kind, Paint, PaintOrder, Role, Snapshot,
-    Text, TextColour,
+    exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, PaintOrder, Role,
+    Snapshot, Text, TextColour,
 };
 use std::fmt::Write;
 
@@ -37,6 +37,19 @@ pub struct RoleDrawing {
     pub flags: u32,
 }
 
+/// What an image shows, as its node says it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    /// `ImageSource`'s kind: a URL, a bundled asset, a symbol or a URL read from a cache.
+    pub kind: u32,
+    pub source: String,
+    /// `ImageStyle`'s fit: 0 when unsaid, else CSS `object-fit` in the kernel's order from 1.
+    pub fit: u32,
+    pub tinted: bool,
+    /// The edges that the picture is painted beyond.
+    pub extend: u32,
+}
+
 /// One node in paint order, including structural nodes with no drawing facts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
@@ -52,8 +65,21 @@ pub struct Drawing {
     /// Resolved heading style and semantic level; authored text style has already won.
     pub heading: Option<Heading>,
     pub colour: Option<TextColour>,
+    pub picture: Option<Box<Picture>>,
     pub drawn_by_role: Option<RoleDrawing>,
     pub clip: Clip,
+    /// The nearest box around the node that clips its content, in [`Read::clippers`].
+    pub within: Option<u32>,
+}
+
+/// A box that clips its content, and moves it when it scrolls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clipper {
+    pub node: u32,
+    /// The nearest clipper around this one.
+    pub within: Option<u32>,
+    /// Its own clip alone, in window space at offset zero.
+    pub clip: Frame,
 }
 
 /// The two projections name the one revision they read.
@@ -62,6 +88,8 @@ pub struct Read {
     pub revision: u64,
     pub accessibility: Vec<Accessible>,
     pub display: Vec<Drawing>,
+    /// What the drawings are within, each after the clipper it is within.
+    pub clippers: Vec<Clipper>,
     /// Covered nodes omitted from `display`; only a transition may show them.
     pub covered: Vec<u32>,
     /// (node, owner) pairs omitted from `display`: the owner is the control that draws their
@@ -124,13 +152,69 @@ impl Accum {
                 .or_else(|| heading.map(|h| Font::new(node, h.size))),
             heading,
             colour: s.row::<TextColour>(node).map(|(r, _)| *r),
+            picture: picture(s, node),
             drawn_by_role: kind.drawn_by_role().then_some(RoleDrawing {
                 role: kind.role(),
                 flags: item.node.flags,
             }),
             clip: s.scroll_clip(node).map_or(Clip::Unclipped, Clip::Rectangle),
+            within: clipper(s, node),
         });
     }
+}
+
+#[cfg(exact_canvas_images)]
+fn picture(s: &Snapshot, node: u32) -> Option<Box<Picture>> {
+    let (row, source) = s.row::<exact_scene::ImageSource>(node)?;
+    let style = s.row::<exact_scene::ImageStyle>(node).map(|(r, _)| *r);
+    let style = style.unwrap_or_default();
+    Some(Box::new(Picture {
+        kind: row.kind,
+        source: source.clone(),
+        fit: style.fit,
+        tinted: style.tint != 0,
+        extend: style.extend,
+    }))
+}
+
+#[cfg(not(exact_canvas_images))]
+fn picture(_: &Snapshot, _: u32) -> Option<Box<Picture>> {
+    None
+}
+
+fn clipper(s: &Snapshot, node: u32) -> Option<u32> {
+    if s.rows::<ClipRect>().is_empty() {
+        return None;
+    }
+    std::iter::successors(s.parent(node), |&node| s.parent(node))
+        .find(|&node| s.row::<ClipRect>(node).is_some())
+}
+
+/// The clippers that `display` names, and those around them.
+fn clippers(s: &Snapshot, display: &[Drawing]) -> Vec<Clipper> {
+    let mut out: Vec<Clipper> = Vec::new();
+    let mut known = std::collections::HashSet::new();
+    let mut last = None;
+    for drawing in display {
+        if drawing.within == last {
+            continue;
+        }
+        last = drawing.within;
+        let new = std::iter::successors(last, |&node| clipper(s, node))
+            .take_while(|node| known.insert(*node));
+        let start = out.len();
+        out.extend(new.filter_map(|node| {
+            let (x, y, ..) = s.window_frame(node)?;
+            let (r, _) = s.row::<ClipRect>(node)?;
+            Some(Clipper {
+                node,
+                within: clipper(s, node),
+                clip: (x + r.x, y + r.y, r.width, r.height),
+            })
+        }));
+        out[start..].reverse();
+    }
+    out
 }
 
 /// The paragraph whose glyph lines hold a run's text. A run with its own background keeps its
@@ -330,6 +414,7 @@ pub fn read(s: &Snapshot) -> Result<Read, String> {
     Ok(Read {
         revision: s.header.revision,
         accessibility,
+        clippers: clippers(s, &acc.display),
         display: acc.display,
         covered: acc.covered,
         owned: acc.owned,
@@ -446,6 +531,9 @@ impl Read {
             }
             push_opt(&mut out, " font=", &d.font);
             push_opt(&mut out, " colour=", &d.colour);
+            if let Some(picture) = &d.picture {
+                write!(out, " picture={picture:?}").unwrap();
+            }
             push_opt(&mut out, " role=", &d.drawn_by_role);
             match d.clip {
                 Clip::Unclipped => out.push_str(" clip=Unclipped\n"),

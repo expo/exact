@@ -79,7 +79,7 @@ pub(super) struct Sites<const SELECT: u32> {
         exact_hover_look,
         not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
     ))]
-    hovers: Option<Box<exact_core_plan::paint::hover::Looks>>,
+    hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
     #[cfg(exact_native)]
@@ -638,7 +638,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let padding = computed_style
                 .as_deref()
                 .map(|style| crate::carried::padding(style, core.layout_driver(), row.id));
-            if let Some(face) = crate::carried::button_face_row(
+            if let Some(mut face) = crate::carried::button_face_row(
                 node,
                 carried_ref,
                 computed_style.as_deref(),
@@ -647,6 +647,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 paint.as_ref(),
                 symbol_after_text.unwrap_or(false),
             ) {
+                // A runtime corner style can reach a host or caption that cannot use a circle.
+                if face.corner_style == 7
+                    && (seen_text
+                        || symbol_after_text.is_none()
+                        || !(self.uikit || cfg!(exact_host_appkit)))
+                {
+                    face.corner_style = 5;
+                }
                 side(sides, face);
             }
         }
@@ -938,8 +946,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_hover_look,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
-        if let Some(looks) = &self.hovers {
-            if let Some(hover) = self.hover_row(looks, core, row, site, node, paint.as_ref()) {
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.hover.as_ref()) {
+            if let Some(hover) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
                 side(sides, hover);
             }
         }
@@ -1401,6 +1409,13 @@ pub(crate) mod helpers;
 mod hover;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
+#[cfg(not(any(
+    exact_core_no_std,
+    target_os = "android",
+    target_os = "ios",
+    exact_no_scene_colours
+)))]
+pub use hover::HeldLooks;
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]
