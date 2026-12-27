@@ -1925,9 +1925,10 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
 | `error` | `image`, `video`, `audio`, `canvas`, a file `input` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux on a [file `input`](#records-and-lists). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
-| `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
+| `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `durationchange` | `video`, `audio` | `duration: number` | Web, standalone iOS, Android. Standalone macOS on a `video`. |
+| `ratechange` | `video`, `audio` | `playbackRate: number` (optional), the [new speed](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/ratechange_event) | Web. Standalone iOS and macOS on a `video`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web, Android and standalone iOS and macOS on a `video` with a `src` |
 | `pictureinpictureerror` | `video`, `image` | `message: string` | Web, Android and standalone iOS and macOS on a `video` with a `src` |

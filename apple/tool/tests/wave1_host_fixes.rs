@@ -1335,6 +1335,7 @@ fn video_reports_what_its_player_does() {
         &[
             &format!("{policy}{view}}}"),
             include_str!("../../video/VideoReports.swift"),
+            include_str!("../../video/PlaybackControls.swift"),
             &uikit,
             include_str!("../../image-pipeline/ExactAppFiles.swift"),
             &probe,

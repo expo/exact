@@ -154,6 +154,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::MediaError
             | NativeEvent::TimeUpdate
             | NativeEvent::DurationChange
+            | NativeEvent::RateChange
             | NativeEvent::PictureEnter
             | NativeEvent::PictureLeave
             | NativeEvent::PictureError => continue,

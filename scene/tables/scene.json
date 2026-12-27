@@ -6702,6 +6702,10 @@
     [
       "capture",
       70
+    ],
+    [
+      "rate-change",
+      71
     ]
   ],
   "geometry_events": [

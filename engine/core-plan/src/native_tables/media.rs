@@ -173,6 +173,10 @@ pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
 }
 
+/// The event of a video whose system controls have a speed menu, with its handler key.
+pub(crate) const SPEED_EVENT: (EventKind, &str) =
+    (EventKind::Ratechange, "handlers.event.ratechange");
+
 /// The events of a video that floats above other apps, with their handler keys.
 pub const PICTURE_EVENTS: [(EventKind, &str); 3] = [
     (
@@ -242,7 +246,9 @@ pub fn video_parts(
 pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
     node.node_type == NodeType::Video as u8
-        && events.any(|event| event == EventKind::Error || player_event(event))
+        && events.any(|event| {
+            event == EventKind::Error || event == SPEED_EVENT.0 || player_event(event)
+        })
 }
 
 /// Whether a video or an audio of the app has a handler.

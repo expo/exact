@@ -513,7 +513,11 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
   for (const [name, least, most] of [['volume', 0, 1], ['playbackRate', 0.25, 4]]) {
     if (!changed(name)) continue;
     const v = Number(props[name] ?? 1);
-    if (v >= least && v <= most) mediaSet(el, name, v);
+    if (v >= least && v <= most) {
+      // A new source starts at the default speed.
+      if (name === 'playbackRate') el.defaultPlaybackRate = v;
+      mediaSet(el, name, v);
+    }
     else mediaInvalid(el, name, props[name]);
   }
   if ('preservesPitch' in props && 'preservesPitch' in el) mediaSet(el, 'preservesPitch', props.preservesPitch !== false);

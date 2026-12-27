@@ -18,7 +18,7 @@ private final class PlayerObservers {
   private static let key = unsafeBitCast(VideoReports.self, to: UnsafeRawPointer.self)
 
   private weak var view: SceneVideoView?
-  /// Takes an event, its seconds and the source that it belongs to.
+  /// Takes an event, its seconds or speed, and the source that it belongs to.
   private let report: (SceneNativeEvent, Double, String) -> Void
   private var observers: PlayerObservers?
   private var player: AVPlayer?
@@ -31,6 +31,8 @@ private final class PlayerObservers {
   private var length = 0.0
   /// The time that the app knows.
   private var time = 0.0
+  /// The speed that the app knows.
+  private var speed: Float = 1
 
   private init(
     _ view: SceneVideoView, _ report: @escaping (SceneNativeEvent, Double, String) -> Void
@@ -76,6 +78,10 @@ private final class PlayerObservers {
       },
       player.observe(\.currentItem?.duration) { [weak self] _, _ in
         self?.later { $0.itemChanged() }
+      },
+      // The speed menu of the system sets the default. The rate is 0 in a pause.
+      player.observe(\.defaultRate, options: .initial) { [weak self] _, _ in
+        self?.later { $0.speedChanged() }
       },
     ]
     if let looper {
@@ -173,6 +179,13 @@ private final class PlayerObservers {
     send(.durationchange, seconds)
   }
 
+  private func speedChanged() {
+    guard let rate = player?.defaultRate, rate != speed else { return }
+    speed = rate
+    // The shortest decimal of the speed: 1.1, not 1.10000002.
+    send(.ratechange, Double(rate.description) ?? Double(rate))
+  }
+
   private func fail() {
     guard !failed else { return }
     failed = true
@@ -203,8 +216,8 @@ private final class PlayerObservers {
     reportTime()
   }
 
-  private func send(_ event: SceneNativeEvent, _ seconds: Double = 0) {
-    later { [source] in $0.report(event, seconds, source) }
+  private func send(_ event: SceneNativeEvent, _ number: Double = 0) {
+    later { [source] in $0.report(event, number, source) }
   }
 }
 

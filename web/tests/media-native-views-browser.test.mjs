@@ -12,7 +12,7 @@ import { extname, resolve } from 'node:path';
 import { cdpBrowser, suiteBrowser } from '../../tools/browser/launch.mjs';
 import { policyOf } from './route-loading/publication-host.mjs';
 import { fixtureReady } from './support/browser.mjs';
-import { GALLERY, PICTURE, ROUTED, STORIES } from './support/media-apps.mjs';
+import { GALLERY, LESSONS, PICTURE, ROUTED, STORIES } from './support/media-apps.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const MIME = {
@@ -26,7 +26,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pointsSite, positionSite, pipSite, routedSite, storySite;
+let temp, browser, session, server, mediaSite, nativeSite, lessonSite, metroSite, placesSite, pointsSite, positionSite, pipSite, routedSite, storySite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -84,6 +84,9 @@ beforeAll(async () => {
   writeFileSync(resolve(pipApp, 'app.contract'), ROUTED);
   routedSite = resolve(temp, 'routed-site');
   buildWeb(pipApp, routedSite);
+  writeFileSync(resolve(pipApp, 'app.contract'), LESSONS);
+  lessonSite = resolve(temp, 'lesson-site');
+  buildWeb(pipApp, lessonSite);
 
   writeFileSync(
     resolve(mediaApp, 'app.json'),
@@ -240,8 +243,8 @@ component App
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/points/', '/position/', '/pip/', '/story/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/position/' ? positionSite : prefix === '/points/' ? pointsSite : prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/points/', '/position/', '/pip/', '/story/', '/lesson/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/position/' ? positionSite : prefix === '/points/' ? pointsSite : prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix === '/lesson/' ? lessonSite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
@@ -448,6 +451,25 @@ test('the system controls name the last audible player, and only a player that m
   await names(`Film|||${poster}`);
   await press('drop');
   expect(await evaluate(shown)).toBeNull();
+}, 60000);
+
+test('ratechange hands over the speed that the listener chose, and the next source starts at it', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/lesson/`, `!!document.querySelector('[data-testid="lesson"]')`);
+  const reads = async (text, rate) => {
+    await fixtureReady({ evaluate }, text, `document.querySelector('[data-testid="speed"]').textContent===${JSON.stringify(text)}`);
+    // Every event of the change has arrived by the time that the browser has the new file.
+    await fixtureReady({ evaluate }, `${text} loaded`, `document.querySelector('[data-testid="lesson"]').readyState>0`);
+    await evaluate('new Promise(done => setTimeout(done, 200))');
+    expect(await evaluate(`[document.querySelector('[data-testid="speed"]').textContent, document.querySelector('[data-testid="lesson"]').playbackRate, document.querySelector('[data-testid="lesson"]').paused]`))
+      .toEqual([text, rate, true]);
+  };
+  // As the speed menu of the browser's own controls does.
+  await evaluate(`document.querySelector('[data-testid="lesson"]').playbackRate = 1.5`);
+  await reads('1: 1.5', 1.5);
+  await evaluate(`document.querySelector('[data-testid="next"]').click()`);
+  await reads('2: 1.5', 1.5);
+  // An action that takes no speed hears of the change too.
+  expect(await evaluate(`Number(document.querySelector('[data-testid="changes"]').textContent)`)).toBeGreaterThan(0);
 }, 60000);
 
 test('video picture in picture follows browser entry, exit, refusal and removal', async () => {

@@ -142,6 +142,7 @@ final class SceneVideoView: UIView {
     let sourceChanged = !self.source.utf8.elementsEqual(source.utf8) || self.isBundled != bundled
     let loopChanged = self.isLooping != loop
     let finishPass = loopChanged && playsPart(self) && player?.currentItem != nil
+    let relooped = loopChanged && !finishPass
     if !sourceChanged && finishPass {
       looper?.disableLooping()
       looper = nil
@@ -170,10 +171,11 @@ final class SceneVideoView: UIView {
       self.source = source
       self.isBundled = bundled
       rebuildPlayer(seekTo: position > 0 ? requested : nil)
-    } else if loopChanged && !finishPass && !source.isEmpty {
-      let current = player?.currentTime() ?? .invalid
-      rebuildPlayer(seekTo: seeks ? requested : resumeAt ?? (current.isNumeric ? current : nil))
+    } else if relooped && !source.isEmpty && (player == nil || playsPart(self)) {
+      rebuildPlayer(seekTo: seeks ? requested : resumeAt)
     } else if let player {
+      let atEnd = isAtEnd()
+      if relooped { requeue(player, seeks: seeks) }
       if mutedChanged {
         player.isMuted = muted
       }
@@ -185,7 +187,7 @@ final class SceneVideoView: UIView {
       // The system transport can start playback again without an authored Play.
       if player.rate != 0 {
         waitsForPlay = false
-      } else if seeks && isAtEnd() && !playsAfterSeek {
+      } else if (seeks || relooped) && atEnd && !playsAfterSeek {
         waitsForPlay = true
       }
       if seeks { seek(player, to: requested) }
@@ -519,20 +521,42 @@ final class SceneVideoView: UIView {
     }
   }
 
-  private func installPlayer(_ url: URL, seekTo: CMTime?) {
+  private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
     let item = AVPlayerItem(url: url)
-    let queuePlayer = AVQueuePlayer()
     // Keep a finished item available for replay and let the system transport show Play.
     queuePlayer.actionAtItemEnd = isLooping ? .advance : .pause
-    queuePlayer.isMuted = isMuted
-    queuePlayer.volume = volume
-    // `play()` starts at this speed.
-    queuePlayer.defaultRate = rate
     if isLooping {
       looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
     } else {
       queuePlayer.insert(item, after: nil)
     }
+  }
+
+  /// Replaces the items for another `loop`. The player keeps its speed, sound and play state, which
+  /// the person can have changed in the system controls.
+  private func requeue(_ player: AVQueuePlayer, seeks: Bool) {
+    guard let url = resolveURL() else { return }
+    let time = resumeAt ?? player.currentTime()
+    looper?.disableLooping()
+    looper = nil
+    player.removeAllItems()
+    fillQueue(player, url)
+    watchVideo(self, player, source, looper)
+    if !seeks && time.isNumeric { seek(player, to: time) }
+    // The end of the last seek went with its item.
+    if playsAfterSeek {
+      playsAfterSeek = false
+      player.play()
+    }
+  }
+
+  private func installPlayer(_ url: URL, seekTo: CMTime?) {
+    let queuePlayer = AVQueuePlayer()
+    fillQueue(queuePlayer, url)
+    queuePlayer.isMuted = isMuted
+    queuePlayer.volume = volume
+    // `play()` starts at this speed.
+    queuePlayer.defaultRate = rate
     player = queuePlayer
     enterPart(self, queuePlayer)
     watchVideo(self, queuePlayer, source, looper)
