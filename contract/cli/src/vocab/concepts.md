@@ -1215,7 +1215,7 @@ The web, Android, Linux and Windows refuse this `appearance`. Remove it there fo
 ## color-picker: the platform's own picker for a color
 names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
 
-`input type="color"` opens the picker of the browser, iOS or macOS. Its value is
+`input type="color"` opens the picker of the browser, iOS, macOS or Linux. Its value is
 `#rrggbb` text without opacity. `input` runs for each color a person tries and
 `change` once, when the picker closes on another color:
 
@@ -1233,8 +1233,9 @@ component App:
       text "Highlighted text" background-color=tint
 ```
 
-Android and Windows refuse it, and Linux shows a text field. Offer the colors as
-buttons or in a `select` there.
+On Linux it opens GTK's color dialog, which gives one color when the person
+presses Select, so `input` and `change` run once each. Android and Windows refuse
+it. Offer the colors as buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -1740,6 +1741,10 @@ field, or the `press` of a `selection-menu` action, calls `action act(range: Tex
 field's text, as one step of the system's Undo. The answer is a `RangeResult` with a `status` and
 the `range` of the inserted text. `replacement=none` changes nothing and only checks the range.
 
+To include the surrounding word, give both `start=` and `end=` in UTF-16 units from the start of
+the field. For the last 日 in `今日と今日`, `commitTextRange(range=saved, start=3, end=5, replacement=some("きょう"))`
+checks the saved selection at `[4, 5)` and gives `今日ときょう`. A check alone returns the wider range.
+
 ```contract
 component App
   state note = ""
@@ -1767,7 +1772,8 @@ component App
 
 - `applied`: the text is in the field. `current`: a check found the range unchanged.
 - `stale`: the range has ended, and nothing changed. `composing`: an input method has marked text in
-  the field. `readonly`: the field refuses the edit. `invalid`: the offsets split a character.
+  the field. `readonly`: the field refuses the edit. `invalid`: the range misses part of the saved selection or an offset
+  is fractional, outside the text or inside a surrogate pair.
 - A range ends with any edit, also one that puts the same text back, with a composition, Undo, a
   write by the app that changes the text, and when the field is removed. Losing the focus, moving
   the selection and changing other state leave it valid.

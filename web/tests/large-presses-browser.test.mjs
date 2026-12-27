@@ -167,6 +167,22 @@ const choices = `component App:
       text \`\${seen} \${n}\` testId="state"
       text log testId="log"
 `;
+const rangeOnly = `routes nav:
+  tab home "/"
+  notfound render=build
+
+component App:
+  state size = 3
+  state log = ""
+  action grow(value: number):
+    size = value
+    log = log + "changed"
+  view:
+    column:
+      input type="range" value=size min=0 max=9 step=1 change=grow aria-label="Size" testId="size"
+      text log testId="log"
+`;
+
 // `Both` hears each choice twice, and its first action replaces the value. No action reads `Plain`.
 const kinds = `component App:
   state log = ""
@@ -390,7 +406,7 @@ beforeAll(async () => {
   for (const [name, source, manifest] of [...Object.entries(scripts).map(([name, app]) => [name, ...app]), ...Object.entries({
     small: buttons, large: buttons + filler, sites: sites + filler, asked: asked + filler,
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
-    kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
+    range: rangeOnly + filler, kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
     form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
     commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
   })]) {
@@ -670,6 +686,11 @@ const recorder = () => document.readyState === 'complete' && [document.body._pic
 
 for (const engine of engines) test(`${engine}: an early choice runs what its control hears`, async () => {
   const see = async (html, early, late = [], options) => visit(engine, html, early, late, left, options);
+  const thumb = () => document.readyState === 'complete' && [
+    document.querySelector('[data-testid=log]').textContent, document.querySelector('input').value];
+  expect(await visit(engine, pages.range, [drag], [drop], thumb)).toEqual([['', '6'], ['changed', '6']]);
+  const otherSite = once(pages.range, '{at,site:picks.site}', "{at:'other',site:picks.site}");
+  expect((await visit(engine, otherSite, [drag], [drop], thumb))[0]).toEqual(['', '3']);
   for (const name of ['kinds', 'asleep']) {
     const html = pages[name], asleep = name === 'asleep';
     expect(html.includes('function _boot(')).toBe(asleep);
@@ -688,7 +709,7 @@ for (const engine of engines) test(`${engine}: an early choice runs what its con
     const range = async (html, early) => (await see(html, early, [drop])).map(shown => shown.slice(0, 5));
     expect(await range(html, [drag]), name).toEqual([held, dragged]);
     expect((await range(html, [drag, drop, drag]))[0], name).toEqual(dragged);
-    expect(await range(once(html, "['input','change'])if(p[type]", "['change'])if(p[type]"), [drag]), 'a drag that is dropped')
+    expect(await range(once(html, "p[type]=picks.wake=1", "picks.wake=1"), [drag]), 'a drag that is dropped')
       .not.toEqual([held, dragged]);
     const [other] = await see(html, [space('on'), keys('at', 'ArrowUp'), keys('draft')]);
     expect(other[5]).not.toBe('2026-01-02T03:04');

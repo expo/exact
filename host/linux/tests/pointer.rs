@@ -981,6 +981,60 @@ fn seeded_click_after_scrolling_sideways() {
     assert_eq!(text(&host, "log"), "30 75");
 }
 
+/// A painted slider marks what a GTK slider marks: each enabled suggestion that it can hold,
+/// under the place of its thumb, while the marks have room.
+#[cfg(feature = "slider")]
+#[test]
+fn a_painted_slider_marks_its_suggestions() {
+    let source = |max: i32, list: &str, width, rtl| {
+        let goal = max - 10;
+        let turn = if rtl { r#" direction="rtl""# } else { "" };
+        format!(
+            r##"component App:
+  state goal = {goal}
+  view:
+    column width=320 height=60 background-color="#ffffff"{turn}:
+      input type="range" min=5 max={max} step=5 bind=goal testId="goal" aria-label="Minutes" width={width} height=40{list}
+      datalist id="goals":
+        option "5"
+        option "10" disabled=true
+        option "12"
+        option "20"
+        option "25"
+        option "900"
+"##
+        )
+    };
+    // The columns below the rail that the slider paints outside its thumb.
+    let marks = |source: String| {
+        let plan = contract::compile(&source).unwrap();
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 60)).unwrap();
+        host.frame().unwrap();
+        let slider = shown(&host, "goal");
+        // Half a thumb is left free at each end of the rail.
+        let (start, y) = (slider.x + 12, slider.y + slider.h / 2 + 6);
+        let frame = &host.presented().unwrap().frame;
+        let ink = |x: &i32| frame.pixel(*x, y) != frame.pixel(319, 59);
+        let columns: Vec<_> = (0..320).filter(ink).map(|x| x - start).collect();
+        (columns, slider.w - 24)
+    };
+    let list = r#" list="goals""#;
+    let thumb = |at: i32| move |x: &i32| (x - at).abs() > 9;
+    let (columns, w) = marks(source(25, list, 224, false));
+    assert_eq!(w, 200);
+    let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
+    assert_eq!(seen, [-1, 0, 149, 150, 199, 200]);
+    let (columns, _) = marks(source(25, list, 224, true));
+    let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
+    assert_eq!(seen, [-1, 0, 49, 50, 199, 200]);
+    // Two marks would be closer than 8 pixels, and a slider without `list` has none.
+    for (max, list, at) in [(500, list, 196), (25, "", 100)] {
+        let (columns, _) = marks(source(max, list, 224, false));
+        let seen: Vec<_> = columns.into_iter().filter(thumb(at)).collect();
+        assert_eq!(seen, [0; 0], "{max}");
+    }
+}
+
 /// A slider that sets a dial of the design draws the page in the colour of its value.
 #[cfg(feature = "slider")]
 #[test]

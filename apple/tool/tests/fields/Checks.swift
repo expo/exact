@@ -622,10 +622,14 @@ final class FieldChecks {
       press("Edit Reading")
       await expect("kept") { shows("2:3") }
     }
-    note.selectedRange = second
-    guard let action = menu(note).last as? UIAction, action.title == "Keep"
-    else { return failures.append("missing action") }
-    UIControl().sendAction(action)
+    func convert(_ selection: NSRange) {
+      note.becomeFirstResponder()
+      note.selectedRange = selection
+      guard let action = menu(note).last as? UIAction, action.title == "Convert to kana"
+      else { return failures.append("missing action") }
+      UIControl().sendAction(action)
+    }
+    convert(second)
     await expect("the menu gives the second occurrence") { shows("2:3") }
     ask("Check")
     await expect("check") { shows("\(asked) current 2:3") }
@@ -683,6 +687,28 @@ final class FieldChecks {
     note.selectedRange = NSRange(location: 0, length: 1)
     await put("insert beside a selection", "applied 2:5")
     check(note.selectedRange == NSRange(location: 0, length: 1), "moved \(note.selectedRange)")
+
+    press("Example")
+    await expect("example") { note.text == "今日と今日" }
+    let last = NSRange(location: 4, length: 1)
+    convert(last)
+    await expect("last character") { shows("4:5") }
+    ask("Outside")
+    await expect("must contain the selection") { shows("\(asked) invalid") }
+    check(note.selectedRange == last && note.text == "今日と今日", "changed before conversion")
+    ask("Apply")
+    await expect("whole word") { shows("\(asked) applied 3:6") && note.text == "今日ときょう" }
+    note.undoManager?.undo()
+    await expect("undo conversion") { note.text == "今日と今日" }
+    convert(last)
+    ask("Preview")
+    await expect("fresh request") { shows("\(asked) current 3:5") }
+    note.insertText("月")
+    await expect("intervening edit") { note.text == "今日と今月" }
+    note.undoManager?.undo()
+    await expect("undo intervening edit") { note.text == "今日と今日" }
+    ask("Apply")
+    await expect("stale after undo") { shows("\(asked) stale") && note.text == "今日と今日" }
 
     // Two records with the same text in one place are two fields.
     guard let first = word(), first.becomeFirstResponder() else {
@@ -841,6 +867,33 @@ final class FieldChecks {
             "\(name) has \(typing?.rawValue ?? -9) and \(tools?.rawValue ?? -9)")
         }
       }
+    }
+    await checkSpaces(host)
+  }
+
+  /// Pastes a word between two letters and cuts it again, as the field's setting comes and goes.
+  @MainActor private func checkSpaces(_ host: SessionView) async {
+    let field = host.views.values.compactMap { $0 as? UITextField }.first {
+      $0.accessibilityLabel == "Plain"
+    }
+    guard let field, field.becomeFirstResponder() else { return failures.append("missing Plain") }
+    func select(_ start: Int, _ length: Int) {
+      field.selectedTextRange = field.textInputRange(NSRange(location: start, length: length))
+    }
+    for (setting, pasted, cut) in [
+      (UITextSmartInsertDeleteType.default, "x word y", "x y"), (.no, "xwordy", "xy"),
+      (.default, "x word y", "x y"),
+    ] {
+      await expect("Plain takes its spaces") { field.smartInsertDeleteType == setting }
+      field.text = "xy"
+      select(1, 0)
+      UIPasteboard.general.string = "word"
+      field.paste(nil)
+      await expect("Plain pastes \(pasted)") { field.text == pasted }
+      select((pasted as NSString).range(of: "word").location, 4)
+      field.cut(nil)
+      if field.text != cut { failures.append("Plain cut to \(field.text ?? "")") }
+      press("Help")
     }
   }
 

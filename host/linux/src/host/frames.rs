@@ -84,6 +84,8 @@ impl<C: Calls, H: Http> Frames<C, H> {
         let motion = motion::Motion::of(&app)?;
         let font = crate::shaped::Font {
             row: 0.,
+            edges: 0.,
+            slider: 0.,
             round: true,
             theme: None,
         };

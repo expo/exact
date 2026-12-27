@@ -28,9 +28,6 @@ import UIKit
 extension SessionView {
   @inline(__always) func forgetDraft<T>(_ input: T) {}
   @inline(__always) func keepDraft<T>(_ input: T, _ id: UInt32) {}
-  @inline(__always) func beginComposition<T>(
-    _ input: T, _ head: Int, _ tail: Int, _ events: UInt32
-  ) -> Bool { false }
   @inline(__always) func confirmDisabled<T>(_ input: T, _ id: UInt32) {}
 }
 
