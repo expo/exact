@@ -148,7 +148,7 @@ handlers! {
     // `FrameNewWindow` or a `FrameDownload`.
     "newwindow",
     "download",
-    // A frame's `captureScreenshot` answered (LLP 1020.002 D7), with a
+    // The `captureScreenshot` of a canvas or a frame answered (LLP 1020.002 D7), with a
     // `FrameCapture`.
     "capture",
     // An agent-controlled frame's dialog (LLP 1020.002 D9), with a

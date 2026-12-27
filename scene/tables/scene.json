@@ -6698,6 +6698,10 @@
     [
       "pointer-cancel",
       69
+    ],
+    [
+      "capture",
+      70
     ]
   ],
   "geometry_events": [

@@ -369,6 +369,10 @@ has_open_url=0
 if [ -f "$nv_stage/src/url/OpenUrlGrants.kt" ]; then
     has_open_url=1
 fi
+has_canvas_capture=0
+if [ -f "$nv_stage/src/capture/CaptureGrants.kt" ]; then
+    has_canvas_capture=1
+fi
 has_local_calls=0
 if [ -f "$nv_stage/src/calls.kt" ]; then
     has_local_calls=1
@@ -554,6 +558,7 @@ for option in \
     "$has_player_events:--cfg exact_audio_reports" \
     "$has_media_seek:--cfg exact_media_seek" \
     "$has_video_picture:--cfg exact_video_picture" \
+    "$has_canvas_capture:--cfg exact_canvas_capture" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
@@ -1010,6 +1015,11 @@ for f in "$host_dir"/*.kt; do
     if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
         set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
+    fi
+    if [ "$base" = CanvasCaptureStub.kt ] && [ "$has_canvas_capture" = 1 ]; then
+        set -- "$@" "$nv_stage/src/capture/CaptureGrants.kt"
+        [ "$has_images$has_video$has_audio$has_app_upload" != 0000 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
+        f="$host_dir/capture/CanvasCapture.kt"
     fi
     case "$base" in
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
