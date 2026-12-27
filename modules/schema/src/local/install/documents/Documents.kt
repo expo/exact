@@ -101,7 +101,7 @@ suspend fun readBytes(context: ExactModuleContext, id: String): ByteArray = cont
 private fun checkLength(length: Long) = check(length <= MAX_READ) { "The document is longer than 16 MiB" }
 
 suspend fun writeBytes(context: ExactModuleContext, id: String, data: ByteArray): Boolean =
-    context.write(id) { it.write(data) }
+    context.work(id) { write(id) { it.write(data) } }
 
 /**
  * Copies a document of any length to the app's file `path`, such as "app:/data/import.mp4". The file changes
@@ -112,8 +112,12 @@ suspend fun importDocument(context: ExactModuleContext, id: String, path: String
     val file = app.dataFile(path)
     return context.read(id) { input, _ ->
         check(file.parentFile!!.run { mkdirs() || isDirectory } && !file.isDirectory) { "Cannot save a file at $path" }
-        // Android clears the cache of a copy that the end of the app interrupts.
-        val copy = File.createTempFile("document", null, app.cacheDir)
+        // Android can count the cache as other storage, which a file cannot be renamed out of.
+        val folder = File(app.filesDir, "exact-documents").apply { mkdirs() }
+        val mine = "document-${Process.myPid()}-"
+        // What the app left when it ended during a copy.
+        folder.listFiles()?.forEach { if (!it.name.startsWith(mine)) it.delete() }
+        val copy = File.createTempFile(mine, null, folder)
         try {
             copy.outputStream().use { output ->
                 input.copyTo(output)
@@ -129,9 +133,10 @@ suspend fun importDocument(context: ExactModuleContext, id: String, path: String
 
 /** Replaces a document with the app's file `path`, of any length. */
 suspend fun exportDocument(context: ExactModuleContext, id: String, path: String): Boolean {
-    // Opened first, because opening the document empties it.
-    return checkNotNull(context.androidContext).dataFile(path).inputStream().use { input ->
-        context.write(id) { input.copyTo(it) }
+    val app = checkNotNull(context.androidContext)
+    return context.work(id) {
+        // Opened first, because opening the document empties it.
+        app.dataFile(path).inputStream().use { input -> write(id) { input.copyTo(it) } }
     }
 }
 
@@ -159,7 +164,7 @@ private suspend fun <T> ExactModuleContext.read(id: String, use: (InputStream, L
 }
 
 /** A write that has started goes on when the page that asked for it closes. */
-private suspend fun ExactModuleContext.write(id: String, fill: (OutputStream) -> Unit): Boolean = work(id) {
+private fun Documents.write(id: String, fill: (OutputStream) -> Unit): Boolean {
     val file = checkNotNull(resolver.openFileDescriptor(allowed(id), "wt"))
     file.use {
         fill(FileOutputStream(file.fileDescriptor))
@@ -172,7 +177,7 @@ private suspend fun ExactModuleContext.write(id: String, fill: (OutputStream) ->
     }
     // Closing reads what the provider has said about the bytes so far. This throws if it refused them.
     file.checkError()
-    true
+    return true
 }
 
 suspend fun listFolder(context: ExactModuleContext, id: String): FolderListing = context.work(id) {

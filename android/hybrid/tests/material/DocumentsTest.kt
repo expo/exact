@@ -366,7 +366,7 @@ class DocumentsTest {
         shelf.piped = "cloud.md"
         shelf.send = { it.writeText("x".repeat(300_000)) }
         shelf.failure = "offline"
-        fun copies() = activity.cacheDir.listFiles()!!.filter { it.name.startsWith("document") }
+        fun copies() = File(activity.filesDir, "exact-documents").listFiles()!!.toList()
         assertEquals("offline", refused { importDocument(it, chosen.id, "app:/data/cloud.md") }.message)
         assertEquals("offline", refused { exportDocument(it, chosen.id, "app:/data/cloud.md") }.message)
         assertEquals("kept", kept.readText())
@@ -388,6 +388,43 @@ class DocumentsTest {
         assertTrue(copied().isFailure)
         assertEquals("kept", kept.readText())
         assertEquals(emptyList<File>(), copies())
+    }
+
+    @Test
+    fun `a copy does not depend on the app's cache`() {
+        val chosen = pick(file("cloud.md").name)
+        shelf.piped = "cloud.md"
+        // Android can clear the cache at any time, and can count it as storage that no rename leaves.
+        shelf.send = { pipe ->
+            FileOutputStream(pipe).use { out ->
+                out.write(65)
+                val part = { activity.dataDir.walk().any { it.isFile && it.name.startsWith("document") } }
+                repeat(500) { if (!part()) Thread.sleep(10) }
+                assertTrue(part())
+                activity.cacheDir.walk().filter { it.name.startsWith("document") }.forEach { it.delete() }
+                out.write(66)
+            }
+        }
+        val left = File(activity.filesDir, "exact-documents/left.tmp").apply { parentFile!!.mkdirs(); writeText("x") }
+        assertTrue(call { importDocument(it, chosen.id, "app:/data/cloud.md") })
+        assertEquals("AB", File(activity.filesDir, "data/cloud.md").readText())
+        assertFalse("the part that an earlier run left", left.exists())
+    }
+
+    @Test
+    fun `an export waits for the import of the same document`() {
+        val chosen = pick(file("cloud.md").name)
+        shelf.piped = "cloud.md"
+        val opened = CountDownLatch(1)
+        val send = CountDownLatch(1)
+        shelf.send = { FileOutputStream(it).use { out -> opened.countDown(); send.await(); out.write(65) } }
+        val first = start { importDocument(it, chosen.id, "app:/data/cloud.md") }
+        assertTrue(opened.await(20, SECONDS))
+        val second = start { exportDocument(it, chosen.id, "app:/data/cloud.md") }
+        send.countDown()
+        assertTrue(first().getOrThrow())
+        assertTrue(second().getOrThrow())
+        assertEquals("A", shelf.received.poll(20, SECONDS))
     }
 
     @Test
