@@ -2351,23 +2351,34 @@ On the web, leave `allowCredentials` empty. Chrome declines immediate
 requests with an allowlist or in a private window. On Android, the build
 uses Gradle to link AndroidX Credentials for this option.
 
-`PasskeyResult` is `{ status, credential?, prf?, message? }`. Send
+`PasskeyResult` is `{ status, credential?, prf?, failure?, message? }`. Send
 `credential` to the server when `status` is `"completed"`.
 
 | `status` | Meaning |
 |---|---|
 | `"completed"` | `credential` holds the response for the server. |
 | `"cancelled"` | The person closed the sheet. Apple's systems and browsers also answer this when the device has no passkey for the account. |
-| `"missing"` | Android has no passkey for the account. It can offer one from another device first, and closing that sheet is `"cancelled"`. |
+| `"missing"` | Android found no credential for this request. A later attempt can offer one from another device. |
+| `"interrupted"` | Android interrupted the request. Offer to try again with fresh options. |
+| `"unknown"` | The platform gave no more specific outcome that the app can act on. |
 | `"exists"` | A passkey in `excludeCredentials` is already on this device. Before iOS 17.4 the system does not check this list. |
 | `"unsupported"` | This app or device cannot make a passkey that fits the options. |
-| `"refused"` | The system refused the app, most often because the domain does not name it, or the browser refused the page's domain. `message` says why. |
+| `"refused"` | The system refused the app, most often because the domain does not name it, or the browser refused the page's domain. |
+
+For diagnostics, read `failure.code` when present. It is a string on all
+hosts. Android supplies an exception type such as
+`android.credentials.GetCredentialException.TYPE_INTERRUPTED`, Apple
+supplies a decimal code such as `"1001"` and the browser supplies a name
+such as `"NotAllowedError"`. A cancellation code alone cannot tell you
+whether the person dismissed a sheet. The [account example](packages/passkeys/tests/account/app.contract)
+reads both fields. The package drops unrecognized exception names and
+leaves `message` empty because provider text can identify the account.
 
 These outcomes are replies, so the mutation succeeds. Options that the
 package cannot read fail the call. In Contract, the code is
 `invalidArgument` on iOS, macOS and the web, and `error` on Android.
 
-`create` and `get` need a press and show the system's sheet. Load the
+`create` and `get` need a press and can show the system's sheet. Load the
 options before the press, so that the button can pass them on. Load new ones
 after each attempt.
 

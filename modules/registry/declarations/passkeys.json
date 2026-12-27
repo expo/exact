@@ -4,6 +4,8 @@
       "completed",
       "cancelled",
       "missing",
+      "interrupted",
+      "unknown",
       "exists",
       "unsupported",
       "refused"
@@ -94,7 +96,7 @@
       "result": {
         "kind": "bool"
       },
-      "slice": "core"
+      "slice": "support"
     },
     {
       "answers": "PasskeyUpdate",
@@ -175,6 +177,16 @@
         }
       }
     },
+    "PasskeyFailure": {
+      "code": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 160
+        }
+      }
+    },
     "PasskeyPrf": {
       "enabled": {
         "optional": false,
@@ -209,6 +221,14 @@
           "max_bytes": 65536
         }
       },
+      "failure": {
+        "optional": true,
+        "type": "option<PasskeyFailure>",
+        "wire": {
+          "kind": "named",
+          "name": "PasskeyFailure"
+        }
+      },
       "message": {
         "optional": true,
         "type": "option<string>",
@@ -227,7 +247,7 @@
       },
       "status": {
         "optional": false,
-        "type": "enum<completed|cancelled|missing|exists|unsupported|refused>",
+        "type": "enum<completed|cancelled|missing|interrupted|unknown|exists|unsupported|refused>",
         "wire": {
           "kind": "named",
           "name": "PasskeyStatus"
@@ -281,6 +301,7 @@
         ],
         "ios": [
           "swift/Module.swift",
+          "swift/Association.swift",
           "swift/Base64URL.swift",
           "swift/Passkeys.swift",
           "swift/PasskeyOptions.swift",
@@ -288,6 +309,7 @@
         ],
         "macos": [
           "swift/Module.swift",
+          "swift/Association.swift",
           "swift/Base64URL.swift",
           "swift/Passkeys.swift",
           "swift/PasskeyOptions.swift",
@@ -331,6 +353,34 @@
         }
       ],
       "linkUnit": "exact_pkg_passkeys_details"
+    },
+    "support": {
+      "adapterSources": {
+        "android": [
+          "android/Request.kt",
+          "android/Support.kt"
+        ],
+        "ios": [
+          "swift/Module.swift",
+          "swift/Association.swift",
+          "swift/Support.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Association.swift",
+          "swift/Support.swift"
+        ],
+        "web": [
+          "web/passkeys.mjs"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "passkeys"
+        }
+      ],
+      "linkUnit": "exact_pkg_passkeys_support"
     }
   },
   "streams": {},

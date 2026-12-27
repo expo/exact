@@ -1322,13 +1322,23 @@ fn passkeys_link_only_the_requested_operations() {
     let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/passkeys/tests");
     let dir = tempfile::tempdir().unwrap();
-    for (name, probe) in [("signing", false), ("probe", true)] {
+    for name in ["signing", "probe", "support"] {
         let out = dir.path().join(name);
         stage_package(&apps.join(name), &out);
-        assert_eq!(out.join("Capabilities.kt").exists(), probe);
-        assert_eq!(out.join("Passkeys.kt").exists(), !probe);
+        assert_eq!(out.join("Capabilities.kt").exists(), name == "probe");
+        assert_eq!(out.join("Support.kt").exists(), name == "support");
+        assert_eq!(out.join("Passkeys.kt").exists(), name == "signing");
         assert!(!out.join("Details.kt").exists());
         assert!(!out.join("Immediate.kt").exists());
-        assert_eq!(out.join("Standard.kt").exists(), !probe);
+        assert_eq!(out.join("Standard.kt").exists(), name == "signing");
+        assert!(!out.join("ExactModules.json").exists());
+    }
+    for name in ["account", "details"] {
+        let app = apps.join(name);
+        let plan = android_plan(&app);
+        assert!(super::native_views::push::recorded(&plan).contains("@exact/passkeys"));
+        assert!(super::native_views::push::record(&app, &plan)
+            .unwrap()
+            .is_some());
     }
 }

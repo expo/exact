@@ -1183,6 +1183,7 @@ pub fn passkeys_provider(
         schema,
         &[
             (passkeys::CORE, passkeys::CALLS),
+            (passkeys::SUPPORT, &[passkeys::SUPPORTED]),
             (passkeys::DETAILS, &[passkeys::SIGNAL]),
             (passkeys::CAPABILITIES, &[passkeys::PROBE]),
         ],

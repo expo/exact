@@ -82,3 +82,34 @@ test("an unavailable immediate request never opens an ordinary sheet", async () 
     expect(asked).toEqual([]);
   }
 });
+
+for (const [name, status] of Object.entries({
+  NotAllowedError: "cancelled", AbortError: "cancelled", InvalidStateError: "exists",
+  NotSupportedError: "unsupported", ConstraintError: "unsupported", SecurityError: "refused",
+  UnknownError: "unknown", NotReadableError: "unknown", TimeoutError: "unknown",
+})) {
+  test(name + " preserves only the browser's code", async () => {
+    const reject = async () => { throw new DOMException("private", name); };
+    const win = {
+      PublicKeyCredential: {parseCreationOptionsFromJSON: x => x, parseRequestOptionsFromJSON: x => x},
+      navigator: {credentials: {create: reject, get: reject}},
+    };
+    const api = implementation({root: {ownerDocument: {defaultView: win}}});
+    for (const method of ["create", "get"]) {
+      expect(await api[method]({options: "{}"})).toEqual({
+        status, failure: {code: name}, credential: null, prf: null, message: null,
+      });
+    }
+  });
+}
+
+test("a custom exception name cannot put an identifier into a failure", async () => {
+  const win = {
+    PublicKeyCredential: {parseCreationOptionsFromJSON: x => x},
+    navigator: {credentials: {async create() { throw new DOMException(details.name, details.userId); }}},
+  };
+  const api = implementation({root: {ownerDocument: {defaultView: win}}});
+  expect(await api.create({options: "{}"})).toEqual({
+    status: "unknown", failure: null, credential: null, prf: null, message: null,
+  });
+});

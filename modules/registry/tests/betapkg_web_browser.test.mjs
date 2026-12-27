@@ -552,6 +552,7 @@ component App:
     send signed = get(options=request)
   view:
     column:
+      text (match made { case some(r) => match r.failure { case some(f) => f.code, case none => "" }, case none => "" }) testId="code"
       button "Nearby" press=nearby
       text (match immediate { case some(i) => i.status, case none => "" }) testId="nearby"
       button "Rename" press=rename
@@ -624,6 +625,13 @@ ${["made", "signed"].map((id) => `      text (match ${id} { case some(r) => \`\$
         await page.waitForFunction(() => document.querySelector("[data-testid=nearby]").textContent, null, {timeout: 5000});
         const status = await page.getByTestId("nearby").textContent();
         expect(supports ? ["completed", "cancelled"] : ["unsupported"]).toContain(status);
+        // A second registration that excludes the new key gives a real DOMException.
+        await page.getByLabel("Creation options").fill(JSON.stringify({
+          ...JSON.parse(creation), excludeCredentials: [{ type: "public-key", id: made.id }],
+        }));
+        await page.getByRole("button", { name: "Register" }).click();
+        await page.getByText("InvalidStateError", { exact: true }).waitFor({ timeout: 5000 });
+        expect(await page.getByTestId("made").textContent()).toMatch(/^exists /);
         // Nobody answers the next request. Another call still gets its reply.
         await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
         await page.getByRole("button", { name: "Sign in" }).click();

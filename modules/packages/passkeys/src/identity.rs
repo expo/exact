@@ -7,8 +7,9 @@ pub const CORE: &str = "core";
 pub const CREATE: &str = "create";
 pub const IMMEDIATE: &str = "preferImmediatelyAvailableCredentials";
 pub const GET: &str = "get";
+pub const SUPPORT: &str = "support";
 pub const SUPPORTED: &str = "isSupported";
-pub const CALLS: &[&str] = &[CREATE, GET, SUPPORTED];
+pub const CALLS: &[&str] = &[CREATE, GET];
 pub const GRANT: &str = "passkeys";
 pub const RP_ID: &str = "passkeys.rpId";
 

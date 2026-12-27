@@ -58,15 +58,16 @@ private class Session(val android: Activity = Activity()) {
     fun result(): Ended = read(reply().getOrThrow())
 }
 
-private data class Ended(val status: String, val credential: String?, val message: String?, val prf: Prf?)
+private data class Ended(val status: String, val credential: String?, val message: String?, val prf: Prf?, val code: String? = null)
 private data class Prf(val enabled: Boolean, val first: String?, val second: String?)
 
 private fun read(bytes: ByteArray) = Arguments(bytes).run {
-    record(4) {
+    record(5) {
         val credential = option(::text)
+        val code = option { record(1) { text() } }
         val message = option(::text)
         val prf = option { record(3) { Prf(boolean(), option(::text), option(::text)) } }
-        Ended(text(), credential, message, prf)
+        Ended(text(), credential, message, prf, code)
     }
 }
 
@@ -144,15 +145,20 @@ private fun endings() {
         "${DOM}_NOT_ALLOWED_ERROR" to "cancelled", "${DOM}_ABORT_ERROR" to "cancelled",
         "${DOM}_INVALID_STATE_ERROR" to "exists", "${DOM}_NOT_SUPPORTED_ERROR" to "unsupported",
         "${DOM}_CONSTRAINT_ERROR" to "unsupported",
-    )) check(create(type).result() == Ended(status, null, null, null)) { type }
-    check(create("${DOM}_SECURITY_ERROR").result() == Ended("refused", null, "why", null))
+        "${DOM}_SECURITY_ERROR" to "refused", "${DOM}_DATA_ERROR" to "unknown",
+        "${framework}_INTERRUPTED" to "interrupted", "${framework}_UNKNOWN" to "unknown",
+    )) check(create(type).result() == Ended(status, null, null, null, type)) { type }
 
-    val reading = "android.credentials.GetCredentialException.TYPE"
-    check(get("${reading}_NO_CREDENTIAL").result().status == "missing")
-    check(get("${reading}_USER_CANCELED").result().status == "cancelled")
-    check(get("${DOM.replace("CREATE", "GET")}_SECURITY_ERROR").result() == Ended("refused", null, "why", null))
-    for (type in listOf("${framework}_INTERRUPTED", "${framework}_UNKNOWN", "${DOM}_DATA_ERROR")) {
-        check(create(type).reply().exceptionOrNull()?.message == "why") { type }
+    for ((type, status) in listOf(
+        GetCredentialException.TYPE_NO_CREDENTIAL to "missing",
+        GetCredentialException.TYPE_USER_CANCELED to "cancelled",
+        GetCredentialException.TYPE_INTERRUPTED to "interrupted",
+        GetCredentialException.TYPE_UNKNOWN to "unknown",
+        "${DOM.replace("CREATE", "GET")}_SECURITY_ERROR" to "refused",
+    )) check(get(type).result() == Ended(status, null, null, null, type)) { type }
+    for (type in listOf("private", "private.TYPE_USER_CANCELED", "${DOM}_PRIVATE")) {
+        check(create(type).result() == Ended("unknown", null, null, null))
+        check(get(type).result() == Ended("unknown", null, null, null))
     }
 }
 

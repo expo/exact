@@ -339,18 +339,18 @@ enum Ceremonies {
             userInfo: [NSLocalizedDescriptionKey: "Not associated with domain example.org"]))
       }
     }
-    for (code, status) in [(1001, .cancelled), (1006, .exists), (1010, .unsupported)]
+    for (code, status) in [
+      (1001, .cancelled), (1006, .exists), (1010, .unsupported), (1004, .refused), (1000, .unknown),
+      (1005, .unknown),
+    ]
       as [(Int, PasskeyStatus)]
     {
       let result = try fail(code)
       check(result.status == status && result.credential == nil && result.message == nil)
+      check(result.failure?.code == String(code) && result.prf == nil)
     }
-    let refused = try fail(1004)
-    check(refused.status == .refused && refused.message!.contains("example.org"))
-    do {
-      _ = try fail(1000)
-      fatalError("an unknown error became data")
-    } catch let error as ASAuthorizationError { check(error.code == .unknown) }
+    let foreign = PasskeyResult(NSError(domain: "private", code: 1001))
+    check(foreign.status == .unknown && foreign.failure == nil)
 
     let left = try Ceremony(signIn(), in: NSWindow(), prf: false) { _ in }
     left.start()
