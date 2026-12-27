@@ -546,6 +546,15 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
+/// Whether a range, or a text field, names suggestions with `list`.
+pub fn suggests(plan: &Plan, range: bool) -> bool {
+    plan.nodes.iter().any(|n| {
+        let control = n.node_type == exact_schema::NodeType::Control as u8;
+        control == range
+            && (n.bindings.iter()).any(|id| plan.binding(id).is_prop(crate::vocab::PropId::List))
+    })
+}
+
 /// Whether an element offers the presses of other buttons to assistive technology.
 pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
@@ -850,9 +859,10 @@ impl Links {
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
+        let desktop = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
         let routes = appkit
-            || (uikit || host == AdmissionHost::AndroidCanvas)
-                && cfg!(any(not(exact_native), exact_key_routes));
+            || desktop && cfg!(not(exact_core_product))
+            || cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players
@@ -990,6 +1000,8 @@ impl Links {
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
                 .or_else(|| metadata(authored && key == "handlers.event.pointercancel"))
+                // A list with `bind`, which the other hosts refuse, has it.
+                .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 // A range tells the start and the end of a press. The walk refuses other elements.
                 .or_else(|| metadata(host == AdmissionHost::Gtk && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointerup" | "handlers.event.pointercancel")))

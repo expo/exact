@@ -65,7 +65,7 @@ pub(super) fn mount_view_reader(
 
 impl<const SELECT: u32> Sites<SELECT> {
     #[cfg(all(exact_native, exact_list_selection))]
-    fn list_selection(&self, declaration: u32) -> Option<exact_plan::ActionsId> {
+    pub(super) fn list_selection(&self, declaration: u32) -> Option<exact_plan::ActionsId> {
         let apple = self.uikit || cfg!(exact_host_appkit);
         if !apple || declaration == exact_core_plan::lists::VIEW {
             return None;
