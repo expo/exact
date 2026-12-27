@@ -640,11 +640,21 @@ pub fn shared_elements(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SharedElement)
 }
 
-/// Whether a `:hover` block writes something that a native host draws. It draws no
-/// `box-shadow` and no `outline`.
+/// Whether a `:hover` block writes something that a native host draws.
 pub fn hover_looks(plan: &Plan) -> bool {
+    draws_look(plan, 1)
+}
+
+/// Whether a `:focus-visible` block writes something that a native host draws.
+pub fn focus_looks(plan: &Plan) -> bool {
+    draws_look(plan, 2)
+}
+
+/// Whether a block of the state `held` writes something that a native host draws. It draws no
+/// `box-shadow` and no `outline`.
+fn draws_look(plan: &Plan, held: u8) -> bool {
     use crate::vocab::StyleId as S;
-    let looks = plan.looks.iter().filter(|look| look.held() == 1);
+    let looks = plan.looks.iter().filter(|look| look.held() == held);
     let rows = looks.flat_map(|look| look.bindings.iter());
     rows.filter_map(|id| plan.binding(id).style_id()).any(|id| {
         matches!(

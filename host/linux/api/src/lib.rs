@@ -1052,6 +1052,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | SafeArea
                         | BoxSizing
                         | BackgroundColor
+                        | PressBackgroundColor
+                        | PressOpacity
+                        | PressOpacityTo
+                        | PressScale
                         | FontSize
                         | FontFamily
                         | FontStyle
@@ -1252,6 +1256,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Closedby
                         | AlertPart
                         | Destructive
+                        | ButtonStyle
                         | TextReservation
                         | GlassGroup
                         | Autocorrect

@@ -242,6 +242,8 @@ pub struct TerminalNodeMeta {
     pub placeholder: Option<String>,
     pub preferences: Option<Box<FieldPreferences>>,
     pub destructive: bool,
+    /// One plus the index of `buttonStyle` in `BUTTON_STYLES`, or 0 for none.
+    pub button_style: u8,
     pub popover: Option<Box<terminal_menus::Popover>>,
     /// A popover can name this box.
     pub anchor_name: bool,
@@ -290,6 +292,9 @@ pub struct TerminalNodeMeta {
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
     pub motion: Option<Box<crate::MotionStyle>>,
+    /// The looks with the keyboard's focus and while pressed. Their rows name no node.
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub held: Option<Box<HeldLooks>>,
     /// The place of this element in an app's own list, tree or grid.
     pub widget: Option<Box<carried::WidgetFacts>>,
 }
@@ -395,6 +400,11 @@ impl TerminalCompanion {
         self.nodes.get(&id).map(Arc::as_ref)
     }
 
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub fn held(&self, node: u32) -> Option<&HeldLooks> {
+        self.nodes.get(&node)?.held.as_deref()
+    }
+
     /// Resolve neutral scene roles identically for a host and its drawing requests.
     #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
     pub fn neutral_role(
@@ -439,6 +449,15 @@ pub(super) fn href(row: &TextNode) -> Option<String> {
 
 pub(super) fn carried_str(row: &TextNode, prop: PropId) -> Option<String> {
     carried::owned_text(&row.properties, prop)
+}
+
+pub(super) fn button_style(row: &TextNode) -> u8 {
+    let set = row.properties.carried();
+    carried::style_index(
+        set.as_deref(),
+        PropId::ButtonStyle,
+        exact_schema::BUTTON_STYLES,
+    ) as u8
 }
 
 pub(super) fn menu_action(row: &TextNode) -> Option<(Option<String>, bool)> {
@@ -551,6 +570,7 @@ pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> b
     meta.dialog_command =
         carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
     meta.destructive = carried_bool(row, PropId::Destructive);
+    meta.button_style = button_style(row);
     meta.disabled_styled = carried_bool(row, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true
