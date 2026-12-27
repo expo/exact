@@ -120,6 +120,7 @@ component App:
     send ended = signOut(login=user)
   action cleared:
     login = some("")
+    renewed = []
     editing = ""
     removed = none
     photo = ""

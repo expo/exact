@@ -97,7 +97,8 @@ The bucket is private, so the plain address of a photo is refused. `photoUrl`
 asks for a [signed address](https://supabase.com/docs/guides/storage/serving/downloads#authenticated-downloads),
 which an `image` loads without the user's token. Anyone who has the address
 can see the photo until it ends, so do not store or share it. When an image
-fails, [the screen](app.contract) asks for a new address once.
+fails, [the screen](app.contract) asks for new addresses, once until that
+image loads.
 
 ## Retry a request
 
