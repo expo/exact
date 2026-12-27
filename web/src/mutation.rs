@@ -595,10 +595,6 @@ pub(crate) fn script(
         if transport.pictures {
             template.before("function release(){", include_str!("pictures.js"))?;
             template.after("function release(){", "dropPictures();")?;
-            template.after(
-                "function deliver(capability,reply){",
-                "if(reply.picture)pictures.add(reply.picture);",
-            )?;
         }
         let mut runtime = transaction_with_requests(
             &template,

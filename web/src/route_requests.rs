@@ -1019,7 +1019,15 @@ pub(crate) fn wire_transport(
     } else {
         response_body(RESPONSE, normalized, keep_headers, transport.pictures)?
     };
-    response.push_if(normalized, ".then(reply=>complete(capability,reply))");
+    let settle = if transport.pictures {
+        "settlePicture"
+    } else {
+        "complete"
+    };
+    response.push_if(
+        normalized,
+        &format!(".then(reply=>{settle}(capability,reply))"),
+    );
     let carrier = if transport.startup {
         let sender = if launch {
             format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")

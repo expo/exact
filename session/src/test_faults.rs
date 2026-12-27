@@ -1130,8 +1130,10 @@ fn picture_reply(root: &Path, browser: bool, reply: &mut Reply) -> Result<(), St
     let packaged = path.starts_with("assets/") && !path.split('/').any(|part| part == "..");
     if packaged {
         let bytes = std::fs::read(root.join(path)).map_err(|why| format!("{path}: {why}"))?;
-        let size = imagesize::blob_size(&bytes)
-            .map_err(|why| format!("{path}: {why}. Use a PNG, JPEG, GIF or WebP file."))?;
+        use imagesize::ImageType::{Gif, Jpeg, Png, Webp};
+        let known = matches!(imagesize::image_type(&bytes), Ok(Png | Jpeg | Gif | Webp));
+        let size = (known.then(|| imagesize::blob_size(&bytes).ok()).flatten())
+            .ok_or_else(|| format!("{path}: Use a PNG, JPEG, GIF or WebP file."))?;
         if browser {
             headers.retain(|(name, _)| name != "content-type");
             *body = bytes;

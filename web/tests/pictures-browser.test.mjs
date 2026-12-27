@@ -63,6 +63,14 @@ async function visit(reply,body,address=url){
     const {createObjectURL,revokeObjectURL}=URL;
     URL.createObjectURL=blob=>{const src=createObjectURL.call(URL,blob);made++;live.add(src);return src;};
     URL.revokeObjectURL=src=>{live.delete(src);revokeObjectURL.call(URL,src);};
+    // While `holding`, a picture that has loaded waits in `held` for the test.
+    globalThis.held=[];
+    const {Image}=globalThis;
+    globalThis.Image=function(){
+      const image=new Image;
+      if(globalThis.holding)Object.defineProperty(image,'onload',{set:done=>image.addEventListener('load',()=>held.push(done))});
+      return image;
+    };
   });
   await page.route(/photos\.example/,route=>{
     const request=route.request();
@@ -93,6 +101,18 @@ test('the request has the header and the page shows the picture',()=>visit(()=>p
   expect(await live(page)).toBe(13);
   await page.getByTestId('close').click();
   await page.waitForFunction(()=>live.size===12);
+}),60000);
+
+test('a picture that loads after its item has left is let go at once',()=>visit(()=>picture,async page=>{
+  await shown(page,'picture-11');
+  await shown(page,'large');
+  await page.evaluate(()=>{globalThis.holding=true;});
+  await page.getByTestId('next').click();
+  await page.waitForFunction(()=>held.length===4);
+  await page.getByTestId('leave').click();
+  await page.waitForFunction(()=>live.size===4);
+  await page.evaluate(()=>{for(const done of held)done();});
+  await page.waitForFunction(()=>live.size===0,null,{timeout:5000});
 }),60000);
 
 test('200 pictures passed by leave the addresses of 12',()=>visit(()=>picture,async(page,asked)=>{
@@ -135,11 +155,28 @@ for(const [name,reply,failure] of [
 }),60000);
 
 test('a page of a route asks once for each picture',async()=>{
-  const routed=variant('routed',{'app.contract':text=>'routes nav\n  tab home "/"\n  tab other "/other"\n\n'+text});
-  await visit(()=>picture,async(page,asked)=>{
+  // The launch script of a view this large has the transport of every request, and asks for `about`.
+  const routed=variant('routed',{'app.contract':text=>`routes nav
+  tab home "/"
+  tab other "/other"
+
+type Album = { name: string }
+
+source album(id: number) -> Album
+  url "http://photos.example/api/{id}/album"
+
+`+text.replace('  view\n    column\n',`  resource about = album(2000)
+  view
+    column
+      text about.name testId="about"
+${'      text "row"\n'.repeat(1200)}`)});
+  expect(routed.html).toContain('data-exact-route-requests');
+  const album={headers:{...cors,'Content-Type':'application/json'},body:'{"name":"Lakes"}'};
+  await visit(id=>id===2000?album:picture,async(page,asked)=>{
     await shown(page,'large');
-    await shown(page,'picture-11');
-    expect(asked.length).toBe(13);
+    for(let i=0;i<12;i++)await shown(page,`picture-${i}`);
+    await reads(page,'about','Lakes');
+    expect(asked.length).toBe(14);
     expect(await live(page)).toBe(13);
   },routed.url);
 },60000);

@@ -24,4 +24,16 @@ fn a_picture_answers_a_source() {
         run(&steps.replace("thumb.png", "thumbs.png")).findings
     );
     assert!(found.contains("assets/thumbs.png: "), "{found}");
+
+    // A PSD has a size, but no browser shows one.
+    let psd = b"8BPS\0\x01\0\0\0\0\0\0\0\x03\0\0\0\x10\0\0\0\x10\0\x08\0\x03";
+    std::fs::write(app.0.join("assets/thumb.psd"), psd).unwrap();
+    let found = format!(
+        "{:?}",
+        run(&steps.replace("thumb.png", "thumb.psd")).findings
+    );
+    assert!(
+        found.contains("Use a PNG, JPEG, GIF or WebP file"),
+        "{found}"
+    );
 }
