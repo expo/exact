@@ -190,7 +190,9 @@ pub(super) fn package_for<const MOTION: bool>(
             #[cfg(feature = "script-http")]
             p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "origin")]
-            p if p.base() == api::Provider::Origin => super::origin::decode(&bytes, p).map(drop)?,
+            p if p.base() == api::Provider::Origin => {
+                check_surfaces(&super::origin::decode(&bytes, p)?.0)?
+            }
             #[cfg(feature = "activities")]
             api::Provider::Activities => api::activity::decode(&bytes).map(drop)?,
             #[cfg(feature = "activity-queries")]

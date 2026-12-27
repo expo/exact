@@ -88,7 +88,10 @@ pub(in crate::desktop) fn compiled(
 ) -> (api::App, exact_plan::collection::CollectionPlan) {
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
-    std::fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    let manifest = root.join("app.json");
+    if !manifest.exists() {
+        std::fs::copy(fixture.join("app.json"), manifest).unwrap();
+    }
     let path = root.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let compiled = contract::compile_path_collection_mapped(&path).unwrap();
