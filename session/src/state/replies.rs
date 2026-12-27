@@ -502,11 +502,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.inject(capability, reply).map(Some)
     }
 
-    /// `before data` holds what the test answers, and a burst every reply.
+    /// `before data` holds what the test answers or fails, and a burst every reply.
     fn holding(&mut self, reply: &Reply, fixture: bool) -> Option<&mut Deferred> {
         let answer = match reply {
             Reply::Response { .. } => true,
-            Reply::Called(_) => fixture,
+            Reply::Called(_) | Reply::Failed { .. } => fixture,
             _ => false,
         };
         self.deferred.as_mut().filter(|d| d.burst || answer)
