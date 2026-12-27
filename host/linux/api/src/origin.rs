@@ -39,7 +39,7 @@ pub(super) fn validated(
         || (!linked && !p.modules.is_empty())
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
-            name != "exactTime"
+            !matches!(name, "exactTime" | "exactViewport")
                 && !(linked && p.module_named(name).is_some())
                 && (!scripted || exact_plan::host_owned_source(name))
         })

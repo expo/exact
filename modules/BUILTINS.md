@@ -112,7 +112,7 @@ browser that does not report week data gives 7.
 | `width`, `height` | `number` | All | |
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
-| `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
+| `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
 | `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
 | `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |

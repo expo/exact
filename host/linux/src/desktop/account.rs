@@ -4,7 +4,10 @@ use super::*;
 mod browser;
 #[path = "account_password.rs"]
 mod password;
-use crate::{host::viewport, reads, Painted};
+use crate::{
+    host::{viewport, WindowFacts},
+    reads, Painted,
+};
 use backend::{Backend, Surface};
 use browser::Browser;
 #[path = "account_product.rs"]
@@ -95,6 +98,8 @@ struct Session<'a, B: LeasedBackend + 'static> {
     born: Option<(u64, Arc<()>)>,
     view: origin::Display,
     size: (u32, u32),
+    /// Told to each engine that the door opens.
+    facts: WindowFacts,
     wall: WallPoll,
     timed: bool,
     answers: Receiver<Answer>,
@@ -259,6 +264,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 self.born = Some((generation, Arc::new(())));
                 self.timed = origin::clock(engine, self.wall.origin)?;
                 engine.resize(viewport(self.size));
+                self.facts.tell(engine);
             }
             self.view.update(engine)?;
         }
@@ -328,6 +334,15 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
 
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
+    }
+
+    fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        self.facts = facts;
+        let shown = self.door.engine().filter(|_| self.born.is_some());
+        if shown.is_some_and(|engine| facts.tell(engine)) {
+            self.settle()?;
+        }
+        Ok(())
     }
 
     fn stale(&self) -> bool {
@@ -556,6 +571,7 @@ fn run<B: LeasedBackend + 'static>(
         born: None,
         view: Default::default(),
         size,
+        facts: channels.seen.facts(),
         wall,
         timed: false,
         answers,

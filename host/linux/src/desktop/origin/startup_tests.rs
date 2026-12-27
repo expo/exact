@@ -34,9 +34,12 @@ fn seeded_device_recovery_only_grants_one_busy_retry() {
     assert!(start.recover(silent, false).unwrap());
     assert_eq!(page(&mut pages).refusal.unwrap().message, message);
     drop(Notify(channels.input.clone()));
+    // The window can change while the refusal is open.
+    channels.input.send(Action::Screen(true)).unwrap();
     channels.input.send(Action::Retry(2)).unwrap();
     assert!(start.recover(busy(), false).unwrap());
     assert!(pages.try_recv().is_err());
+    assert!(start.seen.full);
     drop(Notify(channels.input.clone()));
     channels.input.send(Action::End).unwrap();
     assert!(!start.recover(busy(), false).unwrap());

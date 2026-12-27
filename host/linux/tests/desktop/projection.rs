@@ -772,7 +772,7 @@ fn worker_frames(
         #[cfg(feature = "event-streams")]
         streams: String::new(),
         settings: options.settings,
-        system: Default::default(),
+        seen: Default::default(),
         entry: Default::default(),
         #[cfg(feature = "commands")]
         commands: options.commands.is_some(),

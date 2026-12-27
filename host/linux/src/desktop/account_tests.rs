@@ -823,6 +823,39 @@ fn seeded_an_account_app_asks_for_the_full_screen_and_closes_its_window() {
     });
 }
 
+#[test]
+fn each_page_of_an_account_reads_what_the_window_reports() {
+    use crate::desktop::screen::tests::facts;
+    let source = fixture::NOTES
+        .replacen(
+            "component Notes:\n",
+            &format!("{}component Notes:\n{}", facts::RECORD, facts::READ),
+            1,
+        )
+        .replacen(
+            "column gap=8:",
+            &format!("column gap=8:\n      {}", facts::SHOW),
+            1,
+        );
+    signed_in(&source, |input, pages, _, _, store| {
+        let send = |action| input.send(action).unwrap();
+        send(Action::Size(540, 480));
+        facts::follow(input, pages, "540x480 browser:false light false");
+        // The second size waits behind a frame that is never shown.
+        send(Action::Size(700, 510));
+        wait_for(input, pages, |f| f.size == (700, 510));
+        send(Action::Size(620, 440));
+        store.backend().set_locked(true);
+        send(Action::Wake);
+        // The page outside has an engine of its own.
+        let outside = wait_for(input, pages, |f| {
+            let facts = "620x440 browser:false dark true";
+            target(f, "Sign in").is_some() && target(f, facts).is_some()
+        });
+        send(Action::Presented(outside.receipt.id));
+    });
+}
+
 /// A stale frame, an altered option and a retired account must each fail independently.
 #[cfg(feature = "commands")]
 #[test]

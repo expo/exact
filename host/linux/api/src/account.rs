@@ -180,7 +180,8 @@ impl Account {
             {
                 continue;
             }
-            let native = exact_plan::is_account_source(name) || name == "exactTime";
+            let native = exact_plan::is_account_source(name)
+                || matches!(name, "exactTime" | "exactViewport");
             let requests = plan
                 .fetches
                 .iter()

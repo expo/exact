@@ -385,7 +385,7 @@ impl Provider {
     pub fn protocol(self) -> String {
         let flavor = match self {
             #[cfg(feature = "providers")]
-            Self::Providers => "rust-module-v3",
+            Self::Providers => "rust-module-v4",
             #[cfg(feature = "activities")]
             Self::Activities => "local-activities-v1",
             #[cfg(feature = "activity-queries")]
@@ -406,16 +406,16 @@ impl Provider {
             Self::TimedQueries => "timed-rust-queries-v1",
             Self::Regions => "private-regions-v1",
             Self::World(world) => &world.protocol(),
-            Self::Origin => "origin-v1",
+            Self::Origin => "origin-v2",
             #[cfg(feature = "script")]
-            Self::OriginScript => "origin-script-v2",
-            Self::OriginCommands => "origin-commands-v7",
+            Self::OriginScript => "origin-script-v3",
+            Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
-            Self::Account => "account-v1",
+            Self::Account => "account-v2",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v2",
+            Self::AccountScript => "account-script-v3",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v7",
+            Self::AccountCommands => "account-commands-v8",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]

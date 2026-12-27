@@ -1,6 +1,11 @@
 //! The writer owns the directory. Only the worker drives the collection engine.
 use super::*;
-use crate::{host::viewport, navigation::Navigation, paint::View, Painted};
+use crate::{
+    host::{viewport, WindowFacts},
+    navigation::Navigation,
+    paint::View,
+    Painted,
+};
 use backend::{Backend, Surface};
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
 #[cfg(feature = "context-menus")]
@@ -189,6 +194,7 @@ pub(super) fn run(
     dev: bool,
     #[cfg(feature = "notifications")] services: Option<crate::providers::Services>,
 ) -> Result<(), String> {
+    let mut channels = channels;
     let Ok(Action::Size(w, h)) = channels.events.recv() else {
         return Ok(());
     };
@@ -214,7 +220,8 @@ pub(super) fn run(
         )?),
         _ => None,
     };
-    let size = startup.size;
+    let (size, seen) = (startup.size, startup.seen);
+    channels.seen = seen;
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let engine = &mut session.engine.0;
@@ -225,6 +232,7 @@ pub(super) fn run(
         .map_err(|e| format!("could not open the collection: {e:?}"))?;
     let timed = clock(engine, zero)?;
     engine.resize(viewport(size));
+    seen.facts().tell(engine);
     let mut host = Device {
         wall: timed.then_some(wall),
         #[cfg(any(feature = "script", feature = "notifications"))]
@@ -329,6 +337,12 @@ impl Backend for Device {
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
+    }
+    fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        if facts.tell(&mut self.session.engine.0) {
+            self.settle()?;
+        }
+        Ok(())
     }
 
     fn stale(&self) -> bool {
