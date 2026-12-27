@@ -30,13 +30,41 @@ const READ={
   vec2f:list(2),vec3f:list(3),vec4f:list(4),
 };
 
+async function request() {
+  const adapter=await navigator.gpu.requestAdapter();
+  if(!adapter)throw Error('This browser has no WebGPU adapter');
+  return adapter.requestDevice();
+}
+/** Asks for a device that every shader canvas of `page` can use until it is lost. */
+function lend(page) {
+  const loan={users:0},end=()=>{if(page.loan===loan)page.loan=null;};
+  loan.raw=request().then(raw=>{
+    const {destroy}=raw;
+    raw.lost.then(end);
+    // Each RingDevice calls this as it is freed. The last one ends the device.
+    raw.destroy=()=>{
+      if(--loan.users)return;
+      end();
+      destroy.call(raw);
+    };
+    return raw;
+  });
+  loan.raw.catch(end);
+  return loan;
+}
+function borrow(page) {
+  const loan=page.loan??=lend(page);
+  loan.users++;
+  return loan.raw;
+}
+
 export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRecord}) {
   const kinds=new Map(members),timeline=new Timeline(),listeners=new AbortController(),{signal}=listeners;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const given={renderScale:1,maxFps:0,playbackRate:1,...values};
   const timed=kinds.has('time');
   timeline.rate=given.playbackRate;
-  let device,target,box,inView=false,dirty=true,busy=true,drawn=false,raf=0,due=0,submission=0n,record=0,reported;
+  let device,target,box,inView=false,dirty=true,busy=true,drawn=false,losses=0,raf=0,due=0,submission=0n,record=0,reported;
   let refused='',failure='';
 
   const report=()=>{
@@ -65,7 +93,7 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
       }
       if(!on.pending())return;
       await on.settled();
-      if(signal.aborted||on!==device)throw STALE;
+      if(on!==device)throw STALE;
     }
   }
 
@@ -74,12 +102,11 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
 
   async function open() {
     if(!navigator.gpu)throw Error('This browser has no WebGPU');
-    const [source,adapter]=await Promise.all([
+    const borrowed=borrow(canvas._gameShared);
+    const [source,raw]=await Promise.all([
       fetch(wgsl).then(reply=>{if(!reply.ok)throw Error(`The shader returned HTTP ${reply.status}`);return reply.text();}),
-      navigator.gpu.requestAdapter(),
-    ]);
-    if(!adapter)throw Error('This browser has no WebGPU adapter');
-    const raw=await adapter.requestDevice();
+      borrowed,
+    ]).catch(error=>{borrowed.then(raw=>raw.destroy(),()=>{});throw error;});
     if(signal.aborted){raw.destroy();return;}
     index=0;
     const on=device=new RingDevice(raw);
@@ -108,12 +135,13 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
     target={pipeline,buffer,binding,limit:raw.limits.maxTextureDimension2D,attached:false};
   }
 
-  // A canvas that has drawn asks for one new device. A loss before its first frame would repeat.
+  // Another canvas can lose the device before this one draws. A second loss with no picture between
+  // would repeat.
   function lost() {
     device.free();
     device=target=null;
-    if(!drawn){fail(Error('The GPU device was lost'));return;}
     drawn=false;
+    if(++losses>1){fail(Error('The GPU device was lost'));return;}
     start();
   }
   function fail(error) {
@@ -124,7 +152,18 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
   }
   function start() {
     busy=true;
-    return open().catch(fail).finally(()=>{busy=false;change();});
+    return open().catch(fail).finally(()=>{busy=false;release();change();});
+  }
+  /** Gives the memory and the device back once the canvas is closed and no frame is under way. */
+  function release() {
+    if(!signal.aborted||busy||!device)return;
+    const {texture,buffer}=target??{};
+    if(target?.attached)device.detach(SURFACE);
+    const commands=Object.entries({Texture:texture,Buffer:buffer}).filter(([,handle])=>handle)
+      .map(([name,handle])=>({name:'Destroy',kind:{name},handle}));
+    if(commands.length)device.submit(++submission,encodeWire({commands,bytes:new Uint8Array()},frameSchema,frameSchema.record));
+    device.free();
+    device=null;
   }
 
   function uniforms(time) {
@@ -180,8 +219,8 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
     if(moving())timeline.advance(now);
     dirty=false;busy=true;
     const on=device;
-    draw(timeline.time).then(()=>{if(on===device)drawn=true;},error=>{if(on===device)fail(error);})
-      .finally(()=>{if(on!==device)return;busy=false;report();wake();});
+    draw(timeline.time).then(()=>{if(on===device){drawn=true;losses=0;}},error=>{if(on===device)fail(error);})
+      .finally(()=>{if(on!==device)return;busy=false;release();report();wake();});
   }
 
   const sizes=new ResizeObserver(([row])=>{
@@ -220,7 +259,7 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
       listeners.abort();
       cancelAnimationFrame(raf);
       sizes.disconnect();views.disconnect();
-      device?.free();
+      release();
     },
   };
 }

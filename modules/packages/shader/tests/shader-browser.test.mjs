@@ -54,8 +54,9 @@ const OBSERVE=`
   GPUCanvasContext.prototype.getCurrentTexture=function(){pictures++;return take.call(this);};`;
 const STEPPED=`
   window.frames=[];
-  window.requestAnimationFrame=f=>frames.push(f);
-  window.cancelAnimationFrame=()=>{};
+  let asked=0;
+  window.requestAnimationFrame=f=>{const frame=now=>f(now);frame.id=++asked;frames.push(frame);return asked;};
+  window.cancelAnimationFrame=id=>{frames=frames.filter(frame=>frame.id!==id);};
   window.step=now=>{for(const f of frames.splice(0))f(now);};`;
 
 async function open({contract,wgsl=GRADIENT,setup='',seed=text=>text}){
@@ -90,8 +91,9 @@ async function open({contract,wgsl=GRADIENT,setup='',seed=text=>text}){
       await page.until('a picture',`pictures>${before}`);
     },
     /** What the screen shows at each point of the canvas, in CSS pixels. */
-    async pixels(...points){
-      const clip=await evaluate(`(({x,y,width,height})=>({x,y,width,height,scale:1}))(document.querySelector('canvas').getBoundingClientRect())`);
+    pixels:(...points)=>page.pixelsOf('canvas',...points),
+    async pixelsOf(canvas,...points){
+      const clip=await evaluate(`(({x,y,width,height})=>({x,y,width,height,scale:1}))(document.querySelector(${JSON.stringify(canvas)}).getBoundingClientRect())`);
       const {data}=await send('Page.captureScreenshot',{format:'png',clip});
       return evaluate(`(async()=>{
         const image=await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
@@ -232,6 +234,74 @@ test('a canvas asks for one new device, also when it loses the first as a pictur
     // Time for a third request, which would follow the second loss at once.
     await new Promise(resolve=>setTimeout(resolve,300));
     expect(await page.evaluate('devices')).toBe(2);
+  }finally{await page.close();}
+},30000);
+
+const PAIR=`use shader, ShaderState from "@exact/shader"
+component App:
+  resource first = exactSurface("first") as shape ShaderState
+  resource second = exactSurface("second") as shape ShaderState
+  state one = true
+  state two = true
+  action hide:
+    one = false
+  action clear:
+    one = false
+    two = false
+  action show:
+    one = true
+    two = true
+  view:
+    column width="100%":
+      if one:
+        canvas id="first" surface=shader(src="assets/fog.wgsl", level=1) width=200 height=100 aria-hidden=true
+      if two:
+        canvas id="second" surface=shader(src="assets/fog.wgsl", level=0.5) width=200 height=100 aria-hidden=true
+      button "Hide" testId="hide" press=hide
+      button "Clear" testId="clear" press=clear
+      button "Show" testId="show" press=show
+      text \`\${first.error}\${second.error}\` testId="error"
+`;
+const LENT=`
+  window.made=[];window.ended=0;window.textures=0;
+  const request=GPUAdapter.prototype.requestDevice,end=GPUDevice.prototype.destroy,drop=GPUTexture.prototype.destroy;
+  GPUAdapter.prototype.requestDevice=async function(...args){const device=await request.apply(this,args);made.push(device);return device;};
+  GPUDevice.prototype.destroy=function(){ended++;return end.call(this);};
+  GPUTexture.prototype.destroy=function(){textures++;return drop.call(this);};
+  window.lose=()=>end.call(made.at(-1));`;
+test('the canvases of a page share a device, which outlives the first to leave and is asked for once when lost',async()=>{
+  const page=await open({contract:PAIR,setup:OBSERVE+STEPPED+LENT});
+  const counts=()=>page.evaluate('[made.length,ended]');
+  /** One frame of `canvases` at `now` seconds. */
+  const draw=async(now,canvases)=>{
+    await page.until('the requested frames',`frames.length===${canvases}`);
+    const before=await page.evaluate('pictures');
+    await page.evaluate(`step(${now*1000})`);
+    await page.until('the pictures',`pictures===${before+canvases}`);
+  };
+  const shows=async(id,level,time)=>near(await page.pixelsOf('#'+id+' canvas, canvas#'+id,[100,50]),[[128*level,128*level,time]],3);
+  try{
+    await draw(0,2);
+    await shows('first',1,0);
+    await shows('second',0.5,0);
+    expect(await counts()).toEqual([1,0]);
+    await page.until('the next frames','frames.length===2');
+    await page.press('hide');
+    await page.until('the memory of the closed canvas','textures===1');
+    await draw(60,1);
+    await shows('second',0.5,60);
+    expect(await counts()).toEqual([1,0]);
+    await page.press('show');
+    await draw(60,2);
+    expect(await counts()).toEqual([1,0]);
+    const before=await page.evaluate('lose(),pictures');
+    await page.until('the pictures of a second device',`step(60000),pictures>=${before+4}`);
+    await shows('first',1,0);
+    await shows('second',0.5,60);
+    expect(await page.text('error')).toBe('');
+    expect(await counts()).toEqual([2,1]);
+    await page.press('clear');
+    await page.until('the end of the second device','ended===2');
   }finally{await page.close();}
 },30000);
 
