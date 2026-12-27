@@ -61,7 +61,14 @@ public class MediaPlayer {
     }
     public void setDataSource(Context context, Uri uri) { source = uri.toString(); }
     public Surface surface;
-    public void setSurface(Surface value) { surface = value; }
+    private static final java.util.Map<Surface, MediaPlayer> users = new java.util.HashMap<>();
+    /** Android gives a surface to one player at a time, and leaves the second without a picture. */
+    public void setSurface(Surface value) {
+        MediaPlayer user = value == null ? null : users.get(value);
+        if (user != null && user != this && !user.released && user.surface == value) return;
+        if (value != null) users.put(value, this);
+        surface = value;
+    }
     public void setOnPreparedListener(OnPreparedListener l) { prepared = l; }
     public void setOnCompletionListener(OnCompletionListener l) { completion = l; }
     public void setOnErrorListener(OnErrorListener l) { error = l; }

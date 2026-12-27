@@ -100,6 +100,8 @@ internal class ExactVideoHost(
         var rotation: Float = 0f
         var clipRect: Rect? = null
         var surfaceReady: Boolean = false
+        /** Its small window was closed, so it has no player until the person comes back. */
+        var closed: Boolean = false
     }
 
     private val specs = HashMap<Int, VideoSpec>(4)
@@ -329,10 +331,14 @@ internal class ExactVideoHost(
     fun float(nodeId: Int) {
         val last = floating
         floating = bindings[nodeId]
-        if (stage != null) floating?.let(::attachSurface)
-        if (last == null || last === floating) return
-        attachSurface(last)
-        applyPlayState(last, explicitResume = false)
+        if (last !== floating) last?.let(::show)
+        // It takes the surface of the small window after the last video has left it.
+        if (last != null || stage != null) floating?.let(::show)
+    }
+
+    private fun show(binding: VideoBinding) {
+        attachSurface(binding)
+        applyPlayState(binding, explicitResume = false)
     }
 
     /** Shows the floating video on [surface], or on its page when that is null. */
@@ -348,6 +354,7 @@ internal class ExactVideoHost(
         if (!closed) return
         capturePlaybackPosition(binding)
         releasePlayer(binding)
+        binding.closed = true
     }
 
     private fun surfaceOf(binding: VideoBinding): Surface? =
@@ -546,6 +553,11 @@ internal class ExactVideoHost(
     fun onResume() {
         pausedByLifecycle = false
         for (b in bindings.values) {
+            if (VIDEO_PICTURE && b.closed) {
+                b.closed = false
+                // A TextureView keeps its surface while the activity is stopped, so no callback opens the player.
+                attachSurface(b)
+            }
             if (b.appliedLifecyclePaused != pausedByLifecycle) {
                 b.appliedLifecyclePaused = false
                 applyPlayState(b, explicitResume = false)
@@ -1358,21 +1370,6 @@ internal class ExactVideoHost(
 
         fun isControlsInteractive(node: SceneNode): Boolean =
             !node.inert && !node.isDisabled && !node.isPointerNone
-
-        /**
-         * Assign strictly increasing negative `View.z` values in paint order so visible video
-         * `TextureView`s reorder without `removeViewAt`/`addView` detaching surfaces while
-         * staying behind `ExactCanvasView` (`z = 0f`).
-         */
-        fun computeVideoStackZ(orderedLiveIds: List<Int>): Map<Int, Float> {
-            val count = orderedLiveIds.size
-            if (count == 0) return emptyMap()
-            val out = LinkedHashMap<Int, Float>(count)
-            for (i in 0 until count) {
-                out[orderedLiveIds[i]] = -(count - i).toFloat()
-            }
-            return out
-        }
 
         /** Privacy-safe log formatter for playback errors: omits raw URLs and query tokens. */
         fun formatVideoErrorLog(nodeId: Int, what: Int, extra: Int, bundled: Boolean): String {

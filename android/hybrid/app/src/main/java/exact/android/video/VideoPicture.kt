@@ -40,6 +40,7 @@ open class PictureActivity : PlaybackLevelActivity() {
     private var node = 0
     private var generation = 0
     private var closing = false
+    private var holding = false
     private var started = false
     private var resumed = false
     private var stage: PictureStage? = null
@@ -103,6 +104,7 @@ open class PictureActivity : PlaybackLevelActivity() {
 
     private fun enter(film: Film) {
         phase = Phase.ASKED
+        holding = true
         holdSize(true)
         val error = try {
             if (enterPictureInPictureMode(params(film))) return
@@ -117,7 +119,7 @@ open class PictureActivity : PlaybackLevelActivity() {
 
     private fun refuse(error: String) {
         phase = Phase.PAGE
-        holdSize(false)
+        releaseSize()
         videos.land(closed = false)
         // The activity paused on its way to the window, and this video did not.
         if (!resumed) videos.onPause()
@@ -164,7 +166,6 @@ open class PictureActivity : PlaybackLevelActivity() {
         page.visibility = View.VISIBLE
         focus?.requestFocus()
         focus = null
-        holdSize(false)
         tell(node, generation, LEFT, "")
         land()
     }
@@ -173,6 +174,14 @@ open class PictureActivity : PlaybackLevelActivity() {
         if (phase != Phase.LANDING || started && !resumed) return
         phase = Phase.PAGE
         videos.land(closed = !started)
+        releaseSize()
+    }
+
+    /** The window of a stopped activity keeps the small size until the person comes back. */
+    private fun releaseSize() {
+        if (!holding || !resumed || phase != Phase.PAGE) return
+        holding = false
+        holdSize(false)
     }
 
     /** The video has another size, or its window must close when [film] is null. */
@@ -198,6 +207,7 @@ open class PictureActivity : PlaybackLevelActivity() {
         // The callback can come after the resume, and the video must not wait for it.
         if (phase != Phase.PAGE && !isInPictureInPictureMode) leave()
         land()
+        releaseSize()
     }
 
     override fun onPause() {

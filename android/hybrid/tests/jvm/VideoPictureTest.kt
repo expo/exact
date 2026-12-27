@@ -65,16 +65,24 @@ internal object VideoPictureTest {
         val stage get() = activity.content.getChildAt(0) as FrameLayout?
         private fun TextureView.listener() = surfaceTextureListener!!
         private val stageView get() = stage!!.getChildAt(0) as TextureView
-        private val pageView get() = clip.layout.getChildAt(0) as TextureView
+        val pageView = clip.layout.getChildAt(0) as TextureView
 
         /** Android gives the small window its surface. */
         fun draw() = stageView.listener().onSurfaceTextureAvailable(SurfaceTexture(), 160, 90)
 
-        /** A stop takes the surfaces of the window. */
-        fun stop() {
+        /** A `TextureView` keeps its surface while the activity is stopped, unless the window goes too. */
+        fun stop(surfaces: Boolean = true) {
             activity.onStop()
+            if (surfaces) return
             stage?.let { stageView.listener().onSurfaceTextureDestroyed(SurfaceTexture()) }
             pageView.listener().onSurfaceTextureDestroyed(SurfaceTexture())
+        }
+
+        /** The person opens the app again. */
+        fun comeBack(surfaces: Boolean = true) {
+            activity.onStart()
+            resume()
+            if (!surfaces) pageView.listener().onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
         }
 
         /** Opens the window, with the video playing on through the pause. Returns the page's surface. */
@@ -93,9 +101,9 @@ internal object VideoPictureTest {
             return own
         }
 
-        fun looksSmall(small: Boolean) {
+        fun looksSmall(small: Boolean, holds: Boolean = small) {
             check((page.visibility == View.GONE) == small) { "the page, small $small" }
-            check(holds == small) { "the size of the page, small $small" }
+            check(this.holds == holds) { "the size of the page, small $small" }
             check(activity.content.childCount == if (small) 1 else 0) { "the stage, small $small" }
         }
 
@@ -112,6 +120,7 @@ internal object VideoPictureTest {
     fun main(args: Array<String>) {
         expands()
         closes()
+        changesTheVideo()
         refusals()
         lacksTheFeature()
         followsTheApp()
@@ -129,8 +138,9 @@ internal object VideoPictureTest {
             }
             room.mode(false)
             check(room.clip.player.surface === own) { "the video is not back on its page" }
-            room.looksSmall(false)
+            room.looksSmall(false, holds = !resumesFirst)
             if (!resumesFirst) room.resume()
+            room.looksSmall(false)
             room.hears("1.0 leave", "a window that grew, resume first $resumesFirst")
             room.clip.told("", "a window that grew touches the player")
             room.pause()
@@ -140,29 +150,67 @@ internal object VideoPictureTest {
     }
 
     private fun closes() {
-        for (stopsFirst in listOf(true, false)) {
+        for ((stopsFirst, surfaces) in listOf(true to true, true to false, false to true, false to false)) {
+            val label = "stop first $stopsFirst, surfaces stay $surfaces"
             val room = Room()
             room.float()
             val player = room.clip.player
             player.position = 7_000
             if (stopsFirst) {
-                room.stop()
+                room.stop(surfaces)
                 room.clip.told("", "a stop of the small window")
                 check(!player.released) { "a stop took the player" }
             }
             room.mode(false)
-            if (!stopsFirst) room.stop()
-            room.hears("1.0 leave", "a closed window, stop first $stopsFirst")
-            check(player.released) { "a closed window keeps the player" }
+            if (!stopsFirst) room.stop(surfaces)
+            room.hears("1.0 leave", "a closed window, $label")
+            check(player.released) { "a closed window keeps the player, $label" }
+            room.looksSmall(false, holds = true)
+            room.comeBack(surfaces)
             room.looksSmall(false)
-            room.activity.onStart()
+            val next = MediaPlayer.latest
+            check(next !== player) { "the film stays dead on its page, $label" }
+            next.prepare()
+            val calls = next.take()
+            check("seek 7000 closest" in calls && calls.endsWith("start")) { "the film lost its place, $label: $calls" }
+            room.pause()
             room.resume()
-            room.clip.leaveAndReturn()
-            room.clip.player.prepare()
-            check("seek 7000 closest" in room.clip.player.take()) { "the film lost its place" }
+            check(MediaPlayer.latest === next) { "a second return opens another player" }
             room.hears("", "the return to the app")
             room.clip.host.onDestroy()
         }
+    }
+
+    /** The app floats another video while the window is open. */
+    private fun changesTheVideo() {
+        val room = Room()
+        val clip = room.clip
+        val first = clip.player
+        clip.scene.nodes[2] = SceneNode(2).apply {
+            kind = KIND_VIDEO
+            y = 100f
+            width = 100f
+            height = 100f
+        }
+        clip.scene.roots = intArrayOf(1, 2)
+        clip.row(PLAYING, file = "other.mp4", node = 2)
+        val view = (0 until clip.layout.childCount).map(clip.layout::getChildAt).filterIsInstance<TextureView>()
+            .single { it.surfaceTextureListener != null && it !== room.pageView }
+        view.surfaceTextureListener!!.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
+        val second = MediaPlayer.latest
+        second.width = 90
+        second.height = 160
+        second.prepare()
+        second.take()
+        val own = room.float()
+        check(second.take() == "pause") { "the other video plays behind other apps" }
+        val small = first.surface
+        room.command(2)
+        room.hears("1.0 leave, 2.0 enter", "another video in the window")
+        check(first.surface === own && second.surface === small) { "the window shows the last video" }
+        clip.told("pause", "the last video")
+        check(second.take().endsWith("start")) { "the video in the window waits" }
+        clip.host.onDestroy()
     }
 
     private fun refusals() {

@@ -330,6 +330,21 @@ internal fun punchMediaDescendants(
 }
 
 /**
+ * Assign strictly increasing negative `View.z` values in paint order so visible video
+ * `TextureView`s reorder without `removeViewAt`/`addView` detaching surfaces while
+ * staying behind `ExactCanvasView` (`z = 0f`).
+ */
+internal fun computeVideoStackZ(orderedLiveIds: List<Int>): Map<Int, Float> {
+    val count = orderedLiveIds.size
+    if (count == 0) return emptyMap()
+    val out = LinkedHashMap<Int, Float>(count)
+    for (i in 0 until count) {
+        out[orderedLiveIds[i]] = -(count - i).toFloat()
+    }
+    return out
+}
+
+/**
  * How much of a [tw] by [th] box a [vw] by [vh] picture takes. [fit] is that of
  * `SceneVideoMedia`: 0 = platform default (contain), 1 = fill, 2 = contain, 3 = cover,
  * 4 = none, 5 = scale-down.

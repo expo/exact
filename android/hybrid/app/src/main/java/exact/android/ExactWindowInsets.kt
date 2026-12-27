@@ -33,7 +33,9 @@ internal class ExactWindowInsets(
     private var left = 0f
     private var imeBottom = 0
     private var navigationBottom = 0
-    private var held = false
+    private enum class Hold { NONE, SMALL, GROWING }
+
+    private var hold = Hold.NONE
     private val safeTypes: Int
         get() = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
 
@@ -79,7 +81,7 @@ internal class ExactWindowInsets(
 
     fun attach(root: View) {
         root.setOnApplyWindowInsetsListener { view, insets ->
-            if (held) return@setOnApplyWindowInsetsListener insets
+            if (holds(view)) return@setOnApplyWindowInsetsListener insets
             if (Build.VERSION.SDK_INT >= 30) {
                 readSafeArea(insets.getInsets(safeTypes))
                 val ime = WindowInsets.Type.ime()
@@ -95,17 +97,35 @@ internal class ExactWindowInsets(
     }
 
     private fun updateSize(view: View) {
+        if (hold != Hold.NONE) {
+            // The insets of the grown window come first, so that the page hears of one size.
+            if (!holds(view)) view.requestApplyInsets()
+            return
+        }
         if (view.width > 0 && view.height > 0) resample(view.width / density, view.height / density)
     }
 
-    /** While [value] is true, the page keeps its size and insets, whatever the window does. */
+    /** While [value] is true, and then until the window has grown back, the page keeps its size and insets. */
     fun hold(root: View, value: Boolean) {
-        held = value
+        hold = if (value) Hold.SMALL else Hold.GROWING
         if (!value) root.requestApplyInsets()
     }
 
+    /** Android can report the end of a small window before the window has the size of its configuration. */
+    private fun holds(root: View): Boolean {
+        if (hold == Hold.GROWING) {
+            val window = root.rootView
+            val config = activity.resources.configuration
+            // The configuration has whole dp, and can leave out the system bars.
+            val grown = window.width / density > config.screenWidthDp - 1 &&
+                window.height / density > config.screenHeightDp - 1
+            if (grown) hold = Hold.NONE
+        }
+        return hold != Hold.NONE
+    }
+
     fun resample(width: Float = current.width, height: Float = current.height) {
-        if (held) return
+        if (hold != Hold.NONE) return
         val next = sample(width, height, current)
         if (next == current) return
         current = next
