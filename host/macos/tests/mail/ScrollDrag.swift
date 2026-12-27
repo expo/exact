@@ -1,3 +1,23 @@
+// AppKit's tracking loop waits for hardware input. Replay the clip movement and
+// notifications on the view that received the routed event.
+class ReplayScrollView: NSScrollView {
+  override func scrollWheel(with event: NSEvent) {
+    let center = NotificationCenter.default
+    if event.phase == .began {
+      center.post(name: NSScrollView.willStartLiveScrollNotification, object: self)
+    }
+    if event.scrollingDeltaY != 0 {
+      var point = contentView.scrollPosition
+      point.y -= event.scrollingDeltaY
+      contentView.scrollToPosition(point)
+      center.post(name: NSScrollView.didLiveScrollNotification, object: self)
+    }
+    if event.momentumPhase == .ended || event.phase == .cancelled {
+      center.post(name: NSScrollView.didEndLiveScrollNotification, object: self)
+    }
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -36,15 +56,14 @@ extension ExactMacAppDelegate {
     }
     wheel(inner, .began, 0)
     wheel(inner, .changed, -32)
-    // Synthetic phased events route through AppKit but lack a device to advance the clip.
-    inner.contentView.scrollToPosition(CGPoint(x: 0, y: 32))
-    wheel(inner, .ended, 0)
+    wheel(inner, .cancelled, 0)
     awaitStatus("0/0/0/1/visible") { !inner.isLiveScrolling }
     inner.revealPosition(CGPoint(x: 0, y: inner.contentView.scrollRange.height))
     wheel(inner, .began, 0)
-    wheel(inner, .changed, -32)
-    outer.contentView.scrollToPosition(destination)
-    wheel(inner, .ended, 0, .begin)
+    wheel(inner, .changed, -Int32(destination.y))
+    precondition(outer.mainAxis().position == destination)
+    wheel(inner, .ended, 0)
+    wheel(inner, nil, 0, .begin)
     awaitStatus("1/1/1/1/hidden")
     wheel(inner, nil, 0, .end)
     awaitStatus("1/1/1/1/hidden") { !outer.isLiveScrolling }
