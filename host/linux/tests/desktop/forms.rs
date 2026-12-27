@@ -228,7 +228,12 @@ fn seeded_document_typing_preferences_reach_each_field() {
     let unsupported = include_str!("editor.contract").replace("glass-clear", "thin");
     let plan = contract::compile(&unsupported).unwrap();
     assert!(describe(root.path(), &plan, false).is_err());
-    for attr in ["smart-quotes", "smart-dashes", "text-replacement"] {
+    for attr in [
+        "smart-quotes",
+        "smart-dashes",
+        "text-replacement",
+        "smart-insert-delete",
+    ] {
         let changed = include_str!("editor.contract").replace(
             &format!("-exact-{attr}=false"),
             &format!("-exact-{attr}=true"),
