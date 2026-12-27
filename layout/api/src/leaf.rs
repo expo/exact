@@ -679,7 +679,8 @@ fn answer(
     }
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
-    let edges = edge_extents(style.writing, padding, style.padding_edge_inset());
+    let mut edges = edge_extents(style.writing, padding, style.padding_edge_inset());
+    space.fit_edges(style, &mut edges);
     let content =
         if style.has_content_block_limits() && !intrinsic_query && !space.ignore_own_bounds[1] {
             Some(content_block(source, space, ctx, epoch, memos.as_deref_mut(), budget)? - edges[1])

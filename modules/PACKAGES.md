@@ -1781,7 +1781,7 @@ collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (iOS, Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -1926,11 +1926,22 @@ A reminder shows a bell beside its title. To show your own icon, set
 [Use a white shape on a transparent background](../contract/reference/APP-JSON.md#identity-and-install),
 because Android draws the opaque parts in one color.
 
-Pass `tapUrl=path("note", note.id)` to open a declared route when the
+On iOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap only
-opens the app.
+opens the app. On iOS, Android and Linux the path can end in a section of
+the page, as in `tapUrl="/notes/1#tasks"`.
+
+On iOS the [Imports example](packages/notifications/tests/route/app.contract)
+uses `tapUrl=path("batch", id)` to open the same page on launch and while
+the app is running. A path identifies a page. It grants no access to its
+data. Look up the import under the current account and show an unavailable
+state if the account cannot read it. Cancel outstanding reminders on sign-out
+with `cancelLocal(id=id)`. Contract cannot subscribe to the `actions` stream.
+The prebuilt iOS hosts cannot open a reminder's page. With a CLI installed
+from an Exact checkout, `exact dev ios` [links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
+or [build a standalone app](../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app).
 
 Android 16 shows two or more reminders of an app as one bundle, and a tap on
 the closed bundle also opens only the app. To open a route from the closed

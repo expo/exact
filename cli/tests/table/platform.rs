@@ -976,3 +976,36 @@ component App:
     let out = app(r#"    selectText("note")"#);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
+
+#[test]
+fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
+    let source = br#"use scheduleLocal as post from "@exact/notifications"
+component Notes:
+  action remind:
+    post(id="one", title="Review", tapUrl="/")
+  view:
+    button "Remind" press=remind
+"#;
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+        "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
+    })
+    .to_string();
+    for host in HOSTS {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source), ("app.json", manifest.as_bytes())],
+        );
+        if matches!(host, "android" | "ios") {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            continue;
+        }
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            out.findings.iter().any(|e| e.message.contains("tapUrl")),
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}

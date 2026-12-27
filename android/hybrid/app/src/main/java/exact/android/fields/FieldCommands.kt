@@ -60,6 +60,8 @@ internal fun ByteBuffer.blursField(surface: Int, top: Int, field: Int): Boolean 
         getInt(it + 4) == 4 && (getInt(it) == 0 || getInt(it) == field)
     }
 
+internal fun ByteBuffer.commandsField(row: Int) = getInt(row + 4) in 3 until REVEAL_TICKET
+
 // Pass each run of reveals, including its insets, to the canvas in authored order.
 internal inline fun ByteBuffer.applyFieldCommands(
     reveal: (ByteBuffer, Boolean) -> Unit, select: (id: Int, anchor: Int, edge: Int) -> Unit, field: (id: Int, blur: Boolean) -> Unit,
@@ -68,9 +70,9 @@ internal inline fun ByteBuffer.applyFieldCommands(
     var start = position()
     // Only the last reveal may start a glide, even with field commands in between.
     var last = end - 24
-    while (last >= start && getInt(last + 4) >= 3) last -= 24
+    while (last >= start && getInt(last + 4) !in 1..2) last -= 24
     while (start < end) {
-        if (getInt(start + 4) >= 3) {
+        if (commandsField(start)) {
             val kind = getInt(start + 4)
             if (kind != 5) field(getInt(start), kind == 4)
             if (kind >= 5) select(getInt(start), getInt(start + 8), getInt(start + 12))
@@ -79,7 +81,7 @@ internal inline fun ByteBuffer.applyFieldCommands(
             position(start)
             do {
                 start += 24
-            } while (start < end && getInt(start + 4) < 3)
+            } while (start < end && !commandsField(start))
             limit(start)
             reveal(this, start > last)
             limit(end)

@@ -253,7 +253,18 @@ final class SessionView: UIView {
   func rememberFloatingSearch(_ field: UITextField) {}
   func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }
   func sessionError() -> String { "err" }
-  func runPosted(shown: Bool = false) {
+  var applyingRevision = false
+  var joinsLayout = false
+  func joining(_ enabled: Bool, _ body: () -> Void) {
+    joinsLayout = enabled
+    defer { joinsLayout = false }
+    body()
+  }
+  var immediate = false
+  var animated = false
+  func runPosted(shown: Bool = false, activation: Bool = false, immediately: Bool = false) {
+    immediate = immediately
+    animated = joinsLayout && UIView.inheritedAnimationDuration > 0
     guard shown, let (target, value, kind) = pending, let snapshot,
       target.revision == snapshot.header.revision,
       snapshot.acceptsTarget(target.node, generation: target.generation)
@@ -706,14 +717,32 @@ struct TextAreaProbeMain {
       s.texts[2] = "A"
       host.fieldFace(2)
       area.selectedRange = NSRange(location: 1, length: 0)
+      area.setNeedsLayout()
+      area.layoutIfNeeded()
       let original = area.frame
-      for lines in [2, 3, 4, 5, 6, 5, 4, 3, 2, 1] {
+      area.insertText("b")
+      check(!host.immediate, "a same-line edit ran inline")
+      area.deleteBackward()
+      func height() -> CGFloat {
+        area.sizeThatFits(CGSize(width: area.bounds.width, height: .greatestFiniteMagnitude)).height
+      }
+      for lines in [2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1] {
+        let before = height()
         let count = host.posts.count
         if lines > area.text.count { area.insertText("\n") } else { area.deleteBackward() }
         let expected = "A" + String(repeating: "\n", count: lines - 1)
         check(
           host.posts.count == count + 1 && host.posts.last?.1 == expected,
           "each insert or delete must deliver the complete value once")
+        let overflow =
+          min(before, height()) > area.bounds.height + 1 / area.traitCollection.displayScale
+        check(
+          host.immediate != overflow,
+          overflow ? "overflow ran inline" : "line change waited for a queued turn")
+        check(
+          host.animated == (!overflow && !UIAccessibility.isReduceMotionEnabled),
+          "line change lost its motion policy")
+        check(!host.joinsLayout, "an edit left the next turn animating")
         s.header.revision += 1
         s.texts[2] = host.posts.last?.1
         host.fieldFace(2)
@@ -734,6 +763,19 @@ struct TextAreaProbeMain {
         }
       }
     }
+    host.applyingRevision = true
+    area.insertText("\n")
+    check(!host.immediate, "a line change reentered revision application")
+    host.applyingRevision = false
+    area.deleteBackward()
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    area.textInputResetRecycled()
+    area.text = "A\nB"
+    let posts = host.posts.count
+    host.textViewDidChange(area)
+    check(host.posts.count == posts + 1, "reused editor did not post its edit")
+    check(!host.immediate, "recycled editor kept its measured height")
     s.hints[2]!.content_sizing = 0
 
     s.nodes[2] = ExactSceneNode(

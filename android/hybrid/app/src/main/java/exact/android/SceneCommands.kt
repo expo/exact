@@ -3,6 +3,9 @@ package exact.android
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** The ticket of the reveal that follows. The kinds from 3 up to here command a field. */
+internal const val REVEAL_TICKET = 16
+
 // Validate the entire batch before changing focus or moving a viewport.
 internal fun readSceneCommands(buf: ByteBuffer): ByteBuffer? {
     if (buf.remaining() < 4 || buf.getInt(buf.position()) != 0x45585256) return null
@@ -24,6 +27,7 @@ internal fun readSceneCommands(buf: ByteBuffer): ByteBuffer? {
             3, 4 -> check(FIELD_COMMANDS && (kind == 4 || id != 0) &&
                 buf.long == 0L && buf.long == 0L)
             5, 6 -> check(FIELD_COMMANDS && id != 0 && buf.int >= 0 && buf.int >= 0 && buf.long == 0L)
+            REVEAL_TICKET -> check(REVEAL_RESULTS && id != 0 && buf.int in 0..1 && buf.long == 0L && buf.int == 0)
             else -> error("unknown EXRV command")
         }
     }
