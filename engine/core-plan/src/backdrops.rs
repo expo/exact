@@ -16,6 +16,7 @@ pub struct Backdrop {
 }
 
 /// Whether a dialog of this plan has a `::backdrop` block.
+#[cfg(not(exact_core_no_std))]
 pub fn has_backdrops(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         crate::sites::dialog_block(plan, &node)
