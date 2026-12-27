@@ -1325,7 +1325,7 @@ mod lengths;
 pub use lengths::loaded_input;
 #[path = "open_lengths.rs"]
 mod open_lengths;
-pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing, OpenLengths};
+pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing};
 
 #[path = "open_colours.rs"]
 mod open_colours;

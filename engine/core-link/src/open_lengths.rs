@@ -1,7 +1,7 @@
 use super::lengths::{open_results, Source, Text};
 use super::{
-    calc, in_column, math, needs_link, BindingsRow, Column, Declaration, Plan, StyleId, StyleValue,
-    Value,
+    calc, in_column, is_length, math, needs_link, BindingKey, BindingsRow, Column, Declaration,
+    Plan, StyleId, StyleValue, Value,
 };
 use std::borrow::Cow;
 
