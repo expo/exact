@@ -220,6 +220,24 @@ fn translation_springs_settle_at_the_resolved_distance() {
 }
 
 #[test]
+fn a_gesture_box_springs_from_its_percentage_by_its_present_size() {
+    let frames = |from, size| {
+        let mut s = HybridGestureSession::new(8.);
+        assert_ne!(s.register_dsl(9, "pan"), 0);
+        // The box had another size when it took its first place.
+        assert!(s.observe_box_style(9, 0, from, (20., 20.), 0.));
+        assert!(s.observe_box_style(9, 0, [0.; 4], size, 1.));
+        let (pose, active) = s.sample_transform(9, 1.05);
+        assert!(active && pose[0] + pose[6] > 0., "{pose:?}");
+        (1..900)
+            .find(|frame| !s.sample_transform(9, 1. + *frame as f64 / 60.).1)
+            .expect("spring must settle")
+    };
+    let points = frames([1000., 0., 0., 0.], (2000., 80.));
+    assert_eq!(frames([0., 0., 50., 0.], (2000., 80.)), points);
+}
+
+#[test]
 fn disabling_animation_ends_an_unchanged_target_on_the_next_frame() {
     let mut s = HybridGestureSession::new(8.);
     for node in [7, 8] {
@@ -1019,6 +1037,18 @@ fn a_property_without_a_timing_keeps_the_gestures_spring() {
     let [(a, _), (b, _)] = [plain, timed].map(|mut s| s.sample_transform(8, 0.1));
     assert_eq!(a[0], b[0]);
     assert!((b[2] - 1.25).abs() < 1e-5 && (a[2] - 1.25).abs() > 0.01);
+}
+
+#[test]
+fn a_timed_move_from_a_percentage_to_pixels_takes_both_along() {
+    let mut s = photo();
+    assert!(s.set_clocks(8, None, 0.));
+    assert!(s.observe_box_style(8, 0, [0., 3., 50., 0.], BOX, 0.));
+    clock(&mut s, [LINEAR, OWN, OWN], 0.);
+    assert!(s.observe_box_style(8, 0, [40., 3., 0., 0.], BOX, 0.));
+    let ([x, y, .., share, _, _], active) = s.sample_transform(8, 0.2);
+    assert!(active && (x - 20.).abs() < 1e-5 && (share - 25.).abs() < 1e-5);
+    assert_eq!(y, 3.);
 }
 
 #[test]

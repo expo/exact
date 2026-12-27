@@ -282,7 +282,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .filter(|node| {
             node.bindings.iter().any(|id| {
                 photos.contains(&id)
-                    && crate::style::moves_by_percent(p, id.0 as usize, &p.binding(id))
+                    && crate::style::moves_by_percent(p, id.0 as usize, &p.binding(id), false)
             })
         })
         .flat_map(|node| node.bindings.iter())

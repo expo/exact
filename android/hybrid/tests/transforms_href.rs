@@ -182,13 +182,21 @@ component Login
     fn a_box_with_a_gesture_rests_and_returns_at_its_percentage() {
         use exact_android::gestures::HybridGestureSession;
 
-        let app = |place: &str| {
+        let app = |place: &str, next: &str| {
             format!(
-                "component App:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column:\n      button press=toggle:\n        text \"Turn\"\n      view width=200 height=80 gesture=\"pan\" translate=(on ? \"{place}\" : \"0px 3px\")\n"
+                "style Moved:\n  translate=\"{place}\"\nstyle Plain:\n  color=\"#ffffff\"\n\ncomponent App:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column:\n      button press=toggle:\n        text \"Turn\"\n      view width=200 height=80 gesture=\"pan\" {next}\n"
             )
         };
-        for place in ["50% 3px", "100px 3px"] {
-            let plan = contract::compile(&app(place)).unwrap();
+        let pixels = r#"translate=(on ? "50% 3px" : "0px 3px")"#;
+        let cleared = "class=(on ? Moved : Plain)";
+        for (place, next, top, whole) in [
+            ("50% 3px", pixels, 3f32, false),
+            ("50% 3px", cleared, 0., false),
+            ("50% 3px", cleared, 0., true),
+            ("100px 3px", &pixels.replace("50%", "100px"), 3., false),
+            ("100px 3px", cleared, 0., false),
+        ] {
+            let plan = contract::compile(&app(place, next)).unwrap();
             let percent = place.contains('%');
             assert_eq!(
                 exact_core_link::plan_uses_android_transforms(&plan),
@@ -238,22 +246,29 @@ component Login
             motion.step_pointer(7, 2, 70., 40., 0.16, 100., 100., &[node]);
             assert_eq!(drawn(&mut motion, 5.), [100., 3.], "{place}");
 
-            // Another place sends the pose again, also when only the percentage differs.
+            // Another place sends the pose again, also when only the percentage differs or the
+            // style has no translation any more.
             let (button, generation) = find_button(&session, "Turn");
             let revision = session.snapshot().header.revision;
             assert!(session.press(revision, button, generation, 16));
+            // Another colour scheme repaints the whole scene in the same step.
+            assert_eq!(whole && session.set_dark(true), whole);
             let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            assert_eq!(delta[12] == 1, whole);
             let resent = [
                 &row.node.to_le_bytes()[..],
                 &[row.style_mask as u8],
                 &0f32.to_le_bytes(),
-                &3f32.to_le_bytes(),
+                &top.to_le_bytes(),
             ];
             let resent = resent.concat();
             assert!(
                 delta.windows(resent.len()).any(|bytes| bytes == resent),
-                "{place}"
+                "{place} to {next}"
             );
+            let pose = [0., f64::from(top), 0., 0.];
+            assert!(motion.observe_box_style(node, 0, pose, (200., 80.), 5.));
+            assert_eq!(drawn(&mut motion, 10.), [0., pose[1]], "{place} to {next}");
         }
     }
 

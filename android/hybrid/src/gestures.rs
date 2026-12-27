@@ -486,7 +486,8 @@ impl HybridGestureSession {
         if self.engine.target(node, prop) == Some(value) {
             return false;
         }
-        if [z, w] != [0.; 2] {
+        if prop == Property::Translate {
+            // The place that the box leaves can have percentages too.
             self.engine.set_translate_box(node, Some(size));
         }
         (now_s <= self.engine.now() || self.engine.advance(now_s).is_ok())
@@ -776,12 +777,12 @@ pub(crate) fn encode_gesture_tail(
     }
     if whole {
         gesture_nodes.clear();
-        prev_gesture_styles.clear();
         for (id, spec) in gesture_updates {
             if !spec.is_empty() {
                 gesture_nodes.insert(*id);
             }
         }
+        prev_gesture_styles.retain(|id, _| gesture_nodes.contains(id));
     } else {
         for &id in removed {
             gesture_nodes.remove(&id);
@@ -795,7 +796,10 @@ pub(crate) fn encode_gesture_tail(
         let Some((g, _)) = snapshot.row::<crate::Gesture>(gid) else {
             continue;
         };
-        let smask = (g.style_mask & 0x1F) as u8;
+        // A translation, scale, rotation or opacity that the style no longer has goes back to
+        // its initial value, which the row holds.
+        let sent = prev_gesture_styles.get(&gid).map_or(0, |(mask, ..)| *mask);
+        let smask = (g.style_mask & 0x1F) as u8 | sent & 0xF;
         if smask == 0 {
             continue;
         }
