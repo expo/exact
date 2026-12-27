@@ -631,12 +631,23 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     // Read the shell's literal paths even on hosts without a shell. An
     // additional removal must be noticed even if no fixture emits that class.
-    let (_, cleanup) = include_str!("../../../../hybrid/host-products.sh")
-        .split_once("omit_compile_only() (")
-        .unwrap();
-    let conditional: HashSet<_> = cleanup
-        .split_whitespace()
-        .filter_map(|word| word.strip_suffix(".class"))
+    let build = include_str!("../../../../hybrid/build.sh");
+    let products = include_str!("../../../../hybrid/host-products.sh");
+    let commands = [build, products]
+        .join("\n")
+        .replace('\r', "")
+        .replace("\\\n", " ");
+    let conditional: HashSet<_> = commands
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("rm -f ") || line.starts_with("set -- "))
+        .flat_map(str::split_whitespace)
+        .filter_map(|arg| {
+            let path = arg.trim_matches('"');
+            path.strip_prefix("$stage/classes/exact/android/")
+                .unwrap_or(path)
+                .strip_suffix(".class")
+        })
         .collect();
     let expected: HashSet<_> = common
         .lines()
@@ -654,7 +665,6 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, []).unwrap();
         }
-        let build = include_str!("../../../../hybrid/build.sh");
         let start = build
             .find(r#". "$root/android/hybrid/host-products.sh""#)
             .unwrap();
