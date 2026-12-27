@@ -55,7 +55,10 @@ impl AdmissionHost {
 
     /// Whether this host shows a press on the element itself and on the children it names.
     pub fn plays_press(self) -> bool {
-        matches!(self.presenter(), Self::UIKit | Self::AndroidCanvas)
+        matches!(
+            self.presenter(),
+            Self::UIKit | Self::AndroidCanvas | Self::Gtk
+        )
     }
 
     // UIKit shares web metrics. A portable host can request iOS layout in a test.

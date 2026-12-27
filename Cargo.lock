@@ -1625,6 +1625,7 @@ dependencies = [
  "exact-pkg-passkeys",
  "exact-plan",
  "exact-schema",
+ "exact-surface-build",
  "exact-toolchain-api",
  "exact-vector",
  "flate2",
@@ -1946,6 +1947,7 @@ dependencies = [
  "exact-static-web",
  "exact-stdlib",
  "exact-store-file-host",
+ "exact-surface-build",
  "exact-toolchain-api",
  "exact-trust",
  "exact-vector",
@@ -2171,6 +2173,7 @@ dependencies = [
  "tempfile",
  "toml",
  "url",
+ "wat",
  "zlib-rs",
 ]
 
@@ -2488,6 +2491,7 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-route",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -3047,6 +3051,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -3070,6 +3075,7 @@ name = "exact-layout"
 version = "0.1.0"
 dependencies = [
  "exact-layout-unit",
+ "exact-sort",
  "hashbrown 0.17.2",
  "libm",
  "serde_json",
@@ -3122,6 +3128,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-grid",
  "exact-layout-unit",
+ "exact-sort",
  "libm",
 ]
 
@@ -3130,6 +3137,7 @@ name = "exact-layout-grid"
 version = "0.1.0"
 dependencies = [
  "exact-layout",
+ "exact-sort",
 ]
 
 [[package]]
@@ -3321,6 +3329,7 @@ dependencies = [
  "exact-plan",
  "exact-route",
  "exact-schema",
+ "exact-sort",
  "toml",
 ]
 
@@ -3328,6 +3337,7 @@ dependencies = [
 name = "exact-location"
 version = "0.1.0"
 dependencies = [
+ "exact-sort",
  "serde",
 ]
 
@@ -3858,6 +3868,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
+ "exact-sort",
  "form_urlencoded",
  "serde",
  "serde_json",
@@ -3913,6 +3924,7 @@ dependencies = [
  "exact-location",
  "exact-plan",
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -3930,6 +3942,7 @@ dependencies = [
  "exact-plan",
  "exact-scene-images",
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -3939,6 +3952,7 @@ name = "exact-scene-images"
 version = "0.1.0"
 dependencies = [
  "exact-schema",
+ "exact-sort",
  "serde",
  "serde_json",
 ]
@@ -4212,6 +4226,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-sort"
+version = "0.1.0"
+
+[[package]]
 name = "exact-static-web"
 version = "0.1.0"
 dependencies = [
@@ -4455,6 +4473,17 @@ version = "0.1.0"
 dependencies = [
  "p256",
  "ring",
+]
+
+[[package]]
+name = "exact-surface-build"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-plan",
+ "exact-plan",
+ "exact-schema",
+ "toml",
 ]
 
 [[package]]

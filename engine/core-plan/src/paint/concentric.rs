@@ -2,6 +2,7 @@
 //! corner of the box around it.
 use super::{PaintInputs, Reader};
 use alloc::vec::Vec;
+use exact_core::SmallSort;
 use exact_core::{scene_delta::TextNode, SlotId};
 
 /// The horizontal and vertical radius of each corner, from the top left, clockwise.
@@ -69,7 +70,7 @@ fn refresh(
     changed: Option<&mut Vec<TextNode>>,
 ) {
     let reader = core.reader();
-    boxes.sort_unstable();
+    boxes.small_sort();
     boxes.dedup();
     let Some(changed) = changed else {
         boxes.retain(|&id| reader.get(id).is_some());
@@ -90,7 +91,7 @@ fn refresh(
         }
         follows
     });
-    changed.sort_unstable_by_key(|row| row.id);
+    changed.small_sort_by_key(|row| row.id);
 }
 
 /// The nearest box around with a round corner decides every corner. Until then

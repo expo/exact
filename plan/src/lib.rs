@@ -32,6 +32,7 @@
 extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
+use exact_sort::SmallSort;
 mod answers;
 mod components;
 mod defaults;
@@ -1231,7 +1232,7 @@ impl Plan {
                     }
                 }
             });
-            found.sort_unstable();
+            found.small_sort();
             found.dedup();
         }
         found

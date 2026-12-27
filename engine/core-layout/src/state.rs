@@ -2,6 +2,7 @@
 //! before and after a turn that is rolled back (LLP 1190 C5).
 use super::*;
 use core::fmt::Write;
+use exact_core::SmallSort;
 
 impl CoreLayoutDriver {
     /// The solver box for a mounted slot, for comparing its accepted layout with a fresh job.
@@ -79,7 +80,7 @@ impl CoreLayoutDriver {
             .iter()
             .map(|(bits, value)| (slot(bits), value))
             .collect();
-        nodes.sort_by_key(|(slot, _)| *slot);
+        nodes.small_sort_by_key(|(slot, _)| *slot);
         for (slot, n) in nodes {
             // The leaf's own cell holds its last measurement, kept or not: the box's
             // record holds the one a flush read.
@@ -122,12 +123,12 @@ impl CoreLayoutDriver {
                 )
             })
             .collect();
-        slots.sort();
+        slots.small_sort();
         let mut rules = Vec::new();
         if let Some(map) = buttons {
             rules.extend(map.borrow().iter().map(|(key, rule)| (*key, *rule)));
         }
-        rules.sort_by_key(|(key, _)| *key);
+        rules.small_sort_by_key(|(key, _)| *key);
         let _ = writeln!(
             out,
             "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?} covered {covered:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",

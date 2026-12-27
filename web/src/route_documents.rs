@@ -37,7 +37,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) request_regions: bool,
     pub(crate) literal_regions: bool,
     pub(crate) baked_stack: bool,
-    pub(crate) control_paired_paint: bool,
+    pub(crate) control_sides: projection::styles::Sides,
 }
 
 /// What projecting routes publishes, merged in route order.
@@ -96,7 +96,7 @@ pub(crate) fn sheets(
     page: &projection::Page,
     fonts: &str,
     pointer_local_insets: u32,
-    control_paired_paint: bool,
+    control_sides: projection::styles::Sides,
     file: Option<&str>,
 ) -> Result<Sheets, Box<Diagnostic>> {
     let root_css = if page.root_height {
@@ -106,10 +106,13 @@ pub(crate) fn sheets(
     };
     let accent =
         crate::tint::sheet(plan, census.fragment.is_some()).map_err(projection::unsupported)?;
-    let paint_scheme = page.paired_paint
-        || control_paired_paint
-        || accent.paired
-        || census.edit_scheme != "light dark";
+    let whole = census.embed.is_none() && census.fragment.is_none();
+    let mut sides = page.sides;
+    sides |= control_sides;
+    sides |= accent.sides;
+    // Inside another page, system colours and materials follow that page.
+    let paint_scheme =
+        sides.pair || whole && sides.system && !sides.fixed || census.edit_scheme != "light dark";
     if let Some(file) = file.filter(|_| paint_scheme && census.edit_scripts.is_some()) {
         census.paired_documents.insert(file.to_owned());
     }
@@ -147,7 +150,6 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(&rules, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
-    let whole = census.embed.is_none() && census.fragment.is_none();
     let sheet = routes::split::sheet_selector(plan).filter(|_| whole);
     if let Some(selector) = sheet {
         layout_css.push_str(&routes::split::sheet_style(plan, selector));
@@ -596,7 +598,7 @@ pub(crate) fn project(
             &page,
             shared.fonts,
             shared.pointer_local_insets,
-            shared.control_paired_paint,
+            shared.control_sides,
             Some(file),
         )?;
         let (_, sizes) = census.pointer.sheets();

@@ -299,7 +299,7 @@ impl<'a> NodeContext<'a> {
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
         if let Some((name, paint)) = census.pointer.marker(id as u32) {
-            census.paired_paint |= paint.paired;
+            census.sides |= paint.sides;
             attrs.push(format!("'{name}':{}", site_expr()));
         }
         let mut pin = String::new();
@@ -1263,7 +1263,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         .iter()
         .map(|r| {
             plan.fetch_named(plan.str(r.source))
-                .ok_or("resource needs a declared source")
+                .ok_or(sources::UNDECLARED)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let simple_get = fetches.iter().all(|f| {
