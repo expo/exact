@@ -613,6 +613,11 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
+                        if split::asks_over_sounds(plan, node_site)
+                            && (!split || plan.route_splits.is_empty())
+                        {
+                            attrs.push(format!("'data-exact-visit':{key}"));
+                        }
                         let covered = format!("{key}!=={top}");
                         inert = format!(",inert:{covered}");
                         always_shown = outlet_literal

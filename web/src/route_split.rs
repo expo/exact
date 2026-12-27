@@ -326,6 +326,12 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+/// Whether a page asks for its presentation in an app with sounds. A loop goes on or ends by it, so
+/// the page names its visit (`sounds.js`).
+pub(crate) fn asks_over_sounds(plan: &Plan, site: usize) -> bool {
+    !plan.sounds.is_empty() && owns_modal_presentation(plan, site)
+}
+
 /// Whether a declared route opens as anything other than a pushed page.
 pub(crate) fn has_presentation(plan: &Plan) -> bool {
     let push = exact_plan::RoutePresentation::Push;

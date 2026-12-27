@@ -1287,7 +1287,9 @@ pub(crate) fn wire(
             .collect();
         let files = crate::sanitize::escape_inline_script(&serde_json::to_string(&files).unwrap());
         let modal = crate::routes::split::has_presentation(plan);
-        let source = select_template(include_str!("sounds.js"), "loop-modal", modal);
+        let asked = crate::routes::split::has_route_modal(plan);
+        let source = select_template(include_str!("sounds.js"), "loop-asked", asked);
+        let source = select_template(&source, "loop-modal", modal);
         let source = select_template(&source, "loop-routes", activated);
         let source = select_template(&source, "loop", loops);
         script.push_str(&source.replace("SOUND_FILES", &files));
