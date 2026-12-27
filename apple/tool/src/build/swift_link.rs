@@ -100,18 +100,7 @@ impl swift_hooks::SwiftHooks {
         crate::swift_sources! { out;
             self.typography => ["@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self || type == PlainTypographyLabel.self }\n"]
                 else "@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self }\n";
-            self.owner.scroll_drag_start => [r#"@MainActor func scrollDragStartHook(_ view: SessionView, _ id: UInt32) {
-  guard let snapshot = view.snapshot, let row: ExactSceneScrollExtent = snapshot.row(id, .scrollextent),
-    row.drag_start != 0, let target = snapshot.nativeTarget(id) else { return }
-"#,
-                if self.owner.scroll_drag_end {
-                    "  (view.views[id] as? DragScroll)?.drag = ScrollDrag(node: id, generation: target.target.generation)\n"
-                } else {
-                    ""
-                },
-                r#"  view.nativeInput(target, .scrolldragstart)
-}
-"#];
+            self.owner.scroll_drag_start => [include_str!("../../../scroll/DragStart.swift")];
             self.owner.scroll_drag_end && !self.snap => [r#"extension SessionView {
   @objc func scrollViewWillEndDragging(
     _ scroll: UIScrollView, withVelocity velocity: CGPoint,

@@ -12,6 +12,9 @@ pub(super) fn uses_show_picker(plan: &Plan) -> bool {
     exact_core_plan::any_command(plan, |name, _| name == "showPicker")
 }
 
+pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
+    "scrolldragend requires a standalone UIKit app. Use scrollend when movement stops.";
+
 type Refusal = (&'static str, &'static str);
 
 /// The build, iOS check and resident preflight share the limits of each session.
@@ -58,7 +61,7 @@ pub(super) fn select(
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
     reject_if!(limited && crate::selection::scroll_drag_end(plan) => (
         "handlers.event.scrolldragend",
-        "scrolldragend requires a standalone UIKit app. Use scrollend when movement stops.",
+        SCROLL_DRAG_END_REFUSAL,
     ));
     reject_if!(limited && exact_core_plan::scroll_drags(plan) => (
         "handlers.event.scrolldragstart",

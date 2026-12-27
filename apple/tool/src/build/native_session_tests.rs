@@ -835,6 +835,20 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
 }
 
 #[test]
+fn embedded_hosts_refuse_scroll_drag_release() {
+    let plan = plan("scroll height=80 scrolldragend=go:\n      text \"A\"");
+    let error = host_without("")
+        .emit(&plan)
+        .err()
+        .expect("the embedded host cannot deliver drag release")
+        .to_string();
+    assert!(
+        error.contains("scrolldragend") && error.contains("scrollend"),
+        "{error}"
+    );
+}
+
+#[test]
 fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
     let plan = plan(r#"text "Page" accessibilityfocuschange=over"#);
     let error = host_without("")

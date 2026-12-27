@@ -855,8 +855,11 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if notification != nil {
       if macosHasSnap && snapAxis != 0 { snapSwipe = MacSnapSwipe(self) }
       lineWheel?.stop()
-      if endsByTimer { handleDidLiveScroll(nil) }
-      startMacScrollDrag(self, event)
+      if endsByTimer {
+        handleDidLiveScroll(nil)
+      } else {
+        startMacScrollDrag(self, event)
+      }
     }
   }
 
