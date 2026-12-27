@@ -56,7 +56,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private(set) var presented: [UInt32: Presentation] = [:]
   private var nextSeq: UInt64 = 0, nextTransition: UInt64 = 0
   private typealias PendingShow = (
-    opener: SheetOpener?, generation: UInt32, animated: Bool, seq: UInt64
+    opener: SheetOpener?, generation: UInt32, animated: Bool, seq: UInt64, modal: Bool
   )
   private typealias DismissEntry = (
     epoch: UInt64, controller: () -> UIViewController?, ownsCloseTargets: Bool, maxSeq: UInt64
@@ -201,6 +201,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
+    endPanel(id)
     actionSheetOpeners[id] = nil
     dialogMenuChanged(self)
     (controllers[id] as? ContentController)?.opener = nil
@@ -304,7 +305,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         #if DEVELOPMENT
           checks += 1
         #endif
-        guard let dialog = row(node) else {
+        guard let dialog = declaredDialog(node) else {
           if code == 2, let host, closeHeaderSearch(host, node) { continue }
           #if DEVELOPMENT
             host?.refuse("Command target \(node) is not a dialog in the applied revision")
@@ -319,7 +320,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         if code == 1 || code == 4 || code == 6 && pendingShows[node] == nil && !stands(node) {
           if stands(node) { continue }
           if code == 1 && !beforeModal(node) { return true }
-          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }
+          show(node, invoker: source == 0 ? nil : source, invokerGen: mount, modal: code == 1)
         } else {
           removePendingShow(node)
           if stands(node) { close(node, timing: .afterPostedTurn) }
@@ -371,7 +372,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       && dismissEpochs.values.allSatisfy { $0.controller()?.presentingViewController == nil }
   }
   init(_ host: SessionView) { self.host = host }
-  func row(_ id: UInt32) -> ExactSceneDialog? {
+  func declaredDialog(_ id: UInt32) -> ExactSceneDialog? {
     let dialog: ExactSceneDialog? = host?.snapshot?.row(id, .dialog)
     return dialog?.commanded == 0 ? nil : dialog
   }
@@ -444,6 +445,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
 
   class ContentController: UIViewController, UIGestureRecognizerDelegate {
+    var modalPanel = false
     var opener: SheetOpener?
     var lastLayout: (CGSize, UIEdgeInsets)?
     var report: ((ContentController, Bool) -> Void)?
@@ -626,6 +628,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       return alert
     }
     let controller = dialogController(r)
+    controller.modalPanel = r.kind == 1 && declaredDialog(id)?.kind == 3
     // Only a surface on the box itself selects document placement.
     let paint: ExactScenePaint? = s.row(id, .paint)
     let painted =
@@ -923,9 +926,20 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func show(
     _ id: UInt32, invoker: UInt32? = nil, invokerGen: UInt32? = nil, animated: Bool? = nil,
-    fromQueue: Bool = false
+    fromQueue: Bool = false, modal: Bool = false
   ) {
     reconcilePresented()
+    let asSheet = fromQueue ? pendingShows[id]?.modal == true : modal
+    if !stands(id), declaredDialog(id)?.kind == 3 {
+      guard beginPanel(id, modal: asSheet) else { return removePendingShow(id) }
+      if (controllers[id] as? ContentController)?.modalPanel != asSheet {
+        removeController(id)
+        refresh(replaced: [])
+      }
+    }
+    defer {
+      if asSheet && presented[id] == nil { endPanel(id) }
+    }
     let requestedAnimated = animated ?? UIView.areAnimationsEnabled
     guard var controller = controllers[id],
       !(controller.viewIfLoaded is Banner && stands(id)),
@@ -951,13 +965,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     func queueShow() {
       let generation = presentedTarget.target.generation
       if !fromQueue, let queued = pendingShows[id], queued.generation == generation {
-        pendingShows[id] = (opener, generation, requestedAnimated, queued.seq)
+        pendingShows[id] = (opener, generation, requestedAnimated, queued.seq, asSheet)
         return
       }
       nextTransition += 1
       let seq = nextTransition
       if pendingShows[id] == nil { pendingShowOrder.append(id) }
-      pendingShows[id] = (opener, generation, requestedAnimated, seq)
+      pendingShows[id] = (opener, generation, requestedAnimated, seq, asSheet)
       retryPresentation(controller, from: owner) { [weak self] in
         if self?.pendingShows[id]?.seq == seq { self?.retryPendingShows() }
       }
@@ -1192,6 +1206,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let target = presented.removeValue(forKey: id)
     dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)
     if let target {
+      endPanel(id)
       dialogMenuChanged(self)
       reportStack()
       postClosedTargets([target], timing: timing, barrierSeq: target.seq)
@@ -1247,7 +1262,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     guard let captured = s.nativeTarget(id) else { return false }
     host.nativeInput(captured, .activate, value: value)
     switch i.command {
-    case 1, 4: show(i.target, invoker: opener ?? id)
+    case 1, 4: show(i.target, invoker: opener ?? id, modal: i.command == 1)
     case 2, 5:
       removePendingShow(i.target)
       if controllers[i.target].map(isRetiring) != true { close(i.target) }

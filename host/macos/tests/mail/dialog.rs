@@ -220,3 +220,14 @@ fn sheet_return() {
         );
     }
 }
+
+#[test]
+#[ignore = "opens one dialog as a sheet and as a popover under an inert parent"]
+fn modal_popover() {
+    exercise_list_fixture(
+        false,
+        "ModalPopover",
+        include_str!("../../../../apple/tool/tests/dialog_access/modal-popover.contract"),
+        include_str!("ModalPopover.swift"),
+    );
+}

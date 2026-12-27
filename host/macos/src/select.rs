@@ -233,6 +233,7 @@ selection_flags! {
         text_language: true from exact_core_plan::text_language(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
+        modal_panels: true from selection::modal_panels(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,

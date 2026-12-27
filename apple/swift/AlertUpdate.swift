@@ -1,6 +1,28 @@
 import UIKit
 
+@MainActor private func dialogPanelMode(_ host: (some UIView)?, _ id: UInt32, _ modal: Bool?)
+  -> Bool
+{
+  modal != nil
+}
+
 extension DialogHost {
+  func row(_ id: UInt32) -> ExactSceneDialog? {
+    var dialog = declaredDialog(id)
+    if dialog?.kind == 3, dialogPanelMode(host, id, nil) { dialog?.kind = 1 }
+    return dialog
+  }
+
+  func endPanel(_ id: UInt32) {
+    if declaredDialog(id)?.kind == 3 || host?.snapshot?.node(id) == nil {
+      _ = dialogPanelMode(host, id, false)
+    }
+  }
+
+  func beginPanel(_ id: UInt32, modal: Bool) -> Bool {
+    dialogPanelMode(host, id, modal)
+  }
+
   func alertActions(_ id: UInt32) -> [ExactSceneDialogPart] { parts(id).filter { $0.part == 4 } }
 
   /// The system's own word for Cancel, in the person's language.

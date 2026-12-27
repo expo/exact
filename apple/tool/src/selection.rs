@@ -1220,6 +1220,15 @@ pub fn line_room(plan: &Plan) -> bool {
 
 pub use exact_core_plan::needs_dialogs as alerts;
 
+pub fn modal_panels(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        has_prop(plan, &node, PropId::Popover)
+            && node_props(plan, &node).any(|b| {
+                b.id == PropId::SemanticTag as u16 && names_role(plan, b.expr, &["dialog"])
+            })
+    })
+}
+
 pub fn dialog_sheet(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         let props = || node_props(plan, &node);

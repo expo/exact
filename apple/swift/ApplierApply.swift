@@ -1,6 +1,52 @@
 import UIKit
 
 extension SessionView {
+  func applyInputGates(
+    _ gates: Set<UInt32>, _ snapshot: Snapshot, _ effectiveInert: @escaping (UInt32) -> Bool,
+    _ inputInert: (UInt32) -> Bool
+  ) {
+    for id in gates {
+      guard let view = views[id], let n = snapshot.node(id) else { continue }
+      if nativeSearchField(view) {
+        applySearchGate(view, snapshot, n)
+        continue
+      }
+      applyScrollIndicators(view, n)
+      worked("gates", id)
+      let enabled = !inputInert(id) && n.flags & SceneFlag.disabled == 0
+      #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
+        if !enabled { cancelFieldChange(id) }
+      #endif
+      #if HOVER
+        let interactive = enabled && acceptsPointerInput(view, n)
+      #else
+        var interactive = enabled && !isNonInteractiveTextView(view)
+        #if FIELD
+          if view is UITextField { interactive = enabled && n.flags & SceneFlag.editable != 0 }
+        #endif
+      #endif
+      if view.isUserInteractionEnabled != interactive {
+        view.isUserInteractionEnabled = interactive
+      }
+      if let control = view as? UIControl, control.isEnabled != enabled {
+        control.isEnabled = enabled
+      }
+      applyTextAreaGate(self, view, enabled: enabled, node: n)
+      applyTextSelection(self, id, view, enabled)
+      applyKeySurface(self, view, n, enabled: enabled)
+      let inertValue = chromeReadoutInert(self, id, snapshot) ?? effectiveInert(id)
+      #if ACCESSIBILITY_HIDDEN
+        projectHidden(id, { chromeReadoutInert(self, $0, snapshot) ?? effectiveInert($0) })
+      #else
+        if view.accessibilityElementsHidden != inertValue {
+          view.accessibilityElementsHidden = inertValue
+        }
+      #endif
+      syncAccess(view, id, n, snapshot, inert: inertValue)
+      vectorAccessibilitySeed(view)
+    }
+  }
+
   @discardableResult
   func apply(_ revision: Revision) throws -> [UInt32] {
     #if REPORTS
@@ -713,50 +759,7 @@ extension SessionView {
         #endif
       }
     #endif
-    for id in gates {
-      guard let view = views[id], let n = snapshot.node(id) else { continue }
-      if nativeSearchField(view) {
-        applySearchGate(view, snapshot, n)
-        continue
-      }
-      applyScrollIndicators(view, n)
-      worked("gates", id)
-      let enabled = !inputInert(id) && n.flags & SceneFlag.disabled == 0
-      #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
-        if !enabled { cancelFieldChange(id) }
-      #endif
-      #if HOVER
-        let interactive = enabled && acceptsPointerInput(view, n)
-      #else
-        let interactive = enabled && !isNonInteractiveTextView(view)
-      #endif
-      if view.isUserInteractionEnabled != interactive {
-        view.isUserInteractionEnabled = interactive
-      }
-      if let control = view as? UIControl, control.isEnabled != enabled {
-        control.isEnabled = enabled
-      }
-      #if FIELD && !HOVER
-        if view is UITextField {
-          let fieldOn = enabled && n.flags & SceneFlag.editable != 0
-          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }
-        }
-      #endif
-      applyTextAreaGate(self, view, enabled: enabled, node: n)
-      applyTextSelection(self, id, view, enabled)
-      applyKeySurface(self, view, n, enabled: enabled)
-      let readoutHidden = chromeReadoutInert(self, id, snapshot)
-      let inertValue = readoutHidden ?? effectiveInert(id)
-      #if ACCESSIBILITY_HIDDEN
-        projectHidden(id, { chromeReadoutInert(self, $0, snapshot) ?? effectiveInert($0) })
-      #else
-        if inertValue || accessCustom.contains(id) || readoutHidden != nil {
-          view.accessibilityElementsHidden = inertValue
-        }
-      #endif
-      syncAccess(view, id, n, snapshot, inert: inertValue)
-      vectorAccessibilitySeed(view)
-    }
+    applyInputGates(gates, snapshot, effectiveInert, inputInert)
     #if NAV_CHROME
       let coverage =
         whole

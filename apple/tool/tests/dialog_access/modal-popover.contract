@@ -1,0 +1,20 @@
+component App:
+  state count = 0
+  action modal:
+    showModal("review")
+  action popover:
+    showPopover("review")
+  action accept:
+    count = count + 1
+    close("review")
+  view:
+    column padding=60 gap=12 width="100%" height="100%":
+      button "Modal" press=modal testId="modal"
+      button "Popover" press=popover testId="popover"
+      text `Accepted ${count}` testId="count"
+      column inert=true:
+        dialog id="review" testId="review" popover="manual" aria-label="Review" width=280 height=220:
+          column padding=20 gap=12:
+            button "Accept" press=accept testId="accept"
+            column inert=true:
+              button "Blocked" press=accept testId="blocked"
