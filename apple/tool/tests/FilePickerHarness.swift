@@ -32,6 +32,9 @@ for i in 0..<2 {
   let saved = try Data(contentsOf: selection.directory.appendingPathComponent(String(i)))
   precondition(saved == data)
 }
+let limit = 1 << 53
+precondition((try? PickedFiles.Part.checkedSize(limit - 1)) == limit - 1)
+precondition((try? PickedFiles.Part.checkedSize(limit)) == nil)
 let link = root.appendingPathComponent("link")
 try manager.createSymbolicLink(at: link, withDestinationURL: source)
 for urls in [
