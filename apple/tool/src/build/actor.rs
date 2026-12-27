@@ -1,4 +1,4 @@
-//! Standalone products link the selected source into a private development archive.
+//! Standalone products link the selected source into a private archive.
 use super::{app_bytecode, BuildAction, Failure, Options, Product};
 use exact_apple_stamp::SdkTarget;
 use exact_op::{Outcome, Request};
@@ -31,7 +31,11 @@ pub fn link(request: &Request) -> super::Result<Outcome> {
         .string("out")
         .map(|p| request.cwd.join(p))
         .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(sdk.as_str()));
-    let options = Options::development(simulator);
+    let options = if request.flag("release") {
+        Options::release(simulator)
+    } else {
+        Options::development(simulator)
+    };
     let product = options.link_standalone(
         "actor",
         &request.cwd.join("app.contract"),

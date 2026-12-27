@@ -178,7 +178,7 @@ pub(super) fn admit(
             app_dir,
             has_canvas,
             has_world,
-            (origin.is_none() && (has_canvas || has_world)).then_some(manifest),
+            (origin.is_none() && has_canvas).then_some(manifest),
             refusals,
             &check,
         )?;

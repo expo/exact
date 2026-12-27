@@ -672,8 +672,10 @@ overflow-world = {{ path = {:?} }}
         (&worlds, &Default::default()),
         target,
         &out,
-        true,
-        false,
+        ArchiveOptions {
+            debug_info: true,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -743,6 +745,8 @@ return 0;
             "MetalPerformanceShaders",
             "-framework",
             "CoreGraphics",
+            "-framework",
+            "IOSurface",
             "-framework",
             "QuartzCore",
             "-framework",
@@ -1064,4 +1068,52 @@ fn every_world_unwinds_and_only_a_macos_release_enables_fat_lto() {
     assert!(mac_rel.contains(&"profile.release.debug=\"line-tables-only\""));
     assert!(mac_rel.contains(&"profile.release.strip=false"));
     assert!(mac_rel.contains(&"profile.release.lto=\"fat\""));
+}
+
+#[test]
+fn a_save_reuses_unchanged_cargo_inputs_and_replaces_changed_shaders() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let dir = tempfile::tempdir().unwrap();
+    let generated = dir.path();
+    let linked = generated.join("world-link");
+    let worlds = BTreeMap::from([("meter".into(), "meter_view::Meter".into())]);
+    let shader = surface::shader_file(0);
+    let files = [
+        "Cargo.toml",
+        "lib.rs",
+        surface::FONTS,
+        &shader,
+        "game.shaders",
+    ];
+    let save = || {
+        stable_table(
+            generated,
+            &linked,
+            &worlds,
+            std::iter::once("game.shaders".into()),
+        )
+        .unwrap();
+    };
+    for file in files {
+        fs::write(generated.join(file), "original").unwrap();
+    }
+    save();
+    let past = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for file in files {
+        fs::File::open(linked.join(file))
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+        fs::write(generated.join(file), "original").unwrap();
+    }
+    save();
+    for file in files {
+        assert_eq!(
+            fs::metadata(linked.join(file)).unwrap().modified().unwrap(),
+            past
+        );
+    }
+    fs::write(generated.join(&shader), "changed").unwrap();
+    save();
+    assert_eq!(fs::read(linked.join(shader)).unwrap(), b"changed");
 }

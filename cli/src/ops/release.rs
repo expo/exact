@@ -516,6 +516,27 @@ pub fn build(request: &Request) -> Outcome {
     outcome
 }
 
+/// Only providers selected for iOS need the app's own Swift link. A package
+/// used on another platform must leave the build of a game unchanged.
+fn draws_with_providers(request: &Request, manifest: &contract::Manifest) -> bool {
+    use exact_apple_tool::build::native_views::local;
+    if !manifest.draws_in_rust()
+        || manifest.json.get("packages").is_none()
+        || request.flag("release") && request.string("sdk") != Some("simulator")
+        || request.string("host-pack").is_some()
+        || request.flag("allow-unpinned-host-pack")
+        || request.flag("export-host-pack")
+        || request.string("store-input").is_some()
+        || request.string("profile").is_some_and(|p| p != "direct")
+        || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+    {
+        return false;
+    }
+    let path = request.cwd.join("app.contract");
+    matches!(contract::compile_path_ported_for_target(&path, "ios"),
+        Ok(contract::PortCompiled::Ordinary(plan, _)) if local::has_calls(&plan) || local::has_views(&plan))
+}
+
 fn build_admitted(request: &Request) -> Outcome {
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
@@ -538,7 +559,11 @@ fn build_admitted(request: &Request) -> Outcome {
     }
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
-        || host_str == "ios" && !release && exact_apple_tool::build::keeps_secrets(&request.cwd);
+        || host_str == "ios"
+            && (!release && exact_apple_tool::build::keeps_secrets(&request.cwd)
+                || manifest
+                    .as_ref()
+                    .is_ok_and(|m| draws_with_providers(request, m)));
     if standalone {
         let mut target = request.clone();
         target.host = Some(host_str);
@@ -547,7 +572,7 @@ fn build_admitted(request: &Request) -> Outcome {
             return Outcome::refused(checked.findings);
         }
         if host_str == "ios" {
-            let mut result = if cfg!(windows) && !release {
+            let mut result = if cfg!(windows) {
                 match exact_apple_stamp::classify::standalone_plan(request) {
                     Err(why) => {
                         let title = "Correct the standalone build options and retry";

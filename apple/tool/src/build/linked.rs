@@ -161,8 +161,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         probe,
         selected_inputs,
         app_worlds,
-        // Only an app with `worlds` has surfaces, and it is refused below.
-        given: _,
+        world_archive,
         two_contacts,
         delivery_json,
         auth,
@@ -175,7 +174,8 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         piece,
     } = ctx;
     let further = Further {
-        canvas: canvas_product.is_some() || !app_worlds.is_empty(),
+        canvas: canvas_product.is_some()
+            || !app_worlds.is_empty() && (world_archive.is_none() || !own.packages.selected()),
         served: origin.is_some() || auth.is_some() || !own.is_core(),
         share: share_code.is_some(),
         delivery: delivery_json.is_some(),
@@ -185,6 +185,9 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         return Err(format!("an app with {part} is linked for each build").into());
     }
     let mut inputs = Digests::new();
+    if let Some(archive) = world_archive {
+        inputs.insert("the Rust drawing".into(), file_digest(archive)?);
+    }
     let settings = (
         (
             app, app_dir, out, bundle, executable, names, identifier, versions,

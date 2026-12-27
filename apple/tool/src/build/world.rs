@@ -121,19 +121,26 @@ pub(super) fn attach(
     }
 }
 
-pub(super) fn link_if_selected(
-    root: &Path,
-    app_dir: &Path,
+/// Build and audit the object before deciding whether the executable still fits.
+pub(super) fn prepare(
+    app: &Path,
     worlds: (&BTreeMap<String, String>, &surface::Given),
-    simulator: bool,
     out: &Path,
-    args: &mut Vec<String>,
-) -> Result<()> {
-    return_if!(worlds.0.is_empty() => Ok(()));
-    let rust_target = catalogue::target(simulator);
-    let world_archive =
-        build_archive_with_options(root, app_dir, worlds, rust_target, out, false, false)?;
-    args.push(world_archive.display().to_string());
+    target: Option<&str>,
+    keep: bool,
+) -> Result<Option<PathBuf>> {
+    let Some(target) = target.filter(|_| !worlds.0.is_empty()) else {
+        return Ok(None);
+    };
+    let options = ArchiveOptions {
+        keep,
+        ..Default::default()
+    };
+    build_archive_with_options(&root(), app, worlds, target, out, options).map(Some)
+}
+
+pub(super) fn link(archive: &Path, args: &mut Vec<String>) {
+    args.push(archive.display().to_string());
     args.extend(swift_args(
         "-framework",
         [
@@ -146,7 +153,6 @@ pub(super) fn link_if_selected(
             "CoreFoundation",
         ],
     ));
-    Ok(())
 }
 
 /// Scene nodes can be repeated or renumbered. Each keeps its canvas declaration's site.
@@ -773,15 +779,58 @@ fn world_release_cargo_configs(target: &str, debug_info: bool) -> &'static [&'st
     }
 }
 
+/// Baking writes the table, fonts and shader bundles on every save. Keep
+/// unchanged inputs at their old write times so Cargo can skip the final LTO.
+fn stable_table(
+    generated: &Path,
+    dir: &Path,
+    worlds: &BTreeMap<String, String>,
+    bundles: impl Iterator<Item = String>,
+) -> Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let lock = generated.join(surface::APP_LOCK);
+    if lock.is_file() {
+        surface::refresh_lock(&lock, dir)?;
+    }
+    let mut sources = vec!["Cargo.toml".to_owned(), "lib.rs".to_owned()];
+    if surface::has_drawer(worlds) {
+        sources.push(surface::FONTS.to_owned());
+        for (index, row) in worlds.values().enumerate() {
+            if surface::drawer(row).is_some() {
+                sources.push(surface::shader_file(index));
+            }
+        }
+    }
+    for name in sources.into_iter().chain(bundles) {
+        let path = dir.join(&name);
+        let bytes = fs::read(generated.join(name))?;
+        if !fs::read(&path).is_ok_and(|old| old == bytes) {
+            fs::write(path, bytes)?;
+        }
+    }
+    Ok(dir.join("Cargo.toml"))
+}
+
+#[derive(Default)]
+pub(super) struct ArchiveOptions {
+    pub debug_info: bool,
+    pub snapshot_capture: bool,
+    pub keep: bool,
+}
+
 pub(super) fn build_archive_with_options(
     root: &Path,
     app_dir: &Path,
     (worlds, given): (&BTreeMap<String, String>, &surface::Given),
     target: &str,
     out_dir: &Path,
-    debug_info: bool,
-    snapshot_capture: bool,
+    options: ArchiveOptions,
 ) -> Result<PathBuf> {
+    let ArchiveOptions {
+        debug_info,
+        snapshot_capture,
+        keep,
+    } = options;
     let (manifest, world_dirs) = table_crate_with_dirs(root, app_dir, worlds, out_dir)?;
     let crate_dir = manifest.parent().unwrap();
     let (baked, baked_assets, mut verified_bundles) =
@@ -827,6 +876,12 @@ pub(super) fn build_archive_with_options(
         std::env::var("RUSTFLAGS").ok().as_deref(),
         &extra_flags,
     );
+    let manifest = if keep {
+        let bundles = baked.into_values().chain(baked_assets.into_values());
+        stable_table(crate_dir, &out_dir.join("world-link"), worlds, bundles)?
+    } else {
+        manifest
+    };
     let manifest_str = manifest.display().to_string();
     let mut cargo_args = strings(&[
         "build",
