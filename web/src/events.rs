@@ -630,9 +630,11 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
 
 /// Whether a text that reports its selection can draw tables.
 pub(crate) fn selects_tables(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| dataset_mentions(plan, &b, "markdown-tables"))
+    plan.nodes.iter().any(|node| {
+        handles(plan, &node, EventKind::Selectionchange)
+            && (node.bindings.iter())
+                .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-tables"))
+    })
 }
 
 /// Whether the plan has a `select multiple`. One on another route counts: a page can open that

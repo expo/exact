@@ -35,7 +35,8 @@ function readerText(node,range){
   for(const [i,line] of lines.entries()){
     const before=document.createRange();
     before.setStart(part,0);before.setEndBefore(line);
-    if(i||before.toString())line.prepend('\n');
+    // A block of code before a table ends with a line break of its own.
+    if(i&&!line.matches('thead *')||/[^\n]$/.test(before.toString()))line.prepend('\n');
   }
   return part.textContent;
 }/*}else{*//*}tables*/

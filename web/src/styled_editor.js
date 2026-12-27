@@ -41,7 +41,7 @@ function editorRuns(field){
     last=b;
   }
   literal(source.length);
-  if(!runs.length)return plain();
+  if(!runs.length&&!indents.length)return plain();
   field._lines=lines;
   field._pairs=pairs;field._indents=indents;return runs;
 }
@@ -57,9 +57,9 @@ function editorLines(source,paragraphs,content,limit,hidden){
     while(at<to){
       const from=at;
       at=source.indexOf('\n',at)+1||source.length+1;
-      const mark=from<limit&&source.slice(from,at).match(/^((?:[ \t]{0,3}>)*)[ \t]{0,3}>[ \t]*(?=\r?\n?$)/);
-      if(mark)hidden.push([from,from+mark[0].length,from+mark[1].length]);
-      lines.push(mark?[at,'body',mark[0].split('>').length-1]:[at]);
+      const [marks]=from<limit&&source.slice(from,at).match(/^ {0,3}>(?: {0,4}>)*[ \t]*(?=\r?\n?$)/)||[];
+      if(marks)hidden.push([from,from+marks.length,from+marks.replace(/ *>[ \t]*$/,'').length]);
+      lines.push(marks?[at,'body',marks.split('>').length-1]:[at]);
     }
   }
   for(const [i,p] of paragraphs.entries()){

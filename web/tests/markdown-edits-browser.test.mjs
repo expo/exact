@@ -156,6 +156,11 @@ test.each(engines)('%s: a quoted line without text shows its bars in place of it
     const edges=await field.evaluate(n=>[...n.children].slice(0,3).map(line=>line.getBoundingClientRect()).map(b=>[b.top,b.bottom]));
     expect([edges[1][0],edges[2][0]]).toEqual([edges[0][1],edges[1][1]]);
     expect(edges[1][1]-edges[1][0]).toBe(edges[0][1]-edges[0][0]);
+    // A field can hold nothing else.
+    for(const [value,bars] of [['>','1'],['> > ','2'],['>    >','2']]){
+      await put(field,value,0);
+      expect(await lines(),value).toEqual([[bars,'',true]]);
+    }
     // Source in a block of code keeps its sign.
     await put(field,'```\n>\n```',0);
     expect((await lines())[1]).toEqual([null,'>\n',false]);
@@ -163,6 +168,8 @@ test.each(engines)('%s: a quoted line without text shows its bars in place of it
       ['> a\n>\n> b',5,['c'],['> a\n>c\n> b',6,6]],
       ['> a\n>\n> b',5,['Backspace'],['> a\n\n> b',4,4]],
       ['> a\n> > \n> b',8,['Backspace'],['> a\n>\n> b',5,5]],
+      ['> > ',4,['Backspace'],['>',1,1]],
+      ['>',1,['c'],['>c',2,2]],
       ['> a\n>\n> b',3,['Delete'],['> a\n> b',3,3]],
       ['> a\n>\n> b',8,['Backspace'],['> a\n> b',4,4]],
       ['> a\n>\n> b',3,['ArrowDown','c'],['> a\n>c\n> b',6,6]],
@@ -177,7 +184,7 @@ test.each(engines)('%s: a quoted line without text shows its bars in place of it
 test.each(engines)('%s: a selection across a table reads as its copied text',engine=>
   withPage(engine,notes,async page=>{
     const field=await editor(page),table=page.getByTestId('table');
-    await put(field,'Before\n\n| a one | b |\n|---|---|\n| c | **d** x |\n| e | f |\nafter it\n\nlast',0);
+    await put(field,'Before\n\n| a one | b |\n|---|---|\n| c | **d** x |\n| e | f |\nafter it\n\nlast\n\n```\ncode\n\n```\n| g |\n|---|',0);
     await table.locator('td').first().waitFor();
     for(const [from,i,to,j,text] of [
       ['a one',2,'b',1,'one\tb'],
@@ -187,6 +194,8 @@ test.each(engines)('%s: a selection across a table reads as its copied text',eng
       ['Before',3,'a one',3,'ore\na o'],
       ['a one',0,'a one',3,'a o'],
       ['b',0,'last',2,'b\nc\td x\ne\tf\nafter it\n\nla'],
+      // The block of code ends with a line break.
+      ['code',0,'g',1,'code\ng'],
     ])for(const backward of [false,true]){
       const own=await table.evaluate((n,[from,i,to,j,backward])=>{
         const texts=document.createTreeWalker(n,NodeFilter.SHOW_TEXT),found=[];
@@ -263,7 +272,9 @@ test.each(engines)('%s: a saved range is checked against the live text and repla
     const count=()=>page.getByTestId('ticks').textContent().then(Number);
     async function save(name,value,start,end){
       const field=page.getByLabel(name);
-      await put(field,value,start,start);
+      // Another selection first, so that `latest` cannot show an earlier range.
+      await put(field,value,value.length);
+      await shows('latest',value.length+'-'+value.length);
       await field.evaluate((n,[a,b])=>n.setSelectionRange(a,b),[start,end]);
       await shows('latest',start+'-'+end);
       await press('Save');
