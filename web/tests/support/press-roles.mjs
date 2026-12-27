@@ -210,13 +210,32 @@ export function registerPressRoles(publish, visit, build) {
     try {
       await visit(html, check, undefined, host);
       if (!host && !dev) for (const [from, to] of [
-        ['selects=true', 'selects=false'], ['(selects||before!==null&&text!==before)&&', ''], ['e.detail===1&&', ''],
+        ['selects=true', 'selects=false'], ['selects=false', 'selects=true'], ['e.detail===1&&', ''],
       ]) {
         const seeded = visit(once(html, from, to), check);
         expect(await seeded.then(() => 'accepted', () => 'refused'), from).toBe('refused');
       }
     } finally {
       await host?.close();
+    }
+  }, 60000);
+
+  test('Shift can select the same letters on the other side of the anchor in Firefox', async () => {
+    const html = publish('widget-same-text', table.replace('Ada Lind', 'aaaaaa'), false);
+    const host = await suiteBrowser('firefox');
+    try {
+      await visit(html, async (page, url) => {
+        await page.goto(url.href);
+        const name = page.getByText('aaaaaa');
+        await page.getByTestId('ada').focus();
+        await name.evaluate(({firstChild: text}) => getSelection().setBaseAndExtent(text, 3, text, 6));
+        await name.click({modifiers: ['Shift'], position: {x: 1, y: 5}});
+        expect(await page.evaluate(() => [String(getSelection()), getSelection().focusOffset])).toEqual(['aaa', 0]);
+        await name.click();
+        expect(await page.getByTestId('log').textContent()).toBe('O');
+      }, undefined, host);
+    } finally {
+      await host.close();
     }
   }, 60000);
 
