@@ -338,7 +338,7 @@ impl Surface {
     fn build(&mut self, cx: &Rc<ffi::Context>) -> Result<(), ffi::Error> {
         let config = self
             .native
-            .configuration(cx, self.size, self.format, self.convert)?;
+            .configuration(cx, self.size, self.format, self.convert, None)?;
         self.replace(cx, self.size, &config)
     }
 
@@ -538,7 +538,12 @@ impl<M: Mode> GraphicsQueue<M> {
         }
     }
 
-    fn rebuild_surface(&mut self, id: SurfaceId, size: Size) -> Result<(), ffi::Error> {
+    fn rebuild_surface(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        follow_window: bool,
+    ) -> Result<(), ffi::Error> {
         let s = self
             .surfaces
             .get_mut(&id.0)
@@ -546,9 +551,18 @@ impl<M: Mode> GraphicsQueue<M> {
         if s.status == SurfaceStatus::Lost {
             return Err(R::ERROR_SURFACE_LOST_KHR.into());
         }
+        // Android can report the active chain's buffer extent until its replacement
+        // sets the new dimensions. Undo the old chain's axis swap to compare view sizes.
+        let previous = if follow_window && self.cx.platform() == Some(SurfacePlatform::Android) {
+            s.chain
+                .as_ref()
+                .map(|chain| chain.rotation.chain_extent(chain.extent))
+        } else {
+            None
+        };
         let config = s
             .native
-            .configuration(&self.cx, size, s.format, s.convert)?;
+            .configuration(&self.cx, size, s.format, s.convert, previous)?;
         if let Some(retired) = &mut s.retired {
             let until = Instant::now() + BOUND;
             self.cx.idle_until(until)?;
@@ -583,7 +597,7 @@ impl<M: Mode> GraphicsQueue<M> {
         {
             return Ok(());
         }
-        let result = self.rebuild_surface(id, size);
+        let result = self.rebuild_surface(id, size, follow_window);
         // A turned surface waits as a raced extent does: the next frame names the transform.
         if follow_window
             && matches!(
@@ -669,7 +683,7 @@ impl<M: Mode> GraphicsQueue<M> {
         }
         if s.chain.is_none() || matches!(s.status, SurfaceStatus::Rebuild) {
             let size = s.size;
-            self.rebuild_surface(SurfaceId(id), size)
+            self.rebuild_surface(SurfaceId(id), size, true)
                 .map_err(|e| ("rebuild", e))?;
         }
         let s = self.surfaces.get_mut(&id).unwrap();

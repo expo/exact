@@ -944,6 +944,7 @@ fn classify_plan(
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
+        ("reader_unlinked", unlinked_reader(plan)),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);

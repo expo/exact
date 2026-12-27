@@ -152,8 +152,8 @@ pub struct Sites {
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
-    /// First use of `compact` and `readable` in a `listStyle`, and of a section's prominent
-    /// heading (`strong`), for host admission.
+    /// First use of `compact` in a `listStyle`, and of a section's prominent heading (`strong`),
+    /// for host admission.
     pub list_looks: std::collections::BTreeMap<&'static str, Span>,
     /// First dialog bound to an item.
     pub dialog_bind: Option<Span>,

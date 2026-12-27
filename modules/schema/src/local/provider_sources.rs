@@ -206,6 +206,16 @@ pub(super) fn add_sources(
                 st.name
             ));
             vec![]
+        } else if let Some(group) = schema.slices[0]
+            .grants
+            .iter()
+            .find_map(|grant| match grant {
+                GrantSpec::Capability { name } if target != Target::Ios => install::group_id(name),
+                _ => None,
+            })
+        {
+            refusal = Some(format!("{} cannot sign for App Group {group}. Use the group on iOS or remove the group provider.",target.as_str()));
+            vec![]
         } else if let Some(reason) =
             starts_no_program(&schema.package_id, &schema.slices[0].grants, target)
         {

@@ -424,6 +424,8 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
+    pub reader: bool,
     pub reader_links: bool,
     pub reader_place: bool,
     pub mac_table: bool,
@@ -451,7 +453,7 @@ pub struct CoreArchivePlan {
     pub mac_focus: bool,
     pub mac_characters: bool,
     pub mac_text_export: bool,
-    pub mac_frames: bool,
+    pub document_commands: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
     pub geometry_observers: bool,
@@ -628,8 +630,8 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.uikit.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.uikit.shortcut_rows || plan.uikit.field_decorations || plan.inline_atoms) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, sounds, wakelock or orientationlock.".into());
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.uikit.field_decorations || plan.inline_atoms) =>
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
@@ -715,11 +717,12 @@ fn host_cfgs(
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
-        (mac && plan.mac_frames, "exact_mac_frames"),
+        (plan.document_commands, "exact_document_commands"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
-        (mac && plan.reader_links, "exact_reader_links"),
-        (mac && plan.reader_place, "exact_reader_place"),
+        (!mac && plan.reader, "exact_reader"),
+        (plan.reader_links, "exact_reader_links"),
+        (plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (
             mac && calls && plan.data_actor.is_empty(),
