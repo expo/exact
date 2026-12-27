@@ -55,7 +55,7 @@ extension ExactMacAppDelegate {
       until("a cleared log") { old == 0 || log().count < old }
     }
     func player() -> AVPlayer { (host.views[find("clip")!] as! SceneVideoView).player! }
-    func isTime(_ word: String) -> Bool { Double(word) != nil }
+    func isTime(_ word: String) -> Bool { Double(word) != nil || word.hasPrefix("from:") }
 
     let video = SceneVideoView(nodeId: 0)
     var moves: [Double] = []
@@ -113,7 +113,7 @@ extension ExactMacAppDelegate {
     expect(["length", "8"], "a loaded video")
     press("toggle")
     until("a video that plays") { log().count > 3 }
-    guard log().first == "play", log().dropFirst().allSatisfy(isTime) else {
+    guard log().prefix(2) == ["play", "from:0"], log().dropFirst().allSatisfy(isTime) else {
       fatalError("a start: \(log())")
     }
     // The person pauses with the system controls, which change the player itself. A stopped player

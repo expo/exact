@@ -1282,7 +1282,17 @@ fn only_controlled_content_and_named_font_editors_link_mac_growth() {
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
         assert_eq!(swift.contains("class MacGrowingArea:"), growing);
-        assert_eq!(swift.contains("defaultParagraphStyle"), growing, "{style}");
+        // Markdown reads the editor's alignment. Only growth sets the default line metrics.
+        assert_eq!(
+            swift.contains("defaultParagraphStyle = "),
+            growing,
+            "{style}"
+        );
+        assert_eq!(
+            swift.contains("defaultParagraphStyle"),
+            growing || style.contains("markdown"),
+            "{style}"
+        );
         if growing {
             assert!(selection.native_hints);
         }

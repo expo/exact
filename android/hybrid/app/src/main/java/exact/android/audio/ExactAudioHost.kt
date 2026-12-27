@@ -197,6 +197,9 @@ internal class ExactAudioHost(
                 if (PLAYER_REPORTS) reports?.arrives(sound.node)
             }
         }
+        if (PLAYER_REPORTS) player.setOnMediaTimeDiscontinuityListener { it, at ->
+            if (sound.player === it && at.mediaClockRate > 0f) reports?.starts(sound.node)
+        }
         player.setOnCompletionListener {
             if (sound.player === it) {
                 sound.started = false

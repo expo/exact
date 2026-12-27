@@ -358,8 +358,9 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
 // MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
 pub fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
+        // A computed placement is that of a selection action.
         b.is_prop(PropId::MenuPlacement)
-            && literal_string(plan, b.expr).is_none_or(|value| {
+            && literal_string(plan, b.expr).is_some_and(|value| {
                 value.split_whitespace().any(|word| {
                     !matches!(
                         word,
@@ -605,7 +606,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::textarea_dismissal;
 pub use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_core_plan::native_tables::uses_text_popover as text_popover;
-pub use exact_origin_state::time::{reads_region, reads_wall_clock};
+pub use exact_engine_origin::plan_reads_wall_clock as reads_wall_clock;
+pub use exact_origin_state::time::reads_region;
 pub use fields::{
     alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
     field_submit, field_without_value, growing_textarea, header_default, markdown_editor,

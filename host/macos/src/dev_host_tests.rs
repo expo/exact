@@ -11,6 +11,35 @@ fn select(state: &str, view: &str) -> SelectedPlan {
 }
 
 #[test]
+fn seeded_shared_development_host_links_no_playback_controls() {
+    let shared = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(shared.video && !shared.video_controls);
+    assert!(!shared.capabilities().contains("video_controls"));
+    let work = std::path::Path::new("/work");
+    let shared_sources = super::host_sources(&shared, work, false);
+    assert!(shared_sources
+        .iter()
+        .any(|p| p.ends_with("VideoView.swift")));
+    assert!(!shared_sources
+        .iter()
+        .any(|p| p.ends_with("VideoControls.swift")));
+    let shared_frameworks = super::frameworks(&shared);
+    assert!(shared_frameworks.iter().any(|f| f == "AVFoundation"));
+    assert!(!shared_frameworks.iter().any(|f| f == "AVKit"));
+    let (_, links) = emit_links(&shared);
+    assert!(
+        links.contains("func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}")
+    );
+    assert!(!links.contains("presentPlaybackControls"));
+}
+
+#[test]
+fn the_shared_development_host_has_the_services_menu() {
+    let shared = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(emit_links(&shared).1.contains("NSApp.servicesMenu"));
+}
+
+#[test]
 fn the_shared_host_restores_persisted_state() {
     let app = select(" persist", "text \"Saved {n}\"");
     assert!(app.capabilities().contains("core.root_settings"));

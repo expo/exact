@@ -296,8 +296,10 @@ internal object VideoPlaybackTest {
         clip.player.finishSeek(0)
         heard.expect("durationchange 60.0", "a loaded video")
         clip.row(PLAYING or TICKS)
+        clip.player.position = 40
+        clip.player.runs(1f)
         for (ms in listOf(250, 250, 500)) heard.strike(clip.player, ms)
-        heard.expect("play, timeupdate 0.25, timeupdate 0.5", "a playing video")
+        heard.expect("play, playing 0.04, timeupdate 0.25, timeupdate 0.5", "a playing video")
         clip.player.position = 600
         clip.row(PAUSED or TICKS)
         check(!heard.ticking) { "the clock of a paused video runs" }
