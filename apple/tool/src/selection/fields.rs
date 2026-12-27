@@ -7,6 +7,11 @@ use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId};
 
+pub(crate) fn suggestions(plan: &Plan) -> bool {
+    use exact_core_plan::{suggests, SuggestionKind};
+    suggests(plan, SuggestionKind::Text) || suggests(plan, SuggestionKind::Date)
+}
+
 /// Whether this Apple product needs date or time input.
 pub fn date_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     DatePickers::select(plan, canvas, all_controls).any()

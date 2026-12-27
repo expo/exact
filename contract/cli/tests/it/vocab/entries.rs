@@ -4,6 +4,19 @@
 use super::*;
 
 #[test]
+fn notification_settings_help_names_the_independent_choices() {
+    let help = stdout(&vocab(&["notificationSettings"]));
+    for term in [
+        "authorizationStatus",
+        "alertSetting",
+        "badgeSetting",
+        "without prompting",
+    ] {
+        assert!(help.contains(term), "{help}");
+    }
+}
+
+#[test]
 fn reminder_help_names_the_linux_host_limits() {
     let help = stdout(&vocab(&["scheduleLocal"]));
     for term in [

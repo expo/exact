@@ -185,6 +185,9 @@ pub(super) fn admit(
             &check,
         )?;
         own.packages
+            .check_widget_product(manifest)
+            .map_err(Failure::check)?;
+        own.packages
             .select_share_claim(&compiled.0, &manifest.json, origin.is_some())
             .map_err(Failure::check)?;
         if origin.as_ref().is_some_and(|o| o.account_files) {

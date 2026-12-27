@@ -298,7 +298,7 @@ impl StylePropId {
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
         if let MathPx(id, bits) = v {
-            return self.accepts_math_input() && id != 0 && f64::from_le_bytes(bits).is_finite();
+            return self.accepts_math_input() && id != 0 && !f64::from_le_bytes(bits).is_nan();
         }
         if let LengthRamp(id) = v {
             return self.font_relative_length() && named::valid_length(id);

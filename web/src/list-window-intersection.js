@@ -1,10 +1,11 @@
 // The rows of the list `id` that show at least `threshold` of their area (`scroll.visibleKeys`).
 // The tree reports a row that a turn or a scroll mounts, moves or reuses. The browser then reports
 // what shows after layout, all rows at once, and only that report changes the answer.
-function visibleRows(id,threshold){
+// `kind` is the declared type of a key. The compiler cannot compare it with a list whose id is computed.
+function visibleRows(id,threshold,kind/*development{*/,mismatch/*}else{*//*}development*/){
   /*item*/
   const watch={keys:null},rows=new Map(),shown=new Set(),flat=new Set();
-  let list=null,order=[];
+  let list=null,order=[]/*development{*/,warned=false/*}else{*//*}development*/;
   const answer=keys=>{
     if(JSON.stringify(keys)===JSON.stringify(watch.keys))return;
     watch.keys=keys;
@@ -18,10 +19,16 @@ function visibleRows(id,threshold){
     for(const {target,isIntersecting,intersectionRatio,boundingClientRect:{width,height}} of entries)
       if(isIntersecting&&width*height>0&&intersectionRatio>=least)shown.add(target);
       else shown.delete(target);
-    if(list)answer(order.filter(row=>shown.has(row)).map(row=>{
+    if(!list)return;
+    const keys=order.filter(row=>shown.has(row)).map(row=>{
       const key=windowItemKey(rows.get(row));
       return JSON.parse(key.slice(0,key.lastIndexOf(':')));
-    }));
+    }),fits=keys.filter(key=>typeof key===kind);
+    /*development{*/if(fits.length<keys.length&&!warned){
+      warned=true;
+      console.warn(mismatch);
+    }
+    /*}else{*//*}development*/answer(fits);
   },{threshold:least});
   const ask=node=>{seen.unobserve(node);seen.observe(node);};
   // A row without area has a ratio of one, so the browser does not report that a whole row lost
