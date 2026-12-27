@@ -631,6 +631,7 @@ pub(crate) fn session_state(plan: &Plan) -> bool {
         || crate::drawing::Drawings::any_surface(plan)
         || crate::window_mode::repaints(plan)
         || crate::app_data::esm::enabled(plan)
+        || enabled(plan) && sources::failures(plan).message
         || plan.router.is_some() && moving_stack(plan)
         || enabled(plan) && reached(plan).stack && reached(plan).depth
         || (plan.router.is_some()

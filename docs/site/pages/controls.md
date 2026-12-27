@@ -291,7 +291,9 @@ component App:
       text `You chose ${fruit}`
 ```
 
-The options can come from state or a `resource` through a `for`. Give an `option` a `value` when the field should hold something else than its text. A field with `type="password"` takes no `list`. The other hosts refuse `list` on a text field. Show a `button` for each suggestion below the field there.
+The options can come from state or a `resource` through a `for`. Give an `option` a `value` when the field should hold something else than its text. A field with `type="password"` takes no `list`.
+
+On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. The other hosts refuse `list` on all these fields and on a text field. Show a `button` for each suggestion below the field there.
 
 ## Edit a record field
 
@@ -429,7 +431,7 @@ component App:
           option f.label value=f.id selected=f.active
 ```
 
-Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
+Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. On the web, a `select` without `value` or `bind` starts at its first enabled option and keeps what a person chooses, also when the action changes something else. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
 
 `exact check` refuses `select multiple` on every host but the web. There, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
 

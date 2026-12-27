@@ -95,9 +95,9 @@ export async function fixtureReady(page, fixture, signal) {
 
 // Type-ahead uses Chromium's native input and change path on either desktop theme.
 // Sample the offered choice before an Exact listener can repair it.
-export async function selectByTyping(evaluate, send, letter, value, label) {
+export async function selectByTyping(evaluate, send, letter, value, label, selector = 'select') {
   await evaluate(`{
-    const select = document.querySelector('select');
+    const select = document.querySelector(${JSON.stringify(selector)});
     globalThis.selectInput = null;
     const capture = event => {
       if (event.target !== select) return;

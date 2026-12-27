@@ -859,7 +859,7 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        for (site, range) in [(sites.slider_marks, true), (sites.text_suggestions, false)] {
+        for (site, range) in [(sites.slider_marks, true), (sites.field_suggestions, false)] {
             errors.extend(
                 site.and_then(|span| {
                     crate::module_targets::suggestions_refusal(target, range, span)
