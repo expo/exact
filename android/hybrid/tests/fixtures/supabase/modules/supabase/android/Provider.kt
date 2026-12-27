@@ -122,6 +122,10 @@ suspend fun uploadPhoto(context: ExactModuleContext, login: String, photo: Strin
 suspend fun listPhotos(context: ExactModuleContext, login: String): List<String> =
     context.request(login) { listPhotos(it) }
 
+/** An address that shows the photo for an hour to anyone who has it. */
+suspend fun photoUrl(context: ExactModuleContext, login: String, photo: String): String =
+    context.request(login) { photoUrl(it, photo) }
+
 suspend fun removePhoto(context: ExactModuleContext, login: String, photo: String): Boolean =
     context.request(login) { removePhoto(it, photo) }
 
