@@ -7,17 +7,28 @@ private func macMarkdownURL(_ href: String) -> URL? {
 
 private struct MacMarkdownStyle: Sendable {
   let paragraphs: [[Int]]
+  let content: [Int]
   let spans: [(NSRange, Int, String)]
   let hidden: [[Int]]
   let rules: [NSRange]
+  let code: [NSRange]
 
   init?(_ source: String, _ selection: NSRange?) {
     guard let result = runMarkdown(source, selection.map { [$0] } ?? []),
       let paragraphs = result["p"] as? [[Int]], let spans = result["s"] as? [[Any]],
+      let content = result["content"] as? [Int], content.count == paragraphs.count,
       let hidden = result["h"] as? [[Int]], let replaced = result["r"] as? [[Any]]
     else { return nil }
     self.paragraphs = paragraphs
+    self.content = content
     self.hidden = hidden
+    let length = source.utf16.count
+    self.code = paragraphs.compactMap { p in
+      guard p.count == 6, p[2] == 7 else { return nil }
+      // The newline gives a final empty code line its TextKit fragment.
+      let end = p[1] < length ? p[1] + 1 : p[1]
+      return p[0] < end ? NSRange(p[0]..<end) : nil
+    }
     self.rules = replaced.compactMap { row in
       guard row.count == 4, row[2] as? Int == 3,
         let start = row[0] as? Int, let end = row[1] as? Int, start < end
@@ -126,6 +137,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
         storage.setAttributes(base, range: NSRange(location: 0, length: storage.length))
       }
       area.typingAttributes = base
+      area.needsDisplay = true
     }
     area.applyPlainStyle(font, color)
     if enabled {
@@ -168,7 +180,9 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
         }.value
         guard area.formatting === self, !area.hasMarkedText(), let style = result else { return }
         if version != self.generation || !source.utf8.elementsEqual(area.string.utf8) { continue }
-        if self.presented?.1.rules != style.rules { area.needsDisplay = true }
+        if self.presented?.1.rules != style.rules || self.presented?.1.code != style.code {
+          area.needsDisplay = true
+        }
         self.presented = (source, style)
         self.paint(style)
         return
@@ -217,10 +231,14 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     let whole = NSRange(location: 0, length: storage.length)
     storage.removeAttribute(.link, range: whole)
     storage.removeAttribute(.strikethroughStyle, range: whole)
+    let paragraph = area.defaultParagraphStyle ?? NSParagraphStyle.default
+    storage.addAttribute(.paragraphStyle, value: paragraph, range: whole)
     storage.removeAttribute(.markdownRule, range: whole)
+    storage.removeAttribute(.markdownCode, range: whole)
     storage.addAttributes(base, range: whole)
-    for p in style.paragraphs where p.count == 6 && p[1] > p[0] {
-      let range = NSRange(location: p[0], length: p[1] - p[0])
+    for p in style.paragraphs where p.count == 6 {
+      let range = NSRange(p[0]..<p[1])
+      guard range.length > 0 else { continue }
       if p[5] > 0 { storage.addAttribute(.foregroundColor, value: secondary, range: range) }
       switch p[2] {
       case 1:
@@ -231,10 +249,13 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
       case 4 where p[3] == 1:
         storage.addAttribute(
           .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-      case 6, 7, 9:
+      case 6, 9:
         storage.addAttribute(.font, value: mono, range: range)
       default: break
       }
+    }
+    for range in style.code {
+      storage.addAttributes([.font: mono, .markdownCode: true], range: range)
     }
     for (range, bits, href) in style.spans where range.length > 0 {
       if bits & 7 != 0 {
@@ -257,6 +278,14 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     for pair in style.hidden where pair.count == 2 {
       storage.addAttributes(
         Self.hiddenAttributes, range: NSRange(location: pair[0], length: pair[1] - pair[0]))
+    }
+    // Measure the rendered marker, including spacing and any hidden syntax.
+    for (p, content) in zip(style.paragraphs, style.content)
+    where p.count == 6 && (2...4).contains(p[2]) && p[0] < content && content < p[1] {
+      let marker = storage.attributedSubstring(from: NSRange(p[0]..<content))
+      let list = paragraph.mutableCopy() as! NSMutableParagraphStyle
+      list.headIndent = list.firstLineHeadIndent + marker.size().width
+      storage.addAttribute(.paragraphStyle, value: list, range: NSRange(p[0]..<p[1]))
     }
     for range in style.rules {
       storage.addAttributes([.foregroundColor: NSColor.clear, .markdownRule: true], range: range)

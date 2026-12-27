@@ -571,16 +571,15 @@ fn composition_waits_for_its_projection_even_without_a_new_frame() {
         let frame = take_unsettled(s, &wake);
         let field = node(&frame, exact_scene::flag::FIELDINPUT);
         let settled = || exact_worker_field_settled(s, field.node, field.generation);
-        let finish = |frame: &Revision| {
+        let post = |frame: &Revision, kind, request, value: &str| {
             let target = Target::new(frame.header.revision, field.node, field.generation);
-            let value = "かなかな";
             let mut queued = false;
             assert!(exact_worker_native(
                 s,
                 &target,
                 ptr::null(),
-                exact_scene::NativeEvent::CompositionEnd as u32,
-                12,
+                kind as u32,
+                request,
                 value.as_ptr(),
                 value.len(),
                 &mut queued,
@@ -589,13 +588,18 @@ fn composition_waits_for_its_projection_even_without_a_new_frame() {
             assert!(queued && !settled(), "the editor must retain its candidate");
             assert!(exact_worker_acknowledge(s, &receipt(frame)));
         };
-        finish(&frame);
+        post(&frame, exact_scene::NativeEvent::MarkedInput, 0, "かな");
         let updated = take_unsettled(s, &wake);
         assert!(revision_texts(&updated).contains(&"かな".into()));
         assert!(settled());
         settle_ack(s);
         let before = *wake.count.lock().unwrap();
-        finish(&updated);
+        post(
+            &updated,
+            exact_scene::NativeEvent::CompositionEnd,
+            12,
+            "かなかな",
+        );
         settle_ack(s);
         assert!(
             *wake.count.lock().unwrap() > before,

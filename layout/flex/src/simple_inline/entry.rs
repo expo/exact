@@ -202,7 +202,10 @@ pub(super) fn solve_simple_flex(
             return None;
         }
     }
-    let item_basis = [c_inner[0], c_inner[1].filter(|_| c_definite[1])];
+    let item_basis = [
+        c_inner[0],
+        item_block_basis(s, space, c_inner[1].filter(|_| c_definite[1])),
+    ];
     let c_gap = gaps(s, item_basis, calc).ok()?;
     if !(c_inner[a].is_some() && c_definite[a] && s.flex_wrap == FlexWrap::Nowrap) {
         sole_flex = None;

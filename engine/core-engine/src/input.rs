@@ -29,6 +29,17 @@ pub(crate) use secure::{mask, SecureEdit};
 pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
+pub(super) fn mouse_hover(bounds: Option<[f32; 4]>) -> [Value; 2] {
+    let mut record: Vec<_> = bounds
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| Value::Number(v.into()))
+        .collect();
+    record.push(Value::str("mouse"));
+    [Value::Bool(bounds.is_some()), Value::record(record)]
+}
+
+#[cfg(not(exact_core_no_std))]
 pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     use exact_engine_api::FieldAction::*;
     match action {

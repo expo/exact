@@ -50,7 +50,7 @@ fn the_player_takes_each_handler_and_no_position() {
 fn what_the_player_does_runs_the_handlers_of_its_source() {
     use exact_android::player::PLAYER_TICKS;
     use exact_scene::NativeEvent::{
-        self, DurationChange, Ended, MediaError, Pause, Play, TimeUpdate,
+        self, DurationChange, Ended, MediaError, Pause, Play, Playing, TimeUpdate,
     };
 
     let mut session = boot(
@@ -59,6 +59,8 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
   state song = "assets/one.mp3"
   action plays
     said = "plays"
+  action runs(at: number)
+    said = `from ${at}`
   action stops
     said = "stops"
   action ends
@@ -73,8 +75,8 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
     song = "assets/two.mp3"
   view
     column width="100%" height="100%"
-      audio song play=plays pause=stops ended=ends error=fails timeupdate=moves durationchange=loads
-      audio "assets/ping.mp3" play=plays
+      audio song play=plays playing=runs pause=stops ended=ends error=fails timeupdate=moves durationchange=loads
+      audio "assets/ping.mp3" playing=plays
       text said testId="said"
       button press=next testId="next"
         text "Next"
@@ -100,6 +102,7 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
     for (event, seconds, expected) in [
         (DurationChange, 60.5, "of 60.5"),
         (Play, 0.0, "plays"),
+        (Playing, 0.5, "from 0.5"),
         (TimeUpdate, 1.25, "at 1.25"),
         (Pause, 0.0, "stops"),
         (Ended, 0.0, "ends"),
@@ -110,6 +113,13 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
         let said = scene.by_test_id("said").unwrap();
         assert_eq!(scene.nodes[&said].text, expected);
     }
+
+    // An action can leave the position out.
+    let target = exact_scene::Target::new(scene.revision, ping.node, ping.generation);
+    assert!(session.player_report(target, Playing as u32, 0.5, "assets/ping.mp3".into(), 10));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let said = scene.by_test_id("said").unwrap();
+    assert_eq!(scene.nodes[&said].text, "plays");
 
     // The player of the last source can still tell of it.
     let next = scene.by_test_id("next").unwrap();
@@ -127,6 +137,7 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
     let kotlin = include_str!("../app/src/main/java/exact/android/media/PlayerReports.kt");
     for (name, event) in [
         ("PLAY", Play),
+        ("PLAYING", Playing),
         ("PAUSE", Pause),
         ("ENDED", Ended),
         ("ERROR", MediaError),
