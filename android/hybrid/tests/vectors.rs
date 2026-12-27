@@ -150,6 +150,21 @@ component App
         assert!(err.contains("exact_vector_loops"), "{err}");
     }
 
+    #[test]
+    fn a_reader_refuses_a_part_from_a_build_that_differs_on_loops() {
+        let plan = contract::compile(SVG_APP).unwrap().encode();
+        let safe = SafeAreaInsets::default();
+        let mut session = Session::boot(&plan, 1, viewport(), safe, FixedMeasure).unwrap();
+        let delta = session.take_and_acknowledge_delta().unwrap();
+        let magic = VECTOR_TAIL_MAGIC.to_le_bytes();
+        let start = delta.windows(4).rposition(|word| word == magic).unwrap();
+        let mut tail = delta[start..].to_vec();
+        assert!(decode_vector_tail(&tail).is_some());
+        // The flags of the first part: the magic, the counts and the drawing's row come before.
+        tail[34] ^= 32;
+        assert_eq!(decode_vector_tail(&tail), None);
+    }
+
     /// The drawing's table in the first frame of an app and after a press of each button.
     #[cfg(exact_vector_loops)]
     fn tails(source: &str, presses: usize) -> Vec<Vec<u8>> {
@@ -233,6 +248,24 @@ component App:
       button "1" press=more
 "##;
 
+    /// Compiles the parts of `android.graphics` that record what a test draws.
+    #[cfg(exact_vector_loops)]
+    fn graphics(jdk: &super::tools::Jdk, android_jar: &std::path::Path, out: &std::path::Path) {
+        std::fs::create_dir(out).unwrap();
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/jvm/stubs/android/graphics"
+        );
+        let java = std::fs::read_dir(folder).unwrap();
+        let java = java
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.is_file());
+        let mut compile = jdk.command("javac");
+        compile.args(["--release", "17", "-cp"]).arg(android_jar);
+        let built = compile.arg("-d").arg(out).args(java).status().unwrap();
+        assert!(built.success());
+    }
+
     #[cfg(exact_vector_loops)]
     #[test]
     #[ignore = "compiles the vector renderer and draws on the JVM"]
@@ -266,16 +299,7 @@ component App:
         };
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let stubs = dir.join("stubs");
-        fs::create_dir(&stubs).unwrap();
-        let graphics = root.join("tests/jvm/stubs/android/graphics");
-        let java = fs::read_dir(graphics).unwrap();
-        let java = java
-            .map(|entry| entry.unwrap().path())
-            .filter(|p| p.is_file());
-        let mut compile = jdk.command("javac");
-        compile.args(["--release", "17", "-cp"]).arg(&android_jar);
-        let (built, text) = run(compile.arg("-d").arg(&stubs).args(java));
-        assert!(built, "{text}");
+        graphics(&jdk, &android_jar, &stubs);
 
         let vectors = root.join("app/src/main/java/exact/android/vectors");
         let sources = ["VectorLoops.kt", "ExactVectorRenderer.kt"]
@@ -292,6 +316,8 @@ component App:
             ),
             ("if (old.generation == item.generation", "if (false"),
             ("!(VECTOR_LOOPS && record.loops != null)", "true"),
+            ("((pflags and 32) != 0) == VECTOR_LOOPS", "true"),
+            ("if (VECTOR_LOOPS) 29 else 17", "17"),
         ];
         let builds: Vec<_> = (0..faults.len())
             .map(|i| {
@@ -393,6 +419,23 @@ component App:
         assert!(
             !step.contains("java/util/List"),
             "a frame makes a list: {step}"
+        );
+
+        let tail = &tails(PLAIN, 0)[0];
+        fs::write(stage.path().join("plain-tail0"), tail).unwrap();
+        fs::write(stage.path().join("plain-baked"), []).unwrap();
+        let stubs = stage.path().join("stubs");
+        graphics(&jdk, &android_jar, &stubs);
+        let path = [stage.path(), &stubs, &stdlib, &android_jar];
+        let mut java = jdk.command("java");
+        java.arg("-cp")
+            .arg(std::env::join_paths(path).unwrap())
+            .arg("exact.android.VectorLoopsTestKt");
+        let read = java.arg(stage.path()).arg("0").output().unwrap();
+        assert!(
+            read.status.success(),
+            "{}",
+            String::from_utf8_lossy(&read.stderr)
         );
     }
 

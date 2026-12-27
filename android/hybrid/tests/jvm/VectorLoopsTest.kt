@@ -71,9 +71,16 @@ private class App(private val dir: File, private val name: String) {
     private var node = 0
     val moves get() = renderer.moves
 
+    fun tail(state: Int): ByteBuffer =
+        ByteBuffer.wrap(File(dir, "$name-tail$state").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+
+    /** Why the reader takes no part of [tail]. */
+    fun refusal(tail: ByteBuffer) =
+        runCatching { scene.vectorTailHook!!(tail) { throw AssertionError("drew $it") } }.exceptionOrNull()?.message
+
     fun show(state: Int) = apply {
         var dirty = 0
-        val tail = ByteBuffer.wrap(File(dir, "$name-tail$state").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        val tail = tail(state)
         scene.vectorTailHook!!(tail) { node = it; dirty++ }
         check(dirty == 1 && !tail.hasRemaining()) { "$name $state: one drawing changes, and the reader takes its table" }
     }
@@ -107,8 +114,23 @@ private fun moves(dir: File) {
     same(listOf("5.0", "2.0", "1.0"), phases(), "the ring that left")
 }
 
+/** `vectors.rs` writes tables with loops. The magic, the counts and the drawing's row fill the first 30 bytes. */
+private fun refuses(dir: File) {
+    val app = App(dir, "plain")
+    val other = app.tail(0)
+    if (VECTOR_LOOPS) other.put(34, (other.get(34).toInt() xor 32).toByte())
+    same("the EXVC part ${other.getInt(30)} and this build disagree on loops", app.refusal(other), "a part of another build")
+    if (!VECTOR_LOOPS) return
+    val long = app.tail(0)
+    val count = (long.limit() - 30) / 29 + 1
+    long.putInt(26, count)
+    same("truncated EXVC overrides: count=$count remaining=${long.limit() - 30}", app.refusal(long), "one part too many")
+}
+
 fun main(args: Array<String>) {
     val dir = File(args[0])
+    refuses(dir)
+    if (!VECTOR_LOOPS) return
     val states = args[1].toInt()
     val app = App(dir, "loops")
     var before: List<String>? = null

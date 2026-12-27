@@ -95,8 +95,10 @@ pub struct Place {
     pub parent: u32,
 }
 
-#[cfg(exact_vector_loops)]
+/// Set on each part in a build with loops, and on none in a build without them.
 const PLACE: u8 = 32;
+/// The least bytes of a part.
+const PART_BYTES: usize = if cfg!(exact_vector_loops) { 29 } else { 17 };
 
 /// Per-part dynamic paint override relative to an `<svg>` root's plan site.
 #[derive(Clone, Debug, PartialEq)]
@@ -380,9 +382,12 @@ pub fn decode_vector_tail(bytes: &[u8]) -> Option<VectorTail> {
             site: row.u32().ok()?,
             flags: row.u8().ok()?,
             current_argb: row.u32().ok()?,
-            overrides: crate::wire::rows(row, 17, usize::MAX, |part| {
+            overrides: crate::wire::rows(row, PART_BYTES, usize::MAX, |part| {
                 let rel_site = part.u32().ok()?;
                 let flags = part.u8().ok()?;
+                if (flags & PLACE != 0) != cfg!(exact_vector_loops) {
+                    return None;
+                }
                 Some(VectorPartOverride {
                     rel_site,
                     flags,

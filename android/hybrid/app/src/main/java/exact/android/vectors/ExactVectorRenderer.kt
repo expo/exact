@@ -210,7 +210,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
             val flags = buf.get().toInt() and 0xFF
             val currentArgb = buf.int
             val ovCount = buf.int
-            check(ovCount >= 0 && ovCount <= buf.remaining() / 17) {
+            check(ovCount >= 0 && ovCount <= buf.remaining() / (if (VECTOR_LOOPS) 29 else 17)) {
                 "truncated EXVC overrides: count=$ovCount remaining=${buf.remaining()}"
             }
             val overrides = HashMap<Int, PartOverride>(ovCount)
@@ -218,6 +218,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
             for (j in 0 until ovCount) {
                 val relSite = buf.int
                 val pflags = buf.get().toInt() and 0xFF
+                check(((pflags and 32) != 0) == VECTOR_LOOPS) { "the EXVC part $relSite and this build disagree on loops" }
                 val fillArgb = buf.int
                 val strokeArgb = buf.int
                 val curArgb = buf.int
@@ -226,7 +227,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
                 val cuts = if (VECTOR_LOOPS && BOUND_DASHES) dashCuts() else null
                 val part = PartOverride(pflags, fillArgb, strokeArgb, curArgb, shape, dashes, cuts)
                 overrides[relSite] = part
-                if (VECTOR_LOOPS && (pflags and 32) != 0) items!!.add(readLoopItem(buf, relSite, part))
+                if (VECTOR_LOOPS) items!!.add(readLoopItem(buf, relSite, part))
             }
             parsed.add(
                 nodeId to NodeVectorState(
