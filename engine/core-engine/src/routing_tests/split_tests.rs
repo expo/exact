@@ -305,7 +305,7 @@ fn a_bounded_split_fits_the_width_its_pane_asks_for() {
     for (value, width) in [(50., 200), (900., 500), (280., 280)] {
         slide(&mut h, value);
         assert_eq!(columns(&mut h), [width, 1024 - width]);
-        assert_eq!(h.engine.set_split_width(1, 340), Verdict::AppRefused);
+        assert_eq!(h.engine.set_split_width(1, 340), Verdict::StaleGeneration);
     }
     slide(&mut h, 0.);
     assert_eq!(columns(&mut h), [360, 664]);
