@@ -1,14 +1,16 @@
 //! A field keeps its author's type while the editor is over it (LLP 1271.002 D1).
-use super::{caret, format::Format, text_change, History, Reveal, Store};
+use super::{caret, format::Format, text_change, FontList, History, Reveal, Store};
 use crate::{Document, Field, Top};
 use std::cell::RefMut;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows_core::{Result, PCWSTR};
 
 /// One font and one uniform line box, in layout units.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Typeface {
     pub family: PCWSTR,
+    /// The fonts that draw the text in place of `family`, in an app that packs its own.
+    pub list: Option<FontList>,
     pub size: f32,
     pub weight: i32,
     pub italic: bool,
@@ -24,15 +26,19 @@ pub struct Typeface {
 
 impl Typeface {
     pub(super) unsafe fn format(&self, factory: &IDWriteFactory, scale: f32) -> Result<Format> {
+        let slant = match self.italic {
+            true => DWRITE_FONT_STYLE_ITALIC,
+            false => DWRITE_FONT_STYLE_NORMAL,
+        };
+        let (family, collection, weight, slant) = match &self.list {
+            Some(list) => list.lead().asked(),
+            None => (self.family, None, DWRITE_FONT_WEIGHT(self.weight), slant),
+        };
         let text = factory.CreateTextFormat(
-            self.family,
-            None,
-            DWRITE_FONT_WEIGHT(self.weight),
-            if self.italic {
-                DWRITE_FONT_STYLE_ITALIC
-            } else {
-                DWRITE_FONT_STYLE_NORMAL
-            },
+            family,
+            collection,
+            weight,
+            slant,
             DWRITE_FONT_STRETCH_NORMAL,
             self.size * scale,
             windows_core::w!(""),
@@ -49,6 +55,7 @@ impl Typeface {
             text,
             spacing: self.spacing * scale,
             tabular: self.tabular,
+            list: self.list.clone(),
         })
     }
 }
@@ -72,11 +79,12 @@ impl Parked {
 
 impl Store {
     pub fn typeface(&self) -> Option<Typeface> {
-        self.typeface.get()
+        self.typeface.borrow().clone()
     }
 
     pub fn set_typeface(&self, face: Option<Typeface>) -> Result<()> {
-        if self.typeface.replace(face) != face {
+        if *self.typeface.borrow() != face {
+            self.typeface.replace(face);
             self.request_repaint()?;
             self.invalidate_layout();
         }

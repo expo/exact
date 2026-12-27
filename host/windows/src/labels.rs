@@ -6,6 +6,8 @@ mod markdown;
 mod runs;
 #[cfg(feature = "forms")]
 mod scrolled;
+#[cfg(feature = "forms")]
+pub(crate) use runs::generic;
 pub use runs::Face;
 use runs::{Runs, Span};
 
@@ -29,7 +31,7 @@ use std::{
     rc::Rc,
 };
 use windows::{
-    core::{w, Result, HRESULT},
+    core::{w, Result, HRESULT, PCWSTR},
     Win32::{
         Foundation::ERROR_INSUFFICIENT_BUFFER,
         Graphics::{
@@ -42,11 +44,16 @@ use windows::{
     },
 };
 use windows_numerics::{Matrix3x2, Vector2};
+#[cfg(feature = "forms")]
+use {crate::Fonts, exact_windows_editor::tsf::FontList, std::sync::Arc};
 
 #[derive(Clone)]
 pub struct Measurer {
     factory: IDWriteFactory,
     failure: Rc<Cell<Option<HRESULT>>>,
+    /// The fonts of an app that packs its own.
+    #[cfg(feature = "forms")]
+    fonts: Option<Arc<Fonts>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,12 +74,27 @@ impl Style {
     }
 
     pub fn format(&self, factory: &IDWriteFactory) -> Result<IDWriteTextFormat> {
+        let face = &self.face;
+        let weight = DWRITE_FONT_WEIGHT(face.weight.into());
+        self.format_with(factory, (face.family(), None, weight, face.slant()))
+    }
+
+    fn format_with(
+        &self,
+        factory: &IDWriteFactory,
+        (family, collection, weight, slant): (
+            PCWSTR,
+            Option<&IDWriteFontCollection>,
+            DWRITE_FONT_WEIGHT,
+            DWRITE_FONT_STYLE,
+        ),
+    ) -> Result<IDWriteTextFormat> {
         unsafe {
             let format = factory.CreateTextFormat(
-                self.face.family(),
-                None,
-                DWRITE_FONT_WEIGHT(self.face.weight.into()),
-                self.face.slant(),
+                family,
+                collection,
+                weight,
+                slant,
                 DWRITE_FONT_STRETCH_NORMAL,
                 self.face.size.max(0.01),
                 w!(""),
@@ -95,7 +117,31 @@ impl Measurer {
         Ok(Self {
             factory: unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? },
             failure: Rc::default(),
+            #[cfg(feature = "forms")]
+            fonts: None,
         })
+    }
+
+    #[cfg(feature = "forms")]
+    pub fn with_fonts(mut self, fonts: Option<Arc<Fonts>>) -> Self {
+        self.fonts = fonts;
+        self
+    }
+
+    /// The fonts that draw `face`, in an app that packs its own.
+    #[cfg(feature = "forms")]
+    pub(crate) fn list(&self, face: &Face) -> Result<Option<FontList>> {
+        let list =
+            |fonts: &Arc<Fonts>| fonts.list(face.family, face.weight, face.italic, face.size);
+        self.fonts.as_ref().map(list).transpose()
+    }
+
+    fn format(&self, style: &Style) -> Result<IDWriteTextFormat> {
+        #[cfg(feature = "forms")]
+        if let Some(list) = self.list(&style.face)? {
+            return style.format_with(&self.factory, list.lead().asked());
+        }
+        style.format(&self.factory)
     }
 
     pub fn check(&self) -> std::result::Result<(), String> {
@@ -114,10 +160,10 @@ impl Measurer {
     ) -> Result<(IDWriteTextLayout, Metrics)> {
         let factory = &self.factory;
         let layout = unsafe {
-            let format = style.format(factory)?;
+            let format = self.format(style)?;
             factory.CreateTextLayout(&runs.chars, &format, width.max(1.), height.max(1.))?
         };
-        runs.apply(factory, &layout, &style.face)?;
+        runs.apply(self, &layout, &style.face)?;
         let mut metrics = space_lines(&layout, style.height)?;
         if style.balance && style.wraps() {
             runs::balance(&layout)?;
@@ -158,11 +204,7 @@ impl Measurer {
 /// The height and baseline of a field's line. They depend only on the font, so
 /// the text stays in place as other scripts are typed, and the painter and the
 /// editor agree.
-pub(crate) fn line_box(
-    factory: &IDWriteFactory,
-    face: &Face,
-    height: Option<f32>,
-) -> Result<(f32, f32)> {
+pub(crate) fn line_box(measure: &Measurer, face: &Face, height: Option<f32>) -> Result<(f32, f32)> {
     let style = Style {
         face: *face,
         rtl: false,
@@ -174,8 +216,10 @@ pub(crate) fn line_box(
     };
     let mut lines = [DWRITE_LINE_METRICS::default()];
     unsafe {
-        let format = style.format(factory)?;
-        let layout = factory.CreateTextLayout(&[u16::from(b'x')], &format, 1e6, 1e6)?;
+        let format = measure.format(&style)?;
+        let layout = measure
+            .factory
+            .CreateTextLayout(&[u16::from(b'x')], &format, 1e6, 1e6)?;
         layout.GetLineMetrics(Some(&mut lines), &mut 0)?;
     }
     let natural = lines[0].height;
@@ -294,6 +338,13 @@ impl Labels {
                 _apartment: apartment,
             })
         }
+    }
+
+    /// Draw with the fonts that the app packs. Set them before `platform`.
+    #[cfg(feature = "forms")]
+    pub fn with_fonts(mut self, fonts: Option<Arc<Fonts>>) -> Self {
+        self.measure = self.measure.with_fonts(fonts);
+        self
     }
 
     /// Start a frame. Forget what neither of the last two frames drew, once
@@ -448,8 +499,7 @@ impl Labels {
                     layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
                 }
                 if label.field(view) {
-                    let factory = &self.measure.factory;
-                    let (height, baseline) = line_box(factory, &face, style.height)?;
+                    let (height, baseline) = line_box(&self.measure, &face, style.height)?;
                     let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
                     layout.SetLineSpacing(uniform, height, baseline)?;
                 }
