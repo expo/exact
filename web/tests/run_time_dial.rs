@@ -1,5 +1,5 @@
 //! A design's dial that an action changes (LLP 1172.020 E3), as published for the web.
-use exact_color::dial::{Formula, Hue};
+use exact_color::dial::{Colour, Formula, Hue};
 use exact_static_web::request;
 use std::fmt::Write;
 use std::io::Cursor;
@@ -216,6 +216,23 @@ const FORMS: [(f64, f64, f64, f64, u8, f64); 7] = [
     (0.35, 0.05, 0.04, 20.0, 8, 60.0),
 ];
 
+/// Mixes of a colour that follows the dial: with each kind of space, way round the hues and
+/// share, with a gray, and with a second one that follows it.
+const MIXES: [&str; 12] = [
+    "in oklch, oklch(0.5 0.1 240) 85%, oklch(0.5 0.1 HUE) 15%",
+    "in oklch longer hue, oklch(0.6 0.08 HUE) 30%, color(srgb 0.2 0.4 0.6) 70%",
+    "in oklch, oklch(0.6 0.08 HUE) 40%, color(srgb 0.5 0.5 0.5) 60%",
+    "in oklab, oklch(0.6 0.08 HUE) 8%, color(srgb 1 1 1) 92%",
+    "in oklab, oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((HUE - 295) * 1deg)), 3)) HUE) 60%, oklch(0.9 0.02 calc(HUE + 60)) 40%",
+    "in lab, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in lch increasing hue, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in srgb, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in srgb-linear, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in xyz-d50, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in hsl, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in hwb, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+];
+
 /// A design and an app with a row for each form, and the colour of each at
 /// every hue as the design's check computes it: null outside sRGB.
 fn forms() -> (String, String, serde_json::Value) {
@@ -223,8 +240,8 @@ fn forms() -> (String, String, serde_json::Value) {
     let mut design = head.to_owned();
     let mut rows = String::new();
     let mut expected = Vec::new();
-    for (i, (l, c0, c1, peak, n, offset)) in FORMS.into_iter().enumerate() {
-        let formula = Formula {
+    let formulas = FORMS.map(|(l, c0, c1, peak, n, offset)| {
+        Colour::One(Formula {
             l,
             a: 1.0,
             c0,
@@ -232,7 +249,13 @@ fn forms() -> (String, String, serde_json::Value) {
             peak,
             n,
             hue: Hue::Own(offset),
-        };
+        })
+    });
+    let mixes = MIXES.map(|mix| {
+        let text = format!("color-mix({})", mix.replace("HUE", "var(--exact-dial-hue)"));
+        Colour::parse(&text).expect(mix).0
+    });
+    for (i, formula) in formulas.into_iter().chain(mixes).enumerate() {
         let text = formula.css("hue").replace("var(--exact-dial-hue)", "hue");
         writeln!(design, "  form.n{i} = {text}  scheme=fixed").unwrap();
         writeln!(

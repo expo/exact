@@ -78,6 +78,12 @@ theme
         assert!(links.contains(THEME_MODES) && links.contains(DIALS));
         assert!(arm(&links, "surface.page").contains("Formula { l: 0.6"));
     }
+    let mixed = design.replace(
+        "oklch(0.6 0.1 hue)",
+        "color-mix(in oklch, #336699, oklch(0.6 0.1 hue) 15%)",
+    );
+    let links = exact_core_link::emit(&compile(source, &mixed)).unwrap();
+    assert!(arm(&links, "surface.page").contains("Colour::Mix(Mix { how:"));
     let fixed = "theme\n  surface.page = oklch(0.6 0.1 295)\n";
     let links = exact_core_link::emit(&compile(source, fixed)).unwrap();
     assert!(!links.contains(DIALS) && !links.contains("dials::"));
