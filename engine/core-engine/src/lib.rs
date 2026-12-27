@@ -1336,7 +1336,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    #[cfg(any(test, exact_ios_development, exact_android_diagnostics))]
+    #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
     fn next_limit(&mut self) -> Option<String> {
         self.log.refused.iter().find_map(|(_, reason)| {
             let refusal::Reason::Action(action) = reason else {
