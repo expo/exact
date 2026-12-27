@@ -10,6 +10,53 @@ import mobile_worker as worker
 
 
 class ActivityRepack:
+    def test_build_activity_archive_from_device_product(self):
+        root, meta, app, info = self.unsigned_archive()
+        meta.update(product="ios-repack", native="uuid", plan="digest")
+        extension = app / "PlugIns/ExactWidgets.appex"
+        extension.mkdir(parents=True)
+        plugin = extension / "Info.plist"
+        plugin.write_bytes(plistlib.dumps({"CFBundleIdentifier": meta["id"] + ".widgets"}))
+        info.pop("CFBundleIcons")
+        info["UIDeviceFamily"] = [1]
+        (app / "Info.plist").write_bytes(plistlib.dumps(info))
+        (app / "Assets.car").unlink()
+        work = self.root / "work"
+        (work / "Package").mkdir(parents=True)
+        args = SimpleNamespace(icon=self.root / "icon", privacy=app / "PrivacyInfo.xcprivacy")
+        args.icon.write_bytes(b"icon")
+        archive = root / "App.xcarchive"
+        symbols = archive / "dSYMs/Hello.app.dSYM"
+        debug = work / "ExactWidgets.appex.dSYM"
+        debug.mkdir()
+        (debug / "symbols").write_bytes(b"debug info")
+        dest = self.root / "built"
+        output = dest / archive.name
+        product = output / app.relative_to(archive)
+
+        def xcodebuild(command, cwd, **_):
+            worker.shutil.copytree(cwd / "Files", product)
+            (product / "Info.plist").write_bytes((app / "Info.plist").read_bytes())
+
+        picture = "  pixelWidth: 1024\n  pixelHeight: 1024\n  hasAlpha: no\n  format: png\n"
+        with patch.object(worker, "device_product", return_value=(app, symbols)), \
+             patch.object(worker, "run", side_effect=["27.3", picture, "27.3"]), \
+             patch("mobile_worker.subprocess.run", side_effect=xcodebuild), \
+             patch.object(release, "apple_archive", return_value=("uuid", "digest")):
+            worker.build_activity_archive(args, self.app, work, dest, meta, "train", b"Train")
+            self.assertTrue(plistlib.loads((product / "Info.plist").read_bytes())["NSSupportsLiveActivities"])
+            widget = product / extension.relative_to(app)
+            stamped = plistlib.loads((widget / "Info.plist").read_bytes())
+            self.assertEqual(stamped["CFBundleVersion"], meta["build"])
+            self.assertEqual(stamped["CFBundleShortVersionString"], meta["version"])
+            for bundle in (product, widget):
+                self.assertEqual((bundle / "plans/train.plan").read_bytes(), b"Train")
+            for original in (symbols, debug):
+                self.assertEqual(release.inventory(output / "dSYMs" / original.name),
+                                 release.inventory(original))
+            with self.assertRaisesRegex(ValueError, "plans/train.plan"):
+                worker.build_activity_archive(args, self.app, work, dest, meta, "train", b"Other")
+
     def test_activity_repack_preserves_the_approved_device_pair(self):
         root, meta, app, info = self.unsigned_archive()
         archive = root / "App.xcarchive"
@@ -36,6 +83,7 @@ class ActivityRepack:
         base = self.root / "base"
         args = SimpleNamespace(kind="ios-repack", app=self.app, version="1.0", build_number="1",
                                out=base, rehearsal=False, archive=archive, base=None, expect=None,
+                               build_archive=False, icon=None, privacy=None,
                                compiler=meta["compiler"], plan_sha256=meta["plan"])
 
         def tools(*cmd, **kw):
