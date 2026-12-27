@@ -261,6 +261,18 @@ A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id"
 
 An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
 
+A `background-color` on the `dialog` itself replaces the sheet with a box of your own. A browser centers that box, and an iPhone places it at the top left of the page. To center it on both, give it a place and a size:
+
+```contract
+component Menu:
+  view:
+    column:
+      button "Open" commandfor="menu" command="show-modal"
+      dialog id="menu" aria-label="Menu" position="absolute" inset=0 margin="auto" width="20rem" height="fit-content" background-color="-exact-secondary-background" border-radius=16 padding=20:
+        text "Choose a view"
+        button "Close" commandfor="menu" command="close"
+```
+
 A `dialog role="alertdialog"` is the platform's alert, such as iOS's. Its `aria-label` is the question, a `text` the message, each action a `button` with a `press` that also closes it, and one Cancel button that only closes it:
 
 ```contract
