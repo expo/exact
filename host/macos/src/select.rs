@@ -218,8 +218,7 @@ selection_flags! {
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
-        mac_paragraph_menus: true derived(base.text_selection
-            && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
+        mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
         paste: true [shown] derived(base.field && handles(plan, &[Paste])),
@@ -470,6 +469,7 @@ selection_flags! {
         select_text: true,
         field_selection: true,
         textarea_input: true,
+        marked_input: true,
         composition_start: true from handles(plan, &[Compositionstart]),
         document_selection: true,
         label_selection: false,
@@ -548,7 +548,9 @@ selection_flags! {
         pointer: true [input],
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
-        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight]),
+        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+            || exact_core_plan::native_tables::listeners(plan, Panrelease)
+                .any(|(_, node)| presentation::may_recognize_pan(plan, &node)),
         wheel: true from handles(plan, &[Wheel]),
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
@@ -732,6 +734,22 @@ fn double_clicks_unpressed(plan: &Plan) -> bool {
     })
 }
 
+fn paragraph_menus(plan: &Plan) -> bool {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = exact_plan::NodesId(i as u32);
+        exact_core_plan::selectable_text::<{ u32::MAX }>(plan, id, AdmissionHost::AppKit)
+            && (exact_core_plan::text_context_menu(plan, &node)
+                || mounts.ancestors(&node).into_iter().any(|id| {
+                    let parent = plan.node(id);
+                    exact_core_plan::handles(plan, &parent, EventKind::Contextmenu)
+                        || exact_core_plan::node_bindings(plan, &parent)
+                            .any(|b| b.is_prop(PropId::ContextPopover))
+                }))
+    })
+}
+
 fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
@@ -780,6 +798,8 @@ pub(crate) fn select_with_modules(
     let context_popover = has_prop(PropId::ContextPopover);
     use exact_plan::EventKind::*;
     s.context_menus = context_popover || handles(plan, &[Contextmenu]);
+    s.archive_plan.mac_paragraph_menus =
+        s.text_selection && s.context_menus && paragraph_menus(plan);
     s.dialogs = selection::alerts(plan)
         || s.dialog_commands
         || s.toggle_events
@@ -827,6 +847,21 @@ pub(crate) fn select_with_modules(
         s.text_selection && (command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
     s.label_selection = s.tier2 && command("removeAllRanges");
+    if s.field {
+        let mut inputs = plan
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.node_type == NodeType::TextInput as u8
+                    && selection::control_kind(plan, node) != Some(exact_schema::ControlKind::Color)
+            })
+            .flat_map(|node| node.handlers.iter())
+            .map(|id| plan.handler(id))
+            .filter(|handler| handler.event == Input)
+            .peekable();
+        s.marked_input = inputs.peek().is_some();
+        s.archive_plan.composition |= s.marked_input && plan.takes_record(inputs, 1, |_| true);
+    }
     let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();

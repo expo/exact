@@ -1750,11 +1750,11 @@ output = '''
 [[operation]]
 verb = "why"
 summary = "Explain a request, state, node, style or build target from its record."
-description = """Read the causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, source ranges and step reuse. `macos/publication` explains the last dev host build. `./output` or an absolute path reads a standalone receipt. Reads leave publications and checkpoints unchanged."""
+description = """Read a causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, ranges and step reuse. `macos/publication` explains the last dev host build. `<host>/platform` lists undecided platform conditions. `./output` or an absolute path reads a receipt. Reads change no publication or checkpoint."""
 handler = "crate::build_why::why"
 hosts = ["web", "ios"]
 engine = true
-target = { name = "subject", required = true, help = "A ticket, state path, test id, `node <n>`, `<host>/publication` or `./output`." }
+target = { name = "subject", required = true, help = "A ticket, state path, test id, `node <n>`, `<host>/publication`, `<host>/platform` or `./output`." }
 args = [{name="property",type="string",required=false,positional=true,help="A style property to explain on this node."}]
 side_effects = []
 progress = "none"
@@ -1773,7 +1773,7 @@ output = '''
     "text": { "type": "string", "description": "The answer as lines, as printed." },
     "why": {
       "type": "object",
-      "description": "`request`, `state`, `node`, `absent`, `style` or `build`, with its causal record.",
+      "description": "`request`, `state`, `node`, `absent`, `style`, `build` or `platform`, with its causal record.",
       "properties": {
         "absent": {
           "type": "object",

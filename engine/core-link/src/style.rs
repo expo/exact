@@ -757,12 +757,10 @@ fn set(
         if id == K::PlaceholderColor {
             return None;
         }
-        let mut shown = String::new();
-        exact_plan::value::untyped_json(value, &mut shown);
-        return Some(Declaration::Invalid(format!(
-            "invalid {} value {shown}; unset",
-            id.name().replace('_', "-")
-        )));
+        return Some(Declaration::invalid_value(
+            &id.name().replace('_', "-"),
+            value,
+        ));
     }
     if !patch.mask.has(id) {
         return None;
@@ -1347,6 +1345,9 @@ mod lengths;
 pub use lengths::{loaded_input, record_texts};
 #[path = "open_lengths.rs"]
 mod open_lengths;
+#[cfg(exact_route_results)]
+#[path = "returned_lengths.rs"]
+mod returned_lengths;
 pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing, Term};
 
 #[path = "open_colours.rs"]

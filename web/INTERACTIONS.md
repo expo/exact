@@ -136,6 +136,17 @@ Exact also gives a `role="toolbar"` and a `role="grid"` [one Tab stop and arrow 
 
 To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. Exact still moves the focus when the focused button is removed or disabled.
 
+## Show selected words
+
+Double-click **west** in “The west gate” and the [selection app](tests/app-data-browser.test.mjs) shows `Selected: west`. This also works if you select the word before the module loads.
+
+- In Contract, declare `resource selection = exactSurface("selection") as shape Pick`, where `Pick` has a `words: string` field.
+- When your linked `app-sources` module starts and on each `selectionchange`, call `globalThis.exact?.surfaceRecord("selection", JSON.stringify({words: String(document.getSelection())}))`. Pass `null` to clear it. The `?.` lets the module also run on a page that does not read a record.
+
+The page keeps its last value if you send bad JSON or exceed 16 MiB in UTF-8. If you send a number for `words`, Contract reports `failed(selection)` until you fix or clear the record.
+
+Use this on live standalone pages with no canvas, declared worlds or account sign-in. To read a game’s state, [name its surface](AUTHORING.md#package-a-game-and-its-contract-hud).
+
 ## Declare editor shortcuts
 
 Use `keycapture` on the page’s outermost element for a shortcut such as `/` that should work before a control has focus. The handler also receives keys from focused descendants outside modal dialogs. Put shortcuts for a modal on the dialog or its children. A key that closes the dialog cannot also trigger a page shortcut or dismiss the sheet beneath it. Check the keyboard event’s `isComposing` flag before acting on Enter so a person can confirm an input method candidate without submitting the form.

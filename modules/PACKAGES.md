@@ -113,7 +113,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
-| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -152,9 +152,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -1528,6 +1528,14 @@ restore sound. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
+To show why recording did not start, declare `mutation started as shape unit`.
+In the button's action, use `send started = startAudioRecording()` or
+`send started = startVideoRecording()`. On iOS, Android and the web, a refused
+request for the camera or microphone gives `PermissionDenied` in
+`failure(started)?.code`. After a successful start, `started` matches `Ok(_)`.
+Video asks for the camera first. If the iOS recorder fails to start after
+access is granted, the code is `error`.
+
 On iOS, stop before ten minutes and keep the app in the foreground. An
 interruption, a clock failure or reaching the limit discards the take. You can start
 again immediately. Muting or stopping a discarded take reports
@@ -1593,15 +1601,18 @@ and then for the microphone, on the first recording.
 use startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
 
 component App:
+  mutation started as shape unit
   mutation clip as shape RecordingOutput
   action begin:
-    startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
+    send started = startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
   action finish:
     send clip = stopVideoRecording()
   view:
     column:
       button "Record" press=begin
       button "Stop" press=finish
+      if failure(started)?.code == some("PermissionDenied"):
+        text "Allow camera and microphone access to record."
       match clip:
         case some(take):
           text `${take.width ?? 0} × ${take.height ?? 0}, ${take.frameRate ?? 0} fps, ${take.size ?? 0} B`
@@ -1631,9 +1642,8 @@ the microphone or another app takes the camera. What was recorded until then
 is kept. If the system's recorder itself fails, there is no file and
 `stopVideoRecording()` fails.
 
-A refused permission fails the start with `PermissionDenied`. The start has no
-result to read, so a page learns of it at the end: if nothing was recorded,
-`stopVideoRecording()` fails, and `failure(clip)?.code` is `error`.
+Check `failure(started)?.code` as soon as the start fails. If there is
+no recording to stop, `failure(clip)?.code` reports only `error`.
 
 Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
@@ -2310,6 +2320,22 @@ setting.
 | `create` | `options: string` | `PasskeyResult` | `passkeys` |
 | `get` | `options: string` | `PasskeyResult` | `passkeys` |
 | `isSupported` | none | `bool` | `passkeys` |
+| `getClientCapabilities` | `options?: string` | `PasskeyCapabilities` | `passkeys` |
+
+Call `getClientCapabilities()` without a press. Each absent field means
+unknown. Keep sign-in available when a fact is unknown.
+
+- On the web, `userVerifyingPlatformAuthenticator` says whether a built-in
+  authenticator can verify the user.
+- On Android, `deviceSecure` reports a secure screen lock. On iOS and
+  macOS it reports whether the system can authenticate the device owner.
+  Neither tells you whether the account has a passkey.
+- Pass the server's request options to let Android 14 or later prepare a
+  request without a sheet. In the [account example](packages/passkeys/tests/account/app.contract),
+  `send capabilities = getClientCapabilities(options=known.options)`
+  does this. Android does not report whether a provider is configured, so
+  `providerConfigured` stays unknown. `preparationError` carries the recognized
+  error type, such as `android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL`.
 
 A WebAuthn library on your server makes the `options` and checks the
 answer. Both travel as the JSON text that
@@ -2333,8 +2359,7 @@ nothing.
 
 These outcomes are replies, so the mutation succeeds. Options that the
 package cannot read fail the call. In Contract, the code is
-`invalidArgument` on iOS and macOS, `error` on Android and `refused` on the
-web.
+`invalidArgument` on iOS, macOS and the web, and `error` on Android.
 
 `create` and `get` need a press and show the system's sheet. Load the
 options before the press, so that the button can pass them on. Load new ones
@@ -2455,8 +2480,8 @@ by its team, which a Simulator build does not have, so the Simulator answers
 A Mac app needs a provisioning profile for this entitlement. Run
 `exact build macos --unsigned`, embed the profile and sign with the
 entitlements file that the build writes beside the app. Without the
-entitlement, as in `exact dev macos`, `isSupported` answers false and the
-other operations answer `"unsupported"`.
+entitlement, as in `exact dev macos`, `isSupported` answers false and
+`create` and `get` answer `"unsupported"`.
 
 For Android, serve this file at
 `https://example.com/.well-known/assetlinks.json` with your app ID and the
@@ -2483,7 +2508,7 @@ server also accept `android:apk-key-hash:` followed by
 [the 32 bytes of the same fingerprint in base64url, without padding](https://developer.android.com/identity/passkeys/create-passkeys#verify).
 
 Android needs version 14 or later and a password manager that keeps passkeys.
-Before Android 14, `isSupported` answers false and the other operations answer
+Before Android 14, `isSupported` answers false and `create` and `get` answer
 `"unsupported"`. `create` also answers that without a password manager.
 
 ### `@exact/photos`

@@ -54,6 +54,7 @@ fn layout_pan_selects_captured_input_without_pointer_handlers() {
         )).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.pointer && selected.native_hints);
+        assert!(!selected.archive_plan.gestures);
         assert!(selected.captured.is_some_and(|inputs| inputs.shown));
         exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission).unwrap();
     }
@@ -1281,7 +1282,17 @@ fn only_controlled_content_and_named_font_editors_link_mac_growth() {
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
         assert_eq!(swift.contains("class MacGrowingArea:"), growing);
-        assert_eq!(swift.contains("defaultParagraphStyle"), growing, "{style}");
+        // Markdown reads the editor's alignment. Only growth sets the default line metrics.
+        assert_eq!(
+            swift.contains("defaultParagraphStyle = "),
+            growing,
+            "{style}"
+        );
+        assert_eq!(
+            swift.contains("defaultParagraphStyle"),
+            growing || style.contains("markdown"),
+            "{style}"
+        );
         if growing {
             assert!(selection.native_hints);
         }

@@ -93,8 +93,14 @@ impl Inbox {
     pub fn close(&self) {
         self.change(|state| state.closed = true);
     }
+    pub fn closed(&self) -> bool {
+        self.state().closed
+    }
     pub fn push(&self, input: Input) {
         self.change(|state| {
+            if state.closed {
+                return;
+            }
             if let Input::Message(text) = &input {
                 let (count, bytes) = (state.messages.0 + 1, state.messages.1 + text.len());
                 if count > MESSAGES || bytes > MESSAGE_BYTES {
@@ -172,17 +178,14 @@ pub(super) struct Message {
     _place: Place,
 }
 
+/// Draws until the window closes `inbox`, or answers why the surface ended before.
 pub(super) fn run(
     file: &Path,
     sha: impl FnOnce() -> Result<(), String>,
-    inbox: Arc<Inbox>,
-    out: Out,
-) {
-    let opened = sha().and_then(|()| Session::open(file, &out.name, inbox.clone()));
-    let mut session = match opened {
-        Ok(session) => session,
-        Err(why) => return out.say(Said::Failed(why)),
-    };
+    inbox: &Arc<Inbox>,
+    out: &Out,
+) -> Result<(), String> {
+    let mut session = sha().and_then(|()| Session::open(file, &out.name, inbox.clone()))?;
     let mut due = Some(0);
     while let Some(turn) = inbox.wait(due) {
         for (at, input) in turn.inputs {
@@ -226,7 +229,7 @@ pub(super) fn run(
             let Some(text) = session.take(Told::Message) else {
                 // The reason comes after every message.
                 if let Some(why) = session.take(Told::Error) {
-                    return out.say(Said::Failed(why));
+                    return Err(why);
                 }
                 break;
             };
@@ -235,4 +238,5 @@ pub(super) fn run(
             out.say(Said::Message(Message { text, _place }));
         }
     }
+    Ok(())
 }

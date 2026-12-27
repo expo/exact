@@ -718,7 +718,7 @@ fn text_width_initial_minimum_preserves_a_fixed_ceiling() {
 }
 
 #[test]
-fn text_width_preserves_shared_slot_styles_when_only_the_parent_axis_differs() {
+fn text_width_is_read_at_each_place_of_a_slot() {
     let mut failures = Vec::new();
     for parents in [
         &["row", "column"][..],
@@ -730,17 +730,11 @@ fn text_width_preserves_shared_slot_styles_when_only_the_parent_axis_differs() {
             .iter()
             .map(|tag| format!("      {tag}\n        children\n"))
             .collect();
-        for (attrs, outer_warns) in [
-            ("width=48", true),
-            ("width=48 flex=1", false),
-            ("max-width=48 flex=1", true),
-        ] {
+        // The place in the column bounds a width that the row can grow.
+        for attrs in ["width=48", "width=48 flex=1", "max-width=48 flex=1"] {
             let src = format!("component App\n  view\n    Shell()\n      column {attrs}\n        text \"Title\"\n        text \"Body\" width=40\ncomponent Shell\n  slot\n  view\n    box\n{placements}");
             let got = warned(&src);
-            let mut expected = vec![("lower-text-px-width".into(), 6)];
-            if outer_warns {
-                expected.push(("lower-text-px-width".into(), 4));
-            }
+            let expected = [6, 4].map(|line| ("lower-text-px-width".into(), line));
             if got != expected {
                 failures.push(format!("{src}\nexpected {expected:?}, got {got:?}"));
             }

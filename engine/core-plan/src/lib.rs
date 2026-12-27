@@ -565,6 +565,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a select presents its options on an inline wheel.
+pub fn select_wheel(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SelectWheel)
+}
+
 /// Whether a range can show its track without a thumb.
 pub fn slider_thumbless(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SliderThumbless)

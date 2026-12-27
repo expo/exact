@@ -85,6 +85,44 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
 }
 
 #[test]
+fn a_strict_standalone_build_refuses_its_options_before_the_warnings_of_the_app() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    frame_health_app(dir, "core");
+    let image = "image \"https://example.com/harbour.png\" width=48 height=48";
+    fs::write(
+        dir.join("app.contract"),
+        format!("component App:\n  view:\n    {image}\n"),
+    )
+    .unwrap();
+    for (option, said) in [
+        ("--dmg", "app.json identity"),
+        ("--version 2", "app.json identity"),
+        ("--sdk watch", "watch"),
+        ("", "[lower-image-unnamed]"),
+    ] {
+        let sdk = if option.contains("sdk") {
+            ""
+        } else {
+            "--sdk simulator"
+        };
+        let build = mobile(
+            dir,
+            &format!("build ios --plan --strict {sdk} {option}"),
+            false,
+        );
+        assert_eq!(build["exit_code"], 1, "{option}: {build}");
+        let [refused] = &build["findings"].as_array().unwrap()[..] else {
+            panic!("{option}: {build}");
+        };
+        assert!(
+            refused["message"].as_str().unwrap().contains(said),
+            "{build}"
+        );
+    }
+}
+
+#[test]
 fn an_account_collection_needs_a_standalone_ios_link() {
     let app = TempDir::new().unwrap();
     let dir = app.path();
@@ -641,6 +679,36 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
                 ),
             }
         }
+    }
+}
+
+/// Without Xcode the link itself stops, so the test compiles nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_build_from_a_checkout_links_an_app_that_no_prebuilt_host_holds() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    fs::create_dir_all(app.path().join("assets")).unwrap();
+    fs::write(app.path().join("assets/a.m4a"), "sound").unwrap();
+    let source = "component App:\n  view:\n    audio \"assets/a.m4a\" paused=true\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for (args, stamps) in [
+        (&["--sdk", "simulator"][..], false),
+        (&["--sdk", "device", "--unsigned"], false),
+        (&["--profile", "app-drop", "--unsigned"], true),
+        (&["--sdk", "simulator", "--host-pack", "missing"], true),
+    ] {
+        let output = Command::new(exact_bin())
+            .current_dir(app.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .env("DEVELOPER_DIR", app.path())
+            .args(["build", "ios", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let id = envelope["findings"][0]["id"].as_str().unwrap();
+        assert_eq!(id == "build.stamp-refused", stamps, "{args:?}: {envelope}");
     }
 }
 

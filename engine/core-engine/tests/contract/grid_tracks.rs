@@ -221,6 +221,7 @@ fn a_turn_past_the_track_limit_names_its_action_the_box_and_the_fix() {
     let plan = contract::compile(
         r#"component App:
   state shown = false
+  derive line = shown ? 4097 : 1
   action open:
     shown = true
   view:
@@ -228,7 +229,7 @@ fn a_turn_past_the_track_limit_names_its_action_the_box_and_the_fix() {
       button "Open" press=open
       if shown:
         view display="grid" testId="grid":
-          view grid-column=4097 height=1
+          view grid-column=line height=1
 "#,
     )
     .unwrap();

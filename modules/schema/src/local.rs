@@ -1172,7 +1172,10 @@ pub fn passkeys_provider(
         plan,
         id,
         schema,
-        &[(passkeys::CORE, passkeys::CALLS)],
+        &[
+            (passkeys::CORE, passkeys::CALLS),
+            (passkeys::CAPABILITIES, &[passkeys::PROBE]),
+        ],
         include_bytes!("../../registry/declarations/passkeys.json"),
     )
 }

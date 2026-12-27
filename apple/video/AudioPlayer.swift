@@ -289,7 +289,7 @@ import AVFoundation
     guard atEnd else {
       if hasPart && !started { start() }
       if MediaPlayback.remoteSeek && phase != .suspended { story.follow(player) }
-      return
+      return reportPlaying()
     }
     if player.rate != 0 { return reachedEnd() }
     ended = true
@@ -363,8 +363,16 @@ import AVFoundation
       send(.waiting)
     } else if status == .playing && playback != .playing {
       playback = .playing
-      send(.playing)
+      reportPlaying()
     }
+  }
+
+  /// A move on its way reports on arrival from which second the sound goes on.
+  private func reportPlaying() {
+    guard MediaPlayback.audioBuffering, playback == .playing, goal == nil, let player,
+      player.rate != 0, player.currentTime().isNumeric
+    else { return }
+    send(.playing, max(0, player.currentTime().seconds))
   }
 
   /// Headphones that come off, a call and another app all stop a player that should run.
