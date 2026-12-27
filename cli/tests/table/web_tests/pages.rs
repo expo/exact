@@ -85,3 +85,50 @@ fn an_app_that_the_web_publishes_reaches_its_first_step() {
         }
     }
 }
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn every_wrong_check_is_reported_as_without_a_browser() {
+    let app = br#"component App:
+  state x = 10
+  action more:
+    x = x + 1
+  view:
+    column:
+      text x testId="x"
+      button "More" press=more testId="more"
+"#;
+    let suite = r#"test "wrong":
+  expect text "x" == "11" // wrong
+  expect tree missing "x" // wrong
+  expect tree has "mor" // wrong
+  expect text "x" == "10"
+  tap "more"
+  expect text "mor" == "12" // wrong
+  expect state x == 13 // wrong
+  expect enabled "mor" // wrong
+  expect name "more" == "Less" // wrong
+  expect fetch "/a" times == 1 // wrong
+  expect request GET "/a" // wrong
+  expect text "x" == "11"
+"#;
+    let files: super::super::Files = &[
+        ("app.json", MANIFEST),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let [hostless, browser] = ["exact test", "exact test web"].map(|command| {
+        let (out, _) = run(command, files);
+        let lines: Vec<_> = (out.findings.iter())
+            .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+            .collect();
+        assert_eq!(lines, super::wrong_lines(suite), "{command}");
+        out.result["tests"][0]["failures"].clone()
+    });
+    assert_eq!(hostless, browser);
+    assert_eq!(browser[2], r#"expected tree to have "mor""#);
+    assert_eq!(
+        browser[3],
+        r#"expected text "mor" to be "12", but no node has testId "mor" (did you mean "more"?)"#
+    );
+}

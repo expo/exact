@@ -1,6 +1,7 @@
 //! Authored tests and hostless counterexample replays.
 use exact_diag::Applicability;
 use exact_op::{Outcome, Request};
+use exact_session::cli::web_test::{Browser, Unpublished};
 use serde_json::Value;
 use std::path::Path;
 
@@ -11,16 +12,13 @@ pub(super) fn web_test(request: &Request) -> Outcome {
         Ok(hook) => hook,
         Err(e) => return Outcome::refused(vec![crate::internal(&e.to_string(), None)]),
     };
-    let launch = move |app: &std::path::Path, dir: &std::path::Path| {
+    let launch = move |app: &Path, dir: &Path| {
         if let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") {
             crate::install_parts(root.as_ref(), exact_toolchain::Use::Browser, app)
                 .map_err(|why| why.to_string())?;
         }
-        Ok(Box::new(exact_session_web::Web::launch_test(
-            app,
-            dir,
-            cancelled.clone(),
-        )?) as _)
+        let web = exact_session_web::Web::launch_test(app, dir, cancelled.clone())?;
+        Ok::<Box<dyn Browser>, Unpublished>(Box::new(web))
     };
     let result = exact_session::cli::web_test(request, &launch);
     signal_hook::low_level::unregister(hook);
