@@ -214,6 +214,7 @@ fn empty_day_is_unselected_until_chosen() {
         "presentedViewController !== sheet",
     );
     let tall = time.replace("picker.frame.height + space", "2000");
+    let grey = date.replace("configuration = .plain()", "configuration = .gray()");
     let selected = date.replace("value.valid ? components : nil", "components");
     let sheet = date.replace("{ .none }", "{ .automatic }");
     let stale_date = date.replace(
@@ -300,6 +301,7 @@ fn empty_day_is_unselected_until_chosen() {
         (&clock, dismissed, "Dismissed time still owns input"),
         (&clock, tall, "The sheet leaves space"),
         (&calendar, selected, "Unexpected selected day"),
+        (&calendar, grey, "Transparent date painted its button"),
         (&calendar, sheet, "The calendar covers the page"),
         (&calendar, stale_date, "Stale date revision"),
         (&files, covered, "Covered picker stayed open"),
