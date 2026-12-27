@@ -967,29 +967,6 @@ impl Runtime {
 }
 
 #[cfg(test)]
-pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
-    select_geometry(&mut source, cfg!(exact_geometry_observers));
-    let mut selected = runtime.catalogue(&source);
-    omit(&mut selected, &["tables"], "audio");
-    omit(&mut selected, &["tables", "records"], "field_decorations");
-    #[cfg(not(exact_access_sets))]
-    omit(&mut selected, &["tables"], "access_sets");
-    omit(&mut selected, &["tables"], "hatches");
-    runtime.filter(&mut selected);
-    #[cfg(all(target_os = "android", not(exact_sdui)))]
-    omit(&mut selected, &["tables"], "sdui");
-    #[cfg(all(target_os = "android", not(exact_text_language)))]
-    omit(&mut selected, &["tables"], "text_language");
-    #[cfg(all(target_os = "android", not(exact_scroll_clip)))]
-    omit(&mut selected, &["tables"], "scroll_clip");
-    #[cfg(all(target_os = "android", not(exact_hover_look)))]
-    omit(&mut selected, &["tables"], "hover_look");
-    #[cfg(all(target_os = "android", not(exact_scroll_zoom)))]
-    omit(&mut selected, &["tables"], "scroll_zoom");
-    runtime.reader_table(selected)
-}
-
-#[cfg(test)]
 pub(crate) fn android_reader_from_source(source: Value, runtime: &Runtime) -> (String, String) {
     codegen_kotlin::generate(
         &selected_android(source, runtime),
@@ -1061,6 +1038,8 @@ fn select_standalone(table: &mut Value, selected: impl Fn(&str) -> bool) {
 }
 
 mod optional;
+#[cfg(test)]
+pub(crate) use optional::selected_android;
 
 fn generate_tier2_headers(source: &Value) {
     let base = vector_build::select(source, false, 0);
