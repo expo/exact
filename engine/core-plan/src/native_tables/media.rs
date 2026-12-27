@@ -100,7 +100,7 @@ pub(crate) fn check_video(
             continue;
         }
         match PropId::from_wire(b.id) {
-            Some(Disablepictureinpicture) if matches!(host, UIKit | AppKit) => continue,
+            Some(Disablepictureinpicture) => continue,
             Some(Alpha) if host == AndroidCanvas => continue,
             Some(
                 Poster
@@ -109,7 +109,6 @@ pub(crate) fn check_video(
                 | Crossorigin
                 | Controlslist
                 | Disableremoteplayback
-                | Disablepictureinpicture
                 | PreservesPitch
                 | PlaybackVisibilityThreshold
                 | StartTime

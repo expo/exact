@@ -79,6 +79,8 @@ mod layout;
 mod orientation;
 #[cfg(exact_page)]
 mod page;
+#[cfg(exact_video_picture)]
+mod picture;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]
@@ -1390,6 +1392,7 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     let failure = match failure {
         1 => Some("targetGone"),
         2 => Some("TooLarge"),
+        3 => Some("PermissionDenied"),
         _ => None,
     };
     session.answer_local_call(id as u64, bytes.ok_or(failure), now as u64) as JBoolean
