@@ -148,21 +148,20 @@ function encodeArgs(values) {
 
 function hear([name,given,...numbers]) {
   if(ended)return;
-  if(name==='visible'){
-    visible=numbers[0]!==0;
+  if(name==='hide'){
+    visible=!numbers[0];
     if(!visible){
       cancelAnimationFrame(raf);
       raf=0;
     }
-  }else{
-    if(name==='resize'){
-      size=numbers.slice(0,2).map(n=>Math.min(n,most));
-      numbers=[...size,numbers[2]];
-    }
-    if(given!==null)put(name==='args'?encodeArgs(JSON.parse(given)):encoder.encode(given));
-    wasm[name](session,...numbers);
-    tell();
   }
+  if(name==='resize'){
+    size=numbers.slice(0,2).map(n=>Math.min(n,most));
+    numbers=[...size,numbers[2]];
+  }
+  if(given!==null)put(name==='args'?encodeArgs(JSON.parse(given)):encoder.encode(given));
+  wasm[name](session,...numbers);
+  tell();
   look();
 }
 

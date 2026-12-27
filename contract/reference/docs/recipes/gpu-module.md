@@ -338,6 +338,20 @@ small events such as a new title or an ended session.
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key. |
 | `Focus(on)` | Whether the window takes input. |
+| `Visibility(shown)` | Whether the host shows the surface. |
+
+Start visible. Pause a cursor timer on `Input::Visibility(false)` and restart it on
+`Input::Visibility(true)`. Held keys and contacts end before the surface hides. When two
+conditions hide it, it stays hidden until both clear.
+
+- iOS reports scene backgrounding and removal from the window.
+- macOS reports a hidden app, a minimized or fully covered window, and removal from the window.
+- Android reports activity stop and loss of the drawing window.
+- Linux reports GTK unmapping the canvas.
+- The web reports a hidden document and a canvas outside the viewport, including after a scroll.
+
+Native hosts do not track scrolling past a canvas. Covering a mounted canvas with another
+page in the same window sends no event unless the host also hides or detaches it.
 
 Wheel and pinch steps that come before a frame arrive as one, with their sum or product. Every
 contact ends with `Up` or `Cancel`.

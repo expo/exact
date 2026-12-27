@@ -90,6 +90,7 @@ impl Surface for Probe {
             Input::Wheel(w) => format!("Wheel {:?} {}", w.delta, w.precise),
             Input::Pinch(p) => format!("Pinch {:?} {:.2}", p.phase, p.scale),
             Input::Key(k) => format!("{} {}", k.code, k.down),
+            Input::Visibility(visible) => format!("visible {visible}"),
             Input::Focus(focused) => format!("focus {focused}"),
             Input::Message(message) => {
                 self.messages += 1;

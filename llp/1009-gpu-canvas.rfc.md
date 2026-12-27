@@ -109,7 +109,10 @@ heard the second one end goes on with it, so a busy surface finds a few steps.
 
 The moves of a contact keep their places in the queue, since a drawing needs each, and leave the last
 16 free for the ends of presses and keys. A surface that hides or loses its window hears `Cancel` for
-each contact that is down.
+each contact that is down. A surface starts visible. After releasing held input it hears
+`Visibility(false)` once when it hides, then `Visibility(true)` once when every reason for
+hiding clears. The web combines document visibility with viewport intersection. Native mounts
+combine window visibility with app suspension.
 
 A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
 `touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.

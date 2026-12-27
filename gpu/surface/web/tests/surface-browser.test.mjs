@@ -311,6 +311,20 @@ test('a surface that cannot start says so before it has a size',using('probe',UN
 
 const HIDE=`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`;
 const SHOW=`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))`;
+test('a canvas outside the viewport stays hidden when its page returns',using('probe','',async page=>{
+  await page.shows([0.5],['128,0,0']);
+  await page.evaluate(`document.head.insertAdjacentHTML('beforeend','<style id="away">canvas{transform:translateY(200vh)!important}</style>')`);
+  await page.says('heard','visible false');
+  await page.evaluate(HIDE);
+  await page.evaluate(SHOW);
+  await page.press('tell');
+  await page.says('heard','from a timer');
+  expect(await page.heard()).not.toContain('visible true');
+  await page.evaluate("document.getElementById('away').remove()");
+  await page.says('heard','visible true');
+  expect((await page.heard()).filter(text=>text.startsWith('visible '))).toEqual(['visible false','visible true']);
+}));
+
 test.each([
   ['with no height',`document.head.insertAdjacentHTML('beforeend','<style id="flat">canvas{height:0!important}</style>')`,`document.getElementById('flat').remove()`],
   ['on a hidden page',HIDE,SHOW],
