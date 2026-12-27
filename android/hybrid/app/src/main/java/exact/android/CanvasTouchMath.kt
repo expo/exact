@@ -460,8 +460,7 @@ internal fun insetRadii(radii: FloatArray, wPx: Float, hPx: Float, bt: Float, br
     }
 }
 
-// Android shrinks corners that exceed the padding box. The resulting curve can cross the outer edge.
-internal fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
+private fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
     for (i in radii.indices step 2) {
         val fits = radii[i] <= width && radii[i + 1] <= height
         if (!fits) return false
@@ -470,13 +469,60 @@ internal fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
 }
 
 internal class BoxPath : Path() {
-    private var inner: Path? = null
+    private class Cuts {
+        val box = Path()
+        val corner = Path()
+        val radii = FloatArray(8)
+    }
 
-    fun subtractRoundRect(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
-        val edge = inner ?: Path().also { inner = it }
-        edge.reset()
-        edge.addRoundRect(left, top, right, bottom, radii, Direction.CW)
-        op(edge, Op.DIFFERENCE)
+    private var cuts: Cuts? = null
+
+    /**
+     * The box inside a border, or one that a spread moved from there. [r] comes from [insetRadii]. Beside a wide
+     * border a curve can reach past the opposite side. [addRoundRect] would shrink every corner then, so each
+     * curve cuts the box on its own.
+     */
+    private fun innerBox(left: Float, top: Float, right: Float, bottom: Float, r: FloatArray): Path {
+        val cuts = cuts ?: Cuts().also { cuts = it }
+        cuts.box.rewind()
+        cuts.box.addRect(left, top, right, bottom, Direction.CW)
+        for (i in 0..6 step 2) {
+            val x = r[i]
+            val y = r[i + 1]
+            if (x <= 0f || y <= 0f) continue
+            cuts.radii.fill(0f)
+            cuts.radii[i] = x
+            cuts.radii[i + 1] = y
+            val atLeft = i == 0 || i == 6
+            val atTop = i < 4
+            cuts.corner.rewind()
+            cuts.corner.addRoundRect(
+                if (atLeft) left else minOf(left, right - x), if (atTop) top else minOf(top, bottom - y),
+                if (atLeft) maxOf(right, left + x) else right, if (atTop) maxOf(bottom, top + y) else bottom,
+                cuts.radii, Direction.CW,
+            )
+            cuts.box.op(cuts.corner, Op.INTERSECT)
+        }
+        return cuts.box
+    }
+
+    /** Becomes the box inside a border, whose corners [insetRadii] gives. */
+    fun setInnerBox(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
+        rewind()
+        if (radiiFit(radii, right - left, bottom - top)) {
+            addRoundRect(left, top, right, bottom, radii, Direction.CW)
+        } else {
+            set(innerBox(left, top, right, bottom, radii))
+        }
+    }
+
+    /** Cuts out what [setInnerBox] sets. The box lies within this path. */
+    fun subtractInnerBox(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
+        if (radiiFit(radii, right - left, bottom - top)) {
+            addRoundRect(left, top, right, bottom, radii, Direction.CCW)
+        } else {
+            op(innerBox(left, top, right, bottom, radii), Op.DIFFERENCE)
+        }
     }
 
     /** Becomes the area of a border with the outer corners [radii], which end as the inner ones. */
@@ -484,14 +530,7 @@ internal class BoxPath : Path() {
         reset()
         addRoundRect(0f, 0f, wPx, hPx, radii, Direction.CW)
         insetRadii(radii, wPx, hPx, bt, br, bb, bl)
-        val innerW = wPx - bl - br
-        val innerH = hPx - bt - bb
-        if (innerW <= 0f || innerH <= 0f) return
-        if (radiiFit(radii, innerW, innerH)) {
-            addRoundRect(bl, bt, wPx - br, hPx - bb, radii, Direction.CCW)
-        } else {
-            subtractRoundRect(bl, bt, wPx - br, hPx - bb, radii)
-        }
+        if (wPx - bl - br > 0f && hPx - bt - bb > 0f) subtractInnerBox(bl, bt, wPx - br, hPx - bb, radii)
     }
 }
 

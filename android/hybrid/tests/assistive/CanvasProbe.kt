@@ -793,7 +793,7 @@ private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
     val scene = SceneState()
-    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14)
+    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14, 16)
     fun box(boxId: Int, left: Float) = SceneNode(boxId).apply {
         x = left
         width = 64f
@@ -863,10 +863,26 @@ private fun checkBoxClips(context: Context) {
         borderColorRight = Color.RED
         clipW = width - borderRight
     }
-    for (id in listOf(2, 4, 6, 11, 13, 15)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
+    val uneven = box(16, 384f).apply {
+        radiusTL = 60f
+        radiusTR = 4f
+        radiusBR = 4f
+        radiusBL = 4f
+        borderLeft = 4f
+        borderTop = 4f
+        borderRight = 40f
+        borderColorLeft = Color.RED
+        borderColorTop = Color.RED
+        borderColorRight = Color.RED
+        clipX = 4f
+        clipY = 4f
+        clipW = 20f
+        clipH = 60f
+    }
+    for (id in listOf(2, 4, 6, 11, 13, 15, 17)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
     fun canvas(scene: SceneState) = probeCanvas(context, scene)
     val view = canvas(scene)
-    val pixels = Bitmap.createBitmap(px(384), px(64), Bitmap.Config.ARGB_8888)
+    val pixels = Bitmap.createBitmap(px(448), px(64), Bitmap.Config.ARGB_8888)
     view.layout(0, 0, pixels.width, pixels.height)
     view.draw(Canvas(pixels))
     val ax = view.accessibilityNodeProvider as CanvasAccessibility
@@ -893,6 +909,16 @@ private fun checkBoxClips(context: Context) {
         expect(x, y, Color.TRANSPARENT)
         expect(64 + x, y, Color.BLUE)
     }
+    // The inner corner is 56 by 56, though the box inside the border is only 20 wide. The child and an inset
+    // shadow keep to its curve.
+    expect(384 + 22, 15, Color.RED)
+    expect(384 + 22, 22, Color.BLUE)
+    scene.nodes.getValue(17).bgColor = 0
+    val shade = ByteBuffer.allocate(22).put(0x81.toByte()).putFloat(0f).putFloat(0f).putFloat(0f).putFloat(64f).putInt(Color.GREEN)
+    with(scene) { readShadow(uneven, shade.apply { rewind() }) }
+    view.draw(Canvas(pixels))
+    expectPixel(384 + 22, 15, Color.RED)
+    expectPixel(384 + 22, 22, Color.GREEN)
     // Both left corners fit at 32 dp. The top-left inner arc has radii (16, 24).
     expect(128 + 18, 10, Color.TRANSPARENT)
     expect(128 + 22, 16, Color.BLUE)

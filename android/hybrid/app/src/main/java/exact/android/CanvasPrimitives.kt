@@ -551,19 +551,12 @@ internal class CanvasPrimitives(
             return
         }
         val radii = outerRadii(node)
-        val inset = hasBorder(node)
-        if (inset) {
-            insetRadii(
-                radii, wPx, hPx,
-                node.borderTop * density, node.borderRight * density, node.borderBottom * density, node.borderLeft * density,
-            )
-        }
-        tmpPath.rewind()
-        tmpPath.addRoundRect(left, top, right, bottom, radii, Path.Direction.CW)
+        insetRadii(
+            radii, wPx, hPx,
+            node.borderTop * density, node.borderRight * density, node.borderBottom * density, node.borderLeft * density,
+        )
+        tmpPath.setInnerBox(left, top, right, bottom, radii)
         canvas.clipPath(tmpPath)
-        if (inset && !radiiFit(radii, right - left, bottom - top)) {
-            canvas.clipPath(roundPath(node, wPx, hPx))
-        }
     }
 
     /** An [opacity] below one is for a box that no layer fades. */
@@ -797,7 +790,7 @@ internal class CanvasPrimitives(
         canvas.clipPath(roundPath(node, wPx, hPx))
     }
 
-    fun roundPath(n: SceneNode, wPx: Float, hPx: Float): Path {
+    fun roundPath(n: SceneNode, wPx: Float, hPx: Float): BoxPath {
         tmpPath.rewind()
         tmpPath.addRoundRect(0f, 0f, wPx, hPx, outerRadii(n), Path.Direction.CW)
         return tmpPath
