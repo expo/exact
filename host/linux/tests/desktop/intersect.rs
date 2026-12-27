@@ -56,7 +56,7 @@ impl Watched {
     fn draw(&mut self) {
         loop {
             self.host.frame().unwrap();
-            self.watch.report(&mut self.host, 0).unwrap();
+            self.watch.report(&mut self.host, 0, [0.; 2]).unwrap();
             if !self.host.stale() {
                 break;
             }
@@ -181,7 +181,10 @@ fn seeded_native_scroller_reports_every_pixel_to_a_list_with_such_a_row() {
         &Visits::default(),
         false,
         &HashMap::new(),
-        Pictures::default(),
+        Pictures {
+            observed: true,
+            ..Default::default()
+        },
         #[cfg(feature = "world-trial")]
         &mut Receipt::default(),
     )
@@ -255,4 +258,58 @@ fn seeded_worker_reports_a_crossing_after_the_frame_that_shows_it() {
         list.unwrap().port.as_ref().unwrap().quiet
     };
     assert_eq!(quiet(&frames[0]), None);
+    assert!(frames[0].observed);
+}
+
+/// A sticky heading stays at the top of the port until its section leaves.
+#[test]
+fn seeded_a_pinned_heading_stays_in_view_with_what_it_holds() {
+    let list = r#"scroll id="rows" height=60 flex-shrink=0:
+        column height=100 flex-shrink=0:
+          column position="sticky" top=0 height=20 flex-shrink=0 intersect=seen("h"):
+            view width=20 height=20 intersect=seen("in")
+        view height=400 flex-shrink=0"#;
+    let mut page = Watched::new(list, "");
+    assert_eq!(page.log(), " h+1 in+1");
+    for offset in [21., 80., 99.] {
+        page.scroll(offset);
+        assert_eq!(page.log(), " h+1 in+1", "{offset}");
+    }
+    page.scroll(101.);
+    assert_eq!(page.log(), " h+1 in+1 h-0 in-0");
+}
+
+/// The window scrolls a page that is taller than itself, without a scroller of the app.
+#[cfg(feature = "commands")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_element_below_the_window_reports_when_the_page_scrolls_to_it() {
+    let source = r#"component App:
+  state log = "none"
+  action seen(e: IntersectionObserverEntry):
+    log = log + (e.isIntersecting ? " in" : " out")
+  view:
+    column width=300 height=3000:
+      text log
+      column width=40 height=20 margin-top=2000 intersect=seen:
+        text "Mark"
+      text "End" margin-top=900
+"#;
+    crate::desktop::layers::tests::in_window(
+        "worker::tests::intersect::seeded_an_element_below_the_window_reports_when_the_page_scrolls_to_it",
+        contract::compile(source).unwrap(),
+        async {
+            let hand = crate::desktop::layers::tests::Hand::opened("none out").await;
+            let log = crate::desktop::layers::tests::labelled(hand.0.upcast_ref(), "none out");
+            let page = log.unwrap().ancestor(gtk4::ScrolledWindow::static_type());
+            let axis = page.and_downcast::<gtk4::ScrolledWindow>().unwrap();
+            let axis = axis.vadjustment();
+            axis.set_value(1900.);
+            hand.shows("none out in").await;
+            axis.set_value(1901.);
+            axis.set_value(0.);
+            hand.shows("none out in out").await;
+            hand.0.close();
+        },
+    );
 }

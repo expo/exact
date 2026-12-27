@@ -151,6 +151,8 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "origin")]
     WriterReleased,
     Size(i32, i32),
+    /// How far the window has scrolled its page to the right and down.
+    Page([f32; 2]),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     CanvasSize(canvas::WindowSample),
     Back(u64),

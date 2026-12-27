@@ -140,6 +140,8 @@ pub(super) struct Frame {
     pub expedite: bool,
     /// The first frame asks GTK to track input even before a focus style mounts.
     pub watch_focus: bool,
+    /// An element of the app asks when it comes into view.
+    pub observed: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -308,6 +310,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
         let mut watch = intersect::Watch::default();
+        let mut page = [0.; 2];
         let mut drawn_lines = None;
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
@@ -438,7 +441,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             // What shows is known once the display has the last frame.
             if receipt.id > 0 && pending.is_none() && !host.stale() {
-                watch.report(host, visits.active)?;
+                watch.report(host, visits.active, page)?;
             }
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
@@ -622,6 +625,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     lines::Rows::None => None,
                     _ => Some(checked.unwrap_or_else(read_lines)),
                 };
+                let observed = watch.hears(surface.engine);
                 let mut fills = Vec::new();
                 let (staged, controls, dialog) = project::<MOTION>(
                     &mut fills,
@@ -649,6 +653,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             installed.get_or_init(read).as_ref()
                         }),
                         lines: lines.as_ref(),
+                        observed,
                         drawings,
                         photos,
                         images: rows,
@@ -695,6 +700,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
+                    observed,
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "tray")]
@@ -883,6 +889,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 action @ (Action::Appearance(_) | Action::Screen(_)) => {
                     seen.hear(&action);
+                    continue;
+                }
+                Action::Page(at) => {
+                    page = at;
                     continue;
                 }
                 Action::Presented(id) => {

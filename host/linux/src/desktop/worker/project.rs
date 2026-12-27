@@ -61,6 +61,8 @@ pub(super) struct Pictures<'a> {
     #[cfg(feature = "showcase")]
     pub registry: Option<&'a dyn regions::Registry>,
     pub lines: Option<&'a HashMap<u32, lines::Row>>,
+    /// Whether an element of the app has an `intersect` action.
+    pub observed: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     pub images: &'a [exact_core_engine::ImageNodeRow],
@@ -123,6 +125,7 @@ pub(super) fn project<const MOTION: bool>(
         #[cfg(feature = "showcase")]
         registry,
         lines,
+        observed,
         mut drawings,
         mut photos,
         images,
@@ -573,7 +576,7 @@ pub(super) fn project<const MOTION: bool>(
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
                     leftward: flags & flag::LAYOUTRTL != 0,
-                    quiet: if host.engine.scroll_moves_observers(node) {
+                    quiet: if observed && host.engine.scroll_moves_observers(node) {
                         None
                     } else {
                         host.engine.scroll_quiet_interval(node)

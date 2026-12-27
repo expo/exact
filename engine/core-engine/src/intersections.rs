@@ -93,14 +93,15 @@ impl Edges {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    fn hears_intersections(&self) -> bool {
+    /// Whether the app has an `intersect` action. A host without one asks nothing else here.
+    pub fn hears_intersections(&self) -> bool {
         let handlers = &self.plan.handlers;
         handlers.iter().any(|h| h.event == EventKind::Intersect)
     }
 
     /// The elements of `scene` with an `intersect` action, in document order.
     pub fn intersection_observers(&self, scene: &Snapshot) -> Vec<Observer> {
-        let Some(session) = self.session.as_ref().filter(|_| self.hears_intersections()) else {
+        let Some(session) = self.session.as_ref() else {
             return Vec::new();
         };
         let reader = session.reader();
@@ -135,15 +136,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
-    /// Where `observer` is at the current scroll offsets, in a window of `size` pixels. `covered`
-    /// tells whether another page hides an element. The answer is none for an element that left
-    /// `scene`.
+    /// How far a sticky element is below its place in the content. It stays at the top of its
+    /// scroller while the box around it has room.
+    fn pinned(&self, scene: &Snapshot, node: u32) -> Option<f64> {
+        let own = &scene.item(node)?.node;
+        let mut at = scene.parent(node)?;
+        let room = f64::from(scene.item(at)?.node.height - own.y - own.height).max(0.);
+        let mut top = f64::from(own.y);
+        while scene.item(at)?.node.flags & exact_scene::flag::SCROLLS == 0 {
+            top += f64::from(scene.item(at)?.node.y);
+            at = scene.parent(at)?;
+        }
+        let (session, slot) = self.mounted_node(at)?;
+        let [_, down] = Self::travel(session, &self.view.numbers, slot);
+        Some((down - top).clamp(0., room))
+    }
+
+    /// Where `observer` is at the current scroll offsets. `window` is the left, top, width and
+    /// height of the part of the page that the window shows. `covered` tells whether another page
+    /// hides an element, and `sticky` whether the host pins it to the top of its scroller. The
+    /// answer is none for an element that left `scene`.
     pub fn intersection(
         &self,
         scene: &Snapshot,
         observer: &Observer,
-        size: (u32, u32),
+        [left, top, width, height]: [f32; 4],
         covered: impl Fn(u32) -> bool,
+        sticky: impl Fn(u32) -> bool,
     ) -> Option<Intersection> {
         let item = &scene.item(observer.node)?.node;
         if item.generation != observer.generation {
@@ -151,11 +170,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let whole = Edges::new(0., 0., item.width, item.height);
         let mut shown = Some(whole);
-        let mut port = Edges::new(0., 0., size.0 as f32, size.1 as f32);
+        let mut port = Edges::new(left, top, width, height);
         let mut root = None;
         let mut at = item;
         loop {
-            let (x, y) = (at.x.into(), at.y.into());
+            let pinned = sticky(at.node).then(|| self.pinned(scene, at.node));
+            let (x, y) = (
+                at.x.into(),
+                f64::from(at.y) + pinned.flatten().unwrap_or(0.),
+            );
             shown = shown.map(|edges| edges.moved(x, y));
             let Some(parent) = scene.parent(at.node) else {
                 break;
