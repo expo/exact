@@ -25,16 +25,20 @@ impl<
     /// An opened dialog takes the focus. A closed one returns it.
     pub(super) fn follow_dialogs(&mut self) {
         let top = self.companion.open_modals.last();
+        if top.is_none() && self.dialogs.is_none() {
+            return;
+        }
+        let mut dialogs = self.dialogs.take().unwrap_or_default();
         let row = top.and_then(|id| self.snapshot.item(self.find(id)?));
-        self.dialogs.actions = row.and_then(|item| {
+        dialogs.actions = row.and_then(|item| {
             let last = self.snapshot.item(*item.children.last()?)?.node;
             let [_, part] = self.engine.dialog_facts(last.node, last.generation);
             (part.as_deref() == Some("actions")).then_some(last.node)
         });
         let now = &self.companion.open_modals;
-        let old = &mut self.dialogs.open;
+        let old = &mut dialogs.open;
         let same = old.iter().zip(now).take_while(|(a, b)| a.0 == **b).count();
-        let opened = now[same..].to_vec();
+        let opened = &now[same..];
         let mut focus = self.focus;
         if let Some((_, before)) = old.drain(same..).next() {
             focus = before;
@@ -42,9 +46,10 @@ impl<
         // Returning the focus does not scroll the page (HTML, "close the dialog").
         let entered = !opened.is_empty();
         for id in opened {
-            self.dialogs.open.push((id.clone(), focus));
-            focus = self.find(&id).and_then(|dialog| self.first_stop(dialog));
+            dialogs.open.push((id.clone(), focus));
+            focus = self.find(id).and_then(|dialog| self.first_stop(dialog));
         }
+        self.dialogs = Some(dialogs);
         if focus != self.focus {
             self.set_focus(focus.filter(|&id| self.snapshot.item(id).is_some()));
             if let Some(node) = self.focus.filter(|_| entered) {
@@ -74,7 +79,10 @@ impl<
             let dialog = self.find(id);
             if dialog.is_none_or(|dialog| node != dialog && !self.inside(node, dialog)) {
                 // A dialog that has just opened returns the focus to `node`.
-                return self.dialogs.open.iter().all(|(kept, _)| kept != id);
+                return self
+                    .dialogs
+                    .as_ref()
+                    .is_none_or(|d| d.open.iter().all(|(kept, _)| kept != id));
             }
         }
         self.follow_dialogs();
@@ -83,17 +91,23 @@ impl<
 
     pub(super) fn note_closed(&mut self, id: &str) {
         if self.companion.open_modals.iter().any(|open| open == id) {
-            self.dialogs.closed.push(id.to_owned());
+            self.dialogs
+                .get_or_insert_default()
+                .closed
+                .push(id.to_owned());
         }
     }
 
     /// A dialog that an action closed and opened again is a new opening: it takes the focus
     /// anew.
     pub(super) fn note_opened(&mut self, id: &str) {
-        if !self.dialogs.closed.iter().any(|closed| closed == id) {
+        let Some(dialogs) = &mut self.dialogs else {
+            return;
+        };
+        if !dialogs.closed.iter().any(|closed| closed == id) {
             return;
         }
-        if let Some((name, _)) = self.dialogs.open.iter_mut().find(|(open, _)| open == id) {
+        if let Some((name, _)) = dialogs.open.iter_mut().find(|(open, _)| open == id) {
             name.clear();
         }
     }
@@ -140,12 +154,15 @@ impl<
     }
 
     pub(super) fn press_outside(&mut self, x: f32, y: f32) {
-        self.dialogs.outside = self.outside(x, y);
+        let outside = self.outside(x, y);
+        if let Some(dialogs) = &mut self.dialogs {
+            dialogs.outside = outside;
+        }
     }
 
     /// Close the dialog that the whole press was outside of.
     pub(super) fn release_outside(&mut self, x: f32, y: f32) -> Result<(), String> {
-        match self.dialogs.outside.take() {
+        match self.dialogs.as_mut().and_then(|d| d.outside.take()) {
             Some(id) if self.outside(x, y).as_ref() == Some(&id) => self.close_dialog(&id, true),
             _ => Ok(()),
         }

@@ -197,6 +197,38 @@ fn a_menu_finds_an_address_without_a_paste_prompt() -> exact_apple_tool::Result<
 }
 
 #[test]
+#[ignore = "copies on an owned iOS simulator, and looks at the forms from another app"]
+fn another_app_finds_each_form_of_a_copy() -> exact_apple_tool::Result<()> {
+    check_clipboard_copy("testCopies")
+}
+
+#[test]
+#[ignore = "copies in another app on an owned iOS simulator"]
+fn a_page_follows_what_the_clipboard_holds_without_a_question() -> exact_apple_tool::Result<()> {
+    check_clipboard_copy("testKinds")
+}
+
+fn check_clipboard_copy(test: &str) -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-copy",
+        "../../../modules/packages/clipboard/tests/copy/app.contract",
+        test,
+        include_str!("../../../../modules/packages/clipboard/tests/copy/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "waits for a copied text to expire on an owned iOS simulator"]
+fn a_copied_code_expires() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-code",
+        "../../../modules/packages/clipboard/tests/code/app.contract",
+        "testCode",
+        include_str!("../../../../modules/packages/clipboard/tests/code/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "answers Face ID prompts on an owned iOS simulator"]
 fn face_id_answers_reach_the_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(
