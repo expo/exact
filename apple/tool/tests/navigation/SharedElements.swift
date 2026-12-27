@@ -2,7 +2,8 @@ import XCTest
 
 /// Only the first photo is red. It grows from 100 points in the list to 300 on its page.
 final class Observe: XCTestCase {
-  func testSharedElements() throws {
+  @MainActor func testSharedElements() throws {
+    checkFlights()
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     defer { app.terminate() }
@@ -16,6 +17,7 @@ final class Observe: XCTestCase {
     XCTAssertEqual(page.width, 300, accuracy: 1)
     let detail = try red()
     expectOne(detail, at: page, "on its page")
+    XCTAssertGreaterThan(detail.shadow, 100)
     expectOne(opening, between: list, and: page, "while the page opens")
 
     let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 2, dy: 500))
@@ -29,6 +31,7 @@ final class Observe: XCTestCase {
     expectOne(held, between: list, and: page, "in a held swipe")
     let paused = held.filter { (210...250).contains($0.box.width) }
     XCTAssertGreaterThan(paused.count, 3, "the photo did not stay under the finger")
+    XCTAssertTrue(paused.allSatisfy { $0.shadow == 0 }, "a shadow stayed on a sliding page")
     XCTAssertTrue(app.staticTexts["Pressed 0"].waitForExistence(timeout: 10))
     expectOne(try red(), at: page, "after cancelling the swipe")
     XCTAssertEqual(
@@ -47,6 +50,13 @@ final class Observe: XCTestCase {
     XCTAssertTrue(small.waitForExistence(timeout: 10))
     expectOne(try red(), at: list, "in the list again")
 
+    small.tap()
+    XCTAssertTrue(app.staticTexts["Pressed 1"].waitForExistence(timeout: 10))
+    let back = try record { app.navigationBars.buttons.firstMatch.tap() }
+    expectOne(back, between: list, and: page, "on a native Back tap")
+    XCTAssertTrue(small.waitForExistence(timeout: 10))
+    expectOne(try red(), at: list, "after tapping Back")
+
     // The photo has no place in the list to fly to.
     small.tap()
     XCTAssertTrue(app.staticTexts["Pressed 1"].waitForExistence(timeout: 10))
@@ -60,7 +70,7 @@ final class Observe: XCTestCase {
     }
   }
 
-  private typealias Photo = (box: CGRect, share: CGFloat)
+  private typealias Photo = (box: CGRect, share: CGFloat, shadow: Int)
 
   private func expectOne(
     _ frames: [Photo], between small: CGRect, and large: CGRect, _ when: String
@@ -77,7 +87,7 @@ final class Observe: XCTestCase {
       }, "missing, displaced or multiple photos \(when): \(frames)")
   }
 
-  private func expectOne(_ red: (box: CGRect, share: CGFloat), at frame: CGRect, _ when: String) {
+  private func expectOne(_ red: Photo, at frame: CGRect, _ when: String) {
     XCTAssertGreaterThan(red.share, 0.9, "one photo \(when): \(red)")
     for (seen, right) in [
       (red.box.minX, frame.minX), (red.box.minY, frame.minY), (red.box.width, frame.width),
@@ -127,15 +137,16 @@ final class Observe: XCTestCase {
     UIGraphicsPopContext()
     defer { withExtendedLifetime(context) {} }
     let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
-    var (box, count) = (CGRect.null, 0)
+    var (box, count, shadow) = (CGRect.null, 0, 0)
     for y in 0..<height {
       for x in 0..<width {
         let i = (y * width + x) * 4
+        if pixels[i] < 80 && pixels[i + 1] > 180 && pixels[i + 2] < 80 { shadow += 1 }
         guard pixels[i] > 180, pixels[i + 1] < 90, pixels[i + 2] < 90 else { continue }
         count += 1
         box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
       }
     }
-    return (box, box.isNull ? 0 : CGFloat(count) / (box.width * box.height))
+    return (box, box.isNull ? 0 : CGFloat(count) / (box.width * box.height), shadow)
   }
 }

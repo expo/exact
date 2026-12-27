@@ -141,7 +141,6 @@ extension SessionView {
     }
     let newRoots = Array(revision.children.prefix(Int(header.roots)))
     let movedRoots = newRoots.filter { snapshot.parent($0) >= 0 }
-    let movingRoot = !movedRoots.isEmpty
     geometry += movedRoots
     #if CANVAS_DEVELOPMENT
       let oldRoots = snapshot.all.filter {
@@ -301,6 +300,8 @@ extension SessionView {
       try snapshot.apply(revision)
     #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
+    syncSharedElements(self, applying: true)
+    defer { syncSharedElements(self, applying: false) }
     if applyTransformOnlyHook(self, revision, header.tables, whole || !geometry.isEmpty) {
       settleFoldDisplay(self)
       return []
@@ -587,7 +588,7 @@ extension SessionView {
       orderKeeps.removeAll(keepingCapacity: true)
       var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
       for id in mountOrder(
-        movingMountRoots(self, ordered + tailOrdered + frames, moving, movingRoot))
+        movingMountRoots(self, ordered + tailOrdered + frames, moving, !movedRoots.isEmpty))
       where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
         let framing = frameSet.contains(id)
         #if SCROLL || NOTES
@@ -879,7 +880,6 @@ extension SessionView {
       recordMountedScrollOrigins(scrolls)
     #endif
     refreshButtonMenus(self)
-    flyAppliedElements(self)
     return autofocus
   }
   #if !APPEARANCE
@@ -1420,7 +1420,7 @@ private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64,
 }
 private func raisedNodes<T>(_: some UIView, _: SceneRevision, _ ids: T) -> T { ids }
 private func sharesElement(_: some UIView, _: ExactSceneNode) -> Bool { false }
-private func flyAppliedElements(_: some UIView) {}
+private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {

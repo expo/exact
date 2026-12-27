@@ -9,6 +9,7 @@ import UIKit
   var sources: [UInt32: UInt32] = [:]
   /// The pairs of a page that this revision closes, whose nodes are gone.
   struct Pair {
+    let node: UInt32
     weak var element: UIView?
     weak var paint: CALayer?
     let source: UInt32
@@ -17,6 +18,7 @@ import UIKit
   /// A node that only paints or groups needs a view to fly. Keep that view until the node goes
   /// away, even when the page above closes and the pair disappears.
   var raised: Set<UInt32> = []
+  let active = NSHashTable<PageProgress>.weakObjects()
   var pending: [() -> Void] = []
 
   static func of(_ host: SessionView) -> SharedElements {
@@ -49,7 +51,7 @@ import UIKit
       host.keepsDepartingAttachment(view.layer)
     {
       shared.closing.append(
-        .init(element: view, paint: host.independentPaint(node), source: source))
+        .init(node: node, element: view, paint: host.independentPaint(node), source: source))
     }
   }
   for row in revision.route_sources where host.entryByNode[row.node] == nil {
@@ -65,10 +67,26 @@ import UIKit
 
 /// A push starts during layout, before the revision mounts the new page's elements. A pop can
 /// start in finishPendingPops, after the revision has removed them from the view index.
-@MainActor func flyAppliedElements(_ host: SessionView) {
+@MainActor func syncSharedElements(_ host: SessionView, applying: Bool) {
   let shared = SharedElements.of(host)
-  for start in shared.pending { start() }
+  if applying {
+    // Keep retirement, row reuse and style changes in the page's own layer tree.
+    for progress in shared.active.allObjects { progress.suspend() }
+  } else {
+    for progress in shared.active.allObjects { progress.resume(host) }
+    let pending = shared.pending
+    shared.pending.removeAll()
+    for start in pending { start() }
+  }
+}
+
+@MainActor func closeSharedElements(_ host: SessionView) {
+  guard let shared = objc_getAssociatedObject(host, SharedElements.key) as? SharedElements else {
+    return
+  }
   shared.pending.removeAll()
+  for progress in shared.active.allObjects { progress.finish() }
+  objc_setAssociatedObject(host, SharedElements.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
 @MainActor func flySharedElements(_ host: SessionView, _ nav: UINavigationController) {
@@ -84,19 +102,21 @@ import UIKit
   guard !shared.sources.isEmpty || !closing.isEmpty else { return }
 
   let progress = PageProgress()
+  shared.active.add(progress)
   let start = { [weak host] in
     guard let host else { return }
     let pairs = SharedElements.of(host).sources.map { node, source in
       SharedElements.Pair(
-        element: host.views[node], paint: host.independentPaint(node), source: source)
+        node: node, element: host.views[node], paint: host.independentPaint(node), source: source)
     }
     let flights = (pairs + closing).compactMap { pair -> Flight? in
       guard let element = pair.element, let source = host.views[pair.source] else { return nil }
       return Flight(
-        element, paint: pair.paint, from: source, background: host.independentPaint(pair.source),
+        pair.node, pair.source, element, paint: pair.paint, from: source,
+        background: host.independentPaint(pair.source),
         above: above, beneath: beneath, opens: opens, change)
     }
-    progress.start(flights)
+    progress.start(flights, host)
   }
   progress.alpha = 0
   change.containerView.addSubview(progress)
@@ -117,13 +137,24 @@ import UIKit
   private var link: CADisplayLink?
   private var last: Float = 0
 
-  func start(_ flights: [Flight]) {
+  func start(_ flights: [Flight], _ host: SessionView) {
     guard !flights.isEmpty, superview != nil else { return }
     self.flights = flights
-    UIView.performWithoutAnimation { for flight in flights { flight.start() } }
+    UIView.performWithoutAnimation { for flight in flights { flight.start(host, 0) } }
     let link = CADisplayLink(target: self, selector: #selector(step))
     link.add(to: .main, forMode: .common)
     self.link = link
+  }
+
+  func suspend() {
+    for flight in flights { flight.land() }
+  }
+
+  func resume(_ host: SessionView) {
+    guard flights.first?.superview == nil else { return }
+    flights.removeAll { !$0.canResume(host) }
+    if flights.isEmpty, link != nil { finish() }
+    for flight in flights { flight.start(host, CGFloat(last)) }
   }
 
   @objc private func step() {
@@ -135,7 +166,7 @@ import UIKit
   func finish() {
     link?.invalidate()
     link = nil
-    for flight in flights { flight.land() }
+    suspend()
     flights.removeAll()
     removeFromSuperview()
   }
@@ -144,50 +175,46 @@ import UIKit
 // An app without images has no view that waits for pixels.
 private func lendPixels<T: UIView>(_: T, from _: UIView) {}
 
+private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
+
 /// The moving view uses its original parent's coordinates so it can still receive layout updates.
 @MainActor private final class Flight: UIView {
+  private let node, sourceID: UInt32
   private let element: UIView
   private let source: UIView
   private let paint: CALayer?
   private let background: CALayer?
-  private let backgroundMask: CALayer?
-  private let hiddenPaint = CALayer()
+  private var hiddenLayers = [CALayer]()
   private weak var parent: UIView?
-  private weak var following: CALayer?
-  private let index: Int
+  private let slot = UIView()
   private let pages: (above: UIView, beneath: UIView)
   private let opens: Bool
   private let container: UIView
   /// What the source shows, for an element that looks different.
   private let picture = UIImageView()
-  private let hole = CALayer()
-  private let sourceMask: CALayer?
-  private var posed = CGRect.null
-  private let home: (frame: CGRect, radius: CGFloat, clips: Bool)
+  private var home: (frame: CGRect, radius: CGFloat, clips: Bool)
+  private var paintRadius: CGFloat = 0
+  private var maskPosition = CGPoint.zero
 
   init?(
-    _ element: UIView, paint: CALayer?, from source: UIView, background: CALayer?,
+    _ node: UInt32, _ sourceID: UInt32, _ element: UIView, paint: CALayer?, from source: UIView,
+    background: CALayer?,
     above: UIViewController, beneath: UIViewController,
     opens: Bool, _ change: UIViewControllerTransitionCoordinator
   ) {
     guard let parent = element.superview, let page = above.viewIfLoaded,
       let under = beneath.viewIfLoaded, element.isDescendant(of: page),
-      source.isDescendant(of: under), element.transform.isIdentity, element.frame.width > 0,
+      source.isDescendant(of: under),
       Self.shows(element, in: page), Self.shows(source, in: under), !Self.keepsPlace(element)
     else { return nil }
+    (self.node, self.sourceID) = (node, sourceID)
     self.paint = paint
     self.background = background
-    backgroundMask = background?.mask
-    let layers = parent.layer.sublayers ?? []
     (self.element, self.source, self.parent, self.opens) = (element, source, parent, opens)
-    index = parent.subviews.firstIndex(of: element) ?? 0
-    following = layers.firstIndex(of: element.layer).flatMap {
-      layers.indices.contains($0 + 1) ? layers[$0 + 1] : nil
-    }
     pages = (page, under)
     container = change.containerView
     home = (element.frame, element.layer.cornerRadius, element.clipsToBounds)
-    sourceMask = source.layer.mask
+    slot.isHidden = true
     super.init(frame: .zero)
     isUserInteractionEnabled = false
     accessibilityElementsHidden = true
@@ -196,6 +223,9 @@ private func lendPixels<T: UIView>(_: T, from _: UIView) {}
 
   /// Whether a part of the view is in the page and in every box around it that clips.
   private static func shows(_ view: UIView, in page: UIView) -> Bool {
+    guard view.transform.isIdentity, view.layer.mask?.affineTransform().isIdentity != false else {
+      return false
+    }
     var (box, seen) = (view, view.bounds)
     while box !== page, let outer = box.superview {
       if box.isHidden || box.alpha == 0 { return false }
@@ -219,12 +249,25 @@ private func lendPixels<T: UIView>(_: T, from _: UIView) {}
     let size = CGSize(width: home.frame.width, height: rect.height / scale)
     bounds = CGRect(origin: home.frame.origin, size: size)
     center = CGPoint(x: rect.midX, y: rect.midY)
-    if paint?.superlayer === layer { paint?.frame = bounds }
+    if let paint, paint.superlayer === layer {
+      if paint.mask != nil || !(paint.sublayers ?? []).isEmpty {
+        // Scale the border paths and their mask together in their original coordinate space.
+        paint.setAffineTransform(CGAffineTransform(scaleX: 1, y: size.height / home.frame.height))
+        paint.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      } else {
+        paint.frame = bounds
+        paint.cornerRadius = radius / scale
+      }
+    }
     for view in [element, picture] {
       view.frame = bounds
       view.layer.cornerRadius = radius / scale
     }
-    posed = element.frame
+    if let mask = element.layer.mask {
+      mask.setAffineTransform(CGAffineTransform(scaleX: 1, y: size.height / home.frame.height))
+      mask.position = CGPoint(
+        x: maskPosition.x, y: maskPosition.y * size.height / home.frame.height)
+    }
   }
 
   /// At rest each page fills the transition container. Convert within each page so UIKit's
@@ -243,51 +286,70 @@ private func lendPixels<T: UIView>(_: T, from _: UIView) {}
     picture.alpha = 1 - t
   }
 
-  func start() {
+  func canResume(_ host: SessionView) -> Bool {
+    guard let parent, element.superview === parent, element.isDescendant(of: pages.above),
+      host.views[sourceID] === source, source.isDescendant(of: pages.beneath),
+      host.independentPaint(sourceID) === background,
+      Self.shows(element, in: pages.above), Self.shows(source, in: pages.beneath)
+    else { return false }
+    // UIKit still owns a popped page after the revision retires its nodes.
+    if host.views[node] == nil { return !opens && element.tag == Int(node) }
+    return host.views[node] === element && host.independentPaint(node) === paint
+      && SharedElements.of(host).sources[node] == sourceID
+  }
+
+  func start(_ host: SessionView, _ progress: CGFloat) {
+    guard let parent else { return }
+    home = (element.frame, element.layer.cornerRadius, element.clipsToBounds)
+    paintRadius = paint?.cornerRadius ?? 0
+    if let mask = element.layer.mask { maskPosition = mask.position }
     lendPixels(element, from: source)
-    let format = UIGraphicsImageRendererFormat(for: source.traitCollection)
-    picture.image = UIGraphicsImageRenderer(bounds: source.bounds, format: format).image {
-      background?.render(in: $0.cgContext)
-      source.layer.render(in: $0.cgContext)
+    if picture.image == nil {
+      let format = UIGraphicsImageRendererFormat(for: source.traitCollection)
+      picture.image = UIGraphicsImageRenderer(bounds: source.bounds, format: format).image {
+        background?.render(in: $0.cgContext)
+        source.layer.render(in: $0.cgContext)
+      }
+      picture.contentMode = .scaleAspectFill
+      picture.clipsToBounds = true
     }
-    picture.contentMode = .scaleAspectFill
-    picture.clipsToBounds = true
-    source.layer.mask = hole
-    background?.mask = hiddenPaint
+    // A slot preserves both orders even when adjacent views leave and return together.
+    parent.insertSubview(slot, aboveSubview: element)
+    parent.layer.insertSublayer(slot.layer, above: element.layer)
+    let shadows = outerShadowLayers(host, node) + outerShadowLayers(host, sourceID)
+    hiddenLayers = ([source.layer, background].compactMap { $0 } + shadows).filter { !$0.isHidden }
+    for layer in hiddenLayers { layer.isHidden = true }
     container.addSubview(self)
     if let paint { layer.addSublayer(paint) }
     addSubview(element)
     addSubview(picture)
     element.clipsToBounds = home.clips || home.radius > 0 || source.layer.cornerRadius > 0
-    fly(0)
+    fly(progress)
   }
 
   /// Return the element to its place among the views and the bare layers of its parent.
   func land() {
-    if element.superview === self, let parent {
-      parent.insertSubview(element, at: min(index, parent.subviews.count))
-      if let following, following.superlayer === parent.layer {
-        parent.layer.insertSublayer(element.layer, below: following)
-      }
-    }
-    if let paint, paint.superlayer === layer, let owner = element.layer.superlayer {
-      paint.frame = element.frame
-      owner.insertSublayer(paint, below: element.layer)
-    }
-    if background?.mask === hiddenPaint { background?.mask = backgroundMask }
-    if source.layer.mask === hole { source.layer.mask = sourceMask }
-    removeFromSuperview()
-  }
-
-  /// The element lands, or a revision mounts it elsewhere on the way.
-  override func willRemoveSubview(_ subview: UIView) {
-    super.willRemoveSubview(subview)
-    guard subview === element else { return }
-    UIView.performWithoutAnimation {
-      if element.frame == posed { element.frame = home.frame }
+    guard superview != nil else { return }
+    for layer in hiddenLayers { layer.isHidden = false }
+    hiddenLayers.removeAll()
+    if let parent = slot.superview, element.superview === self {
+      parent.insertSubview(element, belowSubview: slot)
+      parent.layer.insertSublayer(element.layer, below: slot.layer)
+      element.frame = home.frame
       element.layer.cornerRadius = home.radius
       element.clipsToBounds = home.clips
+      if let mask = element.layer.mask {
+        mask.setAffineTransform(.identity)
+        mask.position = maskPosition
+      }
+      if let paint, paint.superlayer === layer {
+        paint.setAffineTransform(.identity)
+        paint.frame = home.frame
+        paint.cornerRadius = paintRadius
+        parent.layer.insertSublayer(paint, below: element.layer)
+      }
     }
-    picture.isHidden = true
+    slot.removeFromSuperview()
+    removeFromSuperview()
   }
 }

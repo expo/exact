@@ -421,7 +421,7 @@ component App:
 | `sharedElement` | Refused | Between screens | Not yet | Yes | Refused |
 
 - On macOS `exact check` warns, and the element shows in its new place at once.
-- iOS moves an element between a screen and the one beneath it in the same stack, for as long as the screen slides. Cancelling a Back swipe returns the element to its place. A sheet does not take part.
+- iOS moves an element between a screen and the one beneath it in the same stack, for as long as the screen slides. Cancelling a Back swipe returns the element to its place. A sheet never pairs with the screen that presents it. Two screens in the same sheet can pair. If either element has a transform, it stays on its own screen.
 - In an app that is also for a host that refuses the attribute, write the element twice, with the attribute in the arm of `if page.platform == "android" || page.platform == "ios":`, where `page` comes from `exactPage()`.
 - A name must belong to one element on each screen. While two elements of a screen have it, neither moves. In a list, put the row's id in the name.
 - On Android the names can also be in the two arms of an `if` on one screen. iOS shows the new arm at once.

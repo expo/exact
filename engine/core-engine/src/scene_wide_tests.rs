@@ -776,6 +776,38 @@ component App
     }
 
     #[test]
+    fn only_pages_in_the_sheet_share_an_element_with_its_first_page() {
+        let source = r#"routes nav:
+  home "/":
+    sheet "/sheet" modal:
+      photo "/sheet/photo"
+component App:
+  action open(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          box sharedElement="photo" width=20 height=20
+          if e.name == "home":
+            button "Open sheet" press=open("/sheet") testId="open"
+          elif e.name == "sheet":
+            button "Show photo" press=open("/sheet/photo") testId="show"
+"#;
+        let plan = contract::compile(source).unwrap();
+        let mut host = booted(&plan);
+        for (step, expected) in [("open", 0), ("show", 1)] {
+            assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+            present_one(&mut host);
+            assert_eq!(
+                host.scene.tables().sides.route_sources.len(),
+                expected,
+                "{step}"
+            );
+        }
+    }
+
+    #[test]
     fn an_element_names_the_one_that_shares_its_name_on_the_page_beneath() {
         let plan = contract::compile(SHARED).unwrap();
         let (mut delta, mut whole) = (booted(&plan), booted(&plan));

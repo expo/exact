@@ -255,8 +255,12 @@ fn a_photo_flies_between_its_two_places_with_the_page() -> Result<()> {
         .write_image_data(&row.repeat(100))
         .unwrap();
     let product = build::build_app_core_from(options, "shared-elements", &source)?;
-    let test =
-        include_str!("SharedElements.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let test = [
+        include_str!("SharedElements.swift").replace("PRODUCT_IDENTIFIER", &product.identifier),
+        include_str!("FlightChecks.swift").to_owned(),
+        include_str!("../../../motion/SharedElements.swift").to_owned(),
+    ]
+    .join("\n");
     let mut device =
         Simulator::named_for_automation(&format!("shared-elements-{}", std::process::id()))?;
     let outcome = device
