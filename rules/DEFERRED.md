@@ -169,7 +169,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
 - **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -432,8 +432,8 @@ than the beta still needs that reason answered.
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
-  declared SSE on iOS and macOS too, and declared NDJSON on the web, iOS and
-  macOS. Android and Linux still refuse the key.
+  declared SSE and NDJSON on the web, iOS, macOS, Linux and Windows. Android
+  still refuses the key.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 

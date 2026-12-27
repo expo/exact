@@ -326,6 +326,7 @@ text_root=$(provider_flag text_root)
 tap_positions=$(provider_flag tap_positions)
 gestures=$(provider_flag gestures)
 bound_shapes=$(provider_flag bound_shapes)
+bound_dashes=$(provider_flag bound_dashes)
 bound_outlines=$(provider_flag bound_outlines)
 field_length=$(provider_flag field_length)
 viewport_scheme=$(provider_flag viewport_scheme)
@@ -366,11 +367,11 @@ dev_host=0
 if [ "$all_features$profile$installed$has_tier2$world_game$export_kit" = 1host-dev00 ]; then
     dev_host=1 child_order=1 gestures=1 viewport_scheme=1 has_inputs=1 has_keyboard=1
     [ "$sound_session" != 0 ] || sound_session=ambient
-    for feature in $(sed -n 's/^    \(has_[a-z_]*\) .*/\1/p' "$root/android/hybrid/plan-features.sh"); do
+    for feature in $plan_variables; do
         case $feature in
             # These add a permission, a service or a declaration to the manifest, or another activity.
             has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2) ;;
-            *) eval "$feature=1" ;;
+            has_*) eval "$feature=1" ;;
         esac
     done
 fi
@@ -439,6 +440,9 @@ fi
 if [ "$bound_shapes" = 1 ]; then
     rustflags="--cfg exact_bound_shapes $rustflags"
 fi
+if [ "$bound_dashes" = 1 ]; then
+    rustflags="--cfg exact_bound_dashes $rustflags"
+fi
 if [ "$bound_outlines" = 1 ]; then
     rustflags="--cfg exact_bound_path $rustflags"
 fi
@@ -451,6 +455,9 @@ if [ "$has_text_box" = 1 ]; then
 fi
 if [ "$has_text_decoration" = 1 ]; then
     rustflags="--cfg exact_text_decoration $rustflags"
+fi
+if [ "$has_hover_look" = 1 ]; then
+    rustflags="--cfg exact_hover_look $rustflags"
 fi
 if [ "$has_text_language" = 1 ]; then
     has_font_typography=1
@@ -501,6 +508,7 @@ for option in \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_resize:--cfg exact_geometry_observers" \
     "$has_video_policy:--cfg exact_video_policy" \
+    "$has_video_alpha:--cfg exact_video_alpha" \
     "$has_background_playback:--cfg exact_now_playing" \
     "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
@@ -747,7 +755,10 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_placement}"
+if [ "$has_hover_look" = "1" ]; then
+    link_cfg="$link_cfg --cfg exact_hover_look"
+fi
+selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_hover_look}-${has_placement}"
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"
     selection="$selection-url"
@@ -948,6 +959,7 @@ for f in "$host_dir"/*.kt; do
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         ContextPressStub.kt) [ "$has_context" = 0 ] || f="$host_dir/press/ContextPress.kt" ;;
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
+        HoverLookStub.kt) [ "$has_hover_look" = 0 ] || f="$host_dir/hover/HoverLook.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
@@ -983,6 +995,7 @@ for f in "$host_dir"/*.kt; do
         SpinbuttonStub.kt) [ "$has_own_spinbutton" = 0 ] || f="$host_dir/controls/Spinbutton.kt" ;;
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         BoundShapesStub.kt) [ "$bound_shapes" = 0 ] || f="$host_dir/vectors/BoundShapes.kt" ;;
+        BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
@@ -1092,6 +1105,7 @@ for f in "$host_dir"/*.kt; do
         "$has_media_seek:media/MediaSeek.kt" \
         "$has_motion_transaction:motion/MotionTransaction.kt" \
         "$has_audio_level:audio/PlaybackLevel.kt" \
+        "$has_video_alpha:video/VideoAlpha.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -1288,14 +1302,14 @@ compile_host() {
             SelectMenuStubKt.class TimePickerStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class PlaybackLevelStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class AppDownloadStubKt.class \
-            ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class MotionTransactionStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
+            ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class VideoAlphaStubKt.class MotionTransactionStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
-            MaterialBackdropStubKt.class BoundShapesStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
+            MaterialBackdropStubKt.class BoundShapesStubKt.class BoundDashesStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             ScrollDragsStubKt.class SnapChangesStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class VerticalInputStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
-            HitSlopStubKt.class KeyframesStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class AccessSetsStubKt.class NodeViewsStubKt.class \
+            HitSlopStubKt.class HoverLookStubKt.class KeyframesStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class AccessSetsStubKt.class NodeViewsStubKt.class \
             SharedElementsStubKt.class SharedElementsStub.class ExitMotionStubKt.class ExitMotionStub.class
     )
     if [ "$has_frames" = 0 ]; then
