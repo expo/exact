@@ -25,7 +25,7 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
       input type="search" padding-top=6 padding-right=12 padding-bottom=8 padding-left=16 value=query input=edit aria-label="Padded search" testId="padded-search"
       input type=(isSearch ? "search" : "text") value=query input=edit aria-label="Dynamic field" testId="dynamic-field"
       datalist id="cities" testId="cities":
-        option "東京" value="Tokyo" title="とうきょう"
+        option "東京" value="Tokyo" title="とうきょう" aria-label="Tokyo city"
       button "Toggle" press=toggle testId="toggle"
 "#,
     )
@@ -64,7 +64,10 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
     assert_eq!(suggestion(cities), "cities");
     assert_eq!(suggestion(city), "とうきょう");
     assert_eq!(snapshot.row::<exact_scene::Text>(city).unwrap().1, "東京");
-    assert_eq!(snapshot.row::<exact_scene::Label>(city).unwrap().1, "Tokyo");
+    assert_eq!(
+        snapshot.row::<exact_scene::Label>(city).unwrap().1,
+        "Tokyo\0Tokyo city"
+    );
     let overridden = find(&mut engine, "override-search");
     let text_hints = find(&mut engine, "text-search-hints");
     let unstyled = find(&mut engine, "appearance-none-search");

@@ -12,10 +12,13 @@ struct Row {
 }
 final class Snapshot {
   var generation: UInt32 = 1
+  var fieldGeneration: UInt32 = 1
   func parent(_ id: UInt32) -> Int64 { id == 1 ? 0 : -1 }
   func children(_ id: UInt32) -> [UInt32] { id == 0 ? [1, 2] : [3, 4] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
-  func node(_ id: UInt32) -> Row? { Row(flags: id == 3 ? 1 : 0, generation: generation) }
+  func node(_ id: UInt32) -> Row? {
+    Row(flags: id == 3 ? 1 : 0, generation: id == 1 ? fieldGeneration : generation)
+  }
   func option(_ id: UInt32) -> (value: String, name: String?) { ("東京", nil) }
   func text(_ id: UInt32) -> String { "東京都" }
 }
@@ -23,6 +26,11 @@ func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { id <= 2 ? "cities" 
 
 final class SessionView: UIView {
   let snapshot: Snapshot? = Snapshot()
+  var views = [UInt32: UIView]()
+  func observe(_ field: UITextField) { observations += 1 }
+  var observations = 0
+  var changes = 0
+  func editorChanged(_ field: UITextField) { changes += 1 }
   var edits = [String]()
   func textInputPermitsEdit(_ field: UITextField, replacing: (NSRange, String)? = nil) -> Bool {
     true
@@ -48,6 +56,8 @@ struct Check {
     controller.view.addSubview(field)
     window.isHidden = false
     let host = SessionView()
+    controller.view.addSubview(host)
+    host.views[1] = field
     field.tag = 1
     field.text = "とう"
     watchSuggestions(host, field)
@@ -60,6 +70,10 @@ struct Check {
     let cell = table.cellForRow(at: path)!
     precondition(cell.textLabel?.text == "東京都" && cell.detailTextLabel?.text == "とうきょう")
     precondition(cell.detailTextLabel!.frame.minY >= cell.textLabel!.frame.maxY)
+    table.position(CGRect(x: 0, y: 378, width: 320, height: 44), top: 50, bottom: 508)
+    precondition(table.frame.maxY == 378 && table.frame.height == 56)
+    table.position(CGRect(x: 0, y: 165, width: 320, height: 44), top: 0, bottom: 150)
+    precondition(table.frame.maxY == 150 && table.frame.height == 56)
     func key(_ input: String) {
       let command = controller.keyCommands!.first { $0.input == input }!
       _ = field.perform(command.action, with: command)
@@ -70,10 +84,24 @@ struct Check {
     }
     down()
     field.composing = true
-    refreshSuggestions(host)
+    let deadline = Date(timeIntervalSinceNow: 1)
+    while table.window != nil && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    precondition(table.window == nil, "marked text kept commands")
     precondition(controller.keyCommands?.contains { $0.input == "\r" } != true)
     precondition(host.edits.isEmpty)
     field.composing = false
+    refreshSuggestions(host)
+    down()
+    host.snapshot!.fieldGeneration += 1
+    key("\r")
+    precondition(host.edits.isEmpty, "replaced field accepted Return")
+    refreshSuggestions(host)
+    host.views[1] = UITextField()
+    table.tableView(table, didSelectRowAt: path)
+    precondition(host.edits.isEmpty, "retired editor accepted tap")
+    host.views[1] = field
     refreshSuggestions(host)
     down()
     host.snapshot!.generation += 1
@@ -87,6 +115,23 @@ struct Check {
     refreshSuggestions(host)
     table.tableView(table, didSelectRowAt: path)
     precondition(host.edits == ["東京", "東京"])
+    precondition(host.changes == 2 && host.observations == 2, "missing editor changes")
+    field.text = "とう"
+    refreshSuggestions(host)
+    down()
+    retireSuggestions(host, field)
+    precondition(table.window == nil && controller.keyCommands?.isEmpty != false)
+    _ = host.perform(NSSelectorFromString(action), with: field)
+    let reopened = window.subviews.compactMap { $0 as? FieldSuggestions }.first!
+    key(UIKeyCommand.inputDownArrow)
+    host.dispose()
+    precondition(
+      reopened.window == nil && controller.keyCommands?.isEmpty != false, "disposed table")
     print("passed")
   }
+}
+
+@MainActor func beginHatchDispose(_ host: SessionView) -> Bool { true }
+@MainActor func selectionObserver(_ field: UITextField) -> SessionView? {
+  field.superview?.subviews.compactMap { $0 as? SessionView }.first
 }

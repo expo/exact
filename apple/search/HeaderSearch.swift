@@ -69,7 +69,10 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   static let key = unsafeBitCast(SearchEvents.self, to: UnsafeRawPointer.self)
 
   func unbindEditor() {
-    if let editor { host?.forgetMarkedRange(editor) }
+    if let editor, let host {
+      retireSuggestions(host, editor)
+      host.forgetMarkedRange(editor)
+    }
     disabledObservation = nil
     if let editor, editor.delegate === clear { editor.delegate = clear.original }
     clear.pending = false
@@ -589,3 +592,14 @@ func restoreSearchEditorAfterHatchEnd(
 }
 
 @inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+
+@inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}
+
+@MainActor func completeSearchSuggestion(_ field: UITextField) -> Bool {
+  guard let events = objc_getAssociatedObject(field, SearchEvents.key) as? SearchEvents,
+    let bar = sequence(first: field as UIView, next: \.superview).first(where: { $0 is UISearchBar }
+    ) as? UISearchBar
+  else { return false }
+  events.searchBar(bar, textDidChange: field.text ?? "")
+  return true
+}

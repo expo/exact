@@ -788,9 +788,22 @@ fn search_suggestions_keep_the_draft_until_one_completion() {
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let probe = dir.path().join("choices");
+    let hooks = dir.path().join("Hooks.swift");
+    let applier = include_str!("../../swift/Applier.swift");
+    let field = include_str!("../../swift/Field.swift");
+    let dispose = &applier[applier.find("  func dispose() {").unwrap()
+        ..applier.find("    closeActivities(self)").unwrap()];
+    let changed = &field[field.find("  func suggestionChanged").unwrap()
+        ..field.find("  @objc func edit(_ field:").unwrap()];
+    fs::write(
+        &hooks,
+        format!("import UIKit\nextension SessionView {{\n{dispose}  }}\n{changed}}}"),
+    )
+    .unwrap();
     let compiled = Command::new("xcrun")
         .args(["swiftc", "-parse-as-library", "-sdk", &sdk, "-target"])
         .arg(sim_target())
+        .arg(hooks)
         .arg(root().join("apple/search/FieldSuggestions.swift"))
         .arg(root().join("apple/scene/Suggestions.swift"))
         .arg(root().join("apple/tool/tests/keyboard/Choices.swift"))
