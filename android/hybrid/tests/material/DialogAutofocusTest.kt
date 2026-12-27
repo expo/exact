@@ -40,6 +40,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowInputMethodManager
 import org.robolectric.shadows.ShadowViewRootImpl
 import org.robolectric.util.ReflectionHelpers
@@ -174,6 +175,8 @@ class DialogAutofocusTest {
     private fun focused() = dialogs.topFields()?.focusedField()?.nodeId
 
     @After fun close() {
+        KeyboardControl.asked = {}
+        KeyboardWindow.insets = null
         show(1, open = 0)
         images.shutdown()
     }
@@ -377,11 +380,6 @@ class DialogAutofocusTest {
         }
 
         fun rows() = IntArray(2).also(sheet.sheetCanvas!!::getLocationInWindow)[1] - list.scrollY
-
-        fun end() {
-            KeyboardControl.asked = {}
-            KeyboardWindow.insets = null
-        }
     }
 
     private fun follows(kind: Int, detents: String = "", high: Int = 200) = Drag(kind, detents, high).run {
@@ -412,7 +410,6 @@ class DialogAutofocusTest {
         // The person taps the field again.
         report(200)
         assertRests("open again", 200)
-        end()
     }
 
     /** The system can take a moment to hand the keyboard over. */
@@ -459,7 +456,6 @@ class DialogAutofocusTest {
             idle(1000)
             assertRests("at the end", 0)
         }
-        end()
     }
 
     @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
@@ -476,7 +472,34 @@ class DialogAutofocusTest {
         backdrop.getChildAt(0).setOnApplyWindowInsetsListener { _, insets -> insets.also { passes++ } }
         idle(1000)
         assertEquals(0, passes)
-        end()
+    }
+
+    /** The next touch can land on a card that still moves to its end. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aDragFromACardOnItsWayMovesTheKeyboardWithTheFinger() = Drag(1, "", 200).run {
+        report(200)
+        touch(MotionEvent.ACTION_DOWN, edge - 340)
+        touch(MotionEvent.ACTION_MOVE, edge - 300)
+        touch(MotionEvent.ACTION_MOVE, edge - 110)
+        touch(MotionEvent.ACTION_MOVE, edge - 110, after = 320)
+        // Show one frame at a time.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        touch(MotionEvent.ACTION_UP, edge - 110)
+        idle(20)
+        touch(MotionEvent.ACTION_DOWN, edge - 300)
+        val under = rows()
+        repeat(3) { idle(20) }
+        assertTrue("the card moved under the finger", rows() < under - 50)
+        touch(MotionEvent.ACTION_MOVE, edge - 260)
+        ShadowChoreographer.setPaused(false)
+        idle(100)
+        report(200)
+        for (y in listOf(edge - 190, edge - 150, edge - 90)) {
+            touch(MotionEvent.ACTION_MOVE, y)
+            assertEquals("the keyboard at $y", edge - y, moves.last())
+            assertRests("the card at $y", edge - y)
+        }
     }
 
     @Test fun aFieldThatTakesNoTextIsPassedBy() {

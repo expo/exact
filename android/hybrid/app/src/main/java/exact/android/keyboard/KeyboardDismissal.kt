@@ -129,8 +129,8 @@ private class KeyboardHand(
     /** The sheet around the scroller. A popover has none, and its keyboard leaves by itself. */
     private val sheet = generateSequence(view.parent) { it.parent }.firstNotNullOfOrNull { it as? KeyboardBackdrop }
     private var cardTop = sheet?.cardTop ?: 0
-    // A touch keeps the coordinates it began with while a sheet moves its canvas.
-    private val top = IntArray(2).also(view::getLocationInWindow)[1]
+    // A touch keeps the origin it began with, also when its sheet was still on its way then.
+    private val edge = view.rootView.run { IntArray(2).also(::getLocationOnScreen)[1] + height } - view.gestures.top
     private var asked = false
     private var control: WindowInsetsAnimationController? = null
     private var settling: Animator? = null
@@ -139,7 +139,7 @@ private class KeyboardHand(
 
     /** Returns how far a sheet's card moved down since the last call, in density-independent pixels. */
     fun moved(y: Float): Float {
-        bottom = (view.rootView.height - top - y).toInt()
+        bottom = (edge - y).toInt()
         if (asked) place() else ask()
         val from = cardTop
         cardTop = sheet?.cardTop ?: return 0f

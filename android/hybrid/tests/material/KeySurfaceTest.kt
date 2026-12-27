@@ -120,6 +120,7 @@ class KeySurfaceTest {
     }
 
     @After fun close() {
+        KeyboardWindow.insets = null
         images.shutdown()
         controller.pause().stop().destroy()
     }
@@ -311,7 +312,6 @@ class KeySurfaceTest {
         assertFalse("a box took the keys", leave(keyboard = 200) { canvas.focusKeys(3) })
         assertFalse("nothing has the keys", leave(keyboard = 200) { canvas.commandKeys(2, blur = true) })
         assertFalse("the mode changed", leave(keyboard = 200) { update { screen.flags = KEYS } })
-        KeyboardWindow.insets = null
     }
 
     @Test fun aScreenReaderGivesTheKeysWithADoubleTap() {

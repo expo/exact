@@ -201,9 +201,7 @@ class WindowEdgesTest {
         RuntimeEnvironment.setQualifiers("+night")
         assertEquals(false, shown.canvasView.isDarkMode)
         app.resume()
-        if (VIEWPORT_SCHEME) {
-            shown.canvasView.primitives.themeState.sampleScheme(true, false) { error("Resume missed night mode") }
-        }
+        shown.canvasView.primitives.themeState.sampleScheme(true, false) { error("Resume missed night mode") }
         // No scene has the new mode's colours yet.
         assertEquals(false, shown.canvasView.isDarkMode)
         app.pause().stop().destroy()
@@ -212,7 +210,10 @@ class WindowEdgesTest {
     @Test fun aNewModeComesOnceWithTheNextWholeScene() {
         val theme = ExactThemeState()
         theme.startScheme(false)
-        assertTrue(theme.requestScheme(true))
+        theme.sampleScheme(false, false) { error("Every resume would wake the session") }
+        var sampled = false
+        theme.sampleScheme(true, false) { sampled = it }
+        assertTrue(theme.requestScheme(sampled))
         // An app that reads the scheme hands it to the session as it takes the next frame.
         theme.drainScheme({ true }) {}
         assertEquals(null, theme.takeScheme(false))
