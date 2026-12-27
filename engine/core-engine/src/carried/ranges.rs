@@ -128,6 +128,14 @@ pub(in super::super) fn form_control_row(
         Kind::Select if crate::native::search_control(properties.carried().as_deref()) => {
             Some(FormControl::new(node, 1 << 8, 0., 0., 0., 0.))
         }
+        #[cfg(any(not(exact_core_product), exact_select_push))]
+        Kind::Select
+            if properties
+                .carried()
+                .is_some_and(|c| c.get(PropId::NavigationPresentation as u16).is_some()) =>
+        {
+            Some(FormControl::new(node, 1 << 9, 0., 0., 0., 0.))
+        }
         Kind::Checkbox | Kind::Switch => {
             let crate::forms::FormState::Toggle { checked, mixed } =
                 crate::forms::FormState::read(kind, properties)?

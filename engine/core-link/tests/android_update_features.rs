@@ -50,6 +50,7 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("dialog id=\"b\" aria-label=\"b\":\n        ::backdrop:\n          background-color=\"#00000066\"", "--has-dialog-backdrop"),
         ("text \"b\" text-decoration=\"underline\"", "--has-text-decoration"),
         ("text \"b\" text-box-trim=\"trim-both\"", "--has-text-box"),
+        ("text \"b\" line-height=\"-exact-gap(4px)\"", "--has-line-room"),
         ("text \"b\" letter-spacing=3", "--has-font-typography"),
         ("text:\n        text \"a\"\n        text \"b\" padding-left=8", "--has-paragraphs"),
         ("column user-select=\"text\":\n        text \"b\"", "--has-text-groups"),

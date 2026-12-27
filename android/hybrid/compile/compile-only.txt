@@ -62,6 +62,7 @@ KeyboardMotionStubKt.class
 KeyframesStubKt.class
 LaunchingApplicationStubKt.class
 LayoutPanStubKt.class
+LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 MaterialBackdropStubKt.class
@@ -93,6 +94,7 @@ ScrollDragsStubKt.class
 ScrollSnapStubKt.class
 ScrollZoomStubKt.class
 SelectMenuStubKt.class
+SelectionEventsStubKt.class
 SettingsStubKt.class
 ShapedSelectionStubKt.class
 ShareStubKt.class

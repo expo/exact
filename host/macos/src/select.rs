@@ -271,6 +271,7 @@ selection_flags! {
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
         invokers: true,
+        layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
@@ -280,6 +281,7 @@ selection_flags! {
         slider_limits: true from exact_core_plan::slider_limits(plan),
         suggestions: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
+        select_push: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),

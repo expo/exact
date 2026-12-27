@@ -510,7 +510,7 @@ final class HostListener {
             rejectWrongKind("press", target, "use the test id of a control")
             return
           }
-          guard control.isEnabled, let window = host.window else {
+          guard control.isEnabled, control.isUserInteractionEnabled, let window = host.window else {
             rejectInput("press", target, "enable and reveal the control")
             return
           }

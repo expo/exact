@@ -318,6 +318,17 @@ internal fun testWrappedLineSpacing() {
     requireHybridEquals(-11f, spacing(44f), "tight lines keep the gap in the spacing calculation")
     requireHybridEquals(0f, spacing(0f), "normal spacing stays with the platform")
     requireHybridEquals(0f, spacing(45f), "a rounded 129 px pitch needs no extra spacing")
+    // A line of 48 px (the high bits) or of its font, and 4 px of room before the next (the low bits).
+    for ((bits, line, extra) in listOf(
+        Triple((1 shl 31) or (48 * 64 shl 15) or 4 * 64, 48f, 20f),
+        Triple((1 shl 31) or 4 * 64, 0f, 11f),
+        Triple(48f.toRawBits(), 48f, 9f),
+    )) {
+        val height = Float.fromBits(bits)
+        requireHybridEquals(line, lineOf(height), "the height of a line")
+        val lines = measurer.layout("One two three four", paint, 317, lineOf(height), 0, room = lineRoom(height))
+        requireHybridEquals(extra, lines.spacingAdd, "the room between lines of $line px")
+    }
     val out = FloatArray(3)
     multilineMetrics(90f, 1055, 5f, 20, 36, -36f, 12f, 20f, false, 2.625f, out)
     requireHybridEquals(1055f / 2.625f, out[1], "keep the physical layout height")
