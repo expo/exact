@@ -13,7 +13,7 @@ fn each_entry_becomes_a_widget_of_the_bundle() {
         ..Default::default()
     };
     let widgets = manifest.widgets().unwrap();
-    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), "");
+    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &[], "");
     for part in [
         r#"StaticConfiguration(kind: "card-1", provider: WidgetProvider(kind: "card-1"))"#,
         r#".declared("Say \"hi\" \\(now)", "Card 1", [.systemSmall, .accessoryRectangular])"#,
