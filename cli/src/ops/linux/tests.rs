@@ -356,6 +356,58 @@ component App:
 }
 
 #[test]
+fn a_desktop_build_of_a_websocket_needs_the_programs_that_open_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |origin: &str| {
+        let source = format!(
+            r#"source feed() -> string:
+  url "{origin}/feed"
+  header "X-Token" "one"
+source say(text: string) -> bool:
+  socket feed
+  body json
+component App:
+  mutation said as shape bool
+  resource last = feed() as shape string?
+  action record:
+    send said = say("more")
+  view:
+    text last ?? ""
+"#
+        );
+        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.feed","name":"Feed"}},"grants":["net.websocket {origin}"],"event_streams":{{"last":{{"on_event":"record"}}}}}}"#
+        );
+        std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    };
+    let linux = |dev| super::compile(dir.path(), dev, None);
+    let windows = |dev| super::super::windows::compile(dir.path(), dev);
+    write("wss://example.test");
+    let (app, plan, _) = linux(false).unwrap();
+    assert_eq!(app.streams, "last record - - 60000 0 socket");
+    // A message is no submission, whose outcome a window keeps.
+    assert_eq!(app.provider(&plan), super::api::Provider::Reads);
+    let streams = (super::api::STREAMS, super::api::STREAMS_REPAIR);
+    let sockets = (super::api::SOCKETS, super::api::SOCKETS_REPAIR);
+    assert_eq!(super::parts(&app, &plan), [streams, sockets]);
+    let package = windows(false).unwrap();
+    assert_eq!(package.runner, exact_windows_api::Runner::Sockets);
+    // Only a development build opens `ws:`, at a numeric address.
+    write("ws://127.0.0.1:8080");
+    assert!(linux(true).is_ok() && windows(true).is_ok());
+    let refusals = [linux(false).err(), windows(false).err()];
+    for refused in refusals.map(Option::unwrap) {
+        assert!(refused.contains("needs wss://"), "{refused}");
+    }
+    write("ws://localhost:8080");
+    let refusals = [linux(true).err(), windows(true).err()];
+    for refused in refusals.map(Option::unwrap) {
+        assert!(refused.contains("numeric loopback"), "{refused}");
+    }
+}
+
+#[test]
 fn seeded_a_package_with_an_iframe_installs_its_library() {
     let dir = tempfile::tempdir().unwrap();
     for (view, page) in [

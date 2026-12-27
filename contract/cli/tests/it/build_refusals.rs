@@ -33,7 +33,7 @@ test "read":
 }
 
 #[test]
-fn only_the_web_and_apple_targets_open_a_websocket_source() {
+fn every_target_but_android_opens_a_websocket_source() {
     let app = App::new("socket-target");
     let source = r#"type Update = {
   message: string,
@@ -66,25 +66,23 @@ component App:
         contract::compile_path_mapped_with_omissions_and_warnings(&path, false, &mut Vec::new())
     };
     assert_eq!(publish().unwrap().0.fetches.len(), 1);
-    for target in ["ios", "macos"] {
+    for target in ["ios", "macos", "linux", "windows"] {
         assert!(run(target).status.success(), "{target}");
     }
     std::fs::remove_file(app.0.join("out.plan")).unwrap();
-    for target in ["android", "linux", "windows"] {
-        let errors = diagnostics(&run(target), 1);
-        assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
-        assert_eq!(errors[0]["line"], 4);
-        let message = errors[0]["message"].as_str().unwrap();
-        assert!(message.contains("requires the web publisher or an iOS or macOS build"));
-        assert!(!app.0.join("out.plan").exists());
-    }
+    let errors = diagnostics(&run("android"), 1);
+    assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
+    assert_eq!(errors[0]["line"], 4);
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("an iOS, macOS, Linux or Windows build"));
+    assert!(!app.0.join("out.plan").exists());
     // A browser cannot set a request header.
     let header = |line: &str| {
         let line = format!("/updates\"\n  header {line}\n");
         app.write("app.contract", &source.replace("/updates\"\n", &line));
     };
     header(r#""Authorization" "Bearer key""#);
-    for target in ["ios", "macos"] {
+    for target in ["ios", "macos", "linux", "windows"] {
         assert!(run(target).status.success(), "{target}");
     }
     let refused = publish().err().unwrap();

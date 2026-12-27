@@ -54,8 +54,10 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
     let streams = !app.streams.is_empty();
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
+    let sockets = api::sockets(&app.streams);
+    let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
     let parts = tray.into_iter().chain(reader).chain(surface);
-    parts.chain(streams).collect()
+    parts.chain(streams).chain(sockets).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -191,7 +193,7 @@ fn ordinary(
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
     let manifest = contract::Manifest::read(map.compiled_app_root())?;
-    let streams = manifest.native_streams(plan, true, false)?;
+    let streams = manifest.native_streams(plan, true, dev)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
     app.streams = streams;
     app.drag_reads = drag_reads(map, plan, &app)?;
