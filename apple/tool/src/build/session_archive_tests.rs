@@ -360,6 +360,7 @@ fn resident_rust_flags_match_the_uikit_host() {
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert!(flags.contains("exact_apple_markdown"));
+            assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
             assert!(flags.contains("exact_popover_anchor"));
             assert!(flags.contains("exact_advisory"));
