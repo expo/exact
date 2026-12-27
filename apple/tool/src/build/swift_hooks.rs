@@ -369,6 +369,10 @@ pub(super) struct SwiftHooks {
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
+    pub key_target: bool,
+    pub press_pointer: bool,
+    pub key_caps: bool,
+    pub press_caps: bool,
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -595,6 +599,8 @@ pub(super) struct SwiftHooks {
     pub window_split_acceptance: bool,
     pub tier2_text: bool,
     pub tier2_stress_lab: bool,
+    /// Whether the canonical renderer draws the pages (LLP 1172.023.007).
+    pub canonical: bool,
 }
 
 // A resident session keeps its turn records inside the constructor.

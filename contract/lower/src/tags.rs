@@ -574,6 +574,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "pan" => Handler("pan"),
         "pancancel" => Handler("pancancel"),
         "panrelease" => Handler("panrelease"),
+        "pinch" => Handler("pinch"),
+        "pinchrelease" => Handler("pinchrelease"),
         "navigate" => Handler("navigate"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Handler("historyswipe"),
@@ -751,6 +753,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "viewport-fit" => Prop(ViewportFit),
         "tab-bar-minimize" => Prop(TabBarMinimize),
         // The status bar's text over this node's screen, from state (LLP 1105).
+        "-exact-defer-system-gestures" => Prop(DeferredGestureEdges),
         "status-bar-style" => Prop(StatusBarStyle),
         "status-bar-animation" => Prop(StatusBarAnimation),
         // The status bar and the home indicator give way to this node's screen.

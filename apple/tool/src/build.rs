@@ -448,6 +448,7 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
+        sources.swift(own.config.canonical, "swift/Canonical");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -588,7 +589,8 @@ fn build_at(
             hooks.button || hooks.input_controls(),
             "swift/BoxlessControl",
         );
-        hooks.press_detail = reloadable || plan.reads_mouse_record();
+        hooks.select_event_fields(&plan, reloadable);
+        own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
@@ -628,6 +630,7 @@ fn build_at(
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
+            || own.config.canonical
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
@@ -1282,7 +1285,16 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
-        own.link_streams(prefix, &mut header, &mut registry, &mut sources);
+        own.link_streams(
+            if account {
+                "exact_account_view_"
+            } else {
+                prefix
+            },
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         own.link_sounds(
             prefix,
             &plan,
@@ -1444,6 +1456,12 @@ fn build_at(
             selected_inputs,
             app_worlds: &app_worlds,
             world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
+            canonical: own.canonical_archive(
+                &out,
+                options,
+                (&catalogue, target, piece),
+                &minimum_os,
+            )?,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

@@ -327,6 +327,7 @@ impl Host {
     /// declare, and a presenter declared without its companions. The message names each
     /// method to call and what to link with it.
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
+        self.hooks.select_event_fields(plan, false);
         let (needs, commands, flags) = self.needs(plan)?;
         let missing: Vec<_> = needs
             .into_iter()
@@ -449,7 +450,8 @@ impl Host {
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = receiver
+        let native = hooks.press_detail
+            || receiver
             || keys
             || hooks.hover
             || hooks.alerts

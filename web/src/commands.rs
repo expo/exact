@@ -365,6 +365,17 @@ pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
     reached(plan, command_roots(plan)).any(|op| op == name)
 }
 
+/// Whether the page can run `saveFile(id, path, name)`, which the app's own module answers. The
+/// form that saves a text has four arguments.
+pub(crate) fn saves_file(plan: &Plan) -> bool {
+    let mut reached = crate::active::walk(plan, command_roots(plan)).into_iter();
+    reached.any(|op| {
+        op.op == Opcode::Command
+            && op.args[1] == 3
+            && plan.str(exact_plan::StrId(op.args[0] as u32)) == "saveFile"
+    })
+}
+
 /// A command can scroll before the frame that places a new page. The turn then marks what the
 /// command moved, and the frame leaves it there.
 pub(crate) fn scrolls_placed(plan: &Plan) -> bool {

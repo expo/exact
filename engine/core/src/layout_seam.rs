@@ -401,6 +401,9 @@ pub(crate) struct LayoutRow {
     atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
+    /// Flips when the scroll spacing of a snap port or area changes.
+    #[cfg(exact_native)]
+    respaced: bool,
     /// Zero until a step changes the box's paint, then 1 and 2 by turns.
     #[cfg(exact_dials)]
     dial: u8,
@@ -864,6 +867,8 @@ impl LayoutSeam {
             atoms: None,
             formatted_time: false,
             reads_body: false,
+            #[cfg(exact_native)]
+            respaced: false,
             #[cfg(exact_dials)]
             dial: 0,
             kind,
@@ -1111,6 +1116,8 @@ impl LayoutSeam {
                     style
                 }
             };
+            #[cfg(exact_native)]
+            let respaced = new.snap_respaced(&row.style.get());
             let (changes, was, relayout) = {
                 let old = row.style.get();
                 if new == &*old {
@@ -1140,7 +1147,12 @@ impl LayoutSeam {
             };
             drop(borrowed);
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
-            self.edit(id, j)?.style = new;
+            let row = self.edit(id, j)?;
+            row.style = new;
+            #[cfg(exact_native)]
+            {
+                row.respaced ^= respaced;
+            }
             #[cfg(exact_dials)]
             self.sync_dial(id, j)?;
             #[cfg(exact_text_fit)]
