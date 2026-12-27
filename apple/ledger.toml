@@ -171,7 +171,7 @@ bundle_bytes = 7741440
 "rust:exact_core_http" = 6144
 "rust:exact_core_layout" = 229376
 "rust:exact_core_link" = 61440
-"rust:exact_core_plan" = 1126400
+"rust:exact_core_plan" = 1130496
 "rust:exact_core_regions" = 143360
 "rust:exact_core_route" = 32768
 "rust:exact_data_seam" = 2048
@@ -398,9 +398,9 @@ bundle_bytes = 3743744
 [text-line-height]
 # The store recipe links the evaluator and layout for the changing line height
 # without a collection window (LLP 1047.001.002 D1).
-# Measured 3,564,288 bytes for the executable and 3,568,916 bytes for the bundle.
-executable_bytes = 3571712
-bundle_bytes = 3571712
+# Measured 3,580,672 bytes for the executable and 3,585,300 bytes for the bundle.
+executable_bytes = 3588096
+bundle_bytes = 3588096
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 139264
 "linker-synthesized" = 53248
@@ -429,7 +429,7 @@ bundle_bytes = 3571712
 "rust:exact_loader" = 3072
 "rust:exact_location" = 45056
 "rust:exact_model" = 1024
-"rust:exact_motion" = 9216
+"rust:exact_motion" = 10240
 "rust:exact_num" = 8192
 "rust:exact_plan" = 69632
 "rust:exact_route" = 32768
