@@ -38,3 +38,60 @@ fn seeded_collection_rechecks_the_next_observer_after_a_layout_change() {
     );
     assert_eq!(saved, ["out"]);
 }
+
+#[test]
+fn seeded_collection_scroll_crosses_an_edge_without_a_refill() {
+    let root = tempfile::tempdir().unwrap();
+    let source = with_controls(
+        r#"  state log = ""
+  action seen(e: IntersectionObserverEntry):
+    log = log + (e.isIntersecting ? "+" : "-")"#,
+        r#"text `Seen ${log}`
+        list virtualized=true estimated-item-height=20 height=60 testId="sample" flex-shrink=0:
+          for i in range(200) key=i:
+            row height=20 flex-shrink=0:
+              text `Row ${i}`
+              if i == 4:
+                view width=40 height=20 intersect=seen intersect-margin="0px 0px -1px 0px""#,
+    );
+    device(
+        root.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let mut show = |log| {
+                let frame = wait_for(input, pages, |f| target(f, log).is_some());
+                input.send(Action::Presented(frame.receipt.id)).unwrap();
+                frame
+            };
+            let first = show("Seen -");
+            let list = first
+                .controls
+                .iter()
+                .find(|c| c.meta.test_id.as_deref() == Some("sample"))
+                .unwrap();
+            let scroll = |offset| {
+                let position = exact_engine_api::ScrollPosition {
+                    offset,
+                    maximum: 3940.,
+                };
+                input.send(Action::Scroll(list.target, position)).unwrap();
+            };
+            let rows = |f: Frame| {
+                f.controls
+                    .into_iter()
+                    .filter(|c| c.title.starts_with("Row "))
+                    .map(|c| c.target)
+                    .collect::<Vec<_>>()
+            };
+            scroll(30.);
+            let mounted = rows(show("Seen -+"));
+            assert!(!mounted.is_empty());
+            scroll(19.);
+            assert_eq!(rows(show("Seen -+-")), mounted);
+            scroll(20.);
+            scroll(21.);
+            assert_eq!(rows(show("Seen -+-+")), mounted);
+        },
+    );
+}

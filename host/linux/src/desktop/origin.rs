@@ -1104,6 +1104,17 @@ impl Display {
                     .flat_map(|p| &p.scrollers)
                     .any(|p| p.node == t.node) =>
             {
+                // GTK reports every pixel for an observer, including steps inside the buffer.
+                let core = engine.engine();
+                if core.posted_is_empty()
+                    && core
+                        .scroll_quiet_interval(t.node)
+                        .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
+                    && core.scroll_moves_observers(t.node)
+                    && engine.move_quiet_window(t.node, position.offset)
+                {
+                    return Ok(());
+                }
                 Event::Scroll {
                     node: t.node,
                     motion: ScrollMotion::Offset(position.offset),
