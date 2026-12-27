@@ -137,6 +137,20 @@ published('a pinch reaches its action, and the page keeps its own zoom', 'pinch'
   });
   await ends('grid:1.6@60,330 ');
 
+  // Covering the grid can stop further moves, but the app still needs the release.
+  const cover = (attr, on) => page.getByTestId('grid').evaluate((el, [attr, on]) =>
+    (attr === 'inert' ? el.parentElement : el).toggleAttribute(attr, on), [attr, on]);
+  for (const [attr, end, scale] of [['inert', 'touchCancel', 1], ['disabled', 'touchEnd', 2]]) {
+    await touch('touchStart', [100, 300], [200, 300]);
+    await touch('touchMove', [100, 300], [300, 300]);
+    await frames();
+    expect(await text('heard')).toBe('+');
+    await cover(attr, true);
+    await touch(end);
+    await cover(attr, false);
+    await ends(`grid:${scale}@200,300 `);
+  }
+
   // The declaration can change while the fingers are down.
   await touch('touchStart', [100, 300], [200, 300]);
   await touch('touchMove', [50, 300], [250, 300]);
@@ -160,3 +174,68 @@ published('an app without a pinch action ships no pinch', 'no-pinch',
     expect(sources.length).toBe(2);
     for (const [name, source] of sources) expect(/m_gp_pinch|gesturechange|\$pinch/.test(source), name).toBe(false);
   });
+
+published('a covered grid finishes a trackpad pinch but accepts no new one', 'pinch-trackpad', grid, '/', async page => {
+  await page.waitForFunction(() => document.querySelector('[data-testid=grid]').style.touchAction);
+  const taken = await page.getByTestId('grid').evaluate(el => {
+    const send = type => {
+      const event = new WheelEvent(type, {ctrlKey: true, deltaY: -20, bubbles: true, cancelable: true});
+      event.scale = 1.5;
+      return !el.dispatchEvent(event);
+    };
+    const taken = [];
+    for (const attr of ['disabled', 'inert']) {
+      el.setAttribute(attr, '');
+      for (const type of ['wheel', 'gesturestart', 'gesturechange', 'gestureend']) {
+        if (send(type)) taken.push([attr, type]);
+      }
+      el.removeAttribute(attr);
+    }
+    send('gesturestart');
+    send('gesturechange');
+    el.setAttribute('disabled', '');
+    send('gestureend');
+    return taken;
+  });
+  expect(taken).toEqual([]);
+  expect(await page.getByTestId('ends').textContent()).toBe('grid:1.5@0,0 ');
+});
+
+published('clearing a gesture ends a pinch once', 'pinch-clear',
+  grid.replace(': "tap(taps=2)"', ': ""'), '/', async page => {
+    await page.waitForFunction(() => document.querySelector('[data-testid=grid]').style.touchAction);
+    const node = page.getByTestId('grid');
+    await node.evaluate(el => {
+      const event = new MouseEvent('gesturechange', {clientX: 100, clientY: 300, cancelable: true});
+      event.scale = 1.5;
+      el.dispatchEvent(event);
+    });
+    await page.waitForFunction(() => document.querySelector('[data-testid=heard]').textContent);
+    await page.getByRole('button', {name: 'Off'}).evaluate(el => el.click());
+    await page.waitForFunction(() => !document.querySelector('[data-testid=grid]').style.touchAction);
+    expect(await page.getByTestId('ends').textContent()).toBe('grid:1@100,300 ');
+  });
+
+published('two synchronous changes end the original pinch once', 'pinch-twice', grid, '/', async page => {
+  await page.waitForFunction(() => document.querySelector('[data-testid=grid]').style.touchAction);
+  const ends = await page.evaluate(async () => {
+    const url = performance.getEntriesByType('resource').find(e => e.name.includes('/exact-motion.')).name;
+    const {mountMotion} = await import(url);
+    const root = document.body.appendChild(document.createElement('div'));
+    const el = root.appendChild(document.createElement('div'));
+    const ends = [];
+    el.dataset.exactGesture = 'pinch';
+    el.$pinchrelease = scale => ends.push(scale);
+    const mounted = await mountMotion(root);
+    el.dispatchEvent(new WheelEvent('wheel', {ctrlKey: true, deltaY: -20, cancelable: true}));
+    for (const dsl of ['tap(taps=2)', 'swipe(right)']) {
+      el.dataset.exactGesture = dsl;
+      mounted.sync();
+    }
+    await Promise.resolve();
+    mounted.close();
+    root.remove();
+    return ends;
+  });
+  expect(ends).toEqual([1]);
+});

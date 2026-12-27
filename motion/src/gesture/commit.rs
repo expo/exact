@@ -102,10 +102,10 @@ pub enum GestureCommitKind {
         /// Index of the pan's clause in the `gesture` declaration, as combinators count.
         clause: u32,
     },
-    /// Two fingers moved in a pinch, or ended it (`pinch(scale, x, y)`, `pinchrelease(scale, x, y)`).
-    Pinch(super::PinchCommit),
     /// Drag-to-reorder drop commit (`reorderdrop(item, before, ReorderEvent)`, `LLP 1215.004`).
     ReorderDrop(Box<ReorderDropCommit>),
+    /// Two fingers moved in a pinch, or ended it (`pinch(scale, x, y)`, `pinchrelease(scale, x, y)`).
+    Pinch(super::PinchCommit),
 }
 
 /// One committed gesture outcome bound to `node` (`LLP 1215.003` D2).

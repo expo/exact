@@ -346,6 +346,7 @@ export async function engine({
     scope.addEventListener('pointerdown', endTaken, true);
   };
   /*}else{*//*}surface*/
+  const canAct = el => el?.isConnected && !inertAncestor(el) && !el.closest?.(':is([disabled],:disabled):not(fieldset)');
   /*pinch{*/const pinchDeltaOf = dsl => {
     const clause = dsl.match(/\bpinch\b\s*(\([^)]*)?/);
     return clause ? +(clause[1]?.match(/\bmin-delta\s*=\s*([^\s,)]+)/)?.[1] ?? 0.05) : undefined;
@@ -355,20 +356,30 @@ export async function engine({
     const listeners = new AbortController(), active = {passive: false, signal: listeners.signal};
     let last = null, frame = 0, scale = 1, rest;
     el.$pinched = (values, ended) => {
-      last = ended ? null : values;
       if (!ended) {
-        frame ||= requestAnimationFrame(() => { frame = 0; el.$pinch?.(...last); });
+        last = values;
+        frame ||= requestAnimationFrame(() => {
+          frame = 0;
+          if (canAct(el)) el.$pinch?.(...last);
+        });
         return;
       }
+      if (!last) return;
+      last = null;
       cancelAnimationFrame(frame);
       frame = 0;
       el.$pinchrelease?.(...values);
     };
     // The page can change the declaration from an action or a patch, so the release waits for it.
     el.$interrupt = () => {
-      if (last) queueMicrotask(el.$pinched.bind(null, [1, last[1], last[2]], true));
+      if (!last) return;
+      const [, x, y] = last, key = el.getAttribute('data-k');
+      last = null;
+      queueMicrotask(() => {
+        if (el.isConnected && el.getAttribute('data-k') === key) el.$pinchrelease?.(1, x, y);
+      });
     };
-    const heard = () => el.$pinch || el.$pinchrelease;
+    const heard = () => (el.$pinch || el.$pinchrelease) && canAct(el);
     // A browser that scrolls with both fingers would cancel their pointers.
     el.addEventListener('touchmove', e => { if (fingers() > 1 && e.cancelable) e.preventDefault(); }, active);
     const zoom = (next, e) => {
@@ -390,7 +401,7 @@ export async function engine({
     }, active);
     // Safari sends events of its own, also for two fingers on the screen.
     for (const type of ['gesturestart', 'gesturechange', 'gestureend']) el.addEventListener(type, e => {
-      if (e.defaultPrevented || !heard()) return;
+      if (e.defaultPrevented || !(heard() || type === 'gestureend' && last)) return;
       e.preventDefault();
       if (fingers()) return;
       zoom(e.scale, e);
@@ -398,6 +409,7 @@ export async function engine({
     }, active);
     return () => {
       listeners.abort();
+      el.$pinched = el.$interrupt = null;
       clearTimeout(rest);
       cancelAnimationFrame(frame);
     };
@@ -565,8 +577,7 @@ export async function engine({
             else if (choice) continue;
             /*}else{*//*}haptic*/onHaptic?.(ev);
           } else if (ev.type === 'commit') {
-            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.(':is([disabled],:disabled):not(fieldset)');
-            if (ok) {
+            if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 77 && targetEl?.isConnected/*}else{*//*}pinch*/) {
               const v = ev.values;
               if (ev.wireKind === 9) targetEl.$swipe?.();
               else if (ev.wireKind === 10) targetEl.$swipeleft?.();
@@ -932,7 +943,8 @@ export async function mountMotion(root, options = {}) {
     const record = records.get(el);
     if (!record) return;
     /*photo{*/record.disconnect?.();/*}else{*//*}photo*/
-    el.$gestureDetach?.();
+    /*pinch{*/if (!closed && root.contains(el) && el.getAttribute('data-k') === record.key) el.$interrupt?.();
+    /*}else{*//*}pinch*/el.$gestureDetach?.();
     mo.gone(record.id);
     records.delete(el);
     views.delete(record.id);

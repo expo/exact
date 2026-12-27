@@ -435,6 +435,9 @@ impl GestureRuntime {
                 ..
             } => {
                 self.by_gesture.remove(&gesture_id);
+                #[cfg(not(all(feature = "pinch", any(not(exact_core_product), exact_pinch))))]
+                let _ = self.arena.unregister(gesture_id, now_s);
+                #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
                 for ev in self.arena.unregister(gesture_id, now_s) {
                     if ev.gesture_id == gesture_id {
                         super::pinch::report(&ev, out);
