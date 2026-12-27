@@ -99,7 +99,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         val rows: Array<DynamicRow>,
         val bound: Map<Int, List<DynamicRow>>?,
         val moving: List<LiveDashes>,
-        val loops: VectorLoops?,
     )
 
     private class PartOverride(
@@ -109,8 +108,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         val currentArgb: Int,
         val shape: BoundShapes?,
         val dashes: BoundDashes?,
-        /** Of an element inside a loop. */
-        val cuts: DashCuts?,
     )
 
     private class NodeVectorState(
@@ -121,19 +118,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         val overrides: HashMap<Int, PartOverride>,
         val mount: Long,
         val cuts: DashCuts?,
-        val items: LoopItems<PartOverride>?,
-    ) {
-        inline fun eachCuts(visit: (DashCuts) -> Unit) {
-            visit(cuts!!)
-            if (VECTOR_LOOPS) for (i in 0 until items!!.size) visit(items.part(i).cuts!!)
-        }
-
-        /** What the element at [site] binds, for the shape of [item] or for one outside loops. */
-        fun part(item: Int, site: Int): PartOverride? =
-            if (VECTOR_LOOPS && item >= 0) items!!.owner(item, site) else overrides[site]
-
-        fun cuts(item: Int): DashCuts = (if (VECTOR_LOOPS && item >= 0) items!!.part(item).cuts else cuts)!!
-    }
+    )
 
     private var catalogueLoaded = false
     private val records = HashMap<Int, VectorRecord>(64)
@@ -152,9 +137,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
     private var rowColorsScratch = IntArray(8)
     private var drawStack = IntArray(32)
 
-    /** The item that each node of the stack belongs to, or -1. */
-    private var itemStack = if (VECTOR_LOOPS) IntArray(32) else EMPTY_INTS
-
     fun attach(scene: SceneState) {
         scene.vectorTailHook = { buf, markDirty ->
             applyTail(buf, if (BOUND_DASHES) scene else null, markDirty)
@@ -166,7 +148,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         }
         scene.vectorRemoveHook = { id -> removeNode(id) }
         if (BOUND_DASHES && MOTION_TRANSACTION) {
-            scene.landed = { for (id in moving) nodeStates[id]?.eachCuts { it.settle(scene.still) } }
+            scene.landed = { for (id in moving) nodeStates[id]?.cuts?.settle(scene.still) }
         }
     }
 
@@ -210,24 +192,19 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
             val flags = buf.get().toInt() and 0xFF
             val currentArgb = buf.int
             val ovCount = buf.int
-            check(ovCount >= 0 && ovCount <= buf.remaining() / (if (VECTOR_LOOPS) 29 else 17)) {
+            check(ovCount >= 0 && ovCount <= buf.remaining() / 17) {
                 "truncated EXVC overrides: count=$ovCount remaining=${buf.remaining()}"
             }
             val overrides = HashMap<Int, PartOverride>(ovCount)
-            val items = if (VECTOR_LOOPS) ArrayList<LoopItem<PartOverride>>(ovCount) else null
             for (j in 0 until ovCount) {
                 val relSite = buf.int
                 val pflags = buf.get().toInt() and 0xFF
-                check(((pflags and 32) != 0) == VECTOR_LOOPS) { "the EXVC part $relSite and this build disagree on loops" }
                 val fillArgb = buf.int
                 val strokeArgb = buf.int
                 val curArgb = buf.int
                 val shape = if (BOUND_SHAPES && (pflags and 8) != 0) readBoundShapes(buf) else null
                 val dashes = if (BOUND_DASHES && (pflags and 16) != 0) readBoundDashes(buf) else null
-                val cuts = if (VECTOR_LOOPS && BOUND_DASHES) dashCuts() else null
-                val part = PartOverride(pflags, fillArgb, strokeArgb, curArgb, shape, dashes, cuts)
-                overrides[relSite] = part
-                if (VECTOR_LOOPS) items!!.add(readLoopItem(buf, relSite, part))
+                overrides[relSite] = PartOverride(pflags, fillArgb, strokeArgb, curArgb, shape, dashes)
             }
             parsed.add(
                 nodeId to NodeVectorState(
@@ -238,7 +215,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
                     overrides = overrides,
                     mount = if (BOUND_DASHES) mountOf(scene, nodeId) else 0,
                     cuts = if (BOUND_DASHES) dashCuts() else null,
-                    items = if (VECTOR_LOOPS) loopItems(items!!) else null,
                 ),
             )
         }
@@ -260,19 +236,8 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
     private fun followDashes(id: Int, next: NodeVectorState): Boolean {
         val last = (nodeStates[id] ?: replaced?.get(id))?.takeIf { it.site == next.site && it.mount == next.mount } ?: return false
         ensureCatalogue()
-        val record = records[next.site] ?: return false
-        val now = SystemClock.uptimeMillis()
-        val loops = record.loops
-        fun NodeVectorState.dashes(site: Int) =
-            if (VECTOR_LOOPS && loops?.has(site) == true) null else overrides[site]?.dashes
-        var moves = next.cuts!!.follow(last.cuts!!, now, record.moving, { last.dashes(it) }, { next.dashes(it) })
-        if (VECTOR_LOOPS && loops != null) {
-            next.items!!.pairs(last.items!!, loops) { site, old, new ->
-                fun PartOverride.at(other: Int) = dashes.takeIf { other == site }
-                if (new.cuts!!.follow(old.cuts!!, now, record.moving, { old.at(it) }, { new.at(it) })) moves = true
-            }
-        }
-        return moves
+        val moving = records[next.site]?.moving ?: return false
+        return next.cuts!!.follow(last.cuts!!, SystemClock.uptimeMillis(), moving, { last.overrides[it]?.dashes }, { next.overrides[it]?.dashes })
     }
 
     /** Which element has an id, which a new one can take over. It has no transition from the old one's value. */
@@ -284,9 +249,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         if (!BOUND_DASHES || moving.isEmpty()) return false
         moving.removeAll { id ->
             scene.markEnclosingRowDirty(id)
-            var ended = true
-            nodeStates[id]?.eachCuts { if (it.advance(now, animated)) ended = false }
-            ended
+            nodeStates[id]?.cuts?.advance(now, animated) != true
         }
         return moving.isNotEmpty()
     }
@@ -329,19 +292,22 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
             if (rowColorsScratch.size < rowCount) rowColorsScratch = IntArray(rowCount)
             for (idx in 0 until rowCount) {
                 val row = record.rows[idx]
-                rowColorsScratch[idx] = rowColor(row, state.overrides[row.site], schemeInk)
+                val ov = state.overrides[row.site]
+                rowColorsScratch[idx] = when (row.what) {
+                    0 -> if (ov != null && (ov.flags and 1) != 0) ov.fillArgb else schemeInk
+                    1 -> if (ov != null && (ov.flags and 2) != 0) ov.strokeArgb else schemeInk
+                    else -> if (ov != null && (ov.flags and 4) != 0) ov.currentArgb else schemeInk
+                }
             }
             rowColorsScratch
         }
 
         // A viewBox fixes scale independently of density. A single live paint fits in the key
         // without retaining or copying the scratch array.
-        if (canvas.isHardwareAccelerated && record.hasViewBox && rowCount <= 1 && !(BOUND_SHAPES && record.bound != null) &&
-            !(VECTOR_LOOPS && record.loops != null)
-        ) {
+        if (canvas.isHardwareAccelerated && record.hasViewBox && rowCount <= 1 && !(BOUND_SHAPES && record.bound != null)) {
             val part = if (rowCount == 0) 0 else rowColors[0]
             val icon = icons.raster(record, wPx, hPx, dark, rootCurrent, part) {
-                paintRecord(it, record, state, wPx, hPx, density, dark, rootCurrent, schemeInk, rowColors)
+                paintRecord(it, record, state, wPx, hPx, density, dark, rootCurrent, rowColors)
             }
             if (icon != null) {
                 iconBounds.set(0, 0, icon.width, icon.height)
@@ -349,21 +315,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
                 return
             }
         }
-        paintRecord(canvas, record, state, wPx, hPx, density, dark, rootCurrent, schemeInk, rowColors)
-    }
-
-    private fun rowColor(row: DynamicRow, ov: PartOverride?, schemeInk: Int): Int = when (row.what) {
-        0 -> if (ov != null && (ov.flags and 1) != 0) ov.fillArgb else schemeInk
-        1 -> if (ov != null && (ov.flags and 2) != 0) ov.strokeArgb else schemeInk
-        else -> if (ov != null && (ov.flags and 4) != 0) ov.currentArgb else schemeInk
-    }
-
-    private fun rowArgb(
-        index: Int, record: VectorRecord, state: NodeVectorState, item: Int, schemeInk: Int, rowColors: IntArray,
-    ): Int {
-        if (!VECTOR_LOOPS || item < 0) return if (index in rowColors.indices) rowColors[index] else 0
-        val row = record.rows[index]
-        return rowColor(row, state.part(item, row.site), schemeInk)
+        paintRecord(canvas, record, state, wPx, hPx, density, dark, rootCurrent, rowColors)
     }
 
     private fun paintRecord(
@@ -375,7 +327,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         density: Float,
         dark: Boolean,
         rootCurrent: Int,
-        schemeInk: Int,
         rowColors: IntArray,
     ) {
         val save = canvas.save()
@@ -407,16 +358,14 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         } else {
             canvas.scale(density, density)
         }
-        drawRecordNodes(canvas, record, state, dark, rootCurrent, schemeInk, rowColors)
+        drawRecordNodes(canvas, record, state, dark, rootCurrent, rowColors)
         canvas.restoreToCount(save)
     }
 
-    private fun pushDraw(sp: Int, value: Int, item: Int = -1): Int {
+    private fun pushDraw(sp: Int, value: Int): Int {
         if (sp >= drawStack.size) {
             drawStack = drawStack.copyOf(drawStack.size * 2)
-            if (VECTOR_LOOPS) itemStack = itemStack.copyOf(drawStack.size)
         }
-        if (VECTOR_LOOPS) itemStack[sp] = item
         drawStack[sp] = value
         return sp + 1
     }
@@ -427,7 +376,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         state: NodeVectorState,
         dark: Boolean,
         rootCurrent: Int,
-        schemeInk: Int,
         rowColors: IntArray,
     ) {
         var sp = 0
@@ -440,7 +388,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
                 canvas.restoreToCount(-(entry + 1))
                 continue
             }
-            val item = if (VECTOR_LOOPS) itemStack[sp] else -1
             val node = record.nodes[entry]
             if (!node.opacity.isFinite() || node.opacity <= 0f) continue
             val shape = node.shape
@@ -462,7 +409,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
                 var part: PartOverride? = null
                 if (BOUND_SHAPES) {
                     for (row in record.bound?.get(entry).orEmpty()) {
-                        part = state.part(item, row.site)
+                        part = state.overrides[row.site]
                         val live = part?.shape
                         when (row.what) {
                             ROW_PATH, ROW_RADIUS ->
@@ -473,14 +420,14 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
                     }
                 }
                 if (shape.fill.kind != PAINT_NONE) {
-                    val argb = resolvePaint(shape.fill, shape.fillOpacity * mulOpacity, dark, rootCurrent) { rowArgb(it, record, state, item, schemeInk, rowColors) }
+                    val argb = resolvePaint(shape.fill, shape.fillOpacity * mulOpacity, dark, rootCurrent, rowColors)
                     if ((argb ushr 24) != 0) {
                         fillPaint.color = argb
                         canvas.drawPath(path, fillPaint)
                     }
                 }
                 if (shape.stroke.kind != PAINT_NONE && width.isFinite() && width > 0f) {
-                    val argb = resolvePaint(shape.stroke, strokeOpacity * mulOpacity, dark, rootCurrent) { rowArgb(it, record, state, item, schemeInk, rowColors) }
+                    val argb = resolvePaint(shape.stroke, strokeOpacity * mulOpacity, dark, rootCurrent, rowColors)
                     if ((argb ushr 24) != 0) {
                         strokePaint.color = argb
                         strokePaint.strokeWidth = width
@@ -489,7 +436,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
                         strokePaint.strokeMiter = shape.miter
                         strokePaint.pathEffect = shape.dashEffect
                         val live = shape.liveDashes
-                        if (!BOUND_DASHES || live == null || state.cuts(item).dash(strokePaint, live, path, part?.dashes)) {
+                        if (!BOUND_DASHES || live == null || state.cuts!!.dash(strokePaint, live, path, part?.dashes)) {
                             canvas.drawPath(path, strokePaint)
                         }
                     }
@@ -497,30 +444,27 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
                 if (saved >= 0) canvas.restoreToCount(saved)
             } else {
                 if (saved >= 0) sp = pushDraw(sp, -(saved + 1))
-                val loops = record.loops
-                val items = if (VECTOR_LOOPS && loops != null) state.items!!.children(loops, entry, item) else null
-                if (items != null) {
-                    for (i in items.size - 1 downTo 0) sp = pushDraw(sp, state.items!!.node(loops!!, items[i]), items[i])
-                } else {
-                    val children = node.children
-                    for (i in children.size - 1 downTo 0) {
-                        sp = pushDraw(sp, children[i], item)
-                    }
+                val children = node.children
+                for (i in children.size - 1 downTo 0) {
+                    sp = pushDraw(sp, children[i])
                 }
             }
         }
     }
 
-    private inline fun resolvePaint(
+    private fun resolvePaint(
         paint: PaintSpec,
         opacity: Float,
         dark: Boolean,
         rootCurrent: Int,
-        row: (Int) -> Int,
+        rowColors: IntArray,
     ): Int = when (paint.kind) {
         PAINT_CURRENT -> applyOpacityArgb(rootCurrent, opacity)
         PAINT_COLOR -> rgbaToArgbWithOpacity(if (dark) paint.darkRgba else paint.lightRgba, opacity)
-        PAINT_ROW -> applyOpacityArgb(row(paint.rowIndex), opacity)
+        PAINT_ROW -> {
+            val idx = paint.rowIndex
+            if (idx in rowColors.indices) applyOpacityArgb(rowColors[idx], opacity) else 0
+        }
         else -> 0
     }
 
@@ -577,9 +521,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
     private fun decodeRecord(r: ByteBuffer): VectorRecord {
         check(r.remaining() >= 6) { "truncated vectors.bin record header" }
         val flags = r.get().toInt() and 0xFF
-        val placement = r.get().toInt() and 0xFF
-        val looped = VECTOR_LOOPS && (placement and 128) != 0
-        val align = if (looped) placement and 127 else placement
+        val align = r.get().toInt() and 0xFF
         check(align <= 9) { "invalid vectors.bin align: $align" }
         val nodeCount = r.short.toInt() and 0xFFFF
         val rowCount = r.short.toInt() and 0xFFFF
@@ -751,7 +693,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         }
         if (BOUND_DASHES && (flags and 64) != 0) readDashTimings(r) { nodes.getOrNull(it)?.shape?.liveDashes }
         if (BOUND_DASHES && (flags and 128) != 0) readPathLengths(r) { nodes.getOrNull(it)?.shape?.liveDashes }
-        val loops = if (VECTOR_LOOPS && looped) readLoops(r, IntArray(nodeCount) { nodes[it].parent }) else null
         return VectorRecord(
             hasViewBox = hasViewBox,
             vbX = vbX,
@@ -765,7 +706,6 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
             rows = rows,
             bound = if (BOUND_SHAPES) rows.filter { it.node >= 0 }.groupBy { it.node }.ifEmpty { null } else null,
             moving = if (BOUND_DASHES) movingDashes(nodes.mapNotNull { it.shape?.liveDashes }) else emptyList(),
-            loops = loops,
         )
     }
 

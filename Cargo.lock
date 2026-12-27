@@ -4686,7 +4686,6 @@ dependencies = [
  "exact-kernel-style",
  "exact-motion",
  "exact-plan",
- "exact-scene",
  "exact-svg-parse",
  "serde",
  "serde_json",
