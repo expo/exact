@@ -71,8 +71,9 @@ private struct ActivityPlacement: View {
 
   /// None for the state of another version of the app.
   private func drawing(_ declared: DeclaredActivity?) -> ActivityDrawing? {
+    let activity = context.attributes.kind
     guard let declared, declared.shape == context.state.shape,
-      let file = Bundle.main.url(forResource: context.attributes.kind, withExtension: "plan"),
+      let file = Bundle.main.url(forResource: activity, withExtension: "plan"),
       let plan = try? Data(contentsOf: file),
       let state = try? JSONEncoder().encode(context.state.state)
     else { return nil }
