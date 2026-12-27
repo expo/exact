@@ -1020,9 +1020,12 @@ impl SourceMap {
         for &span in grids {
             errors.push(crate::collection::grid_refusal(target, span).into());
         }
-        let unfitted = sites.frame_sizing.iter().filter(|_| target != "android");
+        let unfitted = sites
+            .frame_sizing
+            .iter()
+            .filter(|_| !matches!(target, "ios" | "macos" | "android"));
         for &span in unfitted {
-            let own = if matches!(target, "ios" | "macos" | "linux" | "windows") {
+            let own = if matches!(target, "linux" | "windows") {
                 " Without `height`, a document of the app already sets the height of its `iframe` there."
             } else {
                 ""
@@ -1031,7 +1034,7 @@ impl SourceMap {
                 "lower-attr-tag",
                 span,
                 format!(
-                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web or Android.{own}"
+                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing`.{own} The web and Android accept it, as do iOS and macOS for local documents."
                 ),
             ));
         }
