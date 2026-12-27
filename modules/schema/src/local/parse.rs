@@ -38,7 +38,12 @@ fn ty(expr: &TypeExpr) -> Result<TypeRef, String> {
             item: Box::new(ty(t)?),
             max_len: Some(n.get()),
         },
-        _ => return Err("expected a scalar, named record, list or option".into()),
+        TypeExpr::Enum(..) => {
+            return Err(
+                r#"name the choices above `module:`, as in `enum Mode = "read" | "write"`, and use the name here"#.into(),
+            )
+        }
+        _ => return Err("expected a scalar, named record or enum, list or option".into()),
     })
 }
 
@@ -120,7 +125,36 @@ fn stream_mode(s: &str) -> Result<StreamContract, String> {
     }
 }
 
+/// The declared enums, whose members are the wire strings.
+fn enums(header: &contract_syntax::File) -> Result<Vec<EnumDecl>, String> {
+    if let Some(e) = header.enums.first() {
+        return Err(format!(
+            r#"line {}: write the choices of `enum {1}` as strings, as in `enum {1} = "read" | "write"`"#,
+            e.span.line, e.name
+        ));
+    }
+    let vocabs = header.names.vnext().map(|v| &v.enum_vocabs);
+    vocabs
+        .into_iter()
+        .flatten()
+        .map(|(name, vocab)| {
+            if let Some(default) = &vocab.default {
+                return Err(format!(
+                    "line {}: remove `*` before {default:?}: a module's enum has no default",
+                    vocab.span.line
+                ));
+            }
+            Ok(EnumDecl {
+                name: name.clone(),
+                members: vocab.values.clone(),
+                doc: String::new(),
+            })
+        })
+        .collect()
+}
+
 fn view_member(
+    enums: &[EnumDecl],
     view: &mut ViewDecl,
     text: &str,
     defaults: &mut BTreeMap<String, Value>,
@@ -137,12 +171,15 @@ fn view_member(
             if let Some(literal) = default {
                 let v: Value = serde_json::from_str(literal)
                     .map_err(|err| format!("invalid default: {err}"))?;
-                let valid = match prop.ty {
+                let valid = match &prop.ty {
                     TypeRef::String { .. } | TypeRef::Id { .. } => v.is_string(),
                     TypeRef::Int { .. } => v.is_i64(),
                     TypeRef::Float { .. } => v.is_number(),
                     TypeRef::Bool => v.is_boolean(),
                     TypeRef::Option { .. } => v.is_null(),
+                    TypeRef::Named { name } => enums
+                        .iter()
+                        .any(|e| e.name == *name && e.members.iter().any(|m| v == **m)),
                     _ => false,
                 };
                 if !valid {
@@ -315,22 +352,28 @@ pub(super) fn read(
         if !(line.is_empty()
             || line.starts_with([' ', '}'])
             || line.starts_with("type ")
+            || line.starts_with("enum ")
             || line.starts_with("use ")
             || line.starts_with("//"))
         {
             return Err(format!(
-                "line {}: expected a type or use declaration",
+                "line {}: expected a type, enum or use declaration",
                 i + 1
             ));
         }
     }
-    let header = parse(&prefix).map_err(|e| format!("line {}: {}", e.span.line, e.message))?;
+    // A field keeps the name of its enum here. `parse` would write the members in its place.
+    let header = contract_syntax::parse_source_partial_raw(&prefix, 0).map_err(|mut refused| {
+        let e = refused.errors.swap_remove(0);
+        format!("line {}: {}", e.span.line, e.message)
+    })?;
     let mut schema: ModuleSchema = serde_json::from_value(json!({
         "package_id":id,"kind":"app-local","version":"1",
         "slices":[{"name":"core","link_unit":format!("local_{}",id[6..].replace('-',"_"))}],
         "providers":[{"name":"default","targets":[]}]
     }))
     .map_err(|e| e.to_string())?;
+    schema.enums = enums(&header)?;
     for s in header.shapes {
         schema.shapes.push(ShapeDecl {
             name: s.name,
@@ -359,7 +402,7 @@ pub(super) fn read(
         let error = |e: String| format!("line {}: {e}", i + 1);
         let indent = line.len() - line.trim_start().len();
         let words: Vec<_> = line.split_whitespace().take(2).collect();
-        if let [kind @ ("type" | "use"), name] = words[..] {
+        if let [kind @ ("type" | "enum" | "use"), name] = words[..] {
             return Err(error(format!(
                 "write `{kind} {name}` above `module:`, at the start of its line"
             )));
@@ -367,7 +410,7 @@ pub(super) fn read(
         if indent == 4 && in_view {
             let v = schema.views.last_mut().unwrap();
             let map = defaults.entry(v.name.clone()).or_default();
-            let name = view_member(v, line.trim_start(), map).map_err(error)?;
+            let name = view_member(&schema.enums, v, line.trim_start(), map).map_err(error)?;
             if !names.insert(format!("{}.{name}", v.name)) {
                 return Err(error(format!("duplicate view member {name}")));
             }

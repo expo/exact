@@ -1034,3 +1034,79 @@ fn an_operation_that_no_use_names_is_reported_with_the_line_to_change() {
         assert!(none.message.contains(part), "missing {part:?}: {none}");
     }
 }
+
+const DOOR: &str = r#"enum Mode = "read-only" | "write"
+type Opened = { mode: Mode, name: string }
+module:
+  async open(mode: Mode) -> Opened
+  read current(name: string) -> Mode
+  stream modes: Mode latest-value
+"#;
+
+const DOOR_APP: &str = r#"use open, current, modes, Opened, Mode from "local/door"
+component App:
+  state wanted: Mode = "write"
+  mutation opened as shape Opened
+  resource mode = current(name="notes") as shape Mode
+  resource live = modes() as shape Mode
+  action start:
+    send opened = open(mode=wanted)
+  action look:
+    send opened = open(mode="read-only")
+  view:
+    column:
+      match mode:
+        case Ok(v):
+          text (match v { case "read-only" => "Reading", case "write" => "Writing" })
+        case _:
+          text "Wait"
+      match live:
+        case Ok(v):
+          text (match v { case "read-only" => "Reading", case "write" => "Writing" })
+        case _:
+          text "Wait"
+      match opened:
+        case Ok(v):
+          text (match v.mode { case "read-only" => "Read", case "write" => "Write" })
+        case _:
+          text "Closed"
+      button "Open" press=start
+      button "Look" press=look
+"#;
+
+#[test]
+fn a_module_call_takes_and_answers_named_choices() {
+    let app = crate::diagnostics::App::new("module-enum");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"sample.door","name":"Door"},"packages":["local/door"]}"#,
+    );
+    app.write("modules/door/module.contract", DOOR);
+    let compile = |source: &str| contract::compile_path(&app.write("app.contract", source));
+    let plan = compile(DOOR_APP).unwrap();
+    assert_eq!(plan.modules.len(), 3);
+    for (from, to, line) in [
+        (r#"open(mode="read-only")"#, r#"open(mode="append")"#, 10),
+        (
+            r#"match v { case "read-only" => "Reading", case "write" => "Writing" })
+        case _:
+          text "Wait"
+      match live"#,
+            r#"match v { case "append" => "Reading", case "write" => "Writing" })
+        case _:
+          text "Wait"
+      match live"#,
+            15,
+        ),
+        (
+            r#"match v.mode { case "read-only""#,
+            r#"match v.mode { case "append""#,
+            25,
+        ),
+    ] {
+        assert_eq!(DOOR_APP.matches(from).count(), 1, "{from}");
+        let error = compile(&DOOR_APP.replace(from, to)).unwrap_err();
+        assert!(error.message.contains("append"), "{to}: {error:?}");
+        assert_eq!(error.span.line, line, "{to}: {error:?}");
+    }
+}
