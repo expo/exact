@@ -3,7 +3,7 @@ type SpeechSynthesisEnd = { utterance: string, error: option<string> }
 type SpeechSynthesisState = { utterance: string, charIndex: number, charLength: number }
 
 module:
-  async speak(text: string, lang: string, rate: option<number>) -> SpeechUtteranceInfo
+  async speak(text: string, lang: string, rate: option<number>, queue: option<bool>) -> SpeechUtteranceInfo
   async speechSynthesisEnd(utterance: string) -> SpeechSynthesisEnd
   async cancelSpeech() -> unit
   stream speechSynthesisState: SpeechSynthesisState latest-value

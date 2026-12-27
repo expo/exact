@@ -970,7 +970,7 @@ impl Loader<'_, '_> {
         calls
     }
 
-    // Match admission's reachable, unshadowed copyText calls before allocating plan names.
+    // Match admission's reachable, unshadowed copyText and copyImage calls before allocating plan names.
     pub(super) fn load_implicit_clipboard(&mut self) -> Result<(), Vec<CompileError>> {
         let imports = (self.units.len() > 1)
             .then(|| self.import_scopes())
@@ -999,12 +999,12 @@ impl Loader<'_, '_> {
         .map_err(|(id, message)| vec![super::name_error(id, message, span)])?;
         if !matches!(resolved.origin, Origin::Pinned(_)) {
             return Err(vec![super::name_error("contract-use-declaration",
-                "`copyText` requires the SDK clipboard writer. Import the installed package's write operation to use it.".into(), span)]);
+                "`copyText` and `copyImage` require the SDK clipboard writer. Import the installed package's write operation to use it.".into(), span)]);
         }
         self.load_resolved(
             resolved,
             crate::module_targets::PackageStep::data(name, String::new()),
-            "the clipboard writer used by `copyText`",
+            "the clipboard writer used by `copyText` and `copyImage`",
             span,
         )
     }
@@ -1127,17 +1127,23 @@ impl Loader<'_, '_> {
                     .map(move |m| scoped(imports, unit, super::Kind::Call, &m.name).to_owned())
             })
             .collect();
+        let writers = ["copyText", exact_core_plan::COPY_IMAGE];
         let clipboard_aliases: BTreeSet<_> = (0..self.units.len())
-            .filter(|&unit| clipboard && self.names_module(unit, "copyText"))
+            .filter(|_| clipboard)
+            .flat_map(|unit| writers.map(|name| (unit, name)))
+            .filter(|&(unit, name)| self.names_module(unit, name))
             .collect();
         for &(unit, index) in reached {
             let loaded = &mut self.units[unit];
             let component = &mut loaded.file.components[index];
             let mut names = |unit: usize, component: &mut contract_syntax::Component| {
-                let shadowed = clipboard_aliases.contains(&unit)
-                    || component.actions.iter().any(|a| a.name == "copyText");
+                let shadowed = writers.map(|writer| {
+                    clipboard_aliases.contains(&(unit, writer))
+                        || component.actions.iter().any(|a| a.name == writer)
+                });
                 contract_syntax::scope::component_source_sites(component, |name| {
-                    writes_clipboard |= clipboard && name == "copyText" && !shadowed;
+                    let writer = writers.iter().position(|&writer| writer == name);
+                    writes_clipboard |= clipboard && writer.is_some_and(|i| !shadowed[i]);
                 })
                 .into_iter()
                 .map(move |site| source(unit, site))

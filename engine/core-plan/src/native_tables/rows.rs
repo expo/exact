@@ -213,6 +213,13 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     {
         if let Some(limit) = exact_schema::control::text_maxlength(ty, *n) {
             row.max_length_plus_one = limit.min(i32::MAX as usize) as u32 + 1;
+            #[cfg(any(not(exact_core_product), exact_field_graphemes))]
+            if let Some(data) = read(PropId::Dataset)? {
+                if string_property(&data, "exact-maxlength-boundary").as_deref() == Some("grapheme")
+                {
+                    row.editor_events |= 32;
+                }
+            }
         }
     }
     row.markdown = if read(PropId::Markup)?.as_deref() == Some("markdown") {
@@ -244,7 +251,8 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     let off = |prop: PropId, on| u32::from(!props.flag(prop as u16).unwrap_or(on));
     row.substitutions_off = off(PropId::SmartQuotes, typed)
         | off(PropId::SmartDashes, typed) << 1
-        | off(PropId::TextReplacement, true) << 2;
+        | off(PropId::TextReplacement, true) << 2
+        | off(PropId::SmartInsertDelete, true) << 4;
     if crate::support::KEYBOARD_ACCESSORY
         && read(PropId::KeyboardAccessory)?.as_deref() == Some("done")
     {

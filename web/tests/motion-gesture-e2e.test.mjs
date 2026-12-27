@@ -417,7 +417,10 @@ test('a page plays the cues of a swipe as the motion crate does', async () => {
   const pulses = [];
   navigator.vibrate = pattern => pulses.push(pattern);
   try {
-    for (const [knee, origin] of [['64', 0], ['25%', 0], ['64', 40], ['25%', -40]]) for (const line of table) {
+    for (const [knee, origin, line] of table.flatMap(line => {
+      const own = line.match(/^knee=(\S+) (.*)/);
+      return own ? [[own[1], 0, own[2]]] : [['64', 0, line], ['25%', 0, line], ['64', 40, line], ['25%', -40, line]];
+    })) {
       const [side, first, ...steps] = line.split(' ');
       const swipe = choice => `swipe(${side}, haptic=${choice}, knee=${knee})`;
       const el = makeFakeElement(1);

@@ -1312,7 +1312,7 @@ struct TextAreaProbeMain {
     let id = UInt32(input.tag)
     let ordinary = s.hints[id]!
     check(input.becomeFirstResponder(), "editor \(id) did not focus for smart typing")
-    for off in [1, 2, 0, 8, 0] as [UInt32] {
+    for off in [1, 2, 0, 8, 0, 16, 0] as [UInt32] {
       s.hints[id]!.substitutions_off = off
       check(
         host.applyTextInputHints(id, input) && !host.applyTextInputHints(id, input),
@@ -1321,6 +1321,7 @@ struct TextAreaProbeMain {
         input.smartQuotesType == (off == 1 ? .no : .default)
           && input.smartDashesType == (off == 2 ? .no : .default),
         "editor \(id) typed with the wrong smart quotes or dashes for \(off)")
+      if off & 15 == 0 { checkSmartCut(input, off == 0) }
       if #available(iOS 18.0, *) {
         check(
           input.inlinePredictionType == (off == 8 ? .no : .default)
@@ -1330,6 +1331,17 @@ struct TextAreaProbeMain {
       }
     }
     s.hints[id] = ordinary
+  }
+
+  private static func checkSmartCut(_ input: TextInputView, _ joined: Bool) {
+    let text = input.textInputText
+    input.textInputText = "a word b"
+    input.selectedTextRange = input.textInputRange(NSRange(location: 2, length: 4))
+    input.cut(nil)
+    check(
+      input.textInputText == (joined ? "a b" : "a  b"),
+      "editor \(input.tag) cut a word and left \"\(input.textInputText)\"")
+    input.textInputText = text
   }
 
   private static func checkInputMode(_ window: UIWindow) {

@@ -170,6 +170,8 @@ pub(super) fn hooks(
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.choices = events::chooses_several(plan);
     row_hooks.field_press = events::presses_field(plan);
+    row_hooks.tables = events::selects_tables(plan);
+    row_hooks.ranges = crate::text_ranges::commits(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.bound_dialog = contract::binds_dialog(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
@@ -179,6 +181,8 @@ pub(super) fn hooks(
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
     row_hooks.primary = plan.names_primary();
+    row_hooks.pointer_fields = events::optional_fields(plan, "PointerEvent");
+    row_hooks.every_pointer = plan.handlers.iter().any(|h| plan.reads_primary(h));
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
     row_hooks.drop_tokens = events::drops::DropTokens::of(plan);

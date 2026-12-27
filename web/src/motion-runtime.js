@@ -379,8 +379,9 @@ export async function engine({
   const crossings = (rule, x) => {
     const past = rule.sides.map(side => side * x - rule.knee);
     // 2 is past the knee and -2 short of it. 1 and -1 are the same for a drag that crossed
-    // and has not gone 4 px on. A drag that began that near is at 0.
-    const zone = (d, was) => d > 4 ? 2 : d < -4 ? -2 : was === -2 && d >= 0 ? 1 : was === 2 && d <= 0 ? -1 : was;
+    // and has not gone `slack` on. A drag that began that near is at 0.
+    const slack = Math.min(4, rule.knee / 2);
+    const zone = (d, was) => d > slack ? 2 : d < -slack ? -2 : was === -2 && d >= 0 ? 1 : was === 2 && d <= 0 ? -1 : was;
     const before = rule.zones ?? past.map(d => zone(d, 0));
     rule.zones = past.map((d, i) => zone(d, before[i]));
     return rule.zones.filter((now, i) => now * before[i] < 0).length;

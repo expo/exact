@@ -104,6 +104,9 @@ final class KeySurfaceTest {
         check(test.press(KEYCODE_A + 2, 0, META_CTRL_ON), "Ctrl+C went on to the system");
         check(test.press(KEYCODE_A, 0, META_SHIFT_ON), "Shift+A went on to the system");
         test.expect("3 Control+c|KeyC|false|false", "3 Shift+A|KeyA|false|false");
+        // A new press releases the held A with the current modifiers.
+        check(test.press(KEYCODE_A, 0, META_CAPS_LOCK_ON | META_NUM_LOCK_ON), "a key with lock keys");
+        test.expect("3 CapsLock+NumLock+A|KeyA|false|false|up", "3 CapsLock+NumLock+A|KeyA|false|false");
         for (int repeat = 0; repeat < 3; repeat++) test.press(KEYCODE_DEL, repeat, 0);
         test.expect("3 Backspace|Backspace|false|false", "3 Backspace|Backspace|true|false",
                 "3 Backspace|Backspace|true|false");

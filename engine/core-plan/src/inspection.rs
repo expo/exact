@@ -1289,27 +1289,23 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // `PressClaim` decides about the press on iOS and macOS. The web's page takes the click and
-    // plays the cue itself. A portable engine presents no gesture.
+    // The web and Android play every cue. A portable engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     {
-        use presentation::{cancels_presses, swipe_cue, swipe_haptic, CANCEL_PRESS, SWIPE_HAPTIC};
-        use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
-        type Has = fn(&str) -> bool;
-        let press = matches!(host, Gtk | AndroidCanvas | AndroidHybrid)
-            .then_some((CANCEL_PRESS, cancels_presses as Has));
-        let haptic = match host {
-            UIKit => Some((SWIPE_HAPTIC, swipe_haptic as Has)),
+        use presentation::{swipe_cue, swipe_haptic, SWIPE_HAPTIC};
+        use AdmissionHost::{AppKit, Gtk, UIKit};
+        let refused: Option<fn(&str) -> bool> = match host {
+            UIKit => Some(swipe_haptic),
             // A swipe plays no cue here, which is what `haptic=none` asks for.
-            AppKit | Gtk => Some((SWIPE_HAPTIC, swipe_cue as Has)),
+            AppKit | Gtk => Some(swipe_cue),
             _ => None,
         };
-        for (key, has) in press.into_iter().chain(haptic) {
+        if let Some(has) = refused {
             presentation::gesture_option_sites(p, has, |at| {
                 if let Some(at) = at {
-                    site(at, key);
+                    site(at, SWIPE_HAPTIC);
                 }
-                a.count_str(key, 1, true);
+                a.count_str(SWIPE_HAPTIC, 1, true);
             });
         }
     }

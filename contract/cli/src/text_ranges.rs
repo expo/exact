@@ -22,7 +22,7 @@ pub(crate) fn refuse(file: &File, host: Option<&str>) -> Result<(), contract_low
             span,
         })
     };
-    let elsewhere = !matches!(host, None | Some("ios" | "macos"));
+    let elsewhere = !matches!(host, None | Some("web" | "ios" | "macos"));
     for component in &file.components {
         let ranges = || {
             component
@@ -32,7 +32,7 @@ pub(crate) fn refuse(file: &File, host: Option<&str>) -> Result<(), contract_low
         };
         if let Some((_, span)) = ranges().next().filter(|_| elsewhere) {
             return refused(
-                "`TextRange` requires iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.",
+                "`TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.",
                 span,
             );
         }

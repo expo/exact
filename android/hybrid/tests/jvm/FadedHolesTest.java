@@ -100,12 +100,7 @@ final class FadedHolesTest {
         list.setFlags(0);
         list.setOpacity(0.5f);
         list.setBgColor(0xff00ffff);
-        var above = new SceneNode(4);
-        above.setParentId(1);
-        above.setWidth(20);
-        above.setHeight(20);
-        above.setBgColor(0xffff0000);
-        scene.getNodes().put(4, above);
+        addSibling();
         canvas.setVideoAncestorCheck(id -> id == 1);
         canvas.setVideoVisibleCheck$main(id -> true);
         canvas.setVideoPreLayerPunch((c, node, w, h, d, vh, hidden, transform, punch) -> punch.invoke(c, list, 400f, 700f));
@@ -117,6 +112,15 @@ final class FadedHolesTest {
         }));
         var seen = shown();
         test.expect(seen.equals(List.of("layer", "layer", "ff00ffff", "ff123456", "ffff0000")), "a stacked video: " + seen);
+    }
+
+    private void addSibling() {
+        var above = new SceneNode(4);
+        above.setParentId(1);
+        above.setWidth(20);
+        above.setHeight(20);
+        above.setBgColor(0xffff0000);
+        scene.getNodes().put(4, above);
     }
 
     /** A poster takes the video's place, over its background and in its fade, until the film shows. */
@@ -137,13 +141,54 @@ final class FadedHolesTest {
             if (c != null) frames[0]++;
             return node == list;
         }));
+        var context = canvas.getContext();
+        var root = new android.widget.FrameLayout(context);
+        var controls = new ExactVideoControls(context, root, scene, list.getId(), canvas,
+                () -> Unit.INSTANCE, ms -> Unit.INSTANCE, () -> Unit.INSTANCE,
+                () -> false, () -> false, () -> false, () -> 0, () -> 1000);
+        scene.setVideoControls$main(id -> controls);
+        var overlay = (android.view.ViewGroup) root.getChildAt(0);
+        // Mark the overlay's draw in the same operation log as the poster.
+        var marker = new android.view.View(context) {
+            @Override protected void onDraw(Canvas c) {
+                if (list.getRadiusTL() > 0) {
+                    test.expect(c.ops.get(c.ops.size() - 2).op.equals("clipPath"), "rounded controls");
+                }
+                var paint = new android.graphics.Paint();
+                paint.setColor(BLUE);
+                c.drawRect(0, 0, 40, 40, paint);
+            }
+        };
+        overlay.addView(marker);
         var film = new boolean[1];
         canvas.setFilmShows$main(id -> film[0]);
-        test.expect(shown().equals(List.of("layer", "layer", "ff00ffff", "picture")), "a poster: " + shown());
+        test.expect(shown().equals(List.of("layer", "layer", "ff00ffff", "picture", "ff0000ff")), "a poster: " + shown());
+        controls.tap();
+        test.expect(!shown().contains("ff0000ff"), "the hidden bar paints nothing");
+        controls.tap();
+        int before = canvas.invalidateCount;
+        overlay.layout(0, 0, 400, 700);
+        test.expect(canvas.invalidateCount > before, "layout redraws the controls over the poster");
+        before = canvas.invalidateCount;
+        overlay.onDescendantInvalidated(marker, marker);
+        test.expect(canvas.invalidateCount > before, "a changed control redraws the poster");
+        var behind = new Canvas();
+        overlay.draw(behind);
+        test.expect(behind.ops.isEmpty(), "the native view does not repeat the bar behind the poster");
         test.expect(!stacked || frames[0] > 0, "a stacked view under a poster is never drawn, so it never gets a frame");
+        list.setRadiusTL(16);
+        addSibling();
+        box.setChildren(new int[]{3, 4});
+        var rounded = shown();
+        test.expect(rounded.contains("ff0000ff") && rounded.indexOf("ff0000ff") < rounded.indexOf("ffff0000"),
+                "controls below the next sibling: " + rounded);
+        box.setChildren(new int[]{3});
+        list.setRadiusTL(0);
         film[0] = true;
         test.expect(shown().equals(stacked ? List.of("layer", "layer", "ff00ffff") : List.of("hole", "layer", "hole")),
                 "a film after its poster: " + shown());
+        overlay.draw(behind);
+        test.expect(!behind.ops.isEmpty(), "the native view draws the bar over the film");
         film[0] = false;
         list.setImageUrl("");
         test.expect(!shown().contains("picture"), "a video without a poster: " + shown());
