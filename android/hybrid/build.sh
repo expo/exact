@@ -967,7 +967,7 @@ if [ -n "$drawn" ]; then
         eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
     fi
     if [ "$has_surfaces" = 1 ]; then
-        echo "On Android, a surface fills the window behind the page. It gets no touches, keys or fonts yet." >&3
+        echo "On Android, a surface follows its canvas. It gets no touches, keys or fonts yet." >&3
         EXACT_VULKAN_MANIFEST_SHA256=$(host_tool exact-android-tool bake-surfaces "$app_dir" \
             "$stage/assets/app.plan" "$stage/world-table" "$root/target/android/world-target-$pkg")
         export EXACT_VULKAN_MANIFEST_SHA256
@@ -1368,6 +1368,9 @@ if [ "$has_images" = "1" ]; then
         fi
         set -- "$@" "$imf"
     done
+fi
+if [ "$has_surfaces" = 1 ] || [ "$has_video_alpha" = 1 ]; then
+    set -- "$@" "$host_dir/texture/TextureHolder.kt"
 fi
 if [ "$has_tier2" = "1" ]; then
     set -- "$@" "$host_dir"/tier2/*.kt
