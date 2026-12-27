@@ -1,7 +1,8 @@
 //! A hostless projection of the scene (LLP 1172.023.000).
 #![forbid(unsafe_code)]
 use exact_scene::{
-    BorderPattern, Font, Heading, Kind, Paint, PaintOrder, Role, Snapshot, Text, TextColour,
+    exgl::ExglDocument, BorderPattern, Font, Heading, Kind, Paint, PaintOrder, Role, Snapshot,
+    Text, TextColour,
 };
 use std::fmt::Write;
 
@@ -44,6 +45,8 @@ pub struct Drawing {
     pub paint: Option<Paint>,
     pub patterns: u32,
     pub text: Option<String>,
+    /// The lines of a text that the engine laid out itself, from the box's top left corner.
+    pub glyphs: Option<Box<ExglDocument>>,
     /// None leaves the font metric or colour to the platform, as the scene specifies.
     pub font: Option<Font>,
     /// Resolved heading style and semantic level; authored text style has already won.
@@ -61,7 +64,8 @@ pub struct Read {
     pub display: Vec<Drawing>,
     /// Covered nodes omitted from `display`; only a transition may show them.
     pub covered: Vec<u32>,
-    /// (node, control) pairs omitted from `display` because that control draws their face.
+    /// (node, owner) pairs omitted from `display`: the owner is the control that draws their
+    /// face, or the paragraph whose glyph lines hold their text.
     pub owned: Vec<(u32, u32)>,
 }
 
@@ -71,9 +75,25 @@ struct Accum {
     covered: Vec<u32>,
     owned: Vec<(u32, u32)>,
     empty_text: Option<u32>,
+    #[cfg(exact_tier2_text)]
+    bad_glyphs: Option<(u32, &'static str)>,
 }
 
 impl Accum {
+    #[cfg(exact_tier2_text)]
+    fn glyphs(&mut self, s: &Snapshot, node: u32) -> Option<Box<ExglDocument>> {
+        let (_, wire) = s.row::<exact_scene::GlyphLines>(node)?;
+        exact_scene::exgl::decode_base64(wire)
+            .map(Box::new)
+            .map_err(|why| self.bad_glyphs.get_or_insert((node, why)))
+            .ok()
+    }
+
+    #[cfg(not(exact_tier2_text))]
+    fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Box<ExglDocument>> {
+        None
+    }
+
     fn draw(
         &mut self,
         s: &Snapshot,
@@ -90,12 +110,14 @@ impl Accum {
         {
             self.empty_text.get_or_insert(node);
         }
+        let glyphs = self.glyphs(s, node);
         self.display.push(Drawing {
             node,
             rectangle,
             paint: s.row::<Paint>(node).map(|(r, _)| *r),
             patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| r.styles),
             text,
+            glyphs,
             font: s
                 .row::<Font>(node)
                 .map(|(r, _)| *r)
@@ -109,6 +131,27 @@ impl Accum {
             clip: s.scroll_clip(node).map_or(Clip::Unclipped, Clip::Rectangle),
         });
     }
+}
+
+/// The paragraph whose glyph lines hold a run's text. A run with its own background keeps its
+/// place, and its empty frame is refused.
+#[cfg(exact_tier2_text)]
+fn paragraph(s: &Snapshot, node: u32) -> Option<u32> {
+    let text = |node| {
+        s.item(node)
+            .is_some_and(|i| i.node.kind == Kind::Text as u32)
+    };
+    if !text(node) || s.row::<Paint>(node).is_some() {
+        return None;
+    }
+    std::iter::successors(s.parent(node), |&node| s.parent(node))
+        .take_while(|&node| text(node))
+        .find(|&node| s.row::<exact_scene::GlyphLines>(node).is_some())
+}
+
+#[cfg(not(exact_tier2_text))]
+fn paragraph(_: &Snapshot, _: u32) -> Option<u32> {
+    None
 }
 
 // Even an empty text row separates the runs on a control's face.
@@ -146,6 +189,8 @@ fn walk_node(
             acc.covered.push(node);
         } else if let Some(index) = owner {
             acc.owned.push((node, acc.display[index].node));
+        } else if let Some(paragraph) = paragraph(s, node) {
+            acc.owned.push((node, paragraph));
         } else {
             if kind.drawn_by_role() {
                 control = Some(acc.display.len());
@@ -220,6 +265,10 @@ fn read_paint_ordered(s: &Snapshot, out: &mut Accum) -> Result<(), String> {
             out.owned.push((node, control));
             continue;
         }
+        if let Some(paragraph) = paragraph(s, node) {
+            out.owned.push((node, paragraph));
+            continue;
+        }
         let frame = s
             .window_frame(node)
             .ok_or("missing frame; publish the node")?;
@@ -267,6 +316,12 @@ pub fn read(s: &Snapshot) -> Result<Read, String> {
         read_paint_ordered(s, &mut acc)?;
         out
     };
+    #[cfg(exact_tier2_text)]
+    if let Some((node, why)) = acc.bad_glyphs {
+        return Err(format!(
+            "text node {node} has unreadable glyph lines: {why}"
+        ));
+    }
     if let Some(node) = acc.empty_text {
         return Err(format!(
             "text node {node} has an empty frame; publish text placement before drawing it"
@@ -385,6 +440,9 @@ impl Read {
                 out.push(')');
             } else {
                 out.push_str(" text=None");
+            }
+            if let Some(glyphs) = &d.glyphs {
+                write!(out, " lines={}", glyphs.lines.len()).unwrap();
             }
             push_opt(&mut out, " font=", &d.font);
             push_opt(&mut out, " colour=", &d.colour);

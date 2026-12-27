@@ -2535,7 +2535,15 @@ The Exact 2 docs name packages that are not in this list, such as
 `@exact/widgets`. `exact check` refuses an import from one of them with
 `contract-use-standard-unavailable`. To read one foreground position on
 iOS, Android or the web, use the [location package](#exactlocation). For
-push registration on iOS or Web Push, use the
+push registration on iOS or Android, or Web Push, use the
 [notifications package](#exactnotifications). Check each package's
-[native app limits](#where-packages-run). Build an [app-owned
-module](AUTHORING.md) for the other features.
+[native app limits](#where-packages-run).
+
+To put a component in a Home Screen or Lock Screen widget on an iPhone with
+iOS 17 or later, declare
+[`widgets` in `app.json`](../contract/reference/APP-JSON.md#iphone-widgets)
+and build a standalone iOS app from source. This needs no package. The widget
+gallery shows the `preview` values. A placed widget shows the values that
+`refresh` names, which the app saves for it.
+
+Build an [app-owned module](AUTHORING.md) for the other features.

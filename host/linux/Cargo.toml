@@ -33,6 +33,9 @@ serde_json = { version = "1", optional = true }
 exact-module-door = { path = "../../modules/door", optional = true }
 exact-module-schema = { path = "../../modules/schema", optional = true }
 ureq = { version = "=3.5.2", default-features = false, optional = true }
+ring = { version = "0.17", optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
+rustls-platform-verifier = { version = "0.7", optional = true }
 exact-fs = { path = "../../fs", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-js-value = { path = "../../js/value", optional = true }
@@ -248,6 +251,8 @@ loopback = ["dep:ureq"]
 web-reads = ["http-tls", "dep:exact-linux-api"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
 event-streams = ["http-tls", "dep:exact-linux-api", "exact-linux-api/event-streams", "exact-core-engine/event-streams"]
+# Those that open a WebSocket (LLP 1016.000 D14).
+socket-streams = ["event-streams", "exact-linux-api/socket-streams", "exact-core-engine/socket-streams", "dep:base64", "dep:ring", "dep:rustls", "dep:rustls-platform-verifier"]
 # Writes and sample rows over storage that the host supplies.
 web-writes = ["web-reads", "dep:serde_json"]
 saved-state = []
