@@ -125,7 +125,7 @@ pub struct DialogTailRow {
     pub place: Option<[u32; 3]>,
     /// What covers the page behind a modal dialog: an ARGB colour, and the bits of the radius of
     /// a blur in layout units.
-    #[cfg(any(exact_dialog_backdrop, not(exact_core_product)))]
+    #[cfg(exact_dialog_backdrop)]
     pub backdrop: Option<[u32; 2]>,
     pub grabber: u8,
     /// The first page of a modal route's group, or zero for a dialog.
@@ -526,11 +526,11 @@ fn collect_dialog_message_and_actions(
 }
 
 /// The host's own dimming, for a `::backdrop` with a blur alone (`DEFAULT_SHEET_DIM` in Kotlin).
-#[cfg(any(exact_dialog_backdrop, not(exact_core_product)))]
+#[cfg(exact_dialog_backdrop)]
 const HOST_DIM: u32 = 0x7300_0000;
 
 /// The `::backdrop` of `dialog`, in the colour scheme of that dialog. An alert has the system's.
-#[cfg(any(exact_dialog_backdrop, not(exact_core_product)))]
+#[cfg(exact_dialog_backdrop)]
 fn backdrop(
     engine: &crate::core_engine::CoreEngine,
     snapshot: &Snapshot,
@@ -589,7 +589,7 @@ fn build_dialog_tail(
                 .contains(&id)
                 .then(|| state.place(engine, snapshot, id))
                 .flatten(),
-            #[cfg(any(exact_dialog_backdrop, not(exact_core_product)))]
+            #[cfg(exact_dialog_backdrop)]
             backdrop: backdrop(engine, snapshot, id, _dark),
             grabber: dlg.grabber.min(2) as u8,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
@@ -643,7 +643,7 @@ pub(crate) fn encode_dialog_tail(
         state.projection_dirty |= tail.dialogs.iter().any(turned);
     }
     // So does a change of the colour scheme with the colour of a backdrop.
-    #[cfg(any(exact_dialog_backdrop, not(exact_core_product)))]
+    #[cfg(exact_dialog_backdrop)]
     if let Some(tail) = &state.last_tail {
         let recoloured = |row: &DialogTailRow| {
             row.backdrop.is_some() && row.backdrop != backdrop(engine, snapshot, row.node, dark)
@@ -688,7 +688,7 @@ pub(crate) fn encode_dialog_tail(
         for word in row.place.iter().flatten() {
             buf.extend_from_slice(&word.to_le_bytes());
         }
-        #[cfg(any(exact_dialog_backdrop, not(exact_core_product)))]
+        #[cfg(exact_dialog_backdrop)]
         {
             buf.push(u8::from(row.backdrop.is_some()));
             for word in row.backdrop.iter().flatten() {
@@ -766,7 +766,7 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
                 3 => Some([row.u32().ok()?, row.u32().ok()?, row.u32().ok()?]),
                 _ => None,
             },
-            #[cfg(any(exact_dialog_backdrop, not(exact_core_product)))]
+            #[cfg(exact_dialog_backdrop)]
             backdrop: match row.u8().ok()? {
                 0 => None,
                 _ => Some([row.u32().ok()?, row.u32().ok()?]),

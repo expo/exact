@@ -15,7 +15,7 @@ use alloc::{
 pub mod app;
 #[cfg(not(exact_core_no_std))]
 pub use app::{ExactApp, NavSnapshot, WindowWaker, NAV_SNAPSHOT_SCHEMA};
-#[cfg(all(exact_native, any(exact_dialog_backdrop, not(exact_core_product))))]
+#[cfg(all(exact_native, exact_dialog_backdrop))]
 mod backdrops;
 #[cfg(any(exact_native, exact_engine_development))]
 mod bar;

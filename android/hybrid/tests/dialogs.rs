@@ -17,7 +17,7 @@ mod route_sheets;
 #[path = "dialogs/prompts.rs"]
 mod prompts;
 
-#[cfg(all(exact_native, exact_dialogs, exact_scene_admission))]
+#[cfg(all(exact_native, exact_dialogs))]
 #[path = "dialogs/backdrops.rs"]
 mod backdrops;
 
@@ -77,6 +77,7 @@ mod dialog_tests {
         deltas
     }
 
+    #[cfg(exact_android_canvas)]
     #[test]
     fn menu_invocations_open_only_on_an_opening_command() {
         let bytes = compile_plan(

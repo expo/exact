@@ -17,8 +17,7 @@ pub struct Backdrop {
 
 /// Whether a dialog of this plan has a `::backdrop` block.
 pub fn has_backdrops(plan: &Plan) -> bool {
-    let named = |s: &str| s.contains(COLOR) || s.contains(FILTER);
-    plan.strings.iter().any(|s| named(s))
+    plan.strings.iter().any(|s| s == COLOR || s == FILTER)
 }
 
 /// The colour as a host reads it: an sRGB colour, a `light-dark()` pair of them, or a token for one.
