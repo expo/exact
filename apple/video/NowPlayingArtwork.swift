@@ -9,7 +9,7 @@ import MediaPlayer
 
   /// The picture of this address, or nil until `loaded` runs.
   func at(_ next: String, loaded: @escaping @MainActor () -> Void) -> MPMediaItemArtwork? {
-    guard next != address else { return picture }
+    guard !next.utf8.elementsEqual(address.utf8) else { return picture }
     loading?.cancel()
     (address, picture, loading) = (next, nil, nil)
     guard !next.isEmpty else { return nil }

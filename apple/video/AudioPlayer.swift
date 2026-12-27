@@ -73,7 +73,7 @@ import AVFoundation
     bundle: URL = Bundle.main.bundleURL
   ) {
     let source = story.source(source, flags)
-    let changed = self.source != source
+    let changed = !self.source.utf8.elementsEqual(source.utf8)
     let (previousRate, previousPosition) = (self.rate, self.position)
     let wasPaused = paused
     let pressedPlay = wasPaused && flags & 1 == 0

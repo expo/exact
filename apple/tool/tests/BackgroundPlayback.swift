@@ -303,7 +303,7 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
     let answer = HTTPURLResponse(
       url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
     client!.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
-    if path == "cover" {
+    if path == "が" {
       let file = Bundle.main.bundleURL.appendingPathComponent("assets/cover.png")
       client!.urlProtocol(self, didLoad: try! Data(contentsOf: file))
       client!.urlProtocolDidFinishLoading(self)
@@ -330,9 +330,12 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
   func at(_ path: String) -> MPMediaItemArtwork? {
     artwork.at("https://picture.test/\(path)") { loaded += 1 }
   }
-  precondition(at("cover") == nil)
+  precondition(at("が") == nil)
   wait("no picture from the network") { loaded == 1 }
-  precondition(at("cover")?.bounds.size == CGSize(width: 1024, height: 512))
+  precondition(at("が")?.bounds.size == CGSize(width: 1024, height: 512))
+  precondition(at("か\u{3099}") == nil, "the cover belongs to another URL")
+  wait("no picture for the second spelling") { loaded == 2 }
+  precondition(at("か\u{3099}") != nil)
   precondition(at("large") == nil)
   func stopped(_ path: String) -> Bool {
     PictureServer.stopped[path]!.wait(timeout: .now()) == .success
@@ -342,7 +345,26 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
   wait("no request") { PictureServer.begun.wait(timeout: .now()) == .success }
   precondition(artwork.at("") {} == nil)
   wait("the old picture goes on loading") { stopped("old") }
-  precondition(loaded == 1)
+  precondition(loaded == 2)
+}
+
+@MainActor private func checkSourcePaths() {
+  let audio = AudioPlayer()
+  let video = SceneVideoView(frame: .zero)
+  func load(_ path: String) -> [AVPlayerItem] {
+    let base = "https://media.invalid/\(path)"
+    audio.configure(source: base + ".mp3", flags: 1, volume: 1, rate: 1)
+    video.configure(source: base + ".mp4", flags: 1, fit: 0, label: "")
+    return [audio.player!.currentItem!, video.player!.currentItem!]
+  }
+  let first = load("が")
+  let second = load("か\u{3099}")
+  let same = load("か\u{3099}")
+  for i in second.indices {
+    let url = (second[i].asset as! AVURLAsset).url.absoluteString
+    precondition(first[i] !== second[i] && url.contains("/%E3%81%8B%E3%82%99."), url)
+    precondition(same[i] === second[i])
+  }
 }
 
 @main
@@ -356,6 +378,7 @@ struct BackgroundPlayback {
     let large = UIGraphicsImageRenderer(size: CGSize(width: 2000, height: 1000), format: format)
     try large.pngData { $0.fill(CGRect(x: 0, y: 0, width: 2000, height: 1000)) }
       .write(to: assets.appendingPathComponent("cover.png"))
+    checkSourcePaths()
     checkRemoteArtwork()
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
