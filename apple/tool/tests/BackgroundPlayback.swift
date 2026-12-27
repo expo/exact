@@ -353,11 +353,16 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
   }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
+    let name = path == "retry" || path == "old" ? path + ".png" : "cover.png"
+    let file = Bundle.main.bundleURL.appendingPathComponent("assets/" + name)
+    let missing = !FileManager.default.fileExists(atPath: file.path)
     let answer = HTTPURLResponse(
-      url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      url: request.url!, statusCode: missing || path == "error" ? 503 : 200, httpVersion: nil,
+      headerFields: nil)!
     client!.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
-    if path == "が" {
-      let file = Bundle.main.bundleURL.appendingPathComponent("assets/cover.png")
+    if missing {
+      client!.urlProtocolDidFinishLoading(self)
+    } else if path == "が" || path == "retry" || path == "error" {
       client!.urlProtocol(self, didLoad: try! Data(contentsOf: file))
       client!.urlProtocolDidFinishLoading(self)
     } else if path == "large" {
@@ -377,12 +382,68 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
   }
 }
 
-@MainActor private func checkRemoteArtwork() {
+extension NowPlayingArtwork {
+  fileprivate var request: Task<Void, Never>? { loading }
+
+  fileprivate func finishRequest() {
+    guard let loading else { return }
+    var done = false
+    Task {
+      await loading.value
+      done = true
+    }
+    wait("cover request") { done }
+  }
+}
+
+extension StoryPlayback {
+  fileprivate func checkCoverRetry(_ assets: URL) throws {
+    let player = AVPlayer(url: assets.appendingPathComponent("clip.mp4"))
+    let item = player.currentItem
+    let commands = MPRemoteCommandCenter.shared()
+    let info = MPNowPlayingInfoCenter.default()
+    func cover() -> MPMediaItemArtwork? {
+      info.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+    }
+    func show(_ path: String) {
+      _ = source("clip.mp4\0Story\0\0\0https://picture.test/\(path)", 128)
+      follow(player)
+    }
+    player.play()
+    defer {
+      player.pause()
+      follow(nil)
+    }
+    show("retry")
+    artwork.finishRequest()
+    precondition(cover() == nil)
+    try FileManager.default.copyItem(
+      at: assets.appendingPathComponent("cover.png"), to: assets.appendingPathComponent("retry.png")
+    )
+    let first = artwork.request
+    show("retry")
+    precondition(performCommand(commands.pauseCommand) == .success)
+    precondition(artwork.request == first, "a metadata update or Pause retried the cover")
+    precondition(performCommand(commands.playCommand) == .success)
+    artwork.finishRequest()
+    precondition(cover() != nil && player.currentItem === item, "Play did not restore the cover")
+    precondition(performCommand(commands.pauseCommand) == .success)
+    precondition(performCommand(commands.playCommand) == .success)
+    precondition(cover() != nil && artwork.request == nil, "Play reloaded a good cover")
+    show("error")
+    artwork.finishRequest()
+    precondition(cover() == nil, "a 503 supplied the cover")
+  }
+}
+
+@MainActor private func checkRemoteArtwork(_ assets: URL) throws {
   URLProtocol.registerClass(PictureServer.self)
+  defer { URLProtocol.unregisterClass(PictureServer.self) }
+  try StoryPlayback().checkCoverRetry(assets)
   let artwork = NowPlayingArtwork()
   var loaded = 0
-  func at(_ path: String) -> MPMediaItemArtwork? {
-    artwork.at("https://picture.test/\(path)") { loaded += 1 }
+  func at(_ path: String, retry: Bool = false) -> MPMediaItemArtwork? {
+    artwork.at("https://picture.test/\(path)", retry: retry) { loaded += 1 }
   }
   precondition(at("が") == nil)
   wait("no picture from the network") { loaded == 1 }
@@ -396,10 +457,18 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
   }
   wait("a file over the limit goes on") { stopped("large") }
   precondition(at("old") == nil)
-  wait("no request") { PictureServer.begun.wait(timeout: .now()) == .success }
-  precondition(artwork.at("") {} == nil)
+  artwork.finishRequest()
+  try FileManager.default.copyItem(
+    at: assets.appendingPathComponent("cover.png"), to: assets.appendingPathComponent("old.png"))
+  precondition(at("old", retry: true) == nil)
+  wait("no retry") { PictureServer.begun.wait(timeout: .now()) == .success }
+  let retry = artwork.request
+  precondition(at("old", retry: true) == nil && artwork.request == retry)
+  precondition(at("が") == nil)
   wait("the old picture goes on loading") { stopped("old") }
-  precondition(loaded == 2)
+  wait("no cover for the next chapter") { loaded == 3 }
+  precondition(at("が") != nil && retry?.isCancelled == true)
+  precondition(artwork.at("") {} == nil)
 }
 
 @MainActor private func checkSourcePaths() {
@@ -434,7 +503,7 @@ struct BackgroundPlayback {
       .write(to: assets.appendingPathComponent("cover.png"))
     AudioPlayer().checkDuration(assets.appendingPathComponent("clip.mp4"))
     checkSourcePaths()
-    checkRemoteArtwork()
+    try checkRemoteArtwork(assets)
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
     audio.checkAudio()
