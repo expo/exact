@@ -286,11 +286,20 @@ pub(crate) fn classify_and_compile(
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
         let unused = unused_local_packages(req.app_dir, &manifest, &packages, map.used_elsewhere());
+        let pictures_missing =
+            !template.clipboard_pictures && exact_core_plan::copy_image_required(&plan);
         stock_copy = writer == Ok(true)
+            && !pictures_missing
             && template.supports_copy_text(req.sdk)
             && packages.is_empty()
             && (unused || manifest.json.get("packages").is_none());
-        if writer == Ok(true) && !stock_copy {
+        if pictures_missing {
+            contract_reason(
+                &mut reasons,
+                "clipboard_pictures_unsupported",
+                "For copyImage, update the iOS host pack or build a standalone app from source.",
+            );
+        } else if writer == Ok(true) && !stock_copy {
             contract_reason(
                 &mut reasons,
                 "clipboard_writer_unlinked",

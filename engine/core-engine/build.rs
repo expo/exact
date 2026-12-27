@@ -48,6 +48,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
+    println!("cargo:rustc-check-cfg=cfg(exact_canvas_capture)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
@@ -64,6 +65,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_own_spinbutton)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");
     println!("cargo:rustc-check-cfg=cfg(exact_select_push)");
+    println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
@@ -72,6 +74,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_swipes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
+    println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
@@ -111,6 +114,9 @@ fn main() {
     let streams = development || env::var_os("CARGO_FEATURE_EVENT_STREAMS").is_some();
     if (general && streams) || enabled("EVENT_STREAMS") {
         println!("cargo:rustc-cfg=exact_live_streams");
+    }
+    if general && env::var_os("CARGO_FEATURE_SOCKET_STREAMS").is_some() {
+        println!("cargo:rustc-cfg=exact_socket_streams");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_names_issuers)");
     if !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT")) {

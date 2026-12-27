@@ -22,8 +22,8 @@ pub(crate) fn links_worker(files: &BTreeMap<String, Vec<u8>>) -> bool {
     files.contains_key(WORKER) || files.contains_key(crate::modules::PUSH_WORKER)
 }
 
-/// The files and folders of the app that a browser stores only once a page has loaded them. `None`
-/// for a site without a worker.
+/// The files and folders of the app and its packages that a browser stores only once a page has
+/// loaded them. `None` for a site without a worker.
 pub(crate) fn declared(manifest: &serde_json::Value) -> Option<Vec<&str>> {
     let offline = manifest.pointer("/host/web/offline")?;
     let except = offline["except"].as_array();
@@ -77,7 +77,7 @@ fn left_out(
         }
         if !named.iter().any(|(name, _)| within(name)) {
             return Err(format!(
-                "host.web.offline.except lists {entry:?}, but the build publishes no such file or folder of the app"
+                "host.web.offline.except lists {entry:?}, but the build publishes no such file or folder"
             ));
         }
     }

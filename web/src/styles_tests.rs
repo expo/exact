@@ -1224,11 +1224,73 @@ theme
         for single in [
             "-exact-platform-color(ios systemBackgroundColor, #fff)",
             "-exact-platform-color(web white, light-dark(#fff, #123456))",
-            "AccentColor",
             "#fff",
         ] {
             assert!(!page(single).contains(SCHEME), "{single}");
         }
+    }
+
+    #[test]
+    fn a_page_of_system_colours_alone_declares_the_scheme() {
+        let page = |view: &str| {
+            let app = "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n";
+            let html = release(&format!("{app}      {view}\n"), None);
+            html.contains(SCHEME)
+        };
+        let on_white = |view: &str| format!("column background-color=\"#fff\"\n        {view}");
+        for view in [
+            r#"text "A" background-color="Canvas" color="CanvasText""#,
+            r#"text "A" background-color="AccentColor" color="AccentColorText""#,
+            r#"text "A" color="-exact-link""#,
+            r#"text "A" color="-exact-symbol""#,
+            r#"text "A" color="-exact-platform-color(web CanvasText, #000)""#,
+            r#"link "A" href="https://example.org" color="LinkText""#,
+            r#"button "A" press=flip color=(on ? "CanvasText" : "GrayText")"#,
+            "box backgroundMaterial=\"glass\"\n          text \"A\"",
+        ] {
+            assert!(page(view), "{view}");
+            // White was chosen for a light page, whose ink a dark scheme would take away.
+            assert!(!page(&on_white(view)), "{view}");
+        }
+        for view in [
+            r#"text "A""#,
+            r#"text "A" background-color="transparent""#,
+            r#"link "A" href="https://example.org""#,
+            "box backgroundMaterial=\"none\"\n          text \"A\"",
+            r##"button "A" press=flip color=(on ? "CanvasText" : "#222")"##,
+        ] {
+            assert!(!page(view), "{view}");
+        }
+    }
+
+    #[test]
+    fn a_fragment_sets_its_ink_with_a_fixed_scheme_alone() {
+        let fragment = |color: &str, style: &str| {
+            let source = format!("component App\n  view\n    text \"A\" color=\"{color}\"\n");
+            let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+            request.development = false;
+            request.fragment = Some("mount".into());
+            let manifest = request.app.join("app.json");
+            let mut json: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+            json["userInterfaceStyle"] = style.into();
+            std::fs::write(manifest, json.to_string()).unwrap();
+            let site = crate::prepare(&request).unwrap();
+            let html = site
+                .files
+                .values()
+                .map(|file| String::from_utf8_lossy(file));
+            html.collect::<String>()
+        };
+        for style in ["light", "dark"] {
+            let html = fragment("CanvasText", style);
+            let ink = format!(";color-scheme:{style};color:CanvasText}}");
+            assert!(html.contains(&ink), "{html}");
+        }
+        // The page around the fragment has the scheme that its system colours follow.
+        assert!(!fragment("CanvasText", "automatic").contains("color-scheme"));
+        let paired = fragment("light-dark(#000, #fff)", "automatic");
+        assert!(paired.contains(";color-scheme:light dark}"), "{paired}");
     }
 
     #[test]

@@ -268,26 +268,61 @@ impl CssList {
     }
 }
 
-pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
+/// The flag of a property that a box can transition.
+fn box_transition(property: TransitionProperty) -> Option<u32> {
     use TransitionProperty::Property as Named;
+    Some(match property {
+        Named(Property::Scale) => 1,
+        Named(Property::Opacity) => 2,
+        Named(Property::Translate) => 4,
+        Named(Property::Height) => 8,
+        Named(Property::BackgroundColor) => 64,
+        Named(Property::Rotate) => 128,
+        _ => return None,
+    })
+}
+
+fn is_svg_transition(property: TransitionProperty) -> bool {
+    matches!(property, TransitionProperty::Property(p) if p.is_svg())
+}
+
+pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
     let mut timings = BTreeMap::new();
     for row in Transitions::parse(transition_text(value)?).ok()?.0 {
-        let bit = match row.property {
-            Named(Property::Scale) => 1,
-            Named(Property::Opacity) => 2,
-            Named(Property::Translate) => 4,
-            Named(Property::Height) => 8,
-            Named(Property::BackgroundColor) => 64,
-            Named(Property::Rotate) => 128,
-            // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
-            Named(p) if p.is_svg() => continue,
-            _ => return None,
-        };
+        // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
+        if is_svg_transition(row.property) {
+            continue;
+        }
+        let bit = box_transition(row.property)?;
         timings.insert(bit, Presentation::timing(&row)?);
     }
     Some(Declaration::Transition(CssList(Cow::Owned(
         timings.into_iter().collect(),
     ))))
+}
+
+/// The CSS names in a refused transition that a box cannot transition. An `svg` can own the
+/// drawing properties, so they are named only when nothing else explains the refusal.
+pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static str> {
+    let (mut refused, mut drawing, mut timed) = (Vec::new(), Vec::new(), true);
+    crate::binding_closed_values(plan, binding, |value| {
+        for row in Transitions::parse(transition_text(&value)?).ok()?.0 {
+            timed &= Presentation::timing(&row).is_some();
+            let names = match row.property {
+                p if is_svg_transition(p) => &mut drawing,
+                p if box_transition(p).is_none() => &mut refused,
+                _ => continue,
+            };
+            if !names.contains(&row.property.css_name()) {
+                names.push(row.property.css_name());
+            }
+        }
+        Some(())
+    });
+    if refused.is_empty() && timed {
+        return drawing;
+    }
+    refused
 }
 
 /// Whether a list that the binding can choose names a value of a drawing.
@@ -952,6 +987,16 @@ pub fn fits_document(plan: &Plan, node: &NodesRow) -> bool {
     sizing == Some(DatasetKey::Present)
 }
 
+/// A data value may spell the reserved key. Only fall back to the string pool
+/// when the other bindings make the dataset opaque.
+pub fn field_graphemes(plan: &Plan, node: &NodesRow) -> bool {
+    const KEY: &str = "exact-maxlength-boundary";
+    match dataset_key::<false>(plan, node, KEY, Some("grapheme")) {
+        Some(key) => key == DatasetKey::Present,
+        None => plan.strings.iter().any(|s| s == KEY),
+    }
+}
+
 pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
         crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)
@@ -1029,9 +1074,6 @@ pub fn percent_knees(plan: &Plan) -> bool {
         })
     })
 }
-
-/// The admission key of `cancel-press` in a gesture.
-pub const CANCEL_PRESS: &str = "prop.gesture.cancel-press";
 
 /// The admission key of `haptic` in a gesture.
 pub const SWIPE_HAPTIC: &str = "prop.gesture.haptic";

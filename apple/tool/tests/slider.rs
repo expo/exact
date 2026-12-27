@@ -147,6 +147,14 @@ fn slider_delivers_snapped_input_then_one_change() {
         ),
         seed(&source, "host?.syncSliderFace(identity.node)", "", 48),
         seed(&source, "slider.fill(form)", "", 43),
+        seed(&source, "linksSliderThumbless()", "false", 48),
+        seed(&source, "ended?.deferred == true", "false", 50),
+        seed(
+            &source,
+            "sliderStyle = style\n",
+            "sliderStyle = .default\n",
+            49,
+        ),
         seed(
             &source,
             "slider.semanticContentAttribute =",
@@ -170,6 +178,7 @@ fn stepper_previews_while_held_and_saves_on_release() {
             42,
         ),
         seed(&source, "held = value", "held = nil", 42),
+        seed(&source, "#selector(cancelled)", "#selector(ended)", 42),
         seed(
             &source,
             "max(steps, 1) * range.step",

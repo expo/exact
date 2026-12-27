@@ -824,6 +824,36 @@ fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
     assert_eq!(text(&host, "result"), "1 10 15");
 }
 
+/// A display has no lock keys, so they are off.
+#[test]
+fn a_press_names_its_element_and_its_pointer() {
+    let mut host = support::boot(
+        r#"component App:
+  state result = ""
+  action pick(e: MouseEvent):
+    result = `${e.target} ${e.pointerType}${e.getModifierState("CapsLock") ? " caps" : ""}`
+  view:
+    column:
+      button press=pick testId="save" id="save" appearance="none" height=48 width=200:
+        text "Save" id="label" width=80 height=30
+      text result testId="result"
+"#,
+        (320, 200),
+    );
+    let save = shown(&host, "save");
+    let edge = (save.x as f32 + 1., save.y as f32 + 1.);
+    let label = (save.x as f32 + 20., save.y as f32 + 24.);
+    click(&mut host, label);
+    assert_eq!(text(&host, "result"), "label mouse");
+    finger(&mut host, label, &[]);
+    assert_eq!(text(&host, "result"), "label touch");
+    click(&mut host, edge);
+    assert_eq!(text(&host, "result"), "save mouse");
+    host.press(host.find("save").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "save ");
+}
+
 #[cfg(feature = "dialogs")]
 #[test]
 fn seeded_click_uses_the_centered_dialog() {

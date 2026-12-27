@@ -231,6 +231,9 @@ class GestureController(
         }
     }
 
+    /** Whether the press under the last sample goes on until its swipe reaches the knee. */
+    internal var pressWaits = false
+
     private fun cancelPointers(x: Float, y: Float, now: Double) {
         for (pid in activePointerIds) stepPointer(pid, PHASE_CANCEL, x, y, now, EMPTY_LONGS)
         resetTouchState()
@@ -1278,9 +1281,10 @@ class GestureController(
         val right = (viewWDp - xDp).coerceAtLeast(0.0)
         val leading = if (isRtl) right else left
         val trailing = if (isRtl) left else right
-        val state = Native.gestureStepPointer(
+        val step = Native.gestureStepPointer(
             h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes, reducedMotion(),
         )
+        val state = readState(step)
         deliverGestures()
         if (phase == PHASE_CANCEL || phase == PHASE_UP) {
             for (id in activeHitChain) {
@@ -1292,6 +1296,12 @@ class GestureController(
         return state
     }
 
+    /** Takes [PRESS_WAITS] out of an answer of the session. A second finger ends the press. */
+    private fun readState(step: Int): Int {
+        pressWaits = (step and PRESS_WAITS) != 0 && activePointerIds.size <= 1
+        return step and PRESS_WAITS.inv()
+    }
+
     private var pendingDeadlineS = -1.0
     private val deadlineRunnable = Runnable {
         val h = handle
@@ -1300,7 +1310,7 @@ class GestureController(
         if (h == 0L || target < 0.0) return@Runnable
         val advanceS = maxOf(nowSeconds(), target)
         lastNowS = advanceS
-        val st = Native.gestureAdvance(h, advanceS, reducedMotion())
+        val st = readState(Native.gestureAdvance(h, advanceS, reducedMotion()))
         if (st == STATE_BEGAN || st == STATE_CHANGED) {
             gestureRecognized = true
         }
@@ -1444,5 +1454,6 @@ class GestureController(
         private const val STATE_POSSIBLE = 0
         private const val STATE_BEGAN = 1
         private const val STATE_CHANGED = 2
+        private const val PRESS_WAITS = 8
     }
 }

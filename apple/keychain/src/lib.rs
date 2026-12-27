@@ -48,6 +48,24 @@ pub trait SecOps: Send + Sync {
     fn delete(&self, item: Item) -> Result<(), i32>;
 }
 
+/// Fails with the status that keeps the Keychain closed, `INTERACTION_NOT_ALLOWED` before
+/// first unlock. Then the mark cannot be read, and cannot be added when it is missing. The
+/// first call that needs it adds it, and it stays for the later ones.
+pub fn unlocked(ops: &impl SecOps, mark: Item) -> Result<(), i32> {
+    let read = match ops.copy(mark) {
+        Err(ITEM_NOT_FOUND) => match ops.add(mark, b"1") {
+            Err(DUPLICATE_ITEM) => ops.copy(mark).map(drop),
+            added => added,
+        },
+        read => read.map(drop),
+    };
+    // An item that is there and reads absent is behind a lock.
+    read.map_err(|status| match status {
+        ITEM_NOT_FOUND => INTERACTION_NOT_ALLOWED,
+        status => status,
+    })
+}
+
 /// Writes `value` to `item`, or deletes it for `None`. `check` runs before each change: the
 /// update, the add when the item is absent, and the update again when another handle added it
 /// first, so a store stops once its lease no longer holds. A failed call is refused with its

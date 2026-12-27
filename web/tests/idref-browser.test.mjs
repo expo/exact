@@ -287,7 +287,7 @@ component App:
 ${each(i => `  state n${i} = ${i}`)}
 ${record ? `  state detail = -1
   action hear(e: MouseEvent):
-    detail = ${nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
+    detail = ${record === 'pointer' ? 'e.pointerType == "touch" ? 1 : 0' : nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
     heard = heard + 1
   action follow(url: string):
     nav = go(nav, url)
@@ -373,6 +373,29 @@ for (const nested of ['text', 'button']) {
     expect(await evaluate(`${query('detail')}.textContent`)).toBe(nested === 'button' ? '13' : '56');
   }, 30000);
 }
+
+test('a held tap is still a tap when the page replays it', async () => {
+  const out = await firstPressPage('popover', {record:'pointer', nested:'text'});
+  const requested = Promise.withResolvers(), release = Promise.withResolvers();
+  delays.set(basename(out), {requested, release});
+  try {
+    await open(out);
+    const point = await evaluate(`(() => {
+      const {x,y} = ${query('day')}.getBoundingClientRect();
+      return {x:x+16,y:y+20};
+    })()`);
+    await send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+    await send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    await requested.promise;
+    expect(await evaluate(heard)).toBe('0');
+  } finally {
+    delays.delete(basename(out));
+    release.resolve();
+  }
+  await fixtureReady({evaluate}, 'card activation', active('card'));
+  expect(await evaluate(heard)).toBe('1');
+  expect(await evaluate(`${query('detail')}.textContent`)).toBe('1');
+}, 30000);
 
 test('inline startup keeps the point and cancels unavailable buttons', async () => {
   const out = await firstPressPage('menu', {record:true});
@@ -1119,7 +1142,7 @@ component App:
   }
 }, 60000);
 
-test('a link without a colour is readable in both schemes, whatever the accent', async () => {
+test('a link without a colour and the default accent are readable in both schemes', async () => {
   const link = (id, style = '') => `link href="https://example.org" testId="${id}"${style}:\n          text "Link"`;
   const source = `component App:
   view:
@@ -1135,9 +1158,8 @@ test('a link without a colour is readable in both schemes, whatever the accent',
   for (const mode of modes) {
     for (const [scheme, pair] of [['light','rgb(11, 102, 214)'],['dark','rgb(104, 165, 254)']]) {
       await open(accepted(await publish(mode, source, scheme)));
-      // A link drawn in `AccentColor` would show it. Chrome gives that colour the element's accent from version 159.
-      expect(await colour('accent')).not.toBe(pair);
-      for (const id of ['plain','inside','own']) expect(await colour(id), `${mode} ${scheme} ${id}`).toBe(pair);
+      // Chrome gives the keyword `AccentColor` the element's accent from version 159.
+      for (const id of ['plain','inside','own','accent']) expect(await colour(id), `${mode} ${scheme} ${id}`).toBe(pair);
       await evaluate(`document.documentElement.style.setProperty('--exact-accent', '#010203'); true`);
       expect(await colour('plain')).toBe('rgb(1, 2, 3)');
       await evaluate(`document.documentElement.style.setProperty('--exact-linktext', '#040506'); true`);

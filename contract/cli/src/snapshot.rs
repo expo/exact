@@ -38,7 +38,7 @@ pub use entry::{
     compile, compile_entries, compile_entries_for_build, entry_build_warnings, write_entries,
     Declaration, Entry,
 };
-pub use timeline::{timelines, Timeline};
+pub use timeline::{row_lists, timelines, RowList, Timeline};
 
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};

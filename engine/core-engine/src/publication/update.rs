@@ -1,5 +1,6 @@
 //! The rows that a pending delta updates, projected against the last projection.
 use super::*;
+use exact_core::SmallSort;
 
 impl<const SELECT: u32> Sites<SELECT> {
     /// The transforms of the nodes that only moved, each with its new offset. A node joins the
@@ -35,7 +36,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         if change.updated.len() != updated {
-            change.updated.sort_unstable_by_key(|row| row.id);
+            change.updated.small_sort_by_key(|row| row.id);
         }
         moves
     }
@@ -249,7 +250,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         // The comparison's order: items in preorder, removals by table, then key.
-        staged.items.sort_by_key(|(at, _)| *at);
+        staged.items.small_sort_by_key(|(at, _)| *at);
         helpers::sort_removals(&mut staged.removals);
         Ok(Some(staged))
     }

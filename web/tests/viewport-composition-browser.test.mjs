@@ -558,6 +558,90 @@ theme
   });
 }, 30000);
 
+/** The WCAG contrast of each named element's text with the nearest ground painted behind it. */
+const contrasts = page => page.evaluate(() => {
+  const context = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+  const bytes = color => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  };
+  const luminance = color => bytes(color).slice(0, 3)
+    .map(byte => byte / 255 <= .04045 ? byte / 255 / 12.92 : ((byte / 255 + .055) / 1.055) ** 2.4)
+    .reduce((sum, light, i) => sum + light * [.2126, .7152, .0722][i], 0);
+  const probe = document.documentElement.appendChild(document.createElement('i'));
+  probe.style.color = 'Canvas';
+  const canvas = getComputedStyle(probe).color;
+  probe.remove();
+  return Object.fromEntries([...document.querySelectorAll('[data-testid]')].map(node => {
+    let ground = canvas;
+    for (let at = node; at; at = at.parentElement) {
+      const {backgroundColor} = getComputedStyle(at);
+      if (bytes(backgroundColor)[3]) { ground = backgroundColor; break; }
+    }
+    const [dark, light] = [getComputedStyle(node).color, ground].map(luminance).sort((a, b) => a - b);
+    return [node.dataset.testid, (light + .05) / (dark + .05)];
+  }));
+});
+
+test('a page of system colors or a material follows the system and stays readable', async () => {
+  const ground = page => page.getByTestId('ground').evaluate(node => getComputedStyle(node).backgroundColor);
+  await Promise.all([
+    [`column background-color="Canvas" color="CanvasText" testId="ground"
+      text "Fill" background-color="AccentColor" color="AccentColorText" testId="fill"
+      text "Accent" color="AccentColor" testId="accent"
+      text "Link" color="-exact-link" testId="link"
+      text "Symbol" color="-exact-symbol" testId="symbol"`, 'light dark'],
+    [`column backgroundMaterial="glass" testId="ground"
+      text "Glass" testId="text"`, 'light dark'],
+    [`column background-color="#ffffff" color="CanvasText" testId="ground"
+      text "Fixed" testId="text"`, 'normal'],
+  ].map(([view, scheme]) => publications(`component App
+  view
+    ${view}
+`, {}, async (page, url) => {
+    await page.goto(url);
+    const grounds = [];
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({colorScheme});
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(scheme);
+      for (const [name, ratio] of Object.entries(await contrasts(page)))
+        expect(ratio, `${name} in ${colorScheme}`).toBeGreaterThanOrEqual(4.5);
+      grounds.push(await ground(page));
+    }
+    expect(new Set(grounds).size).toBe(scheme === 'normal' ? 1 : 2);
+  })));
+}, 30000);
+
+test('a fragment with a fixed scheme is readable inside a page of the other scheme', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-fragment-scheme-'));
+  let browser;
+  try {
+    writeFileSync(resolve(app, 'app.contract'), `component App
+  view
+    column background-color="light-dark(#ffffff, #102a43)" testId="root"
+      text "Page" testId="text"
+`);
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    for (const [own, around] of [['dark', 'light'], ['light', 'dark']]) {
+      writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Fragment', app:{id:'dev.exact.fragment', name:'Fragment'}, userInterfaceStyle:own}));
+      const site = resolve(app, own);
+      const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--fragment', 'mount'], {cwd:root});
+      expect(p.exitCode, p.stdout.toString()+p.stderr.toString()).toBe(0);
+      const text = '<p data-testid="around">Around</p>';
+      const host = `<!doctype html><html style="color-scheme:${around}">${text}`;
+      await page.setContent(host);
+      const before = await page.getByTestId('around').evaluate(node => getComputedStyle(node).color);
+      await page.setContent(`${host}<div id="mount">${readFileSync(resolve(site, 'index.html'), 'utf8')}</div>`);
+      expect(await page.getByTestId('around').evaluate(node => getComputedStyle(node).color)).toBe(before);
+      for (const [name, ratio] of Object.entries(await contrasts(page)))
+        expect(ratio, `${name}, ${own} in ${around}`).toBeGreaterThanOrEqual(4.5);
+    }
+  } finally { await browser?.close(); rmSync(app,{recursive:true,force:true}); }
+}, 30000);
+
 test('an embed with a fixed scheme keeps it inside a page of the other scheme', async () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-embed-scheme-'));
   let server, browser;

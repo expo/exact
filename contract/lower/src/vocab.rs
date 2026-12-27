@@ -71,7 +71,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The `id` of a `dl` in the same component, or several, whose terms and descriptions VoiceOver offers on this element under More Content on iOS and macOS. On a box with `role=\"group\" a11y-merge=true` the list can stand inside the box and stays out of its name. In a browser the attribute points at the list. Android, Linux and Windows refuse it.",
         ),
         "list" => Some(
-            "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web and a GTK window on Linux mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. GTK shows no marks while they would be closer than 8 px, and the browser decides for itself. On the web, a text field offers the suggestions while a person types, and takes any other text too. The other targets refuse `list`.",
+            "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web and a GTK window on Linux mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. GTK shows no marks while they would be closer than 8 px, and the browser decides for itself. On the web, a text field offers the suggestions while a person types, and takes any other text too. The browser's picker of a date, time, `datetime-local` or colour field offers them as well. The other targets refuse `list`.",
         ),
         "-exact-enabled-min" | "-exact-enabled-max" => Some(
             "The lowest or highest value a person can select on an iOS or macOS slider. The track still spans `min` to `max`.",
@@ -136,6 +136,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         accepts: r#""automatic", "visible" or "hidden", optionally chosen by a boolean name or its negation"#,
         only: r#"a native page button opening a role="menu" popover on iOS or macOS"#,
         note: "A visible chevron follows the title and takes the button's symbol slot. Omit the attribute for the platform default.",
+    },
+    CompileAttr {
+        name: crate::dataset::MAXLENGTH_BOUNDARY,
+        accepts: r#"the literal "grapheme""#,
+        only: "a text input or textarea with `maxlength` on iOS and macOS",
+        note: "Cut inserted text at a whole grapheme. The limit still counts UTF-16 units. Without this attribute the cut can fall between Unicode scalars in one grapheme.",
     },
     CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,

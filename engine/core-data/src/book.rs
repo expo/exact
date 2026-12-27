@@ -1,6 +1,7 @@
 use super::*;
 use alloc::rc::Weak;
 use core::any::Any;
+use exact_core::SmallSort;
 use exact_plan::SlotsId;
 
 // Only a plan with conditional mutations links the observer index.
@@ -552,6 +553,7 @@ book! {
         }
         let record = turn(old.map(|cap| cap.record))?;
         if let Some(Capability { ticket, .. }) = old {
+            self.http.retain(|ask| ask.capability.ticket != ticket);
             self.live.remove(&ticket);
             self.retired.insert(ticket);
             self.cancelled.push(ticket);
@@ -589,7 +591,10 @@ book! {
 
     #[cfg(exact_live_reads)]
     fn feed_held(&self) -> Option<usize> {
-        self.feeds.held()
+        self.feeds.held(|index| {
+            let active = self.resources[index].held.active;
+            self.http.iter().any(|ask| Some(ask.capability) == active)
+        })
     }
 
     #[cfg(exact_live_reads)]
@@ -1046,7 +1051,7 @@ book! {
                     .iter()
                     .filter_map(|(id, _)| self.mutation_by_slot.get(id).copied()),
             );
-            assigned.sort_unstable();
+            assigned.small_sort();
             assigned.dedup();
         }
         if assigned.is_empty()
@@ -1153,7 +1158,7 @@ book! {
             out.extend_from_slice(&(*declaration as u64).to_le_bytes());
         }
         let mut live_keys: Vec<_> = self.live.keys().copied().collect();
-        live_keys.sort_unstable();
+        live_keys.small_sort();
         for ticket in live_keys {
             let next = ticket_map.len() as u64;
             ticket_map.entry(ticket).or_insert(next);

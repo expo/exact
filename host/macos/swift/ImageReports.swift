@@ -73,13 +73,24 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   let bordered = cell.isBordered
   if view.selectedBezel { cell.isBordered = true }
   defer { cell.isBordered = bordered }
-  view.fitBezel()
+  if view.faceSpec.circle {
+    // The push bezel gives the control height. The circular bezel measures the glyph.
+    cell.isBordered = true
+    cell.bezelStyle = .push
+  } else {
+    view.fitBezel()
+  }
   // The symbol belongs to the cell. Its intrinsic box includes the title and
   // platform spacing, independent of the frame that Core eventually assigns.
   // Keep the requested name even if AppKit has no glyph. A late clear
   // must never erase a newer symbol's measurement.
   var size = cell.image == nil ? .zero : cell.cellSize
-  if let image = cell.image, cell.bezelStyle == .flexiblePush {
+  if let difference = view.faceSpec.circlePaddingDifference, cell.image != nil {
+    // Layout adds the padding on each axis. Reserve the difference on the shorter axis.
+    size.width = size.height + CGFloat(max(0, -difference))
+    size.height += CGFloat(max(0, difference))
+    cell.bezelStyle = .circular
+  } else if let image = cell.image, cell.bezelStyle == .flexiblePush {
     // AppKit sizes a symbol by its alignment rect. Keep the cell's padding
     // around the full image unless the title already reserves that height.
     let title = cell.titleRect(forBounds: NSRect(origin: .zero, size: size))

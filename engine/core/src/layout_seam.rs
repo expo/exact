@@ -43,6 +43,7 @@ pub struct AtomSource {
     pub faces: alloc::string::String,
 }
 mod session;
+mod shift;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
     LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds,
