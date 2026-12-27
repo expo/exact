@@ -172,8 +172,7 @@ internal object VideoPlaybackTest {
             pulled.canvas.videoInRow!!(pulled.scene.nodes.getValue(1), Canvas(), 100f, 100f)
             pulled.row(PAUSED or CONTROLS)
             pulled.canvas.videoInRow!!(pulled.scene.nodes.getValue(1), null, 100f, 100f)
-            val shown = (0 until pulled.layout.childCount).map { pulled.layout.getChildAt(it).alpha }
-            check(shown.all { it == 1f }) { "a bar that comes during a pull stays unseen: $shown" }
+            check(ExactVideoControls.latest.alpha == 1f) { "a bar that comes during a pull stays unseen" }
         }
     }
 
@@ -828,13 +827,18 @@ internal class ExactVideoControls(
     readPositionMs: () -> Int,
     readDurationMs: () -> Int,
 ) : VideoTouch {
+    var alpha = 1f
+        private set
+
     init {
         latest = this
     }
 
     override fun hitsBar(fromBottomDp: Float) = false
     override fun tap() {}
-    fun syncGeometry(video: View, clip: Rect?) {}
+    fun syncGeometry(video: View, clip: Rect?) {
+        alpha = video.alpha
+    }
     fun syncState() {}
     fun setInteractive(interactive: Boolean) {}
     fun onPlaybackCompleted() {}
