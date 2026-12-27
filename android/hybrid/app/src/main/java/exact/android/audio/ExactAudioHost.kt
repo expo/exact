@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.util.Log
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 internal const val EXACT_AUDIO = true
 
@@ -73,6 +74,8 @@ internal class ExactAudioHost(
         var payload = src
         /** What the system controls asked for, until the app changes `paused`. */
         var userPaused: Boolean? = null
+        /** The bound `currentTime` in seconds, or -1. */
+        var position = -1f
         /** The millisecond that the player goes to when it is ready, or -1. */
         var goal = -1
         /** A move left the stopped sound at its end, where Play starts it over. */
@@ -107,12 +110,13 @@ internal class ExactAudioHost(
         val end = buf.position() + size
         val gone = HashSet(sounds.keys)
         while (buf.position() < end) {
-            check(end - buf.position() >= 24) { "truncated EXAU row" }
+            check(end - buf.position() >= if (MEDIA_SEEK) 28 else 24) { "truncated EXAU row" }
             val node = buf.int
             val generation = buf.int
             val flags = buf.int
             val volume = buf.float
             val rate = buf.float
+            val position = if (MEDIA_SEEK) buf.float else -1f
             val length = buf.int
             check(length in 0..end - buf.position()) { "invalid EXAU src length $length" }
             val payload = String(ByteArray(length).also(buf::get), Charsets.UTF_8)
@@ -129,17 +133,27 @@ internal class ExactAudioHost(
             sound.flags = flags
             sound.volume = volume
             sound.rate = rate
+            val moved = sound.position != position
+            sound.position = position
+            if (moved) aim(sound)
             if (sound !== old) {
                 old?.let(::release)
                 sounds[node] = sound
                 open(sound)
             } else if (plays && sound.player == null) {
+                if (sound.goal < 0) aim(sound)
                 open(sound)
             }
+            if (MEDIA_SEEK) move(sound)
             sync(sound)
             gone.remove(node)
         }
         for (node in gone) sounds.remove(node)?.let(::release)
+    }
+
+    /** Makes the bound `currentTime` the next move. */
+    private fun aim(sound: Sound) {
+        if (sound.position >= 0f) sound.goal = (sound.position * 1000.0).roundToInt()
     }
 
     /** Moves a sound, as soon as its player is ready, and does not start it. */

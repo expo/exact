@@ -334,7 +334,12 @@ fn levels(set: &dyn Set) -> [f32; 2] {
 #[cfg(any(test, exact_native))]
 fn video_playback(set: &dyn Set, audio: bool) -> [f32; 3] {
     let [volume, rate] = if audio { [1.; 2] } else { levels(set) };
-    let time = if !audio || cfg!(any(not(exact_core_product), exact_audio_reports)) {
+    let time = if !audio
+        || cfg!(any(
+            not(exact_core_product),
+            exact_audio_reports,
+            exact_media_seek
+        )) {
         number(set, PropId::CurrentTime).filter(|n| *n >= 0.)
     } else {
         None

@@ -250,9 +250,12 @@ pub fn uses_player_events(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| hears_player(plan, &node))
 }
 
-/// Whether the app moves no playhead of this audio. Android has no player that it can move.
-pub(crate) fn unmoved_audio(plan: &Plan, node: &NodesRow) -> bool {
-    !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+/// Whether an audio of the app binds `currentTime`.
+pub(crate) fn moves_audio(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        is_audio(plan, &node)
+            && node_bindings(plan, &node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+    })
 }
 
 /// Only an app that is built for this plan can carry the foreground player.

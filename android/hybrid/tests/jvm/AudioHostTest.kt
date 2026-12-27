@@ -164,6 +164,7 @@ object AudioHostTest {
         buf.putInt(0x45584155).putInt(rows.sumOf { 24 + it.src.length })
         for (row in rows) {
             buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(row.rate)
+            if (MEDIA_SEEK) buf.putFloat(-1f)
             buf.putInt(row.src.length).put(row.src.toByteArray())
         }
         buf.flip()

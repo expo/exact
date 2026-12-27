@@ -141,6 +141,8 @@ pub struct Audio {
     pub flags: u32,
     pub volume: f32,
     pub rate: f32,
+    #[cfg(exact_media_seek)]
+    pub position: f32,
     pub src: String,
     #[cfg(exact_audio_level)]
     pub id: String,
@@ -776,6 +778,8 @@ impl Mirror {
                         flags: r.u32(),
                         volume: r.f32(),
                         rate: r.f32(),
+                        #[cfg(exact_media_seek)]
+                        position: r.f32(),
                         src: r.string(),
                         #[cfg(exact_audio_level)]
                         id: r.string(),
