@@ -136,6 +136,7 @@ impl swift_hooks::SwiftHooks {
             || self.colour_scopes
             || self.file_drops
             || self.hover
+            || self.pointer_events
             || self.context_events
             || self.material
             || self.transform
@@ -311,6 +312,7 @@ pub(super) fn context_sources(
     character: bool,
     tier2: bool,
 ) {
+    sources.swift(hooks.pointer_events, "swift/PointerInput");
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
     if hooks.context_events && character {
@@ -353,6 +355,7 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.reader.is_some()
             || self.playback.reports()
+            || self.pointer_events
             || self.context_events
     }
 
@@ -362,6 +365,7 @@ impl swift_hooks::SwiftHooks {
             || self.hrefs
             || self.file_drops
             || self.hover
+            || self.pointer_events
             || self.context_events
             || self.refresh
             || self.input_controls()
@@ -513,10 +517,14 @@ pub(super) fn select_opt_in_hosts(
     );
     sources.swift(hooks.color_well, "scene/ColorChoice");
     sources.swift(hooks.color_well, "swift/ColorWell");
-    hooks.file_cancel = hooks.file_picker
-        && (reloadable
-            || exact_core_plan::file_inputs(plan)
-                .any(|id| handles(plan, &plan.node(id), exact_plan::EventKind::Cancel)));
+    let file_listener = |event| {
+        hooks.file_picker
+            && (reloadable
+                || exact_core_plan::file_inputs(plan)
+                    .any(|id| handles(plan, &plan.node(id), event)))
+    };
+    hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
     sources.swift(hooks.file_drops, "motion/FileDrop");
     sources.swift(hooks.file_picker, "swift/FilePicker");
@@ -540,20 +548,23 @@ pub(super) fn select_opt_in_hosts(
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
-        hooks.scroll_timelines = reloadable
-            || animations
-                && plan.bindings.iter().any(|b| {
-                    b.is_style(exact_schema::StyleId::AnimationTimeline)
-                        && b.direct_text(plan)
-                            .is_none_or(|v| v.trim().starts_with("--"))
-                });
-        hooks.drag_timelines = hooks.scroll_timelines
+        let (named, view) = if reloadable {
+            (true, true)
+        } else if animations {
+            super::motion::timelines(plan)
+        } else {
+            (false, false)
+        };
+        hooks.view_timelines = view;
+        hooks.scroll_timelines = named || view;
+        hooks.drag_timelines = named
             && (reloadable
                 || plan.bindings.iter().any(|b| {
                     b.is_style(exact_schema::StyleId::DragTimeline)
                         && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
                 }));
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
+        sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
@@ -627,8 +638,12 @@ pub(super) fn deployment_target(
         Some(manifest) => minimum_os(manifest, Some(FLOOR)).map_err(|error| error.to_string())?,
         None => FLOOR.into(),
     };
+    Ok((triple(simulator, &minimum_os), minimum_os))
+}
+
+pub(super) fn triple(simulator: bool, minimum_os: &str) -> String {
     let suffix = if simulator { "-simulator" } else { "" };
-    Ok((format!("arm64-apple-ios{minimum_os}{suffix}"), minimum_os))
+    format!("arm64-apple-ios{minimum_os}{suffix}")
 }
 
 /// The Swift conditions of the presenters that a host links.

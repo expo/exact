@@ -162,11 +162,12 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
-                    // The Mac has no shared text session: a fixed text compiles its own record.
+                    // The shared text session is a build choice. Development hosts
+                    // and releases with signed updates keep the general readers.
                     text_root: _, uikit: _, quick: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
-                    mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
+                    queries, mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
@@ -180,6 +181,7 @@ macro_rules! selection_flags {
                 add("image_error", self.image_events.error);
                 add("captured_clock", self.captured.is_some_and(|c| c.clock));
                 add("captured_shown", self.captured.is_some_and(|c| c.shown));
+                add("queries", queries.is_some());
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
                 add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
@@ -268,6 +270,7 @@ selection_flags! {
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         copy_image: true from exact_core_plan::copy_image_required(plan),
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
+        clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
@@ -278,6 +281,8 @@ selection_flags! {
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
+        file_error: true [hint] from exact_core_plan::file_inputs(plan)
+            .any(|id| exact_core_plan::handles(plan, &plan.node(id), Error)),
         slider_text: true from exact_core_plan::own_spinbutton(plan)
             || exact_core_plan::needs_slider_text(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
@@ -602,10 +607,8 @@ selection_flags! {
 }
 
 impl SelectedPlan {
-    pub(crate) fn core_links(
-        &mut self,
-        plan: &Plan,
-    ) -> Result<String, crate::MacosAdmissionRefusal> {
+    /// Finish archive selection and return the generated links for this plan.
+    pub fn core_links(&mut self, plan: &Plan) -> Result<String, crate::MacosAdmissionRefusal> {
         if let Some(links) = self.release_links.take() {
             return links;
         }
@@ -826,7 +829,10 @@ pub(crate) fn select_with_modules(
         || s.swipes
         || s.wheel
         || s.history_swipe
-        || handles(plan, &[Pan, Pointerdown, Pointermove, Pointerup])
+        || handles(
+            plan,
+            &[Pan, Pointerdown, Pointermove, Pointerup, Pointercancel],
+        )
         || s.double_clicks && double_clicks_unpressed(plan)
         || has_style(plan, StyleId::Cursor);
     s.image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
@@ -949,6 +955,8 @@ pub(crate) fn select_with_modules(
         s.release_links = Some(s.core_links(plan));
     }
     s.no_std = s.archive_plan.uses_no_std();
+    s.archive_plan.text_root =
+        s.no_std && !config.any_expression && CoreArchivePlan::fixed_text_root(plan);
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine

@@ -844,7 +844,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
                 #[cfg(not(exact_core_no_std))]
                 E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
-                    if host == AndroidCanvas
+                    if matches!(host, AndroidCanvas | UIKit)
                         && (matches!(name, Some("TextInput" | "NativeView" | "WebView"))
                             || name == Some("Text") && runs::in_text(&opt_outs.mounts, &n)) =>
                 {
@@ -892,13 +892,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.submit-target")
                 }
-                #[cfg(any(
-                    not(exact_core_product),
-                    target_os = "linux",
-                    all(exact_host_appkit, exact_file_input)
-                ))]
+                #[cfg(any(not(exact_core_product), target_os = "linux", exact_file_error))]
                 E::Error if sites::file_input(p, &n) => {
-                    (!matches!(host, AdmissionHost::Gtk | AppKit) && !preview)
+                    (host != AdmissionHost::Gtk && !apple && !preview)
                         .then_some("handlers.file-error")
                 }
                 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops))]

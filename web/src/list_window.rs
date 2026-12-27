@@ -422,14 +422,20 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     // Section margins collapse in ordinary flow. An absolute slot already
     // includes the preceding section's full bottom margin in its measured height.
     let (section_spacing, section_gap) = if sectioned {
-        // Contract proves each margin is a fixed length across rows and modes.
+        // Contract checks the section margins. Its footer can still depend on layout or mode.
         let top = fixed_margin(plan, &crate::mode::style(plan, &row, MarginTop)?)?;
         if let Some((bare, bottom)) = chosen_bottom {
             // The stylesheet collapses the chosen margin with the next section's top.
             (Some((0., top)), Some(SectionGap { top, bare, bottom }))
         } else {
-            let bottom = crate::mode::style(plan, &row, MarginBottom)?;
-            let inset = top.min(fixed_margin(plan, &bottom)?);
+            // The browser collapses a permanent footer's margin through its section
+            // inside the slot. Only the part of the next top beyond both margins remains.
+            let bottom = fixed_margin(plan, &crate::mode::style(plan, &row, MarginBottom)?)?;
+            let footer = plan
+                .nodes_at(Some(NodesId(root as u32)), Some(arm))
+                .find_map(|(site, node)| footer_margin(plan, NodesId(site as u32), &node))
+                .unwrap_or(0.);
+            let inset = top.min(bottom.max(footer));
             (Some((top - inset, inset)), None)
         }
     } else {
@@ -488,6 +494,29 @@ fn margin_length(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<f6
 
 fn fixed_margin(plan: &Plan, binding: &BindingsRow) -> Option<f64> {
     margin_length(plan, binding, &scalar_literal(plan, binding.expr)?)
+}
+
+/// The rail uses one inset for every row and every mode the footer can take.
+fn footer_margin(plan: &Plan, site: NodesId, node: &NodesRow) -> Option<f64> {
+    let binding = exact_core_plan::lists::section_footer_margin(plan, node)?;
+    let value = scalar_literal(plan, binding.expr)?;
+    if let Value::Number(_) = value {
+        return positive(value);
+    }
+    let mut margin = None;
+    for tuple in crate::mode::control_tuples(plan, site) {
+        let (style, _) = crate::mode::read(plan, &binding, &value, tuple).ok()?;
+        let Dimension::Points(px) = style.margin_bottom else {
+            return None;
+        };
+        if px <= 0.
+            || style.relative.get(StyleId::MarginBottom).is_some()
+            || *margin.get_or_insert(px) != px
+        {
+            return None;
+        }
+    }
+    margin.map(f64::from)
 }
 
 /// The margins around a section whose footer chooses the one below it.
