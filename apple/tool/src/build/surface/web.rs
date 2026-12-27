@@ -68,8 +68,8 @@ pub fn module(root: &Path, app_dir: &Path, rows: &Rows, given: &Given) -> Result
             fs::write(out.join(file), text)?;
         }
     }
-    if let Some(lock) = lock.as_ref().filter(|_| !out.join("Cargo.lock").exists()) {
-        fs::copy(lock, out.join("Cargo.lock"))?;
+    if let Some(lock) = &lock {
+        refresh_lock(lock, out)?;
     }
     bake(root, (rows, given), &dirs, lock.as_deref(), TARGET, out)?;
     let output = cargo(root)?
