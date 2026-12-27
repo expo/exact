@@ -123,6 +123,43 @@ component Card:
     let parameters = &intents["actions"]["Choices_plan_2dcard"]["parameters"];
     assert_eq!(parameters[1]["name"], "choice_country", "{intents}");
     assert_eq!(parameters[2]["name"], "choice_city", "{intents}");
+    for (parameter, kind) in [(&parameters[1], "country"), (&parameters[2], "city")] {
+        let entity = format!("Row_{kind}");
+        let query = format!("Rows_{kind}");
+        assert_eq!(
+            parameter["valueType"]["entity"]["wrapper"]["typeName"],
+            entity
+        );
+        assert_eq!(
+            intents["entities"][&entity]["defaultQueryIdentifier"],
+            format!("ExactWidgets.{query}")
+        );
+        assert_eq!(intents["queries"][&query]["entityType"], entity);
+    }
+    // Xcode records the dependency key path in the extractor's input only.
+    let values = product
+        .bundle
+        .parent()
+        .unwrap()
+        .join("widget.swiftconstvalues");
+    let types: Vec<Value> = serde_json::from_slice(&fs::read(values)?)?;
+    let city = types
+        .iter()
+        .find(|t| t["typeName"] == "ExactWidgets.Rows_city")
+        .unwrap();
+    assert!(
+        city["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|property| {
+                let init = &property["value"];
+                init["type"]
+                    == "AppIntents.IntentParameterDependency<ExactWidgets.Choices_plan_2dcard>"
+                    && init["arguments"][0]["value"]["path"] == "$choice_country"
+            }),
+        "{city}"
+    );
     let row = &parameters[0];
     assert_eq!(row["name"], "choice_categories", "{intents}");
     assert_eq!(row["title"]["key"], "Categories");
@@ -181,8 +218,8 @@ struct Rows_country: EntityStringQuery {
   private var parent: String? { nil }
 ",
         "  @Parameter(title: \"Row\") var choice_city: Row_city?\n",
-        "    (\"city\", Row_city.kept(choice_city?.id, within: choice_land?.id)),\n",
-        "    (\"place\", choice_place?.id),\n",
+        "    let kept_city = choice_land == nil ? choice_city?.id : kept_land.flatMap { Row_city.kept(choice_city?.id, within: $0) }\n",
+        "    let kept_place = choice_place?.id\n",
     ] {
         assert!(swift.contains(part), "{part}\n{swift}");
     }
@@ -192,7 +229,17 @@ struct Rows_country: EntityStringQuery {
 #[test]
 #[ignore = "compiles the generated queries and reads the rows on an iPhone simulator"]
 fn a_city_that_moves_no_longer_matches_the_chosen_country() -> Result<()> {
-    let manifest = weather();
+    let mut manifest = weather();
+    let entities = &mut manifest.json["intents"]["entities"];
+    entities["region"] = json!({"title":"Region","rows":"regions"});
+    entities["country"]["within"] = "region".into();
+    manifest.json["widgets"][2]["configuration"]["parameters"]
+        .as_array_mut()
+        .unwrap()
+        .insert(
+            0,
+            json!({"name":"region","type":"entity","title":"Region","entity":"region"}),
+        );
     let widgets = manifest.widgets()?;
     let kinds = manifest.entity_kinds(&widgets)?;
     let refs = widgets.iter().collect::<Vec<_>>();
@@ -209,20 +256,37 @@ fn a_city_that_moves_no_longer_matches_the_chosen_country() -> Result<()> {
 let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 func widgetFolder() -> URL? { folder }
 @main struct Probe {
-  static func main() throws {
+  static func main() async throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: folder) }
     let file = folder.appendingPathComponent("city.rows")
     let cities = #"[{"id":"a","title":"Oslo","within":"no"},{"id":"b","title":"Rome","within":"it"},{"id":"c","title":"Other","within":"e\u0301"}]"#
     try Data(cities.utf8).write(to: file)
+    let ids = ["a", "absent"]
+    let resolved = try await Rows_city().entities(for: ids)
+    for rows in [Row_city.chosen(ids), resolved] {
+      precondition(rows.map(\.id) == ids)
+      precondition(rows.map(\.title) == ["Oslo", "City"])
+    }
     let norway = Row_city.offered(within: "no")
     precondition(norway.map(\.id) == ["a"])
     precondition(Row_city.offered("Rome", within: "no").isEmpty)
     precondition(Row_city.offered(within: "é").isEmpty)
     var intent = Choices_now()
-    intent.choice_land = Row_country(id: "no", title: "Norway", detail: nil)
     intent.choice_city = norway[0]
     precondition(intent.choices[1].1 == "a")
+    intent.choice_land = Row_country(id: "no", title: "Norway", detail: nil)
+    precondition(intent.choices[1].1 == "a")
+    var week = Choices_week()
+    week.choice_region = Row_region(id: "north", title: "North", detail: nil)
+    week.choice_country = intent.choice_land
+    week.choice_city = norway[0]
+    let countries = folder.appendingPathComponent("country.rows")
+    let country = #"[{"id":"no","title":"Norway","within":"north"}]"#
+    try Data(country.utf8).write(to: countries)
+    precondition(week.choices.map(\.1) == ["north", "no", "a"])
+    try Data(country.replacingOccurrences(of: "north", with: "south").utf8).write(to: countries)
+    precondition(week.choices.map(\.1) == ["north", nil, nil])
     try Data(cities.replacingOccurrences(of: "no", with: "it").utf8).write(to: file)
     precondition(intent.choices[1].1 == nil)
     try Data("[]".utf8).write(to: file)

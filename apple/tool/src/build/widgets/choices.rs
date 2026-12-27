@@ -79,6 +79,7 @@ pub(super) fn swift(
 ) -> String {
     let kind = name(&widget.kind);
     let (mut enums, mut rows, mut chosen) = (String::new(), String::new(), String::new());
+    let mut selections = String::new();
     for parameter in &configuration.parameters {
         let (field, title) = (&parameter.name, literal(&parameter.title));
         if let Some(entity) = &parameter.entity {
@@ -93,9 +94,12 @@ pub(super) fn swift(
             let outer = outer.find(|row| row.entity.is_some() && row.entity.as_ref() == within);
             let id = format!("choice_{field}?.id");
             let id = outer.map_or(id.clone(), |outer| {
-                format!("Row_{row}.kept({id}, within: choice_{}?.id)", outer.name)
+                // An unchosen parent leaves the list open. A rejected choice invalidates its children.
+                let parent = &outer.name;
+                format!("choice_{parent} == nil ? {id} : kept_{parent}.flatMap {{ Row_{row}.kept({id}, within: $0) }}")
             });
-            let _ = writeln!(chosen, "    (\"{field}\", {id}),");
+            let _ = writeln!(selections, "    let kept_{field} = {id}");
+            let _ = writeln!(chosen, "      (\"{field}\", kept_{field}),");
             continue;
         }
         let (mut cases, mut titles) = (String::new(), String::new());
@@ -119,7 +123,7 @@ pub(super) fn swift(
             rows,
             "  @Parameter(title: {title}, default: .v{default}) var choice_{field}: Choice_{kind}_{field}?"
         );
-        let _ = writeln!(chosen, "    (\"{field}\", choice_{field}?.value),");
+        let _ = writeln!(chosen, "      (\"{field}\", choice_{field}?.value),");
     }
     let title = &configuration.title;
     let description = configuration.description.as_ref().unwrap_or(title);
@@ -127,7 +131,7 @@ pub(super) fn swift(
         "{enums}struct {}: WidgetConfigurationIntent, WidgetChoices {{\n\
          \x20 static let title: LocalizedStringResource = {}\n\
          \x20 static let description = IntentDescription({})\n{rows}\
-         \x20 var choices: [(String, String?)] {{ [\n{chosen}  ] }}\n\
+         \x20 var choices: [(String, String?)] {{\n{selections}    return [\n{chosen}    ]\n  }}\n\
          }}\n",
         intent(widget),
         literal(title),

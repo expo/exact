@@ -286,7 +286,11 @@ impl Manifest {
         }
         let declared = &self.json["intents"]["entities"];
         let word = |kind: &str, key: &str| declared[kind][key].as_str().map(str::to_owned);
+        let mut names = HashSet::new();
         let kinds = offered.iter().map(|&kind| -> Result<_, String> {
+            if !names.insert(kind.to_ascii_lowercase()) {
+                return Err(format!("intents.entities repeats {kind}; give each entity a unique kind"));
+            }
             let at = format!("intents.entities.{kind}");
             let (Some(title), Some(rows)) = (word(kind, "title"), word(kind, "rows")) else {
                 return Err(format!("{at} needs a `title` and `rows`: a widget offers this kind. `rows` names the value of the root component with the type `{{ id: string, title: string }}[]`"));
