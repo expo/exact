@@ -215,6 +215,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             ),
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.picture, "exact_video_picture"),
+            (plan.playback.part, "exact_video_part"),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.sounds, "exact_sounds"),
@@ -337,6 +338,7 @@ pub(super) fn dynamic_archive(
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
     let mut args = ios_dynamic_recipe(archive_path(&dir)?, target, (catalogue, piece), host);
+    push_quick(&mut args, host.quick);
     let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     run_archive(cargo, &args, library)
 }
@@ -405,6 +407,8 @@ pub struct CoreArchivePlan {
     pub target: String,
     pub deployment_target: Option<String>,
     pub development: bool,
+    /// The build stays on this machine ([`push_quick`]).
+    pub quick: bool,
     pub catalogue: String,
     pub piece: String,
     pub images: bool,
@@ -424,10 +428,14 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
+    pub reader: bool,
     pub reader_links: bool,
     pub reader_place: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    /// A toolbar or a grid is one Tab stop and takes the arrow keys.
+    pub mac_key_groups: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
     pub mac_swipes: bool,
     pub font_smoothing: bool,
@@ -451,7 +459,7 @@ pub struct CoreArchivePlan {
     pub mac_focus: bool,
     pub mac_characters: bool,
     pub mac_text_export: bool,
-    pub mac_frames: bool,
+    pub document_commands: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
     pub geometry_observers: bool,
@@ -605,6 +613,7 @@ impl CoreArchivePlan {
             && !self.root_settings
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
+            && !self.uikit.activities
             && !self.images
             && !self.worlds
             && !self.tier2
@@ -628,8 +637,8 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.uikit.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.uikit.shortcut_rows || plan.uikit.field_decorations || plan.inline_atoms) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, sounds, wakelock or orientationlock.".into());
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.uikit.field_decorations || plan.inline_atoms) =>
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
@@ -667,6 +676,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
@@ -715,11 +725,12 @@ fn host_cfgs(
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
-        (mac && plan.mac_frames, "exact_mac_frames"),
+        (plan.document_commands, "exact_document_commands"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
-        (mac && plan.reader_links, "exact_reader_links"),
-        (mac && plan.reader_place, "exact_reader_place"),
+        (!mac && plan.reader, "exact_reader"),
+        (plan.reader_links, "exact_reader_links"),
+        (plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (
             mac && calls && plan.data_actor.is_empty(),
@@ -798,6 +809,7 @@ pub(super) fn archive_command(
         eprintln!("{first}");
     }
     let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
+    push_quick(&mut args, plan.quick);
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(store) = &plan.mac_store {
         if let Some(package) = &plan.mac_store_package {

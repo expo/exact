@@ -333,7 +333,7 @@ fn a_macos_plan_refuses_the_source_that_the_build_refuses() {
         assert_eq!(out.exit_code, 1, "{command}: {out:?}");
         assert_eq!(lines(&out, &[field]), [Some(4)], "{command}: {out:?}");
     }
-    let source = b"type Edit = { text: string }\nsource changes() -> Edit:\n  origin serving\n  url \"/changes\"\ncomponent App:\n  state last = \"\"\n  resource edit = changes() as shape Edit\n  action record:\n    last = edit.text\n  view:\n    text last\n";
+    let source = b"type Edit = { text: string }\nsource changes() -> Edit:\n  url \"https://example.test/changes\"\ncomponent App:\n  state last = \"\"\n  resource edit = changes() as shape Edit\n  action record:\n    last = edit.text\n  view:\n    text last\n";
     let streams = br#"{"app":{"id":"org.example.plan","name":"Plan"},
         "event_streams":{"edit":{"on_event":"record"}}}"#;
     let hello = b"component App:\n  view:\n    text \"Hello\"\n";
@@ -443,4 +443,91 @@ fn macos_reports_a_refused_app_module_at_its_line() {
     let (out, _) = run("exact build macos --release --plan", files);
     let code = "[contract-ts-admission]";
     assert_eq!(lines(&out, &[code]), [Some(3)], "{out:?}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds an unsigned Mac app with a Swift provider"]
+fn macos_icloud_signing_input_matches_the_plan_with_a_bundle_id_override() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"id":"org.example.main","name":"Reader"},"packages":["local/library"],"grants":["device.icloud-documents"],"host":{"macos":{"infoPlist":{"NSUbiquitousContainers":{"iCloud.org.example.alt":{}}}}}}"#),
+        ("modules/library/module.contract", b"module:\n  requires device.icloud-documents\n  async read() -> string\n"),
+        ("modules/library/macos/Library.swift", br#"import ExactAppModules
+import ExactModules
+final class LibraryModule: ExactModule {
+    func read(context: CallContext, args: LocalLibrary_ReadArgs) async throws -> String { "Books" }
+}
+"#),
+        ("app.contract", br#"use read from "local/library"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    button "Read" press=start
+"#),
+    ];
+    let command = "exact build macos --unsigned --bundle-id org.example.alt";
+    let (plan, _) = run(&format!("{command} --plan"), files);
+    assert_eq!(plan.verdict, Verdict::Pass, "{:?}", plan.findings);
+    let xml = plan.result["entitlements"].as_str().unwrap();
+    assert_eq!(
+        xml.matches("<string>iCloud.org.example.alt</string>")
+            .count(),
+        2,
+        "{xml}"
+    );
+    let (build, _dir) = run(command, files);
+    assert_eq!(build.verdict, Verdict::Pass, "{:?}", build.findings);
+    let path = build.result["entitlements_path"].as_str().unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), xml);
+}
+
+#[test]
+fn macos_icloud_plist_must_match_the_overridden_bundle_id_or_a_named_grant() {
+    let alt = "exact build macos --unsigned --bundle-id org.example.alt --plan";
+    let own = "device.icloud-documents";
+    let named = "device.icloud-documents iCloud.org.example.main";
+    for (command, grant, container, refusal) in [
+        (alt, own, "alt", None),
+        (alt, own, "main", Some(named)),
+        (alt, named, "main", None),
+        ("exact check macos", own, "main", None),
+        (
+            "exact check macos",
+            own,
+            "alt",
+            Some("iCloud.org.example.alt, which the app does not have"),
+        ),
+        (
+            "exact build macos --unsigned --bundle-id= --plan",
+            own,
+            "main",
+            Some("invalid CFBundleIdentifier"),
+        ),
+    ] {
+        let container = format!("iCloud.org.example.{container}");
+        let manifest = serde_json::json!({
+            "app": {"id": "org.example.main", "name": "Reader"},
+            "grants": [grant],
+            "host": {"macos": {"infoPlist": {"NSUbiquitousContainers": {container: {}}}}}
+        });
+        let (outcome, _) = run(
+            command,
+            &[
+                ("app.json", manifest.to_string().as_bytes()),
+                (
+                    "app.contract",
+                    b"component App:\n  view:\n    text \"Books\"\n",
+                ),
+            ],
+        );
+        let Some(refusal) = refusal else {
+            assert_eq!(outcome.verdict, Verdict::Pass, "{command}: {outcome:?}");
+            continue;
+        };
+        assert_eq!(outcome.verdict, Verdict::Findings, "{command}: {outcome:?}");
+        let why = &outcome.findings[0].message;
+        assert!(why.contains(refusal), "{command}: {why}");
+    }
 }

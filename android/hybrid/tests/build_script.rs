@@ -787,6 +787,7 @@ has_hover_look=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_video_poster=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0
@@ -1035,6 +1036,11 @@ echo "$f"
             "scroll/PullRefresh.kt",
         ),
         (
+            "ScrollZoomStub.kt",
+            "has_scroll_zoom",
+            "scroll/ScrollZoom.kt",
+        ),
+        (
             "KeySurfaceStub.kt",
             "has_key_routes",
             "keyboard/KeySurface.kt",
@@ -1218,8 +1224,10 @@ printf '%s' "$rustflags""#
         "--has-toggles",
         "--has-slider",
         "--has-pull-refresh",
+        "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-text-groups",
         "--has-resize",
         "",
     ]
@@ -1236,8 +1244,10 @@ printf '%s' "$rustflags""#
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
+            "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""
         ]

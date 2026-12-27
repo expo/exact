@@ -410,6 +410,11 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     let (dir, plan) = compile_ios_plan(anchored);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
     assert!(!crate::selection::appearance(&plan));
+    for role in ["status", "alert"] {
+        let panel = anchored.replace("popover=", &format!("role=\"{role}\" popover="));
+        let (dir, plan) = compile_ios_plan(&panel);
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+    }
     for invalid in [
         anchored.replace(
             "Open\" popovertarget=\"details",

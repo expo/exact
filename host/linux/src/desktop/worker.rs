@@ -69,6 +69,8 @@ pub(super) struct Control {
     pub hover: Option<Box<native::hover::Hover>>,
     /// What moves inside can leave this box without being cut off.
     pub spills: bool,
+    /// Its opacity is below 1 or can change, so its widget draws it and its contents as one.
+    pub fades: bool,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
     pub link: Option<std::sync::Arc<origin::links::Link>>,

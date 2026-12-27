@@ -651,6 +651,9 @@ fn set(
         K::FontStyle => Some(|p| p.font_style as u16),
         K::FontFamily => Some(|p| p.font_family),
         K::FontVariantNumeric => Some(|p| p.font_variant_numeric.into()),
+        K::FontVariantCaps => Some(|p| p.font_variant_caps as u16),
+        K::SymbolVariant => Some(|p| p.symbol_variant as u16),
+        K::AllowsTightening => Some(|p| p.allows_tightening as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
         | K::FontSize
@@ -1004,6 +1007,9 @@ fn parse_metric(
                 UIKIT_GROUPED_ROW_INSET * 64,
             )
         }
+        (metrics::READABLE_ROW_INSET, _) if column == Column::Ios => {
+            StyleValue::ReadableInset(length.length(0).ok()??)
+        }
         _ => return Some(parsed),
     };
     Some(Declaration::Set(resolved))
@@ -1051,6 +1057,7 @@ pub(super) fn metric_with_roles(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)
             | StyleValue::ControllerPadding(..)
+            | StyleValue::ReadableInset(_)
             | StyleValue::Points(_)
             | StyleValue::Calc(_)
             | StyleValue::Percent(_)

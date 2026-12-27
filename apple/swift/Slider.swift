@@ -3,7 +3,8 @@ import UIKit
 final class SceneSlider: UISlider {
   fileprivate weak var host: SessionView?
   fileprivate var identity: (node: UInt32, generation: UInt32) = (0, 0)
-  fileprivate var step: Float = 0
+  fileprivate var steps: RangeSteps?
+  private var step: Float { steps.map { Float($0.step) } ?? 0 }
   fileprivate var lastValue: Float = 0
   fileprivate var dragStart: Float?
 
@@ -11,7 +12,8 @@ final class SceneSlider: UISlider {
     super.init(frame: frame)
     addTarget(self, action: #selector(begin), for: .touchDown)
     addTarget(self, action: #selector(moved), for: .valueChanged)
-    addTarget(self, action: #selector(end), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+    addTarget(self, action: #selector(end), for: [.touchUpInside, .touchUpOutside])
+    addTarget(self, action: #selector(cancel), for: .touchCancel)
   }
 
   required init?(coder: NSCoder) { preconditionFailure("create sliders programmatically") }
@@ -33,7 +35,7 @@ final class SceneSlider: UISlider {
       guard linksSliderText(), let scene = host?.snapshot, scene.node(id)?.generation == generation,
         let form: ExactSceneFormControl = scene.row(id, .formcontrol),
         form.min == minimumValue, form.max == maximumValue, form.step == step,
-        step > 0 ? tick(form.value) == tick(lastValue) : form.value == lastValue
+        matchesLastValue(form.value)
       else { return String(lastValue) }
       let text = scene.text(id)
       return text.isEmpty ? String(lastValue) : text
@@ -84,16 +86,20 @@ final class SceneSlider: UISlider {
 
   @objc private func begin() { dragStart = lastValue }
 
-  private func tick(_ x: Float) -> Float { ((x - minimumValue) / step).rounded() }
+  private func matchesLastValue(_ x: Float) -> Bool {
+    guard let steps else { return x == lastValue }
+    return steps.tick(x) == steps.tick(lastValue)
+  }
 
   @objc private func moved() {
     if isTracking && dragStart == nil { begin() }
-    if step > 0 {
-      let snapped = tick(value) * step + minimumValue
-      value = snapped > maximumValue.nextUp ? snapped - step : snapped
+    let next = steps?.snapped(value) ?? value
+    if steps != nil {
+      // UIKit can read back a different Float even after setting the exact maximum.
+      value = next
     }
-    guard value != lastValue else { return }
-    lastValue = value
+    guard !matchesLastValue(next) else { return }
+    lastValue = next
     let discrete = dragStart == nil
     send(.controlinput)
     if discrete { send(.controlchange) }
@@ -102,7 +108,16 @@ final class SceneSlider: UISlider {
   @objc private func end() {
     let start = dragStart
     dragStart = nil
-    if let start, start != lastValue { send(.controlchange) }
+    if let start, !matchesLastValue(start) { send(.controlchange) }
+  }
+
+  @objc private func cancel() {
+    guard let start = dragStart else { return }
+    dragStart = nil
+    let changed = !matchesLastValue(start)
+    value = start
+    lastValue = start
+    if changed { send(.controlinput) }
   }
 }
 
@@ -124,9 +139,9 @@ extension SessionView {
     guard slider.dragStart == nil else { return }
     slider.minimumValue = form.min
     slider.maximumValue = form.max
-    slider.step = form.step
+    slider.steps = form.step > 0 ? RangeSteps(form) : nil
     if linksSliderNeutral(), #available(iOS 26, *) { slider.fill(form) }
     slider.value = form.value
-    slider.lastValue = slider.value
+    slider.lastValue = form.step > 0 ? form.value : slider.value
   }
 }

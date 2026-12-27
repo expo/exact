@@ -99,6 +99,11 @@ internal class CanvasHitResult(
 
     fun owns(node: SceneNode?) = node != null && candidates.any { it.id == node.id && it.live(node) }
 
+    /** Leave the drag to the scrollers around this one. */
+    fun pass(id: Int) {
+        for (candidate in candidates) if (candidate.id == id) candidate.axes = 0
+    }
+
     fun live(scene: SceneState, id: Int, root: Int, captured: Boolean = false): Boolean {
         val node = scene.nodes[id] ?: return false
         return root == rootOverride && owns(node) && scene.canReplayScroll(node, root, captured)
@@ -354,8 +359,11 @@ private fun hitTestNode(
         out.include(node)
         return true
     }
-    if (INLINE_ATOMS && !hovers && out.pressAtom(node, sx, sy, nx, ny)) return true
-    if (TEXT_SELECTION && node.isSelectable) {
+    if (INLINE_ATOMS && !hovers && out.pressAtom(node, sx, sy, nx, ny)) {
+        if (TEXT_SELECTION && scene.selectable(node)) out.textId = node.id
+        return true
+    }
+    if (TEXT_SELECTION && scene.selectable(node)) {
         out.textId = node.id
         out.hitAny = true
         out.include(node)

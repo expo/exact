@@ -109,6 +109,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
+        (s.video_part, "apple/video/VideoPart.swift"),
         (s.video_picture, "apple/video/VideoPicture.swift"),
         (s.video_reports, "apple/video/VideoReports.swift"),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),

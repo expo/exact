@@ -492,6 +492,13 @@ pub(crate) fn view_region_styles(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a list asks for the readable guide of its view.
+pub(crate) fn readable_rows(plan: &Plan) -> bool {
+    style_reads(plan, |_, _, text| {
+        text == exact_kernel_style::style::metrics::READABLE_ROW_INSET
+    })
+}
+
 pub(crate) fn group_opacity(plan: &Plan) -> bool {
     container_nodes(plan).any(|id| {
         let node = plan.node(id);
@@ -678,13 +685,13 @@ pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item =
 }
 
 /// UIKit's own interaction sends `contextmenu` for a link that opens a menu, without the event's
-/// record.
+/// record. A tab's menu asks whether the tab has such an action.
 pub(crate) fn context_events(plan: &Plan) -> bool {
     plan.takes_event_record(EventKind::Contextmenu, 0)
         || plan.nodes.iter().any(|node| {
             exact_core_plan::handles(plan, &node, EventKind::Contextmenu)
-                && !exact_core_plan::node_bindings(plan, &node)
-                    .any(|binding| binding.is_prop(PropId::ContextPopover))
+                && !(has_prop(plan, &node, PropId::ContextPopover)
+                    && has_prop(plan, &node, PropId::Href))
         })
 }
 
@@ -1108,6 +1115,13 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .any(|b| may_name_role(plan, &b, &names))
 }
 
+/// Whether an element can be a toolbar or a grid that the arrow keys move in.
+pub fn key_groups(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::AccessibilityRole) && may_name_role(plan, &b, &["toolbar", "grid"])
+    })
+}
+
 /// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.
 fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
     let mut named = false;
@@ -1172,6 +1186,20 @@ pub fn typography(plan: &Plan) -> bool {
             })
         })
     })
+}
+
+/// Whether a text sets its capitals or how its line is cut.
+pub fn face_options(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::FontVariantCaps) || b.is_style(StyleId::AllowsTightening))
+}
+
+/// Whether a symbol can take the filled form of its name.
+pub fn symbol_variants(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::SymbolVariant))
 }
 
 /// Whether a text can keep both ends of a line that is too long for its box.
@@ -1289,11 +1317,12 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    clear_bars, leading_titles, prominent_header_button, uikit_navigation_chrome,
+    clear_bars, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
+    uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    search_controls, uikit_search,
+    search_controls, tab_contexts, tab_drops, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
 

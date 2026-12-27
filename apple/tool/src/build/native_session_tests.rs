@@ -126,6 +126,31 @@ fn only_a_plan_with_room_between_lines_links_it() {
     }
 }
 
+#[test]
+fn only_a_plan_with_type_options_links_them() {
+    for (style, options, variants) in [
+        ("font-variant-numeric=\"tabular-nums\"", false, false),
+        ("font-variant-caps=\"small-caps\"", true, false),
+        ("-exact-allows-tightening=\"true\"", true, false),
+        ("-exact-symbol-variant=\"fill\"", false, true),
+    ] {
+        let swift = host_without("")
+            .emit(&plan(&format!("text \"One\" {style}")))
+            .unwrap()
+            .swift;
+        assert_eq!(
+            swift.contains("kLowerCaseSmallCapsSelector"),
+            options,
+            "{style}"
+        );
+        assert_eq!(
+            swift.contains("name.hasSuffix(\"+fill\")"),
+            variants,
+            "{style}"
+        );
+    }
+}
+
 /// An update can bring a value to an app that takes updates.
 #[test]
 fn an_app_that_takes_updates_links_the_values_of_a_text() {
@@ -416,6 +441,24 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
         let file = crate::root().join("apple/swift/FieldCommands.swift");
         assert_eq!(bindings.required_sources.contains(&file), command_drain);
     }
+}
+
+#[test]
+fn reloading_a_document_needs_the_command_drain() {
+    let plan = contract::compile(
+        r#"component App:
+  action again:
+    reload("chapter")
+  view:
+    column:
+      button "Again" press=again
+      iframe "/chapter.html" id="chapter" sandbox=""
+"#,
+    )
+    .unwrap();
+    let missing = refusals(host_without("command_drain"), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
 }
 
 #[test]

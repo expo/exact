@@ -991,3 +991,138 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     let (passed, said) = check(page, "");
     assert!(!passed && said.contains(widens), "{said}");
 }
+
+#[test]
+fn group_storage_needs_the_named_grant_and_the_matching_signature() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let manifest = app.join("app.json");
+    let group = "group.org.example.shared";
+    let grant = format!("group:{group}/");
+    let mut doc = serde_json::json!({"app":{"id":"org.example.sleep","name":"Sleep"},
+        "grants":[grant], "host":{"ios":{"appGroups":[group]}}});
+    fs::write(&manifest, doc.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        exact_cli::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), app)
+    };
+    let out = run(&["module", "install", "group-storage"]);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(
+        app.join("app.contract"),
+        r#"use writeText from "local/group-storage"
+
+component App:
+  resource goal = readGoal() as shape string
+  mutation saved as shape bool
+  action save:
+    send saved = writeText(name="goal", value="405")
+  view:
+    column:
+      text goal
+      button "Save" press=save
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        r#"import { readText } from "local/group-storage";
+export async function readGoal(): Promise<string> {
+  return await readText({name: "goal"});
+}
+"#,
+    )
+    .unwrap();
+    let check = |host| run(&["check", host]);
+    let out = check("ios");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    for host in ["macos", "web", "android", "linux", "windows"] {
+        let out = check(host);
+        let reason = format!("{:?}", out.findings);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        assert!(reason.contains(group), "{host}: {reason}");
+    }
+    doc = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    for field in ["/host/ios/appGroups/0", "/grants/0"] {
+        let mut wrong = doc.clone();
+        *wrong.pointer_mut(field).unwrap() = serde_json::json!("group.org.example.other");
+        fs::write(&manifest, wrong.to_string()).unwrap();
+        let out = check("ios");
+        let reason = format!("{:?}", out.findings);
+        assert_ne!(out.verdict, Verdict::Pass, "{field}");
+        assert!(
+            reason.contains(group)
+                && reason.contains(if field.starts_with("/host") {
+                    "host.ios.appGroups"
+                } else {
+                    "grants"
+                }),
+            "{reason}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn group_files_replace_whole_values_and_refuse_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"grants":["group:group.org.example.shared/"]}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(
+        &["module".into(), "install".into(), "group-storage".into()],
+        app,
+    );
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let source = app.join("test.swift");
+    let mut code = fs::read_to_string(app.join("modules/group-storage/ios/Files.swift")).unwrap();
+    code.push_str(
+        r#"
+let root = URL(fileURLWithPath: CommandLine.arguments[1])
+let files = try GroupFiles(root)
+let a = Data(repeating: 0, count: 65536)
+let b = Data(repeating: 255, count: 65537)
+try files.write("goal", a)
+DispatchQueue.concurrentPerform(iterations: 24) { i in
+  try! files.write("goal", i.isMultiple(of: 2) ? a : b)
+  let value = try! files.read("goal")
+  precondition(value == a || value == b)
+}
+try files.write("goal", b)
+precondition((try? files.readText("goal")) == nil)
+try files.write("goal", Data("café".utf8))
+precondition((try? files.readText("goal")) == "café")
+let dir = root.appendingPathComponent("ExactFiles")
+let outside = root.appendingPathComponent("outside")
+try a.write(to: outside)
+let fm = FileManager.default
+try fm.createSymbolicLink(at: dir.appendingPathComponent("link"), withDestinationURL: outside)
+try fm.linkItem(at: outside, to: dir.appendingPathComponent("hard"))
+for name in ["link", "hard", "..", "", "a/b", "../outside", "/outside", "x\0y", ".hidden", "a\\b"] {
+  precondition((try? files.read(name)) == nil)
+  precondition((try? files.write(name, b)) == nil)
+  precondition((try? files.remove(name)) == nil)
+}
+precondition((try? files.list()) == ["goal"])
+precondition((try? files.remove("goal")) == true)
+precondition((try? files.remove("goal")) == false)
+try fm.moveItem(at: dir, to: root.appendingPathComponent("moved"))
+try fm.createSymbolicLink(at: dir, withDestinationURL: root)
+precondition((try? GroupFiles(root)) == nil)
+"#,
+    );
+    fs::write(&source, code).unwrap();
+    let result = std::process::Command::new("xcrun")
+        .arg("swift")
+        .arg(source)
+        .arg(app)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
