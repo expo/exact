@@ -29,9 +29,16 @@ func exact_world_take_message(
   _ = UnsafeMutableBufferPointer(start: buffer, count: room).update(fromContentsOf: text.utf8)
   return true
 }
+struct ExactWorldRows {
+  var top: Float = 0
+  var height: Float = 0
+  var selected = -1
+  var selected_len = 0
+}
+func exact_world_read(_ handle: OpaquePointer, _ active: Bool) {}
 func exact_world_take_description(
   _ handle: OpaquePointer, _ buffer: UnsafeMutablePointer<UInt8>?, _ room: Int,
-  _ length: UnsafeMutablePointer<Int>
+  _ length: UnsafeMutablePointer<Int>, _ rows: UnsafeMutablePointer<ExactWorldRows>
 ) -> Bool { false }
 
 nonisolated(unsafe) private var post: ([UInt8], [UInt8]) = ([], [])
