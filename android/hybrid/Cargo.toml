@@ -45,6 +45,9 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
+[target.'cfg(target_os = "android")'.dependencies]
+libc = { version = "0.2", default-features = false }
+
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 

@@ -153,6 +153,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         [PropId::Closedby, PropId::AlertPart].map(|id| carried_str(row.as_ref()?, id))
     }
 
+    /// The marks that a grouped list puts on a row and on its title, zero for another node.
+    #[cfg(feature = "row-lines")]
+    pub fn grouped_edges(&self, node: u32) -> u32 {
+        let edges = || {
+            let (session, slot) = self.mounted_node(node)?;
+            let (_, site) = self.view.sites.site(session.core(), slot)?;
+            if site.declaration == exact_core_plan::lists::VIEW {
+                return None;
+            }
+            let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+            let edges = exact_core_plan::presentation::row_edges(&self.plan, &declaration)?;
+            let style = session.core().computed_style(slot);
+            Some(crate::publication::helpers::grouped_edges(
+                edges,
+                style.as_deref(),
+            ))
+        };
+        edges().unwrap_or(0)
+    }
+
     pub(super) fn shown_row(&self, node: u32, generation: u32) -> Option<TextNode> {
         let (session, slot) = self.shown_node(node, generation)?;
         session.reader().get(slot)
@@ -741,6 +761,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None,
             &crate::input::mouse_hover(bounds),
         )
+    }
+
+    /// Report that an element entered or left its viewport.
+    #[cfg(feature = "intersections")]
+    pub fn terminal_intersect(
+        &mut self,
+        node: u32,
+        inside: bool,
+        ratio: f64,
+    ) -> Result<(), String> {
+        let entry = crate::intersections::entry(inside, ratio);
+        self.companion_dispatch(node, EventKind::Intersect, None, &[entry])
     }
 
     /// Send a mouse event to the element that the host chose.

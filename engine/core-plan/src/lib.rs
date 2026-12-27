@@ -221,8 +221,6 @@ pub use exact_scroll_placement::{
 pub use state::hooks::{
     geometry_record, ActionHook, CanonicalPlanOptions, Geometry, RangeReader, RootSettings,
 };
-#[cfg(not(exact_core_product))]
-pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
@@ -238,6 +236,8 @@ pub use state::{
     ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
+#[cfg(not(exact_core_product))]
+pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 
 /// Internal command carrying the dialog that follows a committed blur.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
@@ -580,6 +580,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a controller needs a system gesture preference.
+pub fn gesture_edges(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::DeferredGestureEdges)
+}
+
 /// Whether a select presents its options on an inline wheel.
 pub fn select_wheel(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SelectWheel)
@@ -874,6 +879,11 @@ impl Links {
             self.property_mask &= !bit;
         }
         self
+    }
+
+    /// The presenter reports the failure of an app's own canvas.
+    pub const fn with_surface_errors(self, linked: bool) -> Self {
+        self.with_provider(links::SURFACE_ERRORS, linked)
     }
 
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {

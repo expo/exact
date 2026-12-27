@@ -36,8 +36,9 @@ pub fn ios(
                 .into(),
         );
     }
+    // An app with its own Canvas drawer opens in development without answers. A release refuses its queries.
     if selection::app_drawers_requested(plan, app, false) && !manifest.draws_in_rust() {
-        return Err(format!("rust.module.package `{name}` cannot run live queries beside a Canvas drawer. Export the queries from app.ts."));
+        return Ok(None);
     }
     select(app, name, plan, origin).map(Box::new).map(Some)
 }

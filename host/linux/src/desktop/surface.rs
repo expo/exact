@@ -1,10 +1,11 @@
 //! The canvases that an app's own types draw, from the `surface.so` beside the app
 //! (LLP 1009, LLP 1231.000 D11).
 mod input;
-mod library;
 #[cfg(all(test, feature = "origin"))]
 mod tests;
-mod thread;
+use crate::surface_worker as thread;
+#[cfg(all(test, feature = "origin"))]
+use thread::Message;
 
 use super::{
     api::surfaces,
@@ -12,7 +13,7 @@ use super::{
     worker::Frame,
     Action, Control,
 };
-use futures_channel::mpsc::{unbounded, UnboundedReceiver};
+use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures_util::StreamExt;
 use gtk4::{
     accessible::Property, gdk, glib, graphene, prelude::*, subclass::prelude::*, Fixed, Overflow,
@@ -23,7 +24,36 @@ use std::{
     rc::Rc,
     sync::{mpsc::Sender, Arc},
 };
-use thread::{Inbox, Input, Message, Out};
+use thread::{Inbox, Input, Output, Said};
+
+/// Where the surface's words and pictures go.
+struct Out {
+    pub key: Key,
+    pub name: Arc<str>,
+    pub app: Sender<Action>,
+    pub window: UnboundedSender<Shown>,
+}
+impl Output for Out {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn say(&self, said: Said) {
+        let (key, name) = (self.key, self.name.clone());
+        let _ = self
+            .app
+            .send(Action::Drawn(Box::new(Event { key, name, said })));
+    }
+
+    fn picture(&self, w: u32, h: u32, rgba: &[u8]) {
+        let bytes = glib::Bytes::from(rgba);
+        let (format, stride) = (gdk::MemoryFormat::R8g8b8x8, w as usize * 4);
+        let picture = gdk::MemoryTexture::new(w as i32, h as i32, format, &bytes, stride);
+        let _ = self.window.unbounded_send(Shown::Picture(picture.upcast()));
+    }
+    fn describe(&self, text: String) {
+        let _ = self.window.unbounded_send(Shown::Description(text));
+    }
+}
 
 /// The node of a canvas and its generation. A surface lives as long as they do, also while
 /// another page covers the canvas.
@@ -138,11 +168,6 @@ pub(super) struct Event {
     name: Arc<str>,
     said: Said,
 }
-enum Said {
-    Message(Message),
-    Record(String),
-    Failed(String),
-}
 /// The engine of a window, which hears its surfaces.
 pub(super) trait Hears {
     fn surface_event(&mut self, key: Key, ended: bool, text: &str) -> Result<(), String>;
@@ -175,12 +200,7 @@ impl Event {
             }
             Said::Record(json) => {
                 let set = engine.surface_record(&self.name, &json);
-                if set != exact_engine_api::Verdict::Accepted {
-                    eprintln!(
-                        "exact: surface {}: The record does not have the shape that exactSurface reads.",
-                        self.name
-                    );
-                }
+                thread::report_record(&self.name, set, std::io::stderr());
                 Ok(())
             }
         }
@@ -319,11 +339,8 @@ impl App {
                     let surfaces = surfaces.ok_or("The app has no surfaces.")?;
                     surfaces.check(&file)
                 };
-                let ended = thread::run(&file, check, &inbox, &out);
-                inbox.close();
-                if let Err(why) = ended {
-                    out.say(Said::Failed(why));
-                }
+                // SAFETY: The package verifies the library's digest before the first call.
+                unsafe { thread::run(&file, check, inbox, out) };
             });
         }
         let live = Rc::new(Live {
