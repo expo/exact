@@ -155,7 +155,7 @@ pub(super) fn record_flex_child_obs(
         !it.is_container()
             || given[1]
             || !height_is_definite
-            || stands_at_content_height(ctx.tree, ctx.arena, it.node)
+            || stands_at_content_height(ctx.tree, ctx.arena, it.node, a == 1)
     );
     // Where the content of an item only had to allow the width it has, a record holds that.
     let mut allows = false;

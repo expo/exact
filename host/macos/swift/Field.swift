@@ -14,6 +14,7 @@ struct MacWritingSettings: Equatable {
   let quotes: Bool
   let dashes: Bool
   let replacements: Bool
+  let spacing: Bool
   let correction: Bool
   let spelling: Bool
   let suggestions: MacWritingSuggestions
@@ -24,6 +25,7 @@ struct MacWritingSettings: Equatable {
     quotes = enabled && disabled & 1 == 0
     dashes = enabled && disabled & 2 == 0
     replacements = enabled && disabled & 4 == 0
+    spacing = disabled & 16 == 0
     spelling = (hints?.spellingOff ?? 0) == 0
     correction = enabled && spelling
     suggestions = MacWritingSuggestions(disabled)
@@ -37,6 +39,7 @@ struct MacWritingSettings: Equatable {
     set(\.isAutomaticQuoteSubstitutionEnabled, quotes, old?.quotes)
     set(\.isAutomaticDashSubstitutionEnabled, dashes, old?.dashes)
     set(\.isAutomaticTextReplacementEnabled, replacements, old?.replacements)
+    set(\.smartInsertDeleteEnabled, spacing, old?.spacing)
     set(\.isAutomaticSpellingCorrectionEnabled, correction, old?.correction)
     set(\.isContinuousSpellCheckingEnabled, spelling, old?.spelling)
     if old?.suggestions != suggestions { suggestions.apply(to: view) }

@@ -1,7 +1,7 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
 pub use exact_plan_analysis::device::ICLOUD_DOCUMENTS;
-use exact_plan_analysis::device::ICLOUD_GRANTS;
+pub use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -887,9 +887,11 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-        | (local_network::PACKAGE_ID, local_network::CORE, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
+        }
+        (local_network::PACKAGE_ID, local_network::CORE, _) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {

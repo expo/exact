@@ -586,7 +586,7 @@ fn seeded_a_status_item_keeps_a_collection_without_its_window() {
                 font,
                 channels,
                 false,
-                #[cfg(feature = "notifications")]
+                #[cfg(any(feature = "script", feature = "notifications"))]
                 None,
             )
         })

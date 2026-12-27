@@ -1270,6 +1270,8 @@ impl Session {
                     id,
                     dark,
                     false,
+                    #[cfg(all(exact_native, exact_android_slider))]
+                    || self.engine.slider_parts(id),
                     #[cfg(exact_dynamic_colours)]
                     host_dark,
                     #[cfg(exact_dynamic_colours)]
@@ -1420,6 +1422,7 @@ impl Session {
             &self.snapshot,
             &self.test_ids,
             &mut self.dialogs,
+            self.dark,
         );
         #[cfg(exact_motion_transaction)]
         if std::mem::take(&mut self.still) {

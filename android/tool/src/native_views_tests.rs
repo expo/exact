@@ -4,6 +4,7 @@ use crate::hybrid_verify::{
     parse_verify_hybrid_args, verify_hybrid_with, HybridExpectation, HybridVerifyOptions,
 };
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, MockTools};
+use crate::link_fixture::{link_process, links, passed};
 use crate::native_views::stage_android_native_views;
 use crate::native_views_library_tests::build_for_java;
 use crate::tests::elf;
@@ -1006,19 +1007,53 @@ fn passkeys_through_generated_calls() {
     run_generated_calls("passkeys", "account", "exact.android.PasskeysTestKt");
 }
 
-/// build.sh gives the tool these when it links libraries. The tests of one process share them.
-fn set_link_inputs() {
-    let jdk = tools::Jdk::resolve(&["java"]);
-    std::env::set_var("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
-    std::env::set_var("EXACT_ANDROID_JAR", tools::android_jar(36, true));
-    std::env::set_var("EXACT_AAPT2", crate::hybrid_sdk(false).unwrap().0.aapt2);
-    std::env::set_var("EXACT_ANDROID_PACKAGE", "dev.exact.alarm");
+/// `ran_apart` for a test whose app also links libraries against the host's Kotlin.
+fn ran_with_kotlin(test: &str) -> bool {
+    let apart = !links();
+    if apart {
+        let jdk = tools::Jdk::resolve(&["java"]);
+        let mut process = link_process(test, "dev.exact.alarm");
+        process.env("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
+        assert!(passed(&mut process), "{test}");
+    }
+    apart
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn apps_that_link_at_once_keep_their_own_packages() {
+    let settings = || {
+        let all = std::env::vars_os();
+        all.filter(|(name, _)| name.to_string_lossy().starts_with("EXACT_"))
+            .collect::<Vec<_>>()
+    };
+    let before = settings();
+    let test = "native_views::sdk_tests::seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl";
+    let packages = ["org.example.first", "org.example.second", "unqualified"];
+    let start = std::sync::Barrier::new(packages.len());
+    let ended = std::thread::scope(|scope| {
+        packages
+            .map(|package| {
+                let mut process = link_process(test, package);
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    passed(&mut process)
+                })
+            })
+            .map(|run| run.join().unwrap())
+    });
+    // A package needs a dot, so the last one fails.
+    assert_eq!(ended, [true, true, false]);
+    assert_eq!(settings(), before);
 }
 
 #[test]
 #[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
 fn push_through_generated_calls() {
-    set_link_inputs();
+    if ran_with_kotlin("native_views_tests::push_through_generated_calls") {
+        return;
+    }
     let doubles = &["android", "firebase"];
     run_with_doubles(
         "notifications",
@@ -1031,7 +1066,9 @@ fn push_through_generated_calls() {
 #[test]
 #[ignore = "requires the Android SDK, Gradle and Java 17 or newer"]
 fn only_an_iframe_with_a_tab_setting_links_webkit() {
-    set_link_inputs();
+    if ran_with_kotlin("native_views_tests::only_an_iframe_with_a_tab_setting_links_webkit") {
+        return;
+    }
     for (setting, linked) in [
         (r#"sandbox="allow-scripts""#, false),
         (r#"partition="persist:work""#, true),

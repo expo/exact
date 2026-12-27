@@ -3,6 +3,9 @@ use crate::control_emission::{
     choose, disabled_guard, optional, pick, select, select_template, RowHooks,
 };
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
+#[path = "events/selection.rs"]
+mod selection;
+pub(crate) use selection::{selects_formats, selects_source, selects_tables, source_selection};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     /// Fixed arguments need no specialization for controls, windows or data flow.
@@ -211,7 +214,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Atompress => Disposition::Lowered(Lowered { dom: "atompress", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Newwindow => Disposition::Refused("newwindow needs its own web delivery mechanism"),
         E::Download => Disposition::Refused("download needs its own web delivery mechanism"),
-        E::Capture => Disposition::Refused(CANVAS_FILE),
+        E::Capture => Disposition::Refused("the web sends no capture event. Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives"),
         E::Userpromptopened => Disposition::Refused("userpromptopened needs its own web delivery mechanism"),
         E::Enterpictureinpicture => Disposition::Lowered(Lowered { dom: "enterpictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Leavepictureinpicture => Disposition::Lowered(Lowered { dom: "leavepictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
@@ -459,6 +462,11 @@ pub(crate) fn parameters(
         };
         return Ok((String::new(), capture));
     }
+    let last = plan.action(h.action).params.iter().last();
+    if count == 1 && last.is_some_and(|p| plan.is_text_range(plan.param(p).ty)) {
+        let value = crate::text_ranges::PAYLOAD;
+        return Ok((format!("const p{authored}={value};"), String::new()));
+    }
     let offsets = count > 0 && plan.reads_mouse_offsets(h);
     let record = match h.event {
         EventKind::Press => "MouseEvent",
@@ -631,24 +639,6 @@ pub(crate) fn presses_field(plan: &Plan) -> bool {
     let press = EventKind::Atompress;
     plan.handlers.iter().any(|h| h.event == press)
         && (plan.nodes.iter()).any(|node| node.node_type == input && handles(plan, &node, press))
-}
-
-pub(crate) fn source_selection(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_kernel_style::NodeType;
-    node.node_type != NodeType::Text as u8
-        && node.node_type != NodeType::TextInput as u8
-        && handles(plan, node, EventKind::Selectionchange)
-        && node
-            .bindings
-            .iter()
-            .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-source"))
-}
-
-pub(crate) fn selects_source(plan: &Plan) -> bool {
-    plan.handlers
-        .iter()
-        .any(|h| h.event == EventKind::Selectionchange)
-        && plan.nodes.iter().any(|node| source_selection(plan, &node))
 }
 
 /// Whether the plan has a `select multiple`. One on another route counts: a page can open that
@@ -850,8 +840,11 @@ pub(crate) fn runtime_for_plan(
             pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
+            formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
+            tables: selects_tables(plan),
+            ranges: crate::text_ranges::commits(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             primary: plan.names_primary(),
@@ -1197,17 +1190,22 @@ fn runtime_for(
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
-        removal.push_str(&select_template(
+        let selection = select_template(
             include_str!("selection.js"),
             "source",
             hooks.source_selection,
-        ));
+        );
+        let selection = select_template(&selection, "range", hooks.ranges);
+        removal.push_str(&select_template(&selection, "formats", hooks.formats));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
-    removal.push_if(
-        selects || hooks.character,
-        include_str!("reader-selection.js"),
-    );
+    if selects || hooks.character {
+        removal.push_str(&select_template(
+            include_str!("reader-selection.js"),
+            "tables",
+            hooks.tables,
+        ));
+    }
     out.push_if(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",

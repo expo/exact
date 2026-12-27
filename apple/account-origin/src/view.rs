@@ -332,7 +332,7 @@ entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usi
 entry!(exact_account_view_take_clipboard(v, context: *mut c_void, emit: exact_apple_session::ClipboardEmit) -> () {
     let Some(emit) = emit else { return };
     v.call(|engine| {
-        engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len()));
+        engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len(), 0, 0));
         Ok(())
     });
 });

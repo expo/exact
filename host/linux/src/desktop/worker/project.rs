@@ -163,13 +163,6 @@ pub(super) fn project<const MOTION: bool>(
             .map(|id| paint::label(scene, id));
         texts.collect::<Vec<_>>().join(" ")
     };
-    #[cfg(feature = "commands")]
-    let marks = |node: u32, state: &exact_core_engine::forms::FormState| {
-        let list = host.engine.suggestion_list(node)?;
-        let named = companion.nearest(scene, |id| id == list);
-        let options = exact_core_engine::forms::options(scene, named.find(scene, node, &list)?)?;
-        Some(state.marks(&options))
-    };
     let mut dialog = None;
     let mut in_dialog = false;
     let mut controls = Vec::new();
@@ -239,6 +232,7 @@ pub(super) fn project<const MOTION: bool>(
             in_dialog = true;
             if top == Some(node) {
                 dialog = Some(Modal {
+                    veil: paint::veil(&host.view, node, palette),
                     material: material(palette, &meta),
                     radius: scene
                         .row::<exact_scene::Paint>(node)
@@ -419,7 +413,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut drawn = None;
         let title = match kind {
             #[cfg(feature="commands")]
-            Kind::Date | Kind::Time | Kind::File => {
+            Kind::Date | Kind::Time | Kind::File | Kind::Color => {
                 let Some(field) = host.engine.picker(node) else {
                     unsupported = Some(kind);
                     return false;
@@ -687,7 +681,8 @@ pub(super) fn project<const MOTION: bool>(
                 .then(|| host.engine.form_state(node))
                 .flatten()
                 .map(|state| {
-                    let marks = marks(node, &state).unwrap_or_default();
+                    let marks = host.engine.track_marks(scene, companion, node);
+                    let marks = marks.map(|(_, marks)| marks).unwrap_or_default();
                     Box::new(forms::Form { state, marks })
                 }),
             #[cfg(feature = "commands")]
@@ -756,7 +751,7 @@ pub(super) fn project<const MOTION: bool>(
                 owners.contains(&node),
             ),
             // What moves in a box, or leaves it, is cut off only where the app asks for that.
-            spills,
+            spills: if kind == Kind::Text { !clips } else { spills },
             fades,
         });
         true

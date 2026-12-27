@@ -80,7 +80,7 @@ impl LayoutJob {
             let obs = self.state.caches.observation(&node);
             if gives
                 && obs.is_some_and(|obs| !asked(obs))
-                && !stands_at_content_height(&self.tree, &self.state.arena, node)
+                && !stands_at_content_height(&self.tree, &self.state.arena, node, false)
             {
                 return true;
             }

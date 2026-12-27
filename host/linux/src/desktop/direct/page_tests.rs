@@ -40,7 +40,7 @@ impl Window {
             #[cfg(feature = "event-streams")]
             streams: String::new(),
             settings,
-            system: Default::default(),
+            seen: Default::default(),
             entry: LaunchUrl::default(),
             #[cfg(feature = "commands")]
             commands: false,

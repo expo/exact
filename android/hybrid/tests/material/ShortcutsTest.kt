@@ -142,6 +142,7 @@ class ShortcutsTest {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(0)
         tail.put(kind.toByte()).put(1).put(closedby.toByte()).put(open.toByte()).put(GRABBER_AUTO.toByte()).putInt(0)
+        tail.put(0) // no backdrop
         repeat(4) { tail.putInt(0) }
         if (open != 0) tail.putInt(1).putInt(10) else tail.putInt(0)
         tail.flip()

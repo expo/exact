@@ -364,6 +364,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
         &sources,
         &[
             "FieldCommands.swift",
+            "MountedPicture.swift",
             "ShareRequest.swift",
             "Share.swift",
             "Excerpt.swift",
@@ -402,6 +403,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
             &sources,
             &[
                 "FieldCommands.swift",
+                "MountedPicture.swift",
                 "ShareRequest.swift",
                 "Share.swift",
                 "Plain.swift",
@@ -595,5 +597,49 @@ fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
                 report.missing
             );
         }
+    }
+}
+
+#[test]
+fn only_a_callable_image_copy_needs_the_grant_and_capture() {
+    for (button, reachable) in [
+        ("text \"Chart\"", false),
+        ("button \"Copy\" press=copy", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    {button} id="chart"
+"##
+        ))
+        .unwrap();
+        let select_writer =
+            |manifest: &serde_json::Value| crate::build::clipboard::select(&plan, manifest, true);
+        let granted = serde_json::json!({"grants":["clipboard.write"]});
+        assert_eq!(select_writer(&granted), Ok(reachable));
+        if reachable {
+            let why = select_writer(&serde_json::Value::Null).unwrap_err();
+            assert!(why.contains("copyImage") && why.contains("clipboard.write"));
+        }
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_sources(
+            &sources,
+            if reachable {
+                &["MountedPicture.swift"]
+            } else {
+                &[]
+            },
+        );
     }
 }

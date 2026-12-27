@@ -33,6 +33,10 @@ private func placeAtList(
 // Apps with a tab that takes a drop link TabDrops.swift.
 @inline(__always) private func dragRests(_: some NSObject) -> Bool { false }
 
+@inline(__always) private func rememberTabVisibility(_: some UIView, _: ExactSceneTabBar) -> Bool {
+  false
+}
+
 private final class TabBarHostAssocKey {
   static let token = TabBarHostAssocKey()
 }
@@ -87,11 +91,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   #endif
 
   weak var sessionView: SessionView?
-  private(set) var tabController: UITabBarController?
+  private(set) var tabController: PageTabController?
   private var appliedMinimize: UInt32 = 0
   private weak var mountParent: UIView?
   private var underKeyboard: CGFloat = 0
-  private var barNode: UInt32 = 0
+  private(set) var barNode: UInt32 = 0
   private var outletNode: UInt32 = 0
   var currentItems: [ItemSpec] = []
   #if COLOUR_SCOPES
@@ -154,7 +158,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   }
 
   func shownChrome() -> [UIView] {
-    guard let tbc = tabController else { return [] }
+    guard let tbc = tabController, !tbc.view.isHidden else { return [] }
     if let selected = tbc.selectedViewController as? UINavigationController,
       selected === tbc.moreNavigationController
     {
@@ -232,7 +236,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       return
     }
     selectedTabIndex = min(Int(bar.selected_index), items.count - 1)
-    let tbc: UITabBarController
+    let tbc: PageTabController
     if let existing = tabController {
       tbc = existing
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
@@ -241,7 +245,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         on: session)
       if #available(iOS 18.0, *) { placeTabs(tbc, bar) }
     } else {
-      tbc = UITabBarController()
+      tbc = PageTabController()
       appliedMinimize = 0
       tbc.delegate = self
       // UIKit copies tab identifiers to its buttons when the controller first appears.
@@ -311,7 +315,20 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tbc.setTabBarHidden(true, animated: false)
       tbc.setTabBarHidden(false, animated: false)
     }
-    syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
+    #if NAVIGATION
+      // A hidden bar can still own a page. Hide the controller only when it has neither.
+      let empty = bar.hidden != 0 && session.navigation[bar.outlet] == nil
+      if tbc.view.isHidden != empty { tbc.view.isHidden = empty }
+    #endif
+    let deferred = rememberTabVisibility(session, bar)
+    hidden = bar.hidden != 0
+    if !deferred {
+      if #available(iOS 18.0, *) {
+        if tbc.isTabBarHidden != hidden { tbc.setTabBarHidden(hidden, animated: false) }
+      } else if tbc.tabBar.isHidden != hidden {
+        tbc.tabBar.isHidden = hidden
+      }
+    }
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
     if !wasActive || wasHidden != hidden || hadAccessory != (accessoryNode != 0) {
@@ -372,6 +389,13 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     }
     if tbc.view.frame != targetBounds {
       tbc.view.frame = targetBounds
+    }
+    if !hidden, let scene = session.snapshot, let box = UInt32(exactly: scene.parent(barNode)),
+      let (parent, frame) = session.placement(box), frame.width > 0
+    {
+      tbc.placeList(parent.convert(frame, to: tbc.view), keyboard: underKeyboard)
+    } else {
+      tbc.listBox = nil
     }
     // When a bar changes edges it can cover the whole controller and give
     // the selected child a full-height bottom inset. Let UIKit place it again.
@@ -751,6 +775,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let mountTarget: UIView
     var routeSibling: UIView?
     #if NAVIGATION
+      let outletParent = session.placement(outlet)?.0 ?? session
       // The adopted stack's superview is a UIKit slot, not its scene parent.
       // Keep later siblings (such as floating order controls) above the stack.
       if let scene = session.snapshot, let barParent = session.placement(barNode)?.0,
@@ -759,9 +784,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         var at = scene.parent(entry.node)
         while at >= 0 {
           if let ancestor = session.views[UInt32(at)] {
-            if ancestor === barParent { break }
-            if ancestor.superview === barParent {
-              routeSibling = ancestor
+            if barParent.isDescendant(of: ancestor) { break }
+            if let parent = ancestor.superview, barParent.isDescendant(of: parent) {
+              if canPlaceTabs(in: parent, over: outletParent) {
+                routeSibling = ancestor
+              }
               break
             }
           }
@@ -777,14 +804,16 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       {
         mountTarget = navParent
       } else {
-        mountTarget = session.placement(outlet)?.0 ?? session
+        mountTarget = outletParent
       }
+      // A painted route sets the stacking order. The outlet still sets the bounds.
+      mountParent = routeSibling == nil ? mountTarget : outletParent
     #else
       let _ = outlet
       mountTarget = session
+      mountParent = session
     #endif
 
-    mountParent = mountTarget
     if routeSibling == nil, placeAtList(tbc, barNode, outlet, in: mountTarget, on: session) {
       return
     }
@@ -1276,16 +1305,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #else
       let _ = (barNode, outletNode, snapshot, tbc, session)
     #endif
-  }
-
-  private func syncHidden(tbc: UITabBarController, isHidden: Bool) {
-    guard hidden != isHidden else { return }
-    hidden = isHidden
-    if #available(iOS 18.0, *) {
-      tbc.setTabBarHidden(isHidden, animated: false)
-    } else {
-      tbc.tabBar.isHidden = isHidden
-    }
   }
 
   private func syncAccessory(accessoryId: UInt32, tbc: UITabBarController, on session: SessionView)

@@ -1,6 +1,6 @@
 //! The map's staging, and its view over doubles of MapLibre's classes.
 
-use super::{android_plan, set_link_inputs, stage_package, tools};
+use super::{android_plan, ran_with_kotlin, stage_package, tools};
 use crate::native_views::{check_manifests, push, stage_android_native_views};
 use std::collections::BTreeSet;
 use std::fs;
@@ -134,6 +134,112 @@ fn a_file_of_points_has_to_be_in_the_app() {
     let film = "      text selected\n      film-box src=\"assets/film.json\" height=40\n";
     edit("app.contract", "      text selected\n", film);
     check_manifests(&android_plan(&app), &app, 29).unwrap();
+}
+
+/// The paths of `src` are what the plan writes, joined or not. The map reports the others when it
+/// opens them.
+#[test]
+fn each_file_that_a_map_can_choose_has_to_be_in_the_app() {
+    const EAST: &str = r#"["assets/east.geojson"]"#;
+    const BOTH: &str = r#"["assets/east.geojson", "assets/west.geojson"]"#;
+    const WEST: Option<&str> = Some("Add \"assets/west.geojson\" to `assets`");
+    let choice = r#"("assets/" + (kind == "" ? "east.geojson" : "west.geojson"))"#;
+    let part = "`assets/${side}.geojson`";
+    let twice = r#"("assets/" + (kind == "" ? "east/" : "west/") + (kind == "" ? "east" : "west") + ".geojson")"#;
+    for (src, assets, missing) in [
+        (choice, EAST, WEST),
+        (choice, BOTH, None),
+        (
+            r#"("assets/" + (kind == "" ? "east.geojson" : "../app.json"))"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../app.json\""),
+        ),
+        (
+            r#"("assets/" + "../missing.json")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../missing.json\""),
+        ),
+        (
+            r#"("assets/" + "./west.geojson")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/./west.geojson\""),
+        ),
+        (
+            r#"("assets/" + "/west.geojson")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets//west.geojson\""),
+        ),
+        (
+            r#"("assets/" + "dir\\west.geojson")"#,
+            r#"["assets"]"#,
+            Some(r#"Invalid map-points path "assets/dir\\west.geojson""#),
+        ),
+        (
+            r#"("assets/" + (kind == "" ? "east.geojson" : "../secret.txt"))"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../secret.txt\""),
+        ),
+        (r#"("assets/" + area)"#, EAST, None),
+        // The condition keeps the empty start of `area` out of this path.
+        (
+            r#"(area == "" ? "assets/east.geojson" : `assets/${area}/west.geojson`)"#,
+            r#"["assets/east.geojson", "assets/west"]"#,
+            None,
+        ),
+        (part, EAST, WEST),
+        (part, BOTH, None),
+        ("(\"assets/\" + file)", EAST, WEST),
+        ("(\"assets/\" + file)", BOTH, None),
+        (
+            r#"("assets/" + (kind == "" ? "east" : "north") + ".geojson")"#,
+            r#"["assets"]"#,
+            Some("no file \"assets/north.geojson\""),
+        ),
+        // Both choices follow `kind`, so no path mixes the two sides.
+        (twice, "[\"assets/east\", \"assets/west\"]", None),
+        // The condition can keep the start of `side` out of this path.
+        (
+            r#"(side == "east" ? "assets/east.geojson" : `assets/${side}/shops.geojson`)"#,
+            EAST,
+            None,
+        ),
+        // Nothing in the plan says which file it is.
+        ("(\"assets/\" + typed)", EAST, None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path(), "points.contract", STYLE, assets);
+        for side in ["east", "west"] {
+            let points = app.join("assets/places.geojson");
+            fs::copy(&points, app.join(format!("assets/{side}.geojson"))).unwrap();
+            fs::create_dir(app.join("assets").join(side)).unwrap();
+            fs::copy(&points, app.join(format!("assets/{side}/{side}.geojson"))).unwrap();
+        }
+        let entry = app.join("app.contract");
+        let mut source = fs::read_to_string(&entry).unwrap();
+        for (from, to) in [
+            ("src=\"assets/places.geojson\"", &*format!("src={src}")),
+            (
+                "  state kind = \"\"\n",
+                "  state kind = \"\"\n  state side = \"east\"\n  state area = \"\"\n  state typed = \"\"\n  derive file = (kind == \"\" ? \"east.geojson\" : \"west.geojson\")\n  action turn:\n    side = \"west\"\n    area = \"west\"\n",
+            ),
+            (
+                "      text selected\n",
+                "      text selected\n      input bind=typed aria-label=\"File\"\n      button \"Turn\" press=turn\n",
+            ),
+        ] {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            source = source.replace(from, to);
+        }
+        fs::write(&entry, source).unwrap();
+        let checked = check_manifests(&android_plan(&app), &app, 29);
+        match missing {
+            Some(expected) => {
+                let error = checked.unwrap_err();
+                assert!(error.contains(expected), "{src} {assets}: {error}");
+            }
+            None => checked.unwrap_or_else(|error| panic!("{src} {assets}: {error}")),
+        }
+    }
 }
 
 /// Each edit removes one rule of the view. The test refuses it with the message.
@@ -598,6 +704,9 @@ const POINT_SEEDS: &[(&str, &str, &str, &str)] = &[
 #[test]
 #[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
 fn the_view_follows_the_app_and_frees_its_surface() {
+    if ran_with_kotlin("native_views_tests::maps::the_view_follows_the_app_and_frees_its_surface") {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     // A map without markers and paths leaves their code out.
     let camera = staged(dir.path(), "camera.contract", "[]");
@@ -626,6 +735,11 @@ fn the_view_follows_the_app_and_frees_its_surface() {
 #[test]
 #[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
 fn the_points_of_a_file_follow_the_filter_and_take_presses() {
+    if ran_with_kotlin(
+        "native_views_tests::maps::the_points_of_a_file_follow_the_filter_and_take_presses",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let points = staged(
         dir.path(),
@@ -637,7 +751,6 @@ fn the_points_of_a_file_follow_the_filter_and_take_presses() {
 
 /// The Kotlin sources and libraries of an example app.
 fn staged(dir: &Path, source: &str, assets: &str) -> PathBuf {
-    set_link_inputs();
     let out = dir.join(source);
     let parent = dir.join(format!("{source}.app"));
     stage_package(&app(&parent, source, STYLE, assets), &out);

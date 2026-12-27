@@ -204,8 +204,13 @@ pub(super) fn settles_text(kind: Kind) -> bool {
 }
 
 /// `#rrggbb`, the value of a colour input.
-#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
-fn simple_color(text: &str) -> bool {
+#[cfg(any(
+    not(exact_core_product),
+    exact_date_input,
+    exact_color_input,
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
+pub(crate) fn simple_color(text: &str) -> bool {
     text.strip_prefix('#').is_some_and(|hex| {
         hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
@@ -228,8 +233,7 @@ fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -
     }
 }
 
-/// A `min` or `max` in its kind's unit, or the minutes between the times a native picker offers.
-/// Linux offers every minute.
+/// A picker limit in days for dates or minutes for times.
 #[cfg(any(not(exact_core_product), exact_date_input))]
 pub(crate) fn limit(
     kind: Kind,
@@ -238,20 +242,38 @@ pub(crate) fn limit(
 ) -> Option<i64> {
     let text = crate::carried::column_text(set, id)?;
     text.with_str(|text| match id {
-        PropId::Step if cfg!(exact_native) && kind != Kind::Date => {
-            // The whole minutes among steps of 90 seconds are 3 minutes apart.
-            let seconds = text.parse::<u32>().ok()?;
-            // A time has no step above one day.
-            if kind == Kind::Time && seconds > 86_400 {
-                return None;
-            }
-            let shared = (1..=60).rev().find(|n| seconds % n == 0 && 60 % n == 0)?;
-            // The scene row holds the step as a float, which is exact up to 2^24.
-            (seconds > shared).then(|| i64::from(seconds / shared).min(1 << 24))
+        PropId::Step => {
+            let supported = if cfg!(exact_native) {
+                kind != Kind::Date
+            } else {
+                cfg!(feature = "form-controls") && matches!(kind, Kind::Date | Kind::Time)
+            };
+            supported.then(|| step_units(kind, text)).flatten()
         }
-        PropId::Step => None,
         _ => time_units(kind, text),
     })
+}
+
+/// The days between the dates that a `step` allows, or the minutes between the times. `None`
+/// allows each one.
+#[cfg(any(
+    not(exact_core_product),
+    exact_date_input,
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
+pub(crate) fn step_units(kind: Kind, text: &str) -> Option<i64> {
+    let step = text.parse::<u32>().ok()?;
+    if kind == Kind::Date {
+        return (step > 1).then_some(step.into());
+    }
+    // A time has no step above one day.
+    if kind == Kind::Time && step > 86_400 {
+        return None;
+    }
+    // The whole minutes among steps of 90 seconds are 3 minutes apart.
+    let shared = (1..=60).rev().find(|n| step % n == 0 && 60 % n == 0)?;
+    // A scene row holds the step as a float, which is exact up to 2^24.
+    (step > shared).then(|| i64::from(step / shared).min(1 << 24))
 }
 
 /// Minutes in a day.

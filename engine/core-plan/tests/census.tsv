@@ -1,11 +1,12 @@
-apps	103
-plans	122
+apps	104
+plans	123
 fixtures	16
 plan	apple-alerts	app	0	0
 default	plan	apple-appearance	app	3	3	style.scroll_margin_left=1 style.scroll_padding_left=1 style.scroll_padding_right=1
 appkit	plan	apple-appearance	app	0	0
 plan	apple-fields	app	0	0
 plan	apple-gestures	app	0	0
+plan	apple-gestures/review	app	0	0
 default	plan	apple-images	app	1	1	handlers.event.error=1
 appkit	plan	apple-images	app	0	0
 plan	apple-list	app	0	0
@@ -222,22 +223,22 @@ used	handlers.event.longpress	1
 used	handlers.event.message	21
 used	handlers.event.navigate	13
 used	handlers.event.panrelease	1
-used	handlers.event.press	1004
+used	handlers.event.press	1005
 used	handlers.event.ratechange	2
 used	handlers.event.reachend	6
 used	handlers.event.reorderdrop	4
 used	handlers.event.scroll	3
 used	handlers.event.submit	8
-used	handlers.event.swipeleft	2
-used	handlers.event.swiperight	1
+used	handlers.event.swipeleft	3
+used	handlers.event.swiperight	2
 used	handlers.event.timeupdate	2
 used	handlers.event.transformrelease	1
-used	header.app_id	117
+used	header.app_id	118
 used	header.locale	1
 used	header.router	49
 used	header.snapshot_entry	3
 used	header.snapshot_refresh	1
-used	header.surface	122
+used	header.surface	123
 used	layout.image-paint-order	57
 used	layout.positioned-paint-order	85
 used	modules.request	1
@@ -252,7 +253,7 @@ used	mutations.then	18
 used	navigation.tab-panel	4
 used	node.Audio	1
 used	node.Canvas	12
-used	node.Control	713
+used	node.Control	714
 used	node.Head	18
 used	node.Image	65
 used	node.List	29
@@ -263,20 +264,20 @@ used	node.Svg	37
 used	node.SvgCircle	9
 used	node.SvgPath	48
 used	node.SvgRect	2
-used	node.Text	2942
+used	node.Text	2945
 used	node.TextInput	103
 used	node.Video	2
-used	node.View	1693
+used	node.View	1695
 used	node.WebView	2
 used	nodes.arm	4807
 used	nodes.surface	12
 used	opcode.Add	522
 used	opcode.BindLocal	3755
-used	opcode.Bool	1283
+used	opcode.Bool	1284
 used	opcode.Call	3786
 used	opcode.CappedResource	1
 used	opcode.Command	392
-used	opcode.Concat	2545
+used	opcode.Concat	2546
 used	opcode.Div	468
 used	opcode.DropLocal	4919
 used	opcode.Eq	1497
@@ -290,8 +291,8 @@ used	opcode.Filter	137
 used	opcode.Ge	72
 used	opcode.Gt	183
 used	opcode.HasMoreResource	2
-used	opcode.Jump	4121
-used	opcode.JumpIfFalse	3185
+used	opcode.Jump	4123
+used	opcode.JumpIfFalse	3187
 used	opcode.JumpIfNone	936
 used	opcode.Le	133
 used	opcode.List	319
@@ -300,19 +301,19 @@ used	opcode.LoadDerive	3304
 used	opcode.LoadIndex	112
 used	opcode.LoadItem	1610
 used	opcode.LoadLocal	6889
-used	opcode.LoadParam	739
+used	opcode.LoadParam	740
 used	opcode.LoadResource	877
-used	opcode.LoadSlot	3024
+used	opcode.LoadSlot	3028
 used	opcode.Lt	121
 used	opcode.Map	113
 used	opcode.MoreResource	2
 used	opcode.Mul	433
-used	opcode.NativeProps	49
+used	opcode.NativeProps	50
 used	opcode.Ne	391
 used	opcode.Neg	160
 used	opcode.None	742
-used	opcode.Not	865
-used	opcode.Number	13362
+used	opcode.Not	866
+used	opcode.Number	13363
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	25
 used	opcode.PendingResource	100
@@ -321,17 +322,17 @@ used	opcode.Record	332
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	37970
+used	opcode.Return	37990
 used	opcode.Send	80
 used	opcode.Some	127
-used	opcode.StoreSlot	2209
-used	opcode.Str	27626
+used	opcode.StoreSlot	2211
+used	opcode.Str	27645
 used	opcode.Sub	432
 used	opcode.Unit	917
 used	opcode.Unwrap	936
-used	pool.code	278027
+used	pool.code	278215
 used	pool.data	834
-used	pool.strings	14054
+used	pool.strings	14080
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -344,7 +345,7 @@ used	prop.accessibilityKeyShortcuts	80
 used	prop.accessibilityLabel	387
 used	prop.accessibilityLive	1
 used	prop.accessibilityPressed	47
-used	prop.accessibilityRole	1378
+used	prop.accessibilityRole	1379
 used	prop.accessibilitySelected	15
 used	prop.alertPart	24
 used	prop.autocapitalize	2
@@ -359,7 +360,7 @@ used	prop.command	33
 used	prop.commandfor	33
 used	prop.contextPopover	3
 used	prop.d	48
-used	prop.dataset	33
+used	prop.dataset	34
 used	prop.datetime	8
 used	prop.defaultSurface	2
 used	prop.destructive	6
@@ -436,14 +437,14 @@ used	prop.step	2
 used	prop.systemBarsHidden	2
 used	prop.tabBarMinimize	1
 used	prop.tabIndex	19
-used	prop.testId	2696
-used	prop.text	2933
+used	prop.testId	2697
+used	prop.text	2936
 used	prop.textReplacement	2
 used	prop.timeFormat	8
 used	prop.title	2
 used	prop.toolbarPlacement	1
 used	prop.transferText	1
-used	prop.type	722
+used	prop.type	723
 used	prop.value	93
 used	prop.viewBox	37
 used	prop.viewportFit	7
@@ -491,7 +492,7 @@ used	send.scheduled	31
 used	send.sources	44
 used	send.startActivity	2
 used	send.updateActivity	1
-used	slots.init	602
+used	slots.init	604
 used	slots.late	1
 used	slots.owner	73
 used	stdlib.at	190
@@ -540,11 +541,11 @@ used	stdlib.toString	1525
 used	stdlib.toUpperCase	2
 used	stdlib.top	79
 used	stdlib.trim	49
-used	style-binding.implied	7090
+used	style-binding.implied	7095
 used	style.accent_color	1
 used	style.align_items	504
 used	style.align_self	44
-used	style.appearance	1081
+used	style.appearance	1082
 used	style.aspect_ratio	5
 used	style.background_color	570
 used	style.border_color_bottom	104
@@ -565,7 +566,7 @@ used	style.border_width_right	109
 used	style.border_width_top	114
 used	style.bottom	117
 used	style.box_shadow	1
-used	style.box_sizing	899
+used	style.box_sizing	900
 used	style.color_scheme	3
 used	style.column_gap	678
 used	style.contain_intrinsic_height	1
@@ -574,10 +575,10 @@ used	style.corner_shape	12
 used	style.cx	7
 used	style.cy	7
 used	style.direction	2
-used	style.display	2358
+used	style.display	2360
 used	style.fill	36
 used	style.flex_basis	363
-used	style.flex_direction	1434
+used	style.flex_direction	1435
 used	style.flex_grow	395
 used	style.flex_shrink	489
 used	style.flex_wrap	35
@@ -588,7 +589,7 @@ used	style.font_variant_numeric	72
 used	style.font_weight	735
 used	style.glass_tint	1
 used	style.grid_template_columns	4
-used	style.height	745
+used	style.height	746
 used	style.hyphens	26
 used	style.justify_content	279
 used	style.left	153
@@ -649,17 +650,17 @@ used	style.translate	2
 used	style.translate_percent	2
 used	style.translate_z	2
 used	style.white_space	84
-used	style.width	685
+used	style.width	686
 used	style.x	2
 used	style.y	2
 used	style.z_index	5
 used	surfaces.mode.named	5
 used	surfaces.mode.positional	7
-used	table.actions	849
+used	table.actions	851
 used	table.activity_slots	16
-used	table.args	899
+used	table.args	901
 used	table.arms	1835
-used	table.bindings	32648
+used	table.bindings	32662
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
@@ -670,7 +671,7 @@ used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	2
 used	table.fields	1692
-used	table.handlers	1221
+used	table.handlers	1224
 used	table.hatches	6
 used	table.icons	8
 used	table.list_maxima	155
@@ -679,8 +680,8 @@ used	table.modules	28
 used	table.mutation_failures	3
 used	table.mutation_refreshes	16
 used	table.mutations	46
-used	table.nodes	6203
-used	table.params	311
+used	table.nodes	6209
+used	table.params	312
 used	table.query_params	5
 used	table.redirects	2
 used	table.regions	1034
@@ -691,19 +692,19 @@ used	table.route_sheet_options	2
 used	table.route_sheet_sizes	3
 used	table.route_splits	1
 used	table.routes	230
-used	table.slots	602
+used	table.slots	604
 used	table.source_params	160
 used	table.sources	174
-used	table.stack_members	976
-used	table.stacks	976
+used	table.stack_members	984
+used	table.stacks	984
 used	table.surface_args	31
 used	table.surfaces	12
 used	table.texts	5
 used	table.theme	8
 used	table.timers	19
-used	table.types	1168
+used	table.types	1170
 used	table.views	14
-used	table.writes	1854
+used	table.writes	1856
 used	timers.change	7
 used	timers.frame	2
 used	timers.gate	15
@@ -712,12 +713,12 @@ used	timers.interval_ms	10
 used	timers.key	13
 used	timers.keyed	13
 used	timers.once	14
-used	types.kind.bool	59
+used	types.kind.bool	60
 used	types.kind.list	246
 used	types.kind.number	92
 used	types.kind.option	108
 used	types.kind.record	544
-used	types.kind.string	115
+used	types.kind.string	116
 used	types.kind.unit	4
 native	used	value.prop.href	2
 native	missing	node.Head	9	18
