@@ -184,17 +184,21 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
     worker.join().unwrap().unwrap();
 }
 
+/// Notes with a greeting in the languages of `TABLES`.
+fn translated() -> fixture::Notebook {
+    let greeting = "    column gap=8:\n      button t(\"greeting\", name=\"Exact\")\n";
+    let source = fixture::NOTES.replacen("    column gap=8:\n", greeting, 1);
+    let manifest = include_str!("../../../../apps/notes/release/app.json");
+    fixture::notebook_with(&source, manifest, crate::desktop::language::tests::TABLES).unwrap()
+}
+
 /// Signing in opens a second engine, which takes the same languages as the page outside.
 #[test]
 fn an_account_opens_in_the_second_language() {
-    use crate::desktop::language::tests::{abroad, TABLES};
-    abroad(
+    crate::desktop::language::tests::abroad(
         "account::tests::an_account_opens_in_the_second_language",
         || {
-            let greeting = "    column gap=8:\n      button t(\"greeting\", name=\"Exact\")\n";
-            let source = fixture::NOTES.replacen("    column gap=8:\n", greeting, 1);
-            let manifest = include_str!("../../../../apps/notes/release/app.json");
-            let fixture = fixture::notebook_with(&source, manifest, TABLES).unwrap();
+            let fixture = translated();
             let config = fixture.config;
             let (channels, mut pages) = origin::tests::channels(
                 Default::default(),
@@ -1048,9 +1052,18 @@ fn seeded_account_script_restarts_for_the_same_login_and_keeps_the_saved_note() 
     });
 }
 
+/// A retry opens the partition, or the page outside once the person has signed out in another
+/// window. Both take the person's languages.
 #[test]
 fn seeded_retry_only_opens_the_refused_partition_after_release() {
-    let fixture = fixture::notebook(fixture::NOTES).unwrap();
+    crate::desktop::language::tests::abroad(
+        "account::tests::seeded_retry_only_opens_the_refused_partition_after_release",
+        retry_after_release,
+    );
+}
+
+fn retry_after_release() {
+    let fixture = translated();
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
     let launch = |authorize: Authorize, dev: bool| {
         let cfg = &fixture.config;
@@ -1112,7 +1125,7 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
     let (_input, _pages, development) = launch(no_login.clone(), true);
     assert!(development().unwrap_err().contains("cannot open"));
 
-    let (other, mut pages, retrying) = launch(no_login, false);
+    let (other, mut pages, retrying) = launch(no_login.clone(), false);
     let prompt = |pages: &mut Pages| {
         let frame = page(pages);
         assert!(frame.controls.is_empty());
@@ -1133,6 +1146,19 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
     other.send(Action::Retry(next)).unwrap();
     let restored = wait_for(&other, &mut pages, |f| target(f, "first").is_some());
     assert_eq!(restored.size, (510, 470));
+    assert!(target(&restored, "Hallo, Exact").is_some());
+
+    let (late, mut refused, leaving) = launch(no_login, false);
+    let id = prompt(&mut refused);
+    other.send(Action::Presented(restored.receipt.id)).unwrap();
+    let sign_out = Action::Press(target(&restored, "Sign out").unwrap());
+    other.send(sign_out).unwrap();
+    wait_for(&other, &mut pages, |f| target(f, "Sign in").is_some());
+    late.send(Action::Retry(id)).unwrap();
+    let outside = wait_for(&late, &mut refused, |f| target(f, "Sign in").is_some());
+    assert!(target(&outside, "Hallo, Exact").is_some());
+    late.send(Action::End).unwrap();
+    leaving().unwrap();
     other.send(Action::End).unwrap();
     retrying().unwrap();
 }

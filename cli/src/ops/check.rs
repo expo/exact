@@ -636,7 +636,8 @@ fn check_report(
             let ctx = admit::AdmissionContext {
                 plan: &plan,
                 map: &map,
-                cwd: &request.cwd,
+                // The loop below reads the files of these findings from the app's folder.
+                cwd: map.compiled_app_root(),
                 host,
             };
             target_findings.extend(admit::untold_languages(&ctx, app));

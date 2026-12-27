@@ -364,7 +364,8 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         if let Action::Retry(id) = action {
             if id == self.prompt {
                 if let Some(generation) = self.retry_generation.take() {
-                    self.door.retry_start(generation);
+                    // The door may open the page outside before it returns.
+                    launching_with(launch(&self.wall), || self.door.retry_start(generation));
                     return self.settle();
                 }
             }

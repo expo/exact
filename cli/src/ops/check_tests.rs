@@ -431,6 +431,12 @@ fn a_translated_collection_is_warned_where_it_cannot_follow_the_person() {
             if *warned {
                 assert!(findings.starts_with("strings/"), "{sample}: {findings}");
                 assert!(findings.contains("`setLocale` works there"), "{findings}");
+                // The warning names a file that exists wherever the check runs.
+                let parent = app.path().parent().unwrap();
+                let path = app.path().join("app.contract").display().to_string();
+                let out = crate::run(&["check".into(), host.to_string(), path], parent);
+                let file = &out.findings[0].range.as_ref().unwrap().file;
+                assert!(parent.join(file).is_file(), "{file}");
             } else {
                 assert_eq!(findings, "", "{sample} on {host}");
             }
