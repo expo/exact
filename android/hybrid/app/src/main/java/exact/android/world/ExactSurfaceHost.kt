@@ -2,6 +2,8 @@ package exact.android
 
 import android.app.Activity
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -55,6 +57,15 @@ abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(conte
             value?.dirty()
             invalidate()
         }
+
+    override fun onFocusChanged(gained: Boolean, direction: Int, from: Rect?) {
+        super.onFocusChanged(gained, direction, from)
+        if (!gained) surface?.input?.releaseKeys()
+    }
+
+    internal fun cancelSurface() = surface?.input?.cancel()
+
+    internal fun recheckSurface() = surface?.input?.recheck()
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
         surface?.input?.wheel(event) == true || super.dispatchGenericMotionEvent(event)
@@ -403,7 +414,10 @@ internal class ExactWorldHost {
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) mounted?.view?.input?.cancel()
+        if (!hasFocus) mounted?.view?.input?.run {
+            cancel()
+            releaseKeys()
+        }
         focused = hasFocus
         mounted?.surface?.onWindowFocusChanged(hasFocus)
     }
@@ -478,6 +492,8 @@ internal class SurfaceInput(
 
     private val fingers = arrayOfNulls<Finger>(16)
     private val path = longArrayOf(row.node.toLong())
+    /** The keys whose press the surface heard. */
+    private val held = ArrayList<KeyEvent>()
     private var captured = false
     private var watching = false
     private var focused = false
@@ -495,8 +511,34 @@ internal class SurfaceInput(
         return floatArrayOf(Double.fromBits(point[1]).toFloat(), Double.fromBits(point[2]).toFloat())
     }
 
-    fun key(event: KeyEvent): Boolean =
-        focused && page.isFocused && live() && surface.dispatchKeyEvent(event)
+    /** A press goes to the surface that has the focus. Its release follows it, once. */
+    fun key(event: KeyEvent): Boolean {
+        val at = held.indexOfFirst { it.keyCode == event.keyCode && it.deviceId == event.deviceId }
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            if (at < 0) return false
+            held.removeAt(at)
+            return surface.dispatchKeyEvent(event)
+        }
+        if (!focused || !page.isFocused || !live() || !surface.dispatchKeyEvent(event)) return false
+        if (at < 0) held.add(event)
+        return true
+    }
+
+    /** Something else takes the keys now. */
+    fun releaseKeys() {
+        val now = SystemClock.uptimeMillis()
+        for (key in held) {
+            surface.dispatchKeyEvent(KeyEvent.changeAction(KeyEvent.changeTimeRepeat(key, now, 0), KeyEvent.ACTION_UP))
+        }
+        held.clear()
+    }
+
+    /** The page changed, and can cover the canvas. */
+    fun recheck() {
+        if (live()) return
+        cancel()
+        releaseKeys()
+    }
 
     fun wheel(event: MotionEvent): Boolean {
         if (event.actionMasked != MotionEvent.ACTION_SCROLL || !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) ||
@@ -514,23 +556,27 @@ internal class SurfaceInput(
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             cancel()
-            focused = false
-            if (!live()) return false
-            val hit = hits(event)
-            if (hit.topId != row.node) return false
-            focused = page.requestFocus()
+            captured = false
+            if (ExactPredictiveBack.ENABLED && page.predictiveBackTakes(event)) return false
+            val hit = if (live()) hits(event).takeIf { it.topId == row.node } else null
+            focused = hit != null && page.requestFocus()
+            if (hit == null) {
+                releaseKeys()
+                return false
+            }
             captured = true
+            ended = false
             watching = row.pans != 0 && hit.scrollId != 0
+            if (watching) page.handleTouch(event, hit.scrolling())
         }
         if (!captured) return false
-        if (!live() || action == MotionEvent.ACTION_CANCEL) {
-            if (watching) event.dispatchCancel { page.handleTouch(it, null) }
-            cancel()
-            return true
-        }
-        if (watching) {
+        if (action == MotionEvent.ACTION_CANCEL || !live()) cancel()
+        if (watching && action != MotionEvent.ACTION_DOWN) {
             page.handleTouch(event, null)
             if (page.draggingScroll) {
+                // The page hears the rest of the touch.
+                watching = false
+                captured = false
                 cancel()
                 return true
             }
@@ -544,13 +590,23 @@ internal class SurfaceInput(
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(event, event.actionIndex)
             }
-            if (watching && pinching) {
-                event.dispatchCancel { page.handleTouch(it, null) }
-                watching = false
-            }
         }
-        if (action == MotionEvent.ACTION_UP) cancel()
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            watching = false
+            captured = false
+            cancel()
+        }
         return true
+    }
+
+    /** The scroller that watched this touch forgets it. */
+    private fun unwatch() {
+        if (!watching) return
+        watching = false
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        page.handleTouch(event, null)
+        event.recycle()
     }
 
     private fun down(event: MotionEvent, index: Int) {
@@ -590,6 +646,7 @@ internal class SurfaceInput(
         if (!pinching && span > 0 && abs(next - span) * page.density > page.touchSlop) {
             pointers(MotionEvent.ACTION_CANCEL)
             pinching = true
+            unwatch()
             pinch(MotionEvent.ACTION_DOWN, 1f)
         }
         if (pinching) {
@@ -624,12 +681,12 @@ internal class SurfaceInput(
         span = distance()
     }
 
+    /** Ends the contacts. Neither the surface nor the page hears the rest of a touch that is still down. */
     fun cancel() {
+        unwatch()
         if (pinching) pinch(MotionEvent.ACTION_CANCEL, 1f) else pointers(MotionEvent.ACTION_CANCEL)
         fingers.fill(null)
-        captured = false
-        watching = false
         pinching = false
-        ended = false
+        ended = true
     }
 }

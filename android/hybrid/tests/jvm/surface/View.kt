@@ -1,7 +1,13 @@
 package android.view
 
-class KeyEvent {
-    companion object { const val META_SHIFT_ON = 1 }
+class KeyEvent(val action: Int, val keyCode: Int, val deviceId: Int = 1) {
+    companion object {
+        const val META_SHIFT_ON = 1
+        const val ACTION_DOWN = 0
+        const val ACTION_UP = 1
+        fun changeAction(event: KeyEvent, action: Int) = KeyEvent(action, event.keyCode, event.deviceId)
+        fun changeTimeRepeat(event: KeyEvent, time: Long, repeat: Int) = event
+    }
 }
 
 class InputDevice {
@@ -27,8 +33,10 @@ class MotionEvent(val actionMasked: Int, vararg val points: Pair<Int, Float>) {
     fun getHistoricalX(i: Int, j: Int): Float = error("no history")
     fun getHistoricalY(i: Int, j: Int): Float = error("no history")
     fun getAxisValue(axis: Int) = if (axis == AXIS_VSCROLL) 1f else 0f
+    fun recycle() {}
     fun isFromSource(source: Int) = true
     companion object {
+        fun obtain(down: Long, now: Long, action: Int, x: Float, y: Float, meta: Int) = MotionEvent(action, 0 to x)
         const val ACTION_DOWN = 0
         const val ACTION_UP = 1
         const val ACTION_MOVE = 2
@@ -48,6 +56,11 @@ open class View(val context: android.content.Context) {
     fun setOnTouchListener(next: OnTouchListener?) { listener = next }
     open fun dispatchGenericMotionEvent(event: MotionEvent) = false
     var isFocused = false
+    protected open fun onFocusChanged(gained: Boolean, direction: Int, from: android.graphics.Rect?) {}
+    fun clearFocus() {
+        isFocused = false
+        onFocusChanged(false, 0, null)
+    }
     fun requestFocus(): Boolean {
         isFocused = true
         return true

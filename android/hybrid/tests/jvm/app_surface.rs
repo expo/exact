@@ -4,8 +4,19 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 48] = [
-    ("page_key", "focused && page.isFocused", "page.isFocused"),
+const SEEDS: [(&str, &str, &str); 59] = [
+    ("page_key", "!focused || !page.isFocused", "!page.isFocused"),
+    ("back_touch", "page.predictiveBackTakes(event)", "false"),
+    ("page_hears_all", "page.handleTouch(event, hit.scrolling())", "page.handleTouch(event, null)"),
+    ("page_keeps_scroll", "    fun cancel() {\n        unwatch()\n", "    fun cancel() {\n"),
+    ("pinch_keeps_scroll", "            unwatch()\n            pinch", "            pinch"),
+    ("contact_returns", "        ended = true\n    }\n}", "    }\n}"),
+    ("pause_keeps_contact", "        mounted?.view?.input?.cancel()\n        resumed", "        resumed"),
+    ("covered_key", "        cancel()\n        releaseKeys()\n    }\n\n", "        cancel()\n    }\n\n"),
+    ("press_keeps_key", "                releaseKeys()\n                return false", "                return false"),
+    ("field_keeps_key", "if (!gained) surface?.input?.releaseKeys()", "Unit"),
+    ("window_keeps_key", "            cancel()\n            releaseKeys()\n", "            cancel()\n"),
+    ("released_twice", "        held.clear()\n", ""),
     ("index_as_id", "event.findPointerIndex(finger.id)", "0"),
     ("window_point", "x / page.density, y / page.density", "x, y"),
     ("scroll_keeps_contact", "if (page.draggingScroll)", "if (false)"),
@@ -152,7 +163,8 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
         .args(
             [
-                "Access", "Android", "Context", "Graphics", "Layout", "Log", "Surface", "View",
+                "Access", "Android", "Clock", "Context", "Graphics", "Layout", "Log", "Surface",
+                "View",
             ]
             .map(|n| doubles.join(format!("{n}.kt"))),
         );

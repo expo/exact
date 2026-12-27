@@ -141,6 +141,13 @@ internal class CanvasHitResult(
         return pickCanvasScrollAxisLock(scene, ids, ids[0], dx, dy)
     }
 
+    /** The same point for its scrollers alone. */
+    fun scrolling() = CanvasHitResult(rootOverride).also {
+        it.candidates.addAll(candidates)
+        it.scrollables.addAll(scrollables)
+        it.scrollId = scrollId
+    }
+
     fun gestureChain(): IntArray =
         if (gestures.isEmpty()) SceneNode.EMPTY_INTS else IntArray(gestures.size) { gestures[it] }
 

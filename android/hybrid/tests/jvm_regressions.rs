@@ -406,6 +406,35 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg("exact.android.MarkdownLabelsTest"),
         "java MarkdownLabelsTest",
     );
+    // The real canvas with the input of a surface, whose native half records what it hears.
+    let touch_classes = stage.0.join("touch-classes");
+    let touch_cp = [
+        &touch_classes,
+        &gesture_classes,
+        &surface_classes,
+        &android_jar,
+        &shell_classes,
+        &stdlib,
+    ];
+    let tests = root.join("android/hybrid/tests/jvm");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths(&touch_cp[1..]).unwrap())
+            .arg(format!("-Xfriend-paths={}", surface_classes.display()))
+            .arg(tests.join("surface/Surface.kt"))
+            .arg(tests.join("SurfaceTouchTest.kt"))
+            .arg("-d")
+            .arg(&touch_classes),
+        "kotlinc SurfaceTouchTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths(touch_cp).unwrap())
+            .arg("exact.android.SurfaceTouchTest"),
+        "java SurfaceTouchTest",
+    );
     run_checked(
         // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
         jdk.command("java")

@@ -329,12 +329,7 @@ class SurfaceHostTest {
 
     fun theCanvasKeepsContactsUntilThePageTakesThem() {
         shows(row(4, "meter", ""))
-        val key = android.view.KeyEvent()
-        check(!host.dispatchKeyEvent(key))
-        fun touch(action: Int, vararg points: Pair<Int, Float>) =
-            page.listener!!.onTouch(page, android.view.MotionEvent(action, *points))
         check(touch(0, 8 to 40f))
-        check(host.dispatchKeyEvent(key))
         touch(5, 8 to 40f, 3 to 80f)
         touch(6, 8 to 40f, 3 to 80f)
         touch(2, 3 to 100f)
@@ -351,13 +346,88 @@ class SurfaceHostTest {
         expect("wheel 10.0 -40.0", events.last())
         page.topId = 7
         check(!touch(0, 1 to 40f))
-        check(!host.dispatchKeyEvent(key))
         page.topId = 4
+        expect(emptyList<Int>(), page.heard)
         shows(ShownSurface(4, 2, "meter", byteArrayOf(), 1))
         touch(0, 5 to 40f)
         touch(2, 5 to 80f)
         expect(listOf("0/0 10.0,25.0", "3/0 10.0,25.0"), mounted().events)
+        check(!touch(2, 5 to 90f)) { "the scroller lost its touch" }
+        expect(listOf(0, 2), page.heard)
+        page.heard.clear()
+        touch(0, 5 to 40f)
+        touch(5, 5 to 40f, 6 to 60f)
+        touch(2, 5 to 40f, 6 to 79f)
+        touch(1, 5 to 40f)
+        expect(listOf(0, 5, 2, 3), page.heard)
     }
+
+    /** A back gesture, a page or dialog over the canvas, a pause and another window end the touch once. */
+    fun whatTakesTheTouchCancelsItOnce() {
+        shows(ShownSurface(4, 1, "meter", byteArrayOf(), 1))
+        val events = mounted().events
+        fun ends(name: String, by: () -> Unit) {
+            events.clear()
+            page.heard.clear()
+            touch(0, 5 to 40f)
+            by()
+            check(touch(2, 5 to 60f) && touch(5, 5 to 60f, 6 to 70f) && touch(1, 5 to 60f)) { name }
+            check(events == listOf("0/0 10.0,25.0", "3/0 10.0,25.0")) { "$name: $events" }
+            check(page.heard == listOf(0, 3)) { "$name: the page heard ${page.heard}" }
+        }
+        ends("the page takes it") { page.cancelSurface() }
+        ends("a page covers it") {
+            page.scene.covered = true
+            page.recheckSurface()
+            page.scene.covered = false
+        }
+        ends("a pause") { host.onPause() }
+        ends("another window") { host.onWindowFocusChanged(false) }
+        events.clear()
+        page.goingBack = true
+        check(!touch(0, 5 to 40f) && !touch(2, 5 to 60f))
+        page.goingBack = false
+        check(!touch(1, 5 to 60f))
+        expect(emptyList<String>(), events)
+    }
+
+    fun aHeldKeyIsReleasedOnce() {
+        shows(row(4, "meter", ""))
+        val events = mounted().events
+        fun key(action: Int, code: Int = 29) = host.dispatchKeyEvent(android.view.KeyEvent(action, code))
+        check(!key(0) && !key(1))
+        touch(0, 8 to 40f)
+        touch(1, 8 to 40f)
+        events.clear()
+        check(!key(0, ExactAppSurface.UNCLAIMED) && !key(1, ExactAppSurface.UNCLAIMED))
+        check(key(0) && key(0) && key(1) && !key(1))
+        expect(listOf("key 0 29", "key 0 29", "key 1 29"), events)
+        fun leaves(name: String, by: () -> Unit) {
+            touch(0, 8 to 40f)
+            touch(1, 8 to 40f)
+            events.clear()
+            check(key(0)) { name }
+            by()
+            check(!key(1)) { name }
+            check(events == listOf("key 0 29", "key 1 29")) { "$name: $events" }
+        }
+        leaves("a press elsewhere") {
+            page.topId = 7
+            touch(0, 1 to 40f)
+            check(!key(0))
+            page.topId = 4
+        }
+        leaves("a field") { page.clearFocus() }
+        leaves("another window") { host.onWindowFocusChanged(false) }
+        leaves("a page over it") {
+            page.scene.covered = true
+            page.recheckSurface()
+            page.scene.covered = false
+        }
+    }
+
+    private fun touch(action: Int, vararg points: Pair<Int, Float>) =
+        page.listener!!.onTouch(page, android.view.MotionEvent(action, *points))
 
     private fun expect(expected: Any?, actual: Any?) =
         check(expected == actual) { "expected $expected, got $actual" }
@@ -365,6 +435,8 @@ class SurfaceHostTest {
 
 fun main() {
     SurfaceHostTest().theCanvasKeepsContactsUntilThePageTakesThem()
+    SurfaceHostTest().whatTakesTheTouchCancelsItOnce()
+    SurfaceHostTest().aHeldKeyIsReleasedOnce()
     SurfaceHostTest().onlyTheVisibleMountAnnouncesChangedText()
     SurfaceHostTest().aCachedParentNeverReplaysTheTexture()
     SurfaceHostTest().theSurfaceTracksTheCanvasAndItsClip()

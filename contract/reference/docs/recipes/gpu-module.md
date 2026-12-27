@@ -534,6 +534,8 @@ that `device` makes everything again.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. A press gives it physical keys while the page has focus. The soft keyboard and
   text composition are unavailable. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+- Back, a hidden window, and a page, dialog or sheet over the canvas end each contact with
+  `Cancel`. A key that is down when the focus leaves the surface ends then too.
 - Give the canvas an `aria-label`. TalkBack reads that name and the latest `cx.describe`
   text on one node. While an accessibility service runs, `grid.upload` supplies the
   visible lines. Return its `Next` so the reader can hear changes while the grid rests.

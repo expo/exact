@@ -60,7 +60,7 @@ class ExactAppSurface(activity: Activity, name: String, listener: Listener, priv
     fun pointer(action: Int, slot: Int, x: Float, y: Float) { events.add("$action/$slot $x,$y") }
     fun pinch(action: Int, x: Float, y: Float, scale: Float) { events.add("pinch $action $x $scale") }
     fun wheel(x: Float, y: Float, dx: Float, dy: Float) { events.add("wheel $x $dy") }
-    fun dispatchKeyEvent(event: android.view.KeyEvent) = true
+    fun dispatchKeyEvent(event: android.view.KeyEvent) = event.keyCode != UNCLAIMED && events.add("key ${event.action} ${event.keyCode}")
     val readers = ArrayList<Boolean>()
     fun setReading(value: Boolean) { readers.add(value) }
     var description: String? = null
@@ -79,6 +79,7 @@ class ExactAppSurface(activity: Activity, name: String, listener: Listener, priv
     }
 
     companion object {
+        const val UNCLAIMED = 4
         val opened = ArrayList<ExactAppSurface>()
     }
 }

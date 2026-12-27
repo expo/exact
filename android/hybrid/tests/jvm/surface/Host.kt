@@ -16,17 +16,25 @@ class ExactCanvasView : SurfaceCanvas(android.content.Context()) {
     val touchSlop = 8
     var draggingScroll = false
     var topId = 4
+    /** What the page's own touch pipeline heard. */
+    val heard = ArrayList<Int>()
+    var goingBack = false
+    fun predictiveBackTakes(event: android.view.MotionEvent) = goingBack
     fun hitTest(x: Float, y: Float) = Hit(topId, 2)
     fun restingTransform(id: Int) = Unit
     fun handleTouch(event: android.view.MotionEvent, hit: Hit?) {
-        draggingScroll = event.actionMasked == 2
+        check(if (event.actionMasked == 0) hit?.topId == 0 && hit.scrollId == 2 else hit == null)
+        heard.add(event.actionMasked)
+        draggingScroll = event.actionMasked == 2 && event.x >= 80f
     }
 }
 
-class Hit(val topId: Int, val scrollId: Int)
+class Hit(val topId: Int, val scrollId: Int) {
+    fun scrolling() = Hit(0, scrollId)
+}
+object ExactPredictiveBack { const val ENABLED = true }
 open class MotionOwner
-fun isCanvasTargetLive(scene: Scene, id: Int, generation: Int) = true
-fun android.view.MotionEvent.dispatchCancel(send: (android.view.MotionEvent) -> Unit) = send(android.view.MotionEvent(3))
+fun isCanvasTargetLive(scene: Scene, id: Int, generation: Int) = !scene.covered
 
 fun Scene.tapPositions(path: LongArray, root: Int, x: Float, y: Float, transform: (Int) -> Unit): LongArray {
     check(path.single() == 4L)
@@ -48,6 +56,7 @@ class Access {
 class Scene : CanvasOwner() {
     val nodes = mapOf(4 to SceneNode(4, 1))
     var parent = 2
+    var covered = false
     fun markAncestors(id: Int, into: MutableSet<Int>) {
         check(id == 4)
         into.add(parent)

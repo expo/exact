@@ -118,8 +118,11 @@ A gesture that starts on the canvas is the surface's, also inside a page that sc
 `touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.
 
 On Android, a mounted canvas receives points through the same projection as a local tap. A page
-scroll cancels its contacts on the first move the scroller takes. The frame thread takes up to
-256 queued contact samples, reserving the last 16 slots for releases.
+scroll cancels its contacts on the first move the scroller takes. Until then the scroller alone
+watches the touch, and no element around the canvas is pressed. Back, a hidden window, and a page,
+dialog or sheet over the canvas cancel the contacts too. During a predictive back the surface takes
+no new touch. When the surface loses the focus, its held keys are released once. The frame thread
+takes up to 256 queued contact samples, reserving the last 16 slots for releases.
 
 **D15. The canvas's accessible name is its `aria-label`.** A picture has one value, the newest text of
 `cx.describe`. On iOS a canvas with elements inside it gives those instead, because an element hides

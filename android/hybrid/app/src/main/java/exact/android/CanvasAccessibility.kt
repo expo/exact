@@ -1230,7 +1230,7 @@ internal class CanvasAccessibility(
             depth < MAX_SCENE_DEPTH && node.children.any { id ->
                 val child = scene.nodes[id]
                 child != null && !child.isAxHidden && (
-                    isExposableNode(child) || child.isEditable || child.kind == KIND_NATIVE_VIEW ||
+                    APP_SURFACES && scene.isSurface(child) || isExposableNode(child) || child.isEditable || child.kind == KIND_NATIVE_VIEW ||
                         child.kind == KIND_FRAME || child.kind == KIND_VIDEO ||
                         isNamedGroup(child) || speaksInside(scene, child, depth + 1)
                     )

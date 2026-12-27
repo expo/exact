@@ -246,6 +246,7 @@ class ExactCanvasView(
         reports.discardAuthored(renderRootOverride, capturedScroll)
         if (LAYOUT_PANS) gestures.refreshLayoutPans(downHit)
         if (POINTER_EVENTS) pointers.recheck()
+        if (APP_SURFACES) recheckSurface()
         if (lastGesturesVersion != scene.gesturesVersion) {
             lastGesturesVersion = scene.gesturesVersion
             val hadHandoff = gestures.handoffPointerId >= 0
@@ -320,6 +321,12 @@ class ExactCanvasView(
         if (CONTEXT_MENUS) scene.dropContext(this)
     }
 
+    /** Neither an element nor a GPU surface hears more of the touch. */
+    internal fun takeAwayPointers() {
+        if (POINTER_EVENTS) pointers.takeAway()
+        if (APP_SURFACES) cancelSurface()
+    }
+
     internal fun cancelActiveInteractionForPredictiveBack() {
         if (KEYBOARD_DISMISSAL) scene.keyboardDismissal.dragEnded(0f)
         if (SCROLL_DRAGS) drags?.ended()
@@ -327,7 +334,7 @@ class ExactCanvasView(
         if (PULL_REFRESH) scene.cancelPull(this)
         if (SCROLL_ZOOM) scene.cancelZoomTouch(this)
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
-        if (POINTER_EVENTS) pointers.takeAway()
+        takeAwayPointers()
         cancelActivePress()
         releaseVelocityTracker()
         if (dragging) reportVelocity(0f)
@@ -1506,7 +1513,7 @@ class ExactCanvasView(
     /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
-        if (POINTER_EVENTS && !active) pointers.takeAway()
+        if (!active) takeAwayPointers()
         if (INTEREST && !active) endHint()
         ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
@@ -1516,7 +1523,7 @@ class ExactCanvasView(
         // Go on, before the next draw, with the keyframes that nobody could see.
         if (KEYFRAMES && visibility == VISIBLE) gestures.syncFromScene()
         if (LAYOUT_PANS && visibility != VISIBLE) gestures.cancelLayoutPan(downHit, drain = true)
-        if (POINTER_EVENTS && visibility != VISIBLE) pointers.takeAway()
+        if (visibility != VISIBLE) takeAwayPointers()
         if (INTEREST && visibility != VISIBLE) endHint()
         ax.onSurfaceVisibilityChanged(visibility == VISIBLE)
     }

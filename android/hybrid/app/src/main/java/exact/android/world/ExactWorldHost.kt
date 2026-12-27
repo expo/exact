@@ -178,6 +178,8 @@ internal const val APP_SURFACES = false
 internal typealias CanvasOwner = MotionOwner
 internal fun SceneState.isSurface(node: SceneNode) = false
 typealias SurfaceCanvas = KeyCanvas
+internal fun SurfaceCanvas.cancelSurface() {}
+internal fun SurfaceCanvas.recheckSurface() {}
 internal fun SurfaceCanvas.hasSurface(node: SceneNode) = false
 internal fun SurfaceCanvas.describeSurface(node: SceneNode, info: android.view.accessibility.AccessibilityNodeInfo) {}
 internal fun SurfaceCanvas.hasSurfaceDescendant(id: Int) = false
