@@ -898,9 +898,9 @@ severity = "error"
 title = "An app module failed to compile"
 rule = """
 The platform compiler found an error in the app's Swift, Kotlin or Rust
-source. Correct the code at the reported line in `modules/` and run the
-command again. For a missing method, check the receiver's type and the
-method name and arguments.
+source or a local Rust dependency. Correct the code at the reported line
+and run the command again. For a missing method, check the receiver's type
+and the method name and arguments.
 """
 
 [[diagnostic]]

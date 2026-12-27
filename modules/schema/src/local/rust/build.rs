@@ -143,17 +143,8 @@ impl Provider {
             _ => format!("cannot run Rust: {e}"),
         })?;
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut errors = Vec::new();
-        for record in records(&stdout, "compiler-message") {
-            let message = &record["message"];
-            if let Some(error) = self.compiler_error(message) {
-                errors.push(error);
-            } else if let Some(rendered) = message["rendered"].as_str() {
-                eprint!("{rendered}");
-            }
-        }
-        if !errors.is_empty() {
-            return Err(errors.join("\n"));
+        if let Some(errors) = compiler_errors(&stdout, |name| self.source(name)) {
+            return Err(errors);
         }
         if !output.status.success() {
             return Err(format!(
@@ -163,26 +154,14 @@ impl Provider {
         Ok(stdout.into_owned())
     }
 
-    /// Use the same source position as Swift and Kotlin. Undo the path remapping
-    /// when the provider and its dependencies share a folder above the app.
-    fn compiler_error(&self, message: &Value) -> Option<String> {
-        if message["level"] != "error" {
-            return None;
-        }
-        let span = message["spans"]
-            .as_array()?
-            .iter()
-            .find(|s| s["is_primary"] == true)?;
-        let name = Path::new(span["file_name"].as_str()?);
+    /// Undo the remap shared by the app and its path dependencies. Generated
+    /// files and downloaded crates are absent from the provider's inputs.
+    pub(in crate::local) fn source(&self, name: &str) -> Option<PathBuf> {
         let root = home(&self.directory, &self.inputs).ok()?;
-        let file = root.join(name);
-        let file = file.strip_prefix(self.app()).unwrap_or(name);
-        let (line, column) = (&span["line_start"], &span["column_start"]);
-        let detail = message["message"].as_str()?;
-        Some(format!(
-            "{}:{line}:{column}: error: {detail}",
-            file.display()
-        ))
+        let file = root.join(name.trim_start_matches(['/', '\\']).replace('\\', "/"));
+        self.inputs
+            .contains(&file)
+            .then(|| file.strip_prefix(self.app()).unwrap_or(&file).to_owned())
     }
 
     /// The flags that keep the developer's folders out of the app, where `rust` is the folder of
@@ -305,6 +284,33 @@ impl Provider {
         }
         Ok(())
     }
+}
+
+/// Keep rustc's report on stderr and return the errors whose primary span
+/// the builder can trace to an app source.
+pub fn compiler_errors(messages: &str, source: impl Fn(&str) -> Option<PathBuf>) -> Option<String> {
+    let mut errors = Vec::new();
+    for record in records(messages, "compiler-message") {
+        let message = &record["message"];
+        if let Some(rendered) = message["rendered"].as_str() {
+            eprint!("{rendered}");
+        }
+        if message["level"] != "error" {
+            continue;
+        }
+        let spans = message["spans"].as_array().into_iter().flatten();
+        for span in spans.filter(|s| s["is_primary"] == true) {
+            if let Some(file) = span["file_name"].as_str().and_then(&source) {
+                let (line, column) = (&span["line_start"], &span["column_start"]);
+                let detail = message["message"].as_str().unwrap_or_default();
+                errors.push(format!(
+                    "{}:{line}:{column}: error: {detail}",
+                    file.display()
+                ));
+            }
+        }
+    }
+    (!errors.is_empty()).then(|| errors.join("\n"))
 }
 
 /// The rows of Cargo's report that name what it built.

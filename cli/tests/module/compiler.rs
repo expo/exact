@@ -28,6 +28,11 @@ fn missing_method(host: &str, source: &str, text: &str) {
         command.current_dir(root).args([verb, host, "--json"]);
         if verb == "dev" {
             command.arg("--once");
+            if host == "ios" {
+                if let Some(sim) = std::env::var_os("EXACT_SIM") {
+                    command.arg("--sim").arg(sim);
+                }
+            }
         } else if host == "ios" {
             // Select the standalone link in a checkout without a host pack.
             manifest["frame_health"] = serde_json::json!({"mode":"core"});
@@ -40,6 +45,22 @@ fn missing_method(host: &str, source: &str, text: &str) {
         let finding = &envelope["findings"][0];
         assert_eq!(output.status.code(), Some(1), "{verb} {host}: {envelope}");
         assert_eq!(finding["id"], "build.module-error", "{envelope}");
+        assert_eq!(
+            finding["fixes"][0]["action"]["argv"],
+            envelope["receipt"]["argv"]
+        );
+        if host == "android" {
+            let related = finding["related"].as_array().unwrap();
+            assert!(
+                related
+                    .iter()
+                    .any(|r| r["note"].as_str().unwrap().contains("otherMissing")),
+                "{finding}"
+            );
+        }
+        if source == "rust/lib.rs" {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("error[E0599]"));
+        }
         let at = text.find("missingMethod").unwrap();
         let range = exact_diag::Range::in_text(&file, text, at, at);
         assert_eq!(finding["range"], serde_json::json!(range));
@@ -80,7 +101,7 @@ fn android() {
 import exact.android.ExactModuleContext
 
 suspend fun normalize(context: ExactModuleContext, value: String): String =
-    value.missingMethod()
+    value.missingMethod() + value.otherMissing()
 "#,
     );
 }
@@ -125,9 +146,9 @@ fn only_authored_positions_are_module_findings() {
         fs::write(&path, text).unwrap();
         let diagnose = |place: &str| {
             let log = format!("{place}:2:{column}: error: missing method");
-            exact_cli::module_error(&app, &log, ["exact", "build"]).unwrap()
+            exact_cli::module_error(&app, &log, ["exact", "build"])
         };
-        let d = diagnose(reported);
+        let d = diagnose(reported).unwrap();
         assert_eq!(
             d.range,
             Some(exact_diag::Range::in_text(file, text, at, at))
@@ -135,8 +156,35 @@ fn only_authored_positions_are_module_findings() {
         let outside = dir.path().join("generated").join(source);
         fs::create_dir_all(outside.parent().unwrap()).unwrap();
         fs::copy(&path, &outside).unwrap();
-        let d = diagnose(outside.to_str().unwrap());
-        assert_eq!(d.id, "cli.internal");
-        assert_eq!(exact_op::Verdict::of(&[d], false).exit_code(), 4);
+        assert!(diagnose(outside.to_str().unwrap()).is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_module_keeps_its_app_path_after_a_generated_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir_all(app.join("modules")).unwrap();
+    fs::create_dir_all(dir.path().join("shared/ios")).unwrap();
+    fs::write(dir.path().join("shared/ios/Reader.swift"), "x.bad()").unwrap();
+    std::os::unix::fs::symlink("../../shared", app.join("modules/reader")).unwrap();
+    let file = "modules/reader/ios/Reader.swift";
+    let log =
+        format!("stamp.module-link: Bindings.swift:1:1: error: generated\n{file}:1:3: error: bad");
+    let d = exact_cli::module_error(&app, &log, ["exact", "dev", "ios"]).unwrap();
+    assert_eq!(d.range.unwrap().file, file);
+}
+
+#[test]
+fn linux_output_prefix_does_not_hide_a_rust_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for file in ["modules/reader/rust/lib.rs", "crates/helper/src/lib.rs"] {
+        fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
+        fs::write(app.join(file), "x.bad()").unwrap();
+        let log = format!("build/output: {file}:1:3: error: bad");
+        let d = exact_cli::module_error(app, &log, ["exact", "build", "linux"]).unwrap();
+        assert_eq!(d.range.unwrap().file, file);
     }
 }

@@ -200,8 +200,19 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
                 .unwrap()
                 .repeat(10);
             let file = root.join("android-stderr");
-            std::fs::write(&file, format!("compiler log\nexact-android-tool: {report}")).unwrap();
-            let long: Value = serde_json::from_slice(&build.output().unwrap().stdout).unwrap();
+            let rust = "error[E0599]: missing method\n --> modules/reader/rust/lib.rs:2:12\n";
+            std::fs::write(
+                &file,
+                format!("warning: host\n{rust}exact-android-tool: {report}"),
+            )
+            .unwrap();
+            let output = build.output().unwrap();
+            let shown = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                shown.contains(rust) && !shown.contains("warning: host"),
+                "{shown}"
+            );
+            let long: Value = serde_json::from_slice(&output.stdout).unwrap();
             assert_eq!(long["findings"][0]["message"], report.trim_end());
             let error =
                 "error[E0599]: no variant named `Image`\n  --> android/hybrid/src/lib.rs:872:15";

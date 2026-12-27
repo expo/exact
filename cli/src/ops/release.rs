@@ -918,8 +918,18 @@ fn build_android(
         if !built.status.success() {
             let diagnostic = String::from_utf8_lossy(&built.stderr);
             // A single module refusal can span every archive in the app.
-            if let Some((_, report)) = diagnostic.split_once("exact-android-tool: ") {
+            if let Some((compiler, report)) = diagnostic.split_once("exact-android-tool: ") {
+                // The same pipe carries warnings from building the Android host.
+                for line in compiler
+                    .split_inclusive('\n')
+                    .skip_while(|line| !build_log::starts(line, "error"))
+                {
+                    eprint!("{line}");
+                }
                 return Err(report.trim_end().into());
+            }
+            if let Some(d) = crate::module_error(app, &diagnostic, &request.argv) {
+                return Ok(Outcome::refused(vec![d]));
             }
             return Err(format!(
                 "Android build failed ({}).\n{}",
