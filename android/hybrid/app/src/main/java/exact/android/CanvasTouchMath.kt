@@ -572,6 +572,7 @@ internal fun SceneNode.moveScroll(x: Float, y: Float): Boolean {
 
 internal interface VideoTouch {
     val accessibilityView: android.view.View? get() = null
+    fun drawOverPoster(canvas: Canvas?) {}
     fun hitsBar(fromBottomDp: Float): Boolean
     fun tap()
 }

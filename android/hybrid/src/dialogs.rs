@@ -123,6 +123,10 @@ pub struct DialogTailRow {
     /// For a menu that a finger asked for: `POINT` and two coordinates.
     #[cfg(exact_popover_anchor)]
     pub place: Option<[u32; 3]>,
+    /// What covers the page behind a modal dialog: an ARGB colour, and the bits of the radius of
+    /// a blur in layout units.
+    #[cfg(exact_dialog_backdrop)]
+    pub backdrop: Option<[u32; 2]>,
     pub grabber: u8,
     /// The first page of a modal route's group, or zero for a dialog.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
@@ -521,11 +525,32 @@ fn collect_dialog_message_and_actions(
     (messages.join("\n"), actions)
 }
 
+/// The host's own dimming, for a `::backdrop` with a blur alone (`DEFAULT_SHEET_DIM` in Kotlin).
+#[cfg(exact_dialog_backdrop)]
+const HOST_DIM: u32 = 0x7300_0000;
+
+/// The `::backdrop` of `dialog`, in the colour scheme of that dialog. An alert has the system's.
+#[cfg(exact_dialog_backdrop)]
+fn backdrop(
+    engine: &crate::core_engine::CoreEngine,
+    snapshot: &Snapshot,
+    dialog: u32,
+    dark: bool,
+) -> Option<[u32; 2]> {
+    let (row, _) = snapshot.row::<Dialog>(dialog)?;
+    let backdrop = matches!(row.kind, 1 | 3).then(|| engine.dialog_backdrop(dialog))??;
+    let dark = crate::material::effective_dark(snapshot, dialog, dark, false);
+    let color = backdrop.color.map(|pair| pair[usize::from(dark)]);
+    let color = color.map_or(HOST_DIM, crate::delta::rgba_to_argb);
+    Some([color, backdrop.blur.to_bits()])
+}
+
 fn build_dialog_tail(
     engine: &crate::core_engine::CoreEngine,
     snapshot: &Snapshot,
     state: &DialogHostState,
     test_ids: &std::collections::HashMap<u32, String>,
+    _dark: bool,
 ) -> DialogTail {
     let mut rows: Vec<DialogTailRow> = Vec::with_capacity(state.hidden_roots.len());
     for &id in &state.hidden_roots {
@@ -564,6 +589,8 @@ fn build_dialog_tail(
                 .contains(&id)
                 .then(|| state.place(engine, snapshot, id))
                 .flatten(),
+            #[cfg(exact_dialog_backdrop)]
+            backdrop: backdrop(engine, snapshot, id, _dark),
             grabber: dlg.grabber.min(2) as u8,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root: 0,
@@ -595,6 +622,7 @@ pub(crate) fn encode_dialog_tail(
     snapshot: &Snapshot,
     test_ids: &std::collections::HashMap<u32, String>,
     state: &mut DialogHostState,
+    dark: bool,
 ) {
     let force_emit = std::mem::take(&mut state.pending_tail_sync) || whole;
     if state.hidden_roots.is_empty()
@@ -614,10 +642,18 @@ pub(crate) fn encode_dialog_tail(
         };
         state.projection_dirty |= tail.dialogs.iter().any(turned);
     }
+    // So does a change of the colour scheme with the colour of a backdrop.
+    #[cfg(exact_dialog_backdrop)]
+    if let Some(tail) = &state.last_tail {
+        let recoloured = |row: &DialogTailRow| {
+            row.backdrop.is_some() && row.backdrop != backdrop(engine, snapshot, row.node, dark)
+        };
+        state.projection_dirty |= tail.dialogs.iter().any(recoloured);
+    }
     if !force_emit && !state.projection_dirty && state.last_tail.is_some() {
         return;
     }
-    let tail = build_dialog_tail(engine, snapshot, state, test_ids);
+    let tail = build_dialog_tail(engine, snapshot, state, test_ids, dark);
     state.projection_dirty = false;
     state.reopened.clear();
     if !force_emit && state.last_tail.as_ref() == Some(&tail) {
@@ -651,6 +687,13 @@ pub(crate) fn encode_dialog_tail(
         #[cfg(exact_popover_anchor)]
         for word in row.place.iter().flatten() {
             buf.extend_from_slice(&word.to_le_bytes());
+        }
+        #[cfg(exact_dialog_backdrop)]
+        {
+            buf.push(u8::from(row.backdrop.is_some()));
+            for word in row.backdrop.iter().flatten() {
+                buf.extend_from_slice(&word.to_le_bytes());
+            }
         }
         push_str(buf, &row.title);
         push_str(buf, &row.detents);
@@ -722,6 +765,11 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
             place: match presentation {
                 3 => Some([row.u32().ok()?, row.u32().ok()?, row.u32().ok()?]),
                 _ => None,
+            },
+            #[cfg(exact_dialog_backdrop)]
+            backdrop: match row.u8().ok()? {
+                0 => None,
+                _ => Some([row.u32().ok()?, row.u32().ok()?]),
             },
             title: crate::wire::string(row)?,
             detents: crate::wire::string(row)?,
