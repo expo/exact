@@ -593,6 +593,7 @@ impl Requests {
         table.failed_call = None;
         table.before_data = false;
         table.answers.clear();
+        table.settled.clear();
         self.watch.reload(table.hits.len());
         self.held.clear();
         self.streams.held.clear();

@@ -203,3 +203,22 @@ fn a_browser_test_names_a_module_stream_that_it_cannot_replace() {
         "{found:?}"
     );
 }
+
+#[test]
+#[ignore = "launches a browser"]
+fn a_browser_test_does_not_count_the_calls_of_a_module_stream() {
+    let suite = b"test \"none\":\n  expect sent samples times == 0\ntest \"one\":\n  expect sent samples times == 1\ntest \"argument\":\n  expect sent samples.0 == \"a\"\n";
+    let files: super::super::Files = &[
+        ("app.json", br#"{"app":{"id":"example.test","name":"Test"},"packages":["local/meter"]}"#),
+        ("app.contract", b"use samples from \"local/meter\"\ncomponent App:\n  resource level = samples() as shape string else empty()\n  view:\n    text (pending(level) ? \"waiting\" : \"on\") testId=\"level\"\n"),
+        ("modules/meter/module.contract", b"module:\n  stream samples: string latest-value\n"),
+        ("modules/meter/web/index.mjs", b"export async function* samples() { yield 'a'; }\n"),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run("exact test web", files);
+    let found = |f: &exact_diag::Diagnostic| (f.id.to_string(), f.range.as_ref().unwrap().line);
+    let found: Vec<_> = out.findings.iter().map(found).collect();
+    let unknown = |line| ("verify.incomplete".to_owned(), line);
+    assert_eq!(found, [2, 4, 6].map(unknown), "{:#?}", out.findings);
+    assert!(out.findings[0].message.contains("`samples`"));
+}

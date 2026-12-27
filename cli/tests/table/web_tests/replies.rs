@@ -564,19 +564,39 @@ component App:
       text (failure(told)?.code ?? "none") testId="code"
       button "Code" press=read("code") testId="throwing-code"
       button "Message" press=read("message") testId="throwing-message"
+      for item in ["changing", "empty", "spaced", "accented", "number", "longest", "longer"] key=item:
+        button item press=read(item) testId=item
 "#;
-    let module = br#"export async function ask({kind}) {
+    let module = br#"const codes = {
+  empty: '', spaced: 'too busy', accented: 'occup\u00e9', number: 7,
+  longest: 'x'.repeat(64), longer: 'x'.repeat(65),
+};
+export async function ask({kind}) {
   if (kind === 'coded') throw Object.assign(Error('no'), {code: 'busy'});
+  let reads = 0;
+  if (kind === 'changing') throw {message: 'no', get code() { return reads++ ? 'too busy' : 'busy'; }};
+  if (kind in codes) throw Object.assign(Error('no'), {code: codes[kind]});
   throw {code: 'busy', message: 'no', get [kind]() { throw Error('unreadable'); }};
 }
 "#;
-    let suite = br#"test "codes":
+    let longest = "x".repeat(64);
+    let mut suite = r#"test "codes":
   expect text "code" == "busy"
   tap "throwing-code"
   expect text "code" == "refused"
   tap "throwing-message"
   expect text "code" == "busy"
-"#;
+  tap "throwing-code"
+  tap "changing"
+  expect text "code" == "busy"
+"#
+    .to_owned();
+    // An invalid code is not the app's to compare with. A valid one stands between each two.
+    for kind in ["empty", "spaced", "accented", "number", "longer"] {
+        suite += &format!(
+            "  tap \"longest\"\n  expect text \"code\" == \"{longest}\"\n  tap \"{kind}\"\n  expect text \"code\" == \"refused\"\n"
+        );
+    }
     let files: super::super::Files = &[
         (
             "app.json",
@@ -588,7 +608,7 @@ component App:
             b"module:\n  read ask(kind: string) -> string\n",
         ),
         ("modules/probe/web/index.mjs", module),
-        ("app.test.contract", suite),
+        ("app.test.contract", suite.as_bytes()),
     ];
     let (out, _) = run("exact test web", files);
     assert!(out.findings.is_empty(), "{:#?}", out.findings);
@@ -695,6 +715,53 @@ test "before a reload":
         assert_eq!(hostless, web);
         assert!(!web.concat().contains("private"), "{web:?}");
     }
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn a_reply_before_a_reload_does_not_explain_a_later_answer() {
+    let app = br#"type Row = { size: number }
+component App:
+  state kind = "none"
+  resource row = measure(kind) as shape Row
+  action read(next: string):
+    kind = next
+  view:
+    column:
+      text (pending(row) ? "waiting" : failed(row) ? "failed" : `${row.size}`) testId="row"
+      button "Ask" press=read("ask") testId="ask"
+      button "Odd" press=read("odd") testId="odd"
+"#;
+    let functions = br#"export const grants = "net.fetch https://api.example.com";
+export async function measure(kind: string): Promise<{ size: number }> {
+  if (kind === "ask") await (await fetch("https://api.example.com/size")).json();
+  return JSON.parse(kind === "odd" ? '{"size":"large"}' : '{"size":1}');
+}
+"#;
+    let suite = br#"test "reload":
+  answer fetch "https://api.example.com/size" with 500 "broken"
+  tap "ask"
+  expect text "row" == "failed"
+  reload
+  expect text "row" == "1"
+  tap "odd"
+  expect text "row" == "failed"
+"#;
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"modules":["app-sources"]}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", functions),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run("exact test web", files);
+    let [found] = &out.findings[..] else {
+        panic!("{:#?}", out.findings);
+    };
+    assert_eq!(found.severity, Severity::Warning, "{found:?}");
+    assert!(found.message.contains("field `size`"), "{found:?}");
 }
 
 #[test]

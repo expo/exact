@@ -10,7 +10,8 @@ use exact_engine_api::Reply;
 pub(crate) struct Unarranged {
     checkpoint: Option<String>,
     last_refusal: Option<u64>,
-    first_hit: usize,
+    /// The replies before this one went to the page before the last reload.
+    pub(crate) first_hit: usize,
     arrived: Vec<String>,
     /// Why the app could not use a reply, unless `expect no failures` said it, and the line of the
     /// test that gave it.
