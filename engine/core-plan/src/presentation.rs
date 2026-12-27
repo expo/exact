@@ -835,6 +835,16 @@ fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
     edges | asked | (asked & !edges) << GROUPED_ASKED
 }
 
+/// The edges of a row that a line can stand under, or [`GROUPED_TITLE`] for the title it starts
+/// at. A host that draws its own lines reads them from here.
+pub fn row_edges(plan: &Plan, node: &NodesRow) -> Option<u32> {
+    let mark = node_bindings(plan, node).find(grouped_row)?;
+    Some(match crate::literal_value(plan, &mark) {
+        Some(Value::Bool(false)) => GROUPED_TITLE,
+        _ => grouped_edges(plan, node, false),
+    })
+}
+
 pub fn resolve(plan: &Plan) -> Policies {
     resolve_with(plan, Some(css_declaration))
 }
