@@ -219,6 +219,12 @@ Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Decl
 
 For [iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), require `device.icloud-documents` in the Swift module and grant the container in `app.json`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
 
+### Keep a secret on the Mac
+
+An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) keeps each value in the data protection Keychain, in the app's own group, readable after first unlock on this Mac only. `app.json` must name the app with an `app.id`, because macOS keeps each value under it. `exact build macos` and `exact dev macos` link the store only for such an app, and `exact dev macos` builds the whole app for it in place of the shared development host.
+
+macOS lets an app use that Keychain only when its signature names an identifier that a provisioning profile authorizes. An ad hoc build, such as the default `exact build macos` or `exact dev macos`, runs, but each call fails with `SecretUnavailable`. To keep values, run `exact build macos --unsigned`, embed a Mac provisioning profile for the app's identifier in `Contents/embedded.provisionprofile`, and sign the app with the `com.apple.application-identifier` that the profile authorizes. Leave `keychain-access-groups` absent or name only that identifier. [Sign-in on macOS](../sign-in.md#try-sign-in-on-macos) needs the same signature.
+
 ### Include a signed helper
 
 A direct release can carry one command-line tool that your Swift module runs. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.

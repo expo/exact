@@ -85,7 +85,11 @@ On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
 
-On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
+On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption.
+
+On Linux, `filled`, `bordered-prominent`, `prominent-glass` and `prominent-clear-glass` fill GTK's button with the nearest `accent-color`, with a contrasting label. Without an `accent-color`, the button takes the [`suggested-action`](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html) look of the system. A disabled one is GTK's disabled button, without the accent, and one with `destructive=true` takes GTK's [`destructive-action`](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html) look. `plain` and `borderless` hide the face until the pointer is over it, and the other styles are GTK's plain button.
+
+On Android, to use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
 
 On the web, iOS and macOS, `flex-direction="column"` puts the second `text` of a native button under the first:
 
@@ -136,7 +140,7 @@ A translation or a larger text size can make a title wider, so give a button a `
 
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
-Linux refuses `buttonStyle`. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
 ## Text fields
 
@@ -601,7 +605,7 @@ component App:
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus.
+A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus.
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 

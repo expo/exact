@@ -22,7 +22,7 @@ pub(crate) fn surface_paint(
     for part in parts {
         let (leaf, _) =
             crate::mode::leaf(plan, &color, &exact_plan::Value::str(part), &tuples, census)?;
-        census.paired_paint |= leaf.paired;
+        census.sides |= leaf.sides;
         let css = leaf
             .text
             .strip_prefix("color:")

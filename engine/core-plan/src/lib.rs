@@ -576,8 +576,8 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
-/// Whether an app builds its own list box, tree or grid, or describes the place of an element
-/// in a list, a tree or a grid. A role that the plan does not close can be one of them.
+/// Whether an app has a table, builds its own list box, tree or grid, or describes the place of an
+/// element in one. A role that the plan does not close can be one of them.
 pub fn access_sets(plan: &Plan) -> bool {
     use crate::vocab::PropId;
     plan.bindings.iter().any(|b| {
@@ -589,12 +589,38 @@ pub fn access_sets(plan: &Plan) -> bool {
             let closed = closed_words(plan, &b, |words| {
                 set |= words
                     .split_ascii_whitespace()
-                    .any(|word| matches!(word, "listbox" | "tree" | "grid" | "treegrid"));
+                    .any(|word| matches!(word, "listbox" | "table" | "tree" | "grid" | "treegrid"));
             });
             set |= !closed;
         }
+        // The plan inspection refuses a table whose tag is not fixed.
+        if prop == PropId::SemanticTag {
+            closed_words(plan, &b, |word| set |= word == "table");
+        }
         set
     })
+}
+
+/// Whether an element is on or off: a checkbox, a switch, or an element that has or can get a role of one.
+pub fn two_states(plan: &Plan) -> bool {
+    needs_toggle(plan)
+        || plan.bindings.iter().any(|b| {
+            let mut found = false;
+            b.is_prop(crate::vocab::PropId::AccessibilityRole)
+                && (!closed_words(plan, &b, |words| {
+                    found |= words.split_ascii_whitespace().any(|word| {
+                        matches!(
+                            word.to_ascii_lowercase().as_str(),
+                            "checkbox" | "switch" | "radio" | "menuitemcheckbox" | "menuitemradio"
+                        )
+                    });
+                }) || found)
+        })
+}
+
+/// Whether an element has a description that assistive technology reads after its name.
+pub fn descriptions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityHint)
 }
 
 /// Whether an element offers a description list to assistive technology.
@@ -617,11 +643,21 @@ pub fn shared_elements(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SharedElement)
 }
 
-/// Whether a `:hover` block writes something that a native host draws. It draws no
-/// `box-shadow` and no `outline`.
+/// Whether a `:hover` block writes something that a native host draws.
 pub fn hover_looks(plan: &Plan) -> bool {
+    draws_look(plan, 1)
+}
+
+/// Whether a `:focus-visible` block writes something that a native host draws.
+pub fn focus_looks(plan: &Plan) -> bool {
+    draws_look(plan, 2)
+}
+
+/// Whether a block of the state `held` writes something that a native host draws. It draws no
+/// `box-shadow` and no `outline`.
+fn draws_look(plan: &Plan, held: u8) -> bool {
     use crate::vocab::StyleId as S;
-    let looks = plan.looks.iter().filter(|look| look.held() == 1);
+    let looks = plan.looks.iter().filter(|look| look.held() == held);
     let rows = looks.flat_map(|look| look.bindings.iter());
     rows.filter_map(|id| plan.binding(id).style_id()).any(|id| {
         matches!(

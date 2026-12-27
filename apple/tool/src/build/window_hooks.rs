@@ -1139,6 +1139,10 @@ impl super::SwiftHooks {
         sources.swift(self.swipe_actions, "swift/SwipeActions");
         let rests = dynamic || exact_core_plan::presentation::has_swipe_toggles(plan);
         sources.swift(self.snap && self.row_recycle && rests, "swift/SwipeRest");
+        sources.swift(
+            self.snap && self.row_recycle && self.appearance,
+            "list-placement/PageReuse",
+        );
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             sources.swift(true, "list-placement/GroupedTitle");

@@ -201,6 +201,8 @@ fn a_language_reaches_the_canvas_and_leaves_with_its_declaration() {
     column lang=tag:
       text "骨" testId="inherits"
       text "骨" lang="ko" testId="own"
+      button "Bone" press=change("ko") aria-label="骨" testId="named"
+      button "Bone" press=change("ko") aria-description="骨" testId="described"
       button "Chinese" press=change("zh-Hans") testId="chinese"
       button "None" press=change("") testId="none"
 "#,
@@ -228,6 +230,11 @@ fn a_language_reaches_the_canvas_and_leaves_with_its_declaration() {
         let carried = cfg!(any(exact_text_language, not(exact_no_scene_colours)));
         assert_eq!(language("inherits"), if carried { tag } else { "" });
         assert_eq!(language("own"), if carried { "ko" } else { "" });
+        // TalkBack reads these in the language too.
+        let spoken = carried && cfg!(exact_android_canvas);
+        for id in ["named", "described"] {
+            assert_eq!(language(id), if spoken { tag } else { "" }, "{id}");
+        }
     }
 }
 
@@ -1134,6 +1141,71 @@ fn a_spinbutton_hears_the_arrow_keys_and_publishes_its_value() {
     assert!(!key(&mut mirror, "ArrowDown", 3));
 }
 
+#[cfg(all(exact_advisory, exact_access_options))]
+#[test]
+fn the_texts_that_describe_a_control_reach_the_presenter() {
+    let path = std::path::Path::new("described.contract");
+    let source = r#"component App:
+  state note = "Sent daily"
+  state by = "Free"
+  state agreed = false
+  action agree(checked):
+    agreed = checked
+  action edit:
+    note = "Sent weekly"
+  action clear:
+    note = ""
+    by = ""
+  view:
+    column:
+      button "Subscribe" press=edit aria-describedby="price note" -exact-accessibility-value="Off" testId="button"
+      input value="" placeholder="Name" aria-label="Your name" aria-describedby="note" testId="field"
+      input type="checkbox" checked=agreed change=agree aria-label="Agree" aria-describedby="note" testId="box"
+      button "Clear" press=clear title="A tip" testId="clear"
+      text note id="note"
+      text by id="price"
+"#;
+    let mut compiler = contract::CompileSession::new();
+    compiler.set_contract_overlay(path, source.to_owned());
+    let plan = match compiler.check_target(path, Some("android"), &mut Default::default()) {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan.encode(),
+        Ok(_) => panic!("The page is no app"),
+        Err(problem) => panic!("Android refuses the page: {problem:?}"),
+    };
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let ids = ["button", "field", "box", "clear"].map(|name| mirror.by_test_id(name).unwrap());
+    for (time, (press, words)) in [
+        (None, ["Free Sent daily", "Sent daily", "Sent daily", ""]),
+        (
+            Some(ids[0]),
+            ["Free Sent weekly", "Sent weekly", "Sent weekly", ""],
+        ),
+        (Some(ids[3]), [""; 4]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(id) = press {
+            let generation = mirror.nodes[&id].generation;
+            assert!(session.press(mirror.revision, id, generation, time as u64));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        }
+        let said = ids.map(|id| mirror.nodes[&id].description.as_str());
+        assert_eq!(said, words);
+        assert_eq!(mirror.nodes[&ids[0]].placeholder, "\u{1}Off");
+        assert_eq!(mirror.nodes[&ids[1]].placeholder, "Name");
+        assert_eq!(mirror.nodes[&ids[1]].label, "Your name");
+    }
+}
+
 #[cfg(exact_access_options)]
 #[test]
 fn the_value_of_a_button_reaches_the_presenter() {
@@ -1169,6 +1241,49 @@ fn the_value_of_a_button_reaches_the_presenter() {
             let delta = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
             assert!(!delta.whole);
         }
+    }
+}
+
+#[cfg(exact_access_sets)]
+#[test]
+fn a_table_without_numbers_reaches_the_presenter_with_its_roles() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    main:
+      table testId="table":
+        tr testId="row":
+          th testId="header":
+            text "Day"
+          td testId="cell":
+            text "4"
+      column role="table" testId="own":
+        row role="row" testId="own-row":
+          text "4" role="cell" testId="own-cell"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    use exact_scene::Role;
+    for (name, role) in [
+        ("table", Role::Table),
+        ("row", Role::Row),
+        ("header", Role::Columnheader),
+        ("cell", Role::Cell),
+        ("own", Role::Table),
+        ("own-row", Role::Row),
+        ("own-cell", Role::Cell),
+    ] {
+        let node = &mirror.nodes[&mirror.by_test_id(name).unwrap()];
+        assert_eq!(u32::from(node.role), role as u32, "{name}");
+        assert_eq!(node.set, None, "{name}");
     }
 }
 

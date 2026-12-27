@@ -410,7 +410,7 @@ pub fn value_in(
             _ => return None,
         })),
         (P::CONTROL_CORNER_STYLE, Literal::Str(s)) => {
-            ["dynamic", "small", "medium", "large", "capsule"]
+            ["dynamic", "small", "medium", "large", "capsule", "circle"]
                 .iter()
                 .position(|&word| word == s)
                 .map(|i| V::Keyword(i as u16 + 1))

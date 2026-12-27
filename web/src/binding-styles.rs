@@ -214,7 +214,7 @@ impl Site<'_> {
                     return Ok(quote(""));
                 }
                 let (css, _) = mode::leaf(plan, b, value, tuples, census)?;
-                census.paired_paint |= css.paired;
+                census.sides |= css.sides;
                 Ok(quote(&css.text))
             })?;
             let css = if shaped {
@@ -237,7 +237,7 @@ impl Site<'_> {
                         return Ok("null".into());
                     }
                     let (css, _) = mode::leaf(plan, &paint, value, tuples, census)?;
-                    census.paired_paint |= css.paired;
+                    census.sides |= css.sides;
                     let key = crate::chunk_api::digest(css.text.as_bytes());
                     let choice = format!(r#"[{attr}="{key}"]"#);
                     let rule = crate::projection::styles::state_paint(
@@ -428,8 +428,9 @@ impl Site<'_> {
                 css.text.push_str(crate::tint::AGAIN);
             }
             census.root_height |= document_root && css.root_height;
-            census.paired_paint |=
-                css.paired && (!shadow_binding(b) || census.mounted_shadows.contains(&node_site));
+            if !shadow_binding(b) || census.mounted_shadows.contains(&node_site) {
+                census.sides |= css.sides;
+            }
             if themed {
                 tokens.insert(style.name(), value.text().to_string());
             }

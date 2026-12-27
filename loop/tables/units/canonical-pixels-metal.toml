@@ -10,4 +10,4 @@ exclusive = ["build-directory"]
 paths = ["canonical", "engine/core-layout", "painted", "text/engine", "gpu/device", "gpu/metal", "gpu/bake", "gpu/manifest", "gpu/measurements"]
 requires = ["xcrun -sdk macosx -f metal"]
 
-reason = "Every page is within its bound of the exact covered area, matches exact2 away from an edge, and has the picture stored from software Vulkan (LLP 1172.023.007 D3); five seeded faults are refused."
+reason = "Every page is within its bound of the exact covered area, matches exact2 away from an edge, and has the picture stored from software Vulkan (LLP 1172.023.007 D3); six seeded faults are refused."
