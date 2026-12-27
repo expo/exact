@@ -1818,7 +1818,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | `longpress` | Any element | | | All five. The web, iOS and Android need a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. macOS accepts it and does not send it. |
 | `swipeleft`, `swiperight` | Any element | | | All five, with a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
-| `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. The web also takes [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
+| `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. Web, iOS and macOS also take [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS needs `pan` or a matching `gesture`. macOS needs `pan` and refuses the record. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. The record needs a matching `gesture`. |
 
