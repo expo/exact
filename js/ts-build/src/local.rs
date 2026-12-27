@@ -146,11 +146,15 @@ fn ty(t: &TypeRef) -> String {
 const BRIDGE_TS: &str = r#"
 declare function __exact_turn_host(op:string, value:any): any;
 const pending = new Map<string, [(v:any)=>void, (error:Error)=>void]>();
-export function invoke(op:string, args:unknown):Promise<any> {
+function send(op:string, text:string):Promise<any> {
     return new Promise((resolve,reject) => {
-        const id=__exact_turn_host(op,JSON.stringify(args));
+        const id=__exact_turn_host(op,text);
         pending.set(id,[resolve,reject]);
     });
+}
+export function invoke(op:string, args:unknown):Promise<any> {
+    try { return send(op,JSON.stringify(args)); }
+    catch (error) { return Promise.reject(error); }
 }
 export function __exactLocalPump():boolean {
     const result=__exact_turn_host("poll","");
@@ -175,7 +179,14 @@ export function __exactLocalPump():boolean {
 let beside=false;
 export function exchange(op:string, args:()=>unknown):Promise<any> {
     try { __exact_turn_host("@open",""); beside=true; } catch { beside=false; }
-    return invoke(op,args());
+    try {
+        const text=JSON.stringify(args());
+        if (text===undefined) throw new TypeError("expected module arguments");
+        return send(op,text);
+    } catch (error) {
+        if (beside) __exact_turn_host("@discard","");
+        return Promise.reject(error);
+    }
 }
 "#;
 

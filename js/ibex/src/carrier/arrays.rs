@@ -39,9 +39,12 @@ impl Arrays {
             .ok_or_else(|| format!("the reply has no array at {place}"))
     }
 
-    /// The arguments of the request, which close it.
-    pub(super) fn send(&mut self, value: Vec<u8>) -> Vec<u8> {
-        let Some(given) = self.given.take() else {
+    pub(super) fn close(&mut self) -> Option<Vec<Vec<u8>>> {
+        self.given.take()
+    }
+
+    pub(super) fn send(given: Option<Vec<Vec<u8>>>, value: Vec<u8>) -> Vec<u8> {
+        let Some(given) = given else {
             return value;
         };
         let size = given.iter().map(|bytes| 4 + bytes.len()).sum::<usize>();

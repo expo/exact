@@ -98,6 +98,11 @@ impl TurnHost for Host {
             arrays.open();
             return Ok(String::new());
         }
+        // Take ownership before validation so a refused request drops its arrays too.
+        let given = self.arrays.as_mut().and_then(Arrays::close);
+        if op == "@discard" {
+            return Ok(String::new());
+        }
         let (package, options, result) = self
             .allowed
             .get(op)
@@ -114,16 +119,11 @@ impl TurnHost for Host {
         self.next += 1;
         let id = self.next;
         self.pending.insert(id, result.clone());
-        let args = Value::list(args).to_bytes();
-        let args = match &mut self.arrays {
-            Some(arrays) => arrays.send(args),
-            None => args,
-        };
         self.requests.push(LocalRequest {
             id,
             package: package.clone(),
             operation: operation.into(),
-            args,
+            args: Arrays::send(given, Value::list(args).to_bytes()),
         });
         Ok(id.to_string())
     }

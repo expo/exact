@@ -265,6 +265,53 @@ export async function lookup(): Promise<string> {
 }
 
 #[test]
+fn a_failed_call_leaves_no_arrays_for_the_next_one() {
+    let tmp = fixture(&[(
+        "one",
+        "module:\n  async scan(pages: bytes[], size: number) -> string\n  async name() -> string\n",
+    )]);
+    let app = tmp.path();
+    let source = r#"
+import {scan, name} from "local/one";
+export async function lookup(): Promise<string> {
+    const page = new Uint8Array([42]);
+    const bad = {toJSON() { throw Error("cannot serialize"); }};
+    for (const options of [
+        {pages: [page, null as any], size: 1},
+        {pages: [page], size: bad as any},
+        {pages: [page], size: NaN},
+        {pages: [page], size: 1, toJSON() { return undefined; }},
+    ]) {
+        try { await scan(options); return "accepted"; }
+        catch { await name(); }
+    }
+    return "done";
+}
+"#;
+    fs::write(app.join("app.ts"), source).unwrap();
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let code = compile_to_ibc(&bundle(app, &plan).unwrap()).unwrap();
+    let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
+        .unwrap()
+        .with_local_arrays();
+    let empty = Value::list(vec![]).to_bytes();
+    let mut call = carrier.start_local_call("lookup", &empty);
+    for cause in ["bytes", "serialization", "validation", "missing JSON"] {
+        let [request] = &call.take_requests()[..] else {
+            panic!("expected name, got {:?}", call.take_reply());
+        };
+        assert_eq!(request.operation, "name");
+        assert_eq!(request.args, empty, "{cause}");
+        call.complete(request.id, Ok(Value::str("plain").to_bytes()))
+            .unwrap();
+    }
+    assert_eq!(
+        call.take_reply(),
+        Some(Reply::Called(Ok(Value::str("done").to_bytes())))
+    );
+}
+
+#[test]
 fn type_only_import_has_no_runtime_bridge() {
     let tmp = fixture(&[(
         "one",
