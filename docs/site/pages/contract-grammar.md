@@ -2085,10 +2085,8 @@ component App
     column
       canvas id="ink" capture=saved width=200 height=100
         svg viewBox="0 0 200 100" width=200 height=100
-          if strokes > 0
-            path d="M10 30 L190 30" stroke="#ff0000" stroke-width=4 fill="none"
-          if strokes > 1
-            path d="M10 70 L190 70" stroke="#0000ff" stroke-width=4 fill="none"
+          path d="M10 30 L190 30" stroke=(strokes > 0 ? "#ff0000" : "none") stroke-width=4 fill="none"
+          path d="M10 70 L190 70" stroke=(strokes > 1 ? "#0000ff" : "none") stroke-width=4 fill="none"
       button "Sign and save" press=sign
       if picture != ""
         image picture alt="The signature" width=200 height=100
