@@ -3,6 +3,16 @@ import UIKit
 private final class DialogBackdropView: UIVisualEffectView {
   var blur = false
 
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    let change = UIAccessibility.reduceTransparencyStatusDidChangeNotification
+    NotificationCenter.default.removeObserver(self, name: change, object: nil)
+    guard window != nil else { return }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(refreshMaterial), name: change, object: nil)
+    refreshMaterial()
+  }
+
   @objc func refreshMaterial() {
     let enabled = blur && !UIAccessibility.isReduceTransparencyEnabled
     if enabled != (effect != nil) {
@@ -37,19 +47,11 @@ private final class DialogBackdropView: UIVisualEffectView {
     view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.isUserInteractionEnabled = false
     view.accessibilityElementsHidden = true
-    NotificationCenter.default.addObserver(
-      view, selector: #selector(DialogBackdropView.refreshMaterial),
-      name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
   }
   if children.first !== view { content.insertSubview(view, at: 0) }
 
-  // The presented controller is outside the dialog's original view hierarchy.
-  var style = UIUserInterfaceStyle.unspecified
-  var node = Int64(row.node)
-  while style == .unspecified, let id = UInt32(exactly: node) {
-    style = host.views[id]?.overrideUserInterfaceStyle ?? .unspecified
-    node = snapshot.parent(id)
-  }
+  // UIKit presents the panel outside the views that carry its scheme.
+  let style = dialogStyle(snapshot, row.node)
   if content.overrideUserInterfaceStyle != style { content.overrideUserInterfaceStyle = style }
   view.blur = row.backdrop_flags & 2 != 0
   view.refreshMaterial()

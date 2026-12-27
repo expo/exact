@@ -56,10 +56,13 @@ final class Observe: XCTestCase {
     let close = app.buttons["Close"].firstMatch
     XCTAssertTrue(close.waitForExistence(timeout: 5))
     XCTAssertEqual(app.buttons.count, 1, app.debugDescription)
+    let blurred = try capture()
+    // The dialog inherits the dark scheme of its wrapper. The light tint would leave the page white.
+    XCTAssertLessThan(try sample(blurred, 0.9)[0], 160)
     if UIAccessibility.isReduceTransparencyEnabled {
-      XCTAssertEqual(try contrast(capture()), sharp, accuracy: 1)
+      XCTAssertEqual(try contrast(blurred), sharp, accuracy: 1)
     } else {
-      XCTAssertLessThan(try contrast(capture()), sharp / 2)
+      XCTAssertLessThan(try contrast(blurred), sharp / 2)
     }
     outside.tap()
     XCTAssertTrue(close.waitForNonExistence(timeout: 5))

@@ -166,21 +166,7 @@ pub(super) fn product_archive(
         Some(_) => delivery::build_archive(
             target,
             "account-origin",
-            Some(delivery::AccountArchive {
-                catalogue,
-                archive: selected,
-                origin,
-                button_hints: hooks.button_hints,
-                access_options: hooks.access_options,
-                access_focus: hooks.access_focus,
-                press_detail: hooks.press_detail,
-                context_events: hooks.context_events,
-                apple_backdrop: hooks.apple_backdrop,
-                popover_side: hooks.popover_side,
-                popover_anchor: hooks.popover_anchor,
-                background_layers: hooks.background_layers,
-                live_options: hooks.live_options,
-            }),
+            Some(account_archive(catalogue, selected, origin, hooks)),
             development,
         ),
         None => archive(
@@ -190,6 +176,29 @@ pub(super) fn product_archive(
             piece,
             (probe, selected, hooks),
         ),
+    }
+}
+
+pub(super) fn account_archive<'a>(
+    catalogue: &'a str,
+    archive: OriginArchive,
+    origin: &'a origin::Origin,
+    hooks: &swift_hooks::SwiftHooks,
+) -> delivery::AccountArchive<'a> {
+    delivery::AccountArchive {
+        catalogue,
+        archive,
+        origin,
+        button_hints: hooks.button_hints,
+        access_options: hooks.access_options,
+        access_focus: hooks.access_focus,
+        press_detail: hooks.press_detail,
+        context_events: hooks.context_events,
+        apple_backdrop: hooks.apple_backdrop,
+        popover_side: hooks.popover_side,
+        popover_anchor: hooks.popover_anchor,
+        background_layers: hooks.background_layers,
+        live_options: hooks.live_options,
     }
 }
 

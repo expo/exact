@@ -22,7 +22,7 @@ pub fn has_backdrops(plan: &Plan) -> bool {
         crate::sites::dialog_block(plan, &node)
             && [COLOR, FILTER]
                 .iter()
-                .any(|key| crate::presentation::has_dataset_key(plan, &node, key))
+                .any(|key| crate::presentation::may_have_dataset_key(plan, &node, key))
     })
 }
 

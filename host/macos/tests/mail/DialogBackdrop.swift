@@ -69,6 +69,14 @@ extension ExactMacAppDelegate {
     guard material.isHidden == workspace.accessibilityDisplayShouldReduceTransparency else {
       fatalError("display options changed but the material did not refresh")
     }
+    precondition(macViewIsDark(preview.subviews.first!))
+    let backdrop = preview.subviews.first!
     dismiss(preview)
+    guard backdrop.window == nil else { fatalError("the backdrop outlived its dialog") }
+    material.isHidden.toggle()
+    let left = material.isHidden
+    workspace.notificationCenter.post(
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    guard material.isHidden == left else { fatalError("a closed dialog still observes") }
   }
 }

@@ -844,6 +844,8 @@ pub(crate) fn select_with_modules(
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
     s.archive_plan.title_segments &= s.native_hints;
+    // The row, its reader and the drawing file need the dialog host and the native tables.
+    s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action || controls.search || controls.segments;

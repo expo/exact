@@ -355,7 +355,7 @@ impl Selected {
             self.packages.enable_installed_abi();
         }
         self.config.apple_backdrop =
-            resident || self.is_dynamic_core() || exact_core_plan::backdrops::has_backdrops(plan);
+            super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.text_popover =

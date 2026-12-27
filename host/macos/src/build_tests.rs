@@ -188,10 +188,9 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
-        assert_eq!(
-            read("Links.swift").contains("class MacDialogBackdrop"),
-            source == backdrop
-        );
+        for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
+            assert_eq!(read("Links.swift").contains(code), source == backdrop);
+        }
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
         let linked = read("Links.swift").contains("private func macBox(");
         assert_eq!((flag, linked), (source == named, source == named));

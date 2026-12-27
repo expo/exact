@@ -107,7 +107,7 @@ impl SessionArchive {
             access_options: exact_core_plan::access_options(plan),
             access_focus: crate::selection::accessibility_focus(plan),
             press_detail: plan.reads_mouse_record(),
-            apple_backdrop: exact_core_plan::backdrops::has_backdrops(plan),
+            apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
             background_layers: crate::selection::background_layers(plan),
@@ -121,7 +121,7 @@ impl SessionArchive {
         (archive != Self::default()).then_some(archive)
     }
 
-    fn recipe(
+    pub(super) fn recipe(
         self,
         base: &str,
         target: &str,

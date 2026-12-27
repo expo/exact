@@ -18,10 +18,16 @@ private final class MacDialogBackdrop: NSView {
     setAccessibilityChildren([])
     autoresizingMask = [.width, .height]
     scrim.addSubview(self, positioned: .below, relativeTo: scrim.subviews.first)
-    NSWorkspace.shared.notificationCenter.addObserver(
-      self, selector: #selector(refresh),
-      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-      object: nil)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    let center = NSWorkspace.shared.notificationCenter
+    let change = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
+    center.removeObserver(self, name: change, object: nil)
+    guard window != nil else { return }
+    center.addObserver(self, selector: #selector(refresh), name: change, object: nil)
+    refresh()
   }
 
   override func viewDidChangeEffectiveAppearance() {

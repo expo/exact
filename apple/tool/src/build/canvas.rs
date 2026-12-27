@@ -111,7 +111,7 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
-            apple_backdrop: resident || exact_core_plan::backdrops::has_backdrops(plan),
+            apple_backdrop: scene_headers::holds_backdrops(plan, resident),
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             background_layers: resident || crate::selection::background_layers(plan),
@@ -144,7 +144,7 @@ impl Configuration {
         }
     }
 
-    fn for_host(plan: &exact_plan::Plan, host: Host) -> Self {
+    pub(super) fn for_host(plan: &exact_plan::Plan, host: Host) -> Self {
         let mut config = Self::for_plan(plan, matches!(host, Host::Resident(_)));
         config.activities &= matches!(
             host,
@@ -156,7 +156,7 @@ impl Configuration {
         config
     }
 
-    fn rust_flags(mut self, host: Host, development: bool) -> String {
+    pub(super) fn rust_flags(mut self, host: Host, development: bool) -> String {
         if let Host::Standalone {
             app_http,
             app_upload,
