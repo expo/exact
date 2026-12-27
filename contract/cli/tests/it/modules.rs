@@ -1034,3 +1034,41 @@ fn an_operation_that_no_use_names_is_reported_with_the_line_to_change() {
         assert!(none.message.contains(part), "missing {part:?}: {none}");
     }
 }
+
+#[test]
+fn the_remedy_for_a_resource_of_one_platform_works() {
+    let app = crate::diagnostics::App::new("one-platform");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.taps","name":"Taps"},"packages":["local/alerts"]}"#,
+    );
+    app.write(
+        "modules/alerts/macos/Alerts.swift",
+        "struct AlertsModule {}",
+    );
+    app.write(
+        "modules/alerts/module.contract",
+        "module:\n  read waiting() -> string\n",
+    );
+    let head = "use waiting from \"local/alerts\"\ntype Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page\n";
+    let gated = "  resource next = waiting() when page.platform == \"macos\" as shape string else empty()\n  view:\n    text next\n";
+    let child = "  view:\n    column:\n      if page.platform == \"macos\":\n        Next()\ncomponent Next:\n  resource next = waiting() as shape string else empty()\n  view:\n    text next\n";
+    let check = |body: &str, host| {
+        let path = app.write("app.contract", &format!("{head}{body}"));
+        let mut session = contract::CompileSession::default();
+        session
+            .check_target(&path, Some(host), &mut Default::default())
+            .err()
+    };
+    assert!(check(gated, "macos").is_none());
+    let refused = check(gated, "ios").unwrap();
+    assert!(
+        refused[0]
+            .message
+            .contains("Declare a resource in such a component"),
+        "{refused:?}"
+    );
+    for host in ["macos", "ios"] {
+        assert!(check(child, host).is_none(), "{host}");
+    }
+}
