@@ -1118,11 +1118,11 @@ session_jni!(Java_exact_android_Native_scroll(
 });
 
 session_jni!(Java_exact_android_Native_quietInterval(
-    env, session: &Session,
+    env, session: &mut Session,
     node: JInt,
     out_arr: JFloatArray,
 ) -> JBoolean, fallback(0), reject(out_arr.is_null()) {
-    let Some((lo, hi)) = session.quiet_interval(node as u32) else {
+    let Some((lo, hi)) = session.hand_quiet_interval(node as u32) else {
         return 0;
     };
     let pair = [lo, hi];
