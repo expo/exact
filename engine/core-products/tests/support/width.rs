@@ -402,3 +402,71 @@ fn a_sum_of_two_live_numbers_follows_both() {
     .unwrap();
     assert_eq!(trace(product, &presses, &ids, width), expected);
 }
+
+#[test]
+fn an_invalid_height_clears_only_the_declaration() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/invalid-height.links.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/invalid-height.plan"
+    )))
+    .unwrap();
+
+    fn check(engine: &mut impl Engine, kind: &str) {
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        drain_scene(engine, &mut scene);
+        let label = find(engine, "label");
+        let box_node = find(engine, "box");
+        for (press, name, height) in [
+            ("grow", "Size 2", 34.),
+            ("negative", "Size -1", 13.),
+            ("restore", "Size 3", 51.),
+        ] {
+            let node = find(engine, press);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted, "{kind} {press}");
+            drain_scene(engine, &mut scene);
+            assert_eq!(scene.name(label).as_deref(), Some(name), "{kind} {press}");
+            assert_eq!(
+                scene.item(box_node).unwrap().node.height,
+                height,
+                "{kind} {press}"
+            );
+        }
+    }
+
+    let mut full = CoreEngine::new(&plan, 7, measured()).unwrap();
+    check(&mut full, "full");
+    let mut product = CoreEngine::<
+        { L.data.is_some() },
+        { edits(&L) },
+        { routes(&L) },
+        { L.selection() },
+    >::product(&plan, 7, measured(), L.in_column(StyleColumn::Web))
+    .unwrap();
+    check(&mut product, "product");
+    assert_eq!(full.journal_lines().len(), 1);
+    assert_eq!(product.journal_lines(), full.journal_lines());
+
+    // A missing reader must still refuse the value, even when the text starts with a minus.
+    use exact_core_plan::{vocab::StyleId, BindingKey};
+    use exact_plan::Value;
+    let binding = plan
+        .bindings
+        .iter()
+        .find(|b| b.is_style(StyleId::Height) && exact_core_plan::literal_value(&plan, b).is_none())
+        .unwrap();
+    let read = |v: &Value| (L.styles.unwrap().parse)(&plan, &binding, v);
+    for v in [
+        Value::Number(-1.),
+        Value::str("-0.5px"),
+        Value::str("-1rem"),
+    ] {
+        let full = exact_core_link::parse_style(&plan, &binding, &v).unwrap();
+        assert_eq!(read(&v), Some(full), "{v:?}");
+    }
+    for text in ["-unknown", "-1qu", "calc(1px + 1vw)", "-0.001%"] {
+        assert_eq!(read(&Value::str(text)), None, "{text}");
+    }
+}

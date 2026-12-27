@@ -757,12 +757,10 @@ fn set(
         if id == K::PlaceholderColor {
             return None;
         }
-        let mut shown = String::new();
-        exact_plan::value::untyped_json(value, &mut shown);
-        return Some(Declaration::Invalid(format!(
-            "invalid {} value {shown}; unset",
-            id.name().replace('_', "-")
-        )));
+        return Some(Declaration::invalid_value(
+            &id.name().replace('_', "-"),
+            value,
+        ));
     }
     if !patch.mask.has(id) {
         return None;

@@ -86,6 +86,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut theme_inputs = false;
     let mut metric_inputs = false;
     let mut open_values = BTreeSet::new();
+    let mut nonnegative_lengths = BTreeSet::new();
     let mut templates = BTreeSet::new();
     let mut insets = false;
     let mut font_math = false;
@@ -593,6 +594,11 @@ pub(super) fn style_entries<const EMIT: bool>(
                     open_scalar = true;
                     record(index, "bind", None)?;
                     record(index, "open style", None)?;
+                    if style::is_length(id) && exact_kernel_style::style::calc::nonnegative_row(id)
+                    {
+                        record(index, "nonnegative length", None)?;
+                        nonnegative_lengths.insert((b.id, b.written, id.name().replace('_', "-")));
+                    }
                     // Regional rows need the mounted table even without baked constants.
                     if id.codec() == exact_kernel_style::StyleCodec::Dimension
                         && !id.refuses_percent()
@@ -779,7 +785,14 @@ pub(super) fn style_entries<const EMIT: bool>(
         } else {
             "parse_scalar_open_with"
         };
-        let parse = format!("exact_core_plan::{reader}::<{open_srgb}>(p, b, v)");
+        let mut parse = format!("exact_core_plan::{reader}::<{open_srgb}>(p, b, v)");
+        if !nonnegative_lengths.is_empty() {
+            parse.push_str(".or_else(|| match (b.id, b.written) {");
+            for (id, written, name) in nonnegative_lengths {
+                write!(parse, "({id}, {written}) => exact_core_plan::Declaration::negative_length({name:?}, v),").unwrap();
+            }
+            parse.push_str("_ => None, })");
+        }
         if open_values.is_empty() {
             write!(out, "        _ => {parse}, }} }}, bind: ").unwrap();
         } else {

@@ -81,6 +81,7 @@ fn main() {
         ("extreme-math", "fixtures", "extreme-math"),
         ("theme-or-live", "fixtures", "theme-or-live"),
         ("live-lengths", "fixtures", "live-lengths"),
+        ("invalid-height", "fixtures", "invalid-height"),
         ("compact-top", "fixtures", "compact-top"),
     ];
     let fixtures = sources.into_iter().map(|(name, dir, stem)| {
@@ -92,7 +93,7 @@ fn main() {
     });
     let write = |name: &str, variant: &str, plan: exact_plan::Plan, native: bool| {
         let links = match (name, native) {
-            ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
+            ("box-math" | "row-math" | "invalid-height", _) => exact_core_link::emit_android(&plan),
             ("compact-top", _) => emit_appkit(&plan, false, false, true, false),
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
