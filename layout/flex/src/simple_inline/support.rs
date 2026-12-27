@@ -2,7 +2,7 @@
 //! CSS §9.7 distribution, read-only intrinsic probing, and simple `position: absolute`
 //! child placement.
 use super::abs::abs_child_is_simple;
-use super::images::{image_child_is_simple, measure_item_image};
+use super::images::image_child_is_simple;
 use crate::alignment::cross_offset;
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
@@ -336,7 +336,7 @@ pub(super) fn measure_item_leaf(
     memos: &mut Pages<LeafMemo>,
 ) -> Option<(U, U, U, Option<U>)> {
     measure_leaf_cached(tree, node, src, env, known, memos)
-        .or_else(|| measure_item_image(tree.style(node), src, known))
+        .or_else(|| measure_open_image(tree.style(node), src, known))
 }
 
 /// The content-based minimum of an item whose min-content border box is `border`, without
