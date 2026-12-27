@@ -1,12 +1,12 @@
 //! The pictures, symbols and vectors packed with an app (LLP 1271.003).
 use crate::detail::Detail;
 use crate::web_pictures::Web;
-use display::host::artwork::{Art, Artist, Subject};
+use display::host::artwork::{Art, Artist, Part, Subject};
 use display::{Picture, Pictures};
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_plan::{BindingKind, Plan};
-use exact_vector::record::{decode_runtime, Dynamic, Record};
-use exact_vector::shapes::{Drawing, ShapeValues};
+use exact_vector::record::{decode_runtime, Dynamic, Record, Row};
+use exact_vector::shapes::{Drawing, Element, ShapeValues};
 use exact_windows_raster::Inks;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -72,9 +72,12 @@ impl Artwork {
         false
     }
 
-    /// Every literal source and drawing of `plan` is here.
+    /// Every picture and drawing required by the plan is here.
     pub(crate) fn covers(&self, plan: &Plan) -> Result<(), String> {
-        for source in sources(plan).into_iter().flatten().flatten() {
+        for source in sources(plan)
+            .into_iter()
+            .flat_map(|domain| exact_linux_api::packaged_sources(plan, domain))
+        {
             let held = match source.strip_prefix("symbol:") {
                 Some(name) => self.symbols.contains_key(name),
                 None => {
@@ -207,9 +210,12 @@ pub(crate) fn pictures(
 enum Name {
     Symbol(String),
     Vector(u32),
+    /// A drawing with loops, and the place in the scene of each element in it.
+    Loops(u32, Vec<(u32, Option<u32>, u32)>),
 }
 
-/// What makes two pictures of a drawing equal: its name, colours, bound shapes and size.
+/// What makes two pictures of a drawing equal: its name, colours, bound shapes and size. A drawing
+/// with loops has the colours and shapes of all its elements.
 type Key = (Name, Inks, Vec<Option<ShapeValues>>, (u32, u32));
 
 struct Painter {
@@ -237,27 +243,40 @@ impl Artist for Painter {
                 &*self.artwork.symbols.get(name)?.rows,
             ),
             Subject::Vector { site, .. } => {
-                (Name::Vector(site), self.artwork.vectors.get(&site)?.rows())
+                let drawing = self.artwork.vectors.get(&site)?;
+                let place = |part: &Part<'_>| (part.node, part.parent, part.site);
+                let name = match drawing.has_loops() {
+                    true => Name::Loops(site, parts.iter().map(place).collect()),
+                    false => Name::Vector(site),
+                };
+                (name, drawing.rows())
             }
         };
-        let bound = |row: &exact_vector::record::Row| {
-            let part = part(row.site)?;
-            Some(match row.what {
+        // A part inside a branch that is not shown has no colour.
+        let ink = |row: &Row, part: Option<&Part<'_>>| {
+            part.map_or(0, |part| match row.what {
                 Dynamic::Fill => part.fill,
                 Dynamic::Stroke => part.stroke,
                 _ => part.current,
             })
         };
-        let inks = Inks {
+        let inks = |bound| Inks {
             current: art.ink,
-            // A part inside a branch that is not shown has no colour.
-            bound: rows.iter().map(|row| bound(row).unwrap_or(0)).collect(),
+            bound,
             dark: art.dark,
         };
         let size = bounded(art.size);
-        let follows = rows.iter().filter(|row| row.what.shape().is_some());
-        let shapes = follows.map(|row| part(row.site).map(|part| part.shape.clone()));
-        let key = (name, inks, shapes.collect(), size);
+        let (bound, shapes) = if let Name::Loops(..) = name {
+            let colours = parts.iter().flat_map(|p| [p.current, p.fill, p.stroke]);
+            let shapes = parts.iter().map(|part| Some(part.shape.clone()));
+            (colours.collect(), shapes.collect())
+        } else {
+            let follows = rows.iter().filter(|row| row.what.shape().is_some());
+            let shapes = follows.map(|row| part(row.site).map(|part| part.shape.clone()));
+            let colours = rows.iter().map(|row| ink(row, part(row.site)));
+            (colours.collect(), shapes.collect())
+        };
+        let key = (name, inks(bound), shapes, size);
         if let Some(picture) = self.drawings.get(&key) {
             return Some(picture.clone());
         }
@@ -266,9 +285,11 @@ impl Artist for Painter {
                 exact_windows_raster::draw(self.artwork.symbols.get(name)?, &key.1, size)?
             }
             Subject::Vector { site, .. } => {
-                let shapes = |site| part(site).map(|part| part.shape);
-                let now = self.artwork.vectors.get(&site)?.now(shapes);
-                exact_windows_raster::draw(&now, &key.1, size)?
+                let elements: Vec<_> = parts.iter().map(element).collect();
+                let now = self.artwork.vectors.get(&site)?.now(&elements);
+                let rows = now.record.rows.iter().zip(&now.from);
+                let bound = rows.map(|(row, from)| ink(row, from.map(|i| &parts[i])));
+                exact_windows_raster::draw(&now.record, &inks(bound.collect()), size)?
             }
         };
         if self.kept + pixels.len() > KEPT {
@@ -304,6 +325,15 @@ impl Artist for Painter {
             return self.own.as_ref()?.outcome(source);
         }
         self.web.as_ref()?.outcome(source)
+    }
+}
+
+fn element<'a>(part: &Part<'a>) -> Element<'a> {
+    Element {
+        node: part.node,
+        parent: part.parent,
+        site: part.site,
+        shape: part.shape,
     }
 }
 

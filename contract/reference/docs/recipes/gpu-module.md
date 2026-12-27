@@ -316,10 +316,14 @@ in its colours.
 
 | Direction | With | What it is for |
 |---|---|---|
-| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number` or `Arg::string`, and the `canvas` passes all of them by name. |
+| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number`, `Arg::string` or `Arg::boolean`, and the `canvas` passes all of them by name. |
 | In | `postMessage(text, "meter")` | An event, which arrives as `Input::Message`. Send it once the canvas is on the screen; a message sent earlier is dropped. |
 | Out | `cx.send(text)`, or `waker.send(text)` from another thread | An event. Each text runs the action that `message=` names, in the order sent. |
 | Out | `cx.publish(json)` | The current state: one JSON object of up to 64 KiB, which `exactSurface("meter")` reads. The app sees the newest object. |
+
+For `canvas surface=term(focused=true)`, declare `Arg::boolean("focused")` in `ARGS` and read
+`args.boolean("focused")?` in `Surface::args`. In a stage test, pass
+`Args::default().with_boolean("focused", true)`.
 
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
 `Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
@@ -334,6 +338,20 @@ small events such as a new title or an ended session.
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key. |
 | `Focus(on)` | Whether the window takes input. |
+| `Visibility(shown)` | Whether the host shows the surface. |
+
+Start visible. Pause a cursor timer on `Input::Visibility(false)` and restart it on
+`Input::Visibility(true)`. Held keys and contacts end before the surface hides. When two
+conditions hide it, it stays hidden until both clear.
+
+- iOS reports scene backgrounding and removal from the window.
+- macOS reports a hidden app, a minimized or fully covered window, and removal from the window.
+- Android reports activity stop and loss of the drawing window.
+- Linux reports GTK unmapping the canvas.
+- The web reports a hidden document and a canvas outside the viewport, including after a scroll.
+
+Native hosts do not track scrolling past a canvas. Covering a mounted canvas with another
+page in the same window sends no event unless the host also hides or detaches it.
 
 Wheel and pinch steps that come before a frame arrive as one, with their sum or product. Every
 contact ends with `Up` or `Cancel`.

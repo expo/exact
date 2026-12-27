@@ -180,10 +180,13 @@ pub(super) fn admit(
             app_dir,
             has_canvas,
             has_world,
-            (origin.is_none() && (has_canvas || has_world)).then_some(manifest),
+            (origin.is_none() && has_canvas).then_some(manifest),
             refusals,
             &check,
         )?;
+        own.packages
+            .check_widget_product(manifest)
+            .map_err(Failure::check)?;
         own.packages
             .select_share_claim(&compiled.0, &manifest.json, origin.is_some())
             .map_err(Failure::check)?;

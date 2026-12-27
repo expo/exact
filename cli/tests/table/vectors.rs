@@ -1,7 +1,7 @@
 use super::{finding, finding_sites, run};
 
 #[test]
-fn a_loop_in_a_drawing_is_drawn_or_answered_with_one_svg_per_series() {
+fn every_window_host_draws_a_loop_in_a_drawing_or_in_its_group() {
     let chart = r##"component App:
   state paths = ["M0 0L10 10"]
   view:
@@ -13,45 +13,12 @@ fn a_loop_in_a_drawing_is_drawn_or_answered_with_one_svg_per_series() {
         .replace("      for", "      g opacity=0.5:\n        for")
         .replace("        path", "          path");
     let app = br#"{"app":{"id":"org.example.chart","name":"Chart"}}"#;
-    let check = |source: &str, host: &str| {
-        let files = &[("app.contract", source.as_bytes()), ("app.json", app)];
-        run(&format!("exact check {host} --json"), files).0
-    };
-    let repair = |source: &str, host: &str| {
-        let refused = check(source, host);
-        assert_eq!(refused.exit_code, 1);
-        let mut messages = refused.findings.iter().map(|f| &f.message);
-        let found = messages.find_map(|m| m.split_once("a `for` loop inside an SVG"));
-        let fix = found.unwrap_or_else(|| panic!("{host}: {:?}", refused.findings));
-        // Android puts the reason in parentheses.
-        fix.1.trim_start_matches([')', '.', ' ']).to_owned()
-    };
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android", "linux", "windows"] {
         for source in [chart, &grouped] {
-            let out = check(source, host);
+            let files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+            let (out, _) = run(&format!("exact check {host} --json"), files);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
-    }
-    for host in ["android", "linux", "windows"] {
-        let fix = repair(chart, host);
-        let (advice, example) = fix.split_once('\n').unwrap();
-        assert!(advice.contains("stable series ID"), "{fix}");
-        assert!(example.contains("for s in series key=s.id:"));
-        assert!(example.contains(r#"svg position="absolute" inset=0"#));
-        let repaired = format!(
-            r#"type Series = {{ id: string, d: string }}
-component App:
-  state series = [Series(id="sales", d="M0 0L10 10")]
-  view:
-{example}
-"#
-        );
-        for host in ["ios", "android", "linux", "windows"] {
-            let out = check(&repaired, host);
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-        }
-        let fix = repair(&grouped, host);
-        assert!(fix.starts_with("Draw the items as one `path`"), "{fix}");
     }
 }
 
@@ -419,14 +386,8 @@ fn a_changing_child_of_an_svg_is_refused_with_a_drawing_that_the_host_accepts() 
         let named = ["an `if` on `whole` inside an SVG", hide];
         refused(&twice, &named, &[11, 13]);
         refused(&grouped, &named, &[12]);
-        let mut repairs = vec![&painted, &around, &sized, &joined];
-        if matches!(host, "ios" | "macos") {
-            refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
-            repairs.extend([&each, &sized_items]);
-        } else {
-            let said = ["a `for` loop inside an SVG", "path d=dots(points)"];
-            refused(&each, &said, &[11]);
-        }
+        let repairs = [&painted, &around, &sized, &joined, &each, &sized_items];
+        refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
         for repair in repairs {
             let (code, text) = check(repair);
             assert_eq!(code, 0, "{host}: {text}");

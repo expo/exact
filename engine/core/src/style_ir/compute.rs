@@ -46,10 +46,13 @@ impl StyleSite {
         kind: crate::layout_seam::LayoutKind,
         body: BodyFont,
         work: &TokenWork,
-        environment: Option<&crate::layout_seam::insets::Insets>,
+        environment: Option<(
+            &crate::layout_seam::insets::Insets,
+            &dyn Fn() -> [Option<i32>; 2],
+        )>,
         borders: Option<BorderGrid>,
     ) -> Result<ComputedStyle, CoreFault> {
-        let safe_area = environment.map(|e| e.values);
+        let safe_area = environment.map(|(e, _)| e.values);
         let mut style = ComputedStyle::default();
         style.font_size = body.size.units;
         style.text.precise_size = body.size.precise;
@@ -213,9 +216,11 @@ impl StyleSite {
                         _ if prop.font_math()
                             && let Some(input) = v.math_input() =>
                         {
-                            use crate::layout_seam::insets::{FONT_ROOT, FONT_VIEWPORT};
+                            use crate::layout_seam::insets::{FONT_PANE, FONT_ROOT, FONT_VIEWPORT};
                             let font = environment
-                                .and_then(|e| e.font(input, body.points(), parent_font))
+                                .and_then(|(e, pane)| {
+                                    e.font(input, body.points(), parent_font, pane)
+                                })
                                 .ok_or(MalformedStyle)?;
                             if prop == StylePropId::LINE_HEIGHT {
                                 style.apply(
@@ -231,6 +236,9 @@ impl StyleSite {
                             }
                             if font.reads_root {
                                 insets_read |= u16::from(FONT_ROOT);
+                            }
+                            if font.reads_pane {
+                                insets_read |= u16::from(FONT_PANE);
                             }
                             if font.reads_viewport {
                                 insets_read |= u16::from(FONT_VIEWPORT);

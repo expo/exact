@@ -88,9 +88,8 @@ impl Art {
                 if binding.kind != BindingKind::Prop || binding.id != PropId::ImageSource as u16 {
                     continue;
                 }
-                for source in
-                    exact_linux_api::image_sources(plan, &node, &binding).unwrap_or_default()
-                {
+                let domain = exact_linux_api::image_sources(plan, &node, &binding);
+                for source in exact_linux_api::packaged_sources(plan, domain) {
                     // A module of the app writes the file later.
                     if source.starts_with("app:/data/") && !plan.modules.is_empty() {
                         continue;

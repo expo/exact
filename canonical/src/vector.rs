@@ -7,7 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use exact_painted::VectorPart;
 use exact_vector::{
     record::{Align, Dynamic, Paint, Record},
-    shapes::{Drawing, ShapeValues},
+    shapes::{Drawing, Element, ShapeValues},
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -72,14 +72,31 @@ pub(crate) fn vector(
     let Some(drawing) = vectors.0.get(&vector.site) else {
         return Err("a vector that its host gave no drawing of");
     };
+    // The display list names a part by its place in the app, which the items of a loop share.
+    if drawing.has_loops() {
+        return Err("a vector that repeats a part");
+    }
     let mut parts = HashMap::new();
+    let mut shapes = Vec::with_capacity(vector.parts.len());
     for part in &vector.parts {
-        if parts.insert(part.site, (part, values(part)?)).is_some() {
+        if parts.insert(part.site, part).is_some() {
             return Err("a vector that repeats a part");
         }
+        shapes.push(values(part)?);
     }
-    let record = drawing.now(|site| Some(&parts.get(&site)?.1));
-    let part = |site: u32| parts.get(&site).map(|(part, _)| *part);
+    let elements: Vec<_> = vector
+        .parts
+        .iter()
+        .zip(&shapes)
+        .map(|(part, shape)| Element {
+            node: part.site,
+            parent: None,
+            site: part.site,
+            shape,
+        })
+        .collect();
+    let record = drawing.now(&elements).record;
+    let part = |site: u32| parts.get(&site).copied();
     let whole = shape.edges.map(|edge| (edge + 0.5).floor() as i32);
     let size = [whole[2] - whole[0], whole[3] - whole[1]];
     let exact = [0, 1].map(|i| f64::from((shape.edges[i + 2] - shape.edges[i]) / scale));

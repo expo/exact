@@ -3,6 +3,13 @@
 
 mod wire;
 
+#[cfg(exact_vector_loops)]
+#[path = "../../../vector/tests/loops/desktop.rs"]
+mod chart;
+#[cfg(exact_vector_loops)]
+#[path = "jvm/tools.rs"]
+mod tools;
+
 #[cfg(exact_vectors)]
 mod vector_tests {
     use exact_android::vectors::{decode_vector_tail, VECTOR_TAIL_MAGIC};
@@ -127,6 +134,309 @@ component App
             .err()
             .unwrap();
         assert!(err.contains("exact_bound_shapes"), "{err}");
+    }
+
+    #[cfg(not(exact_vector_loops))]
+    #[test]
+    fn a_loop_needs_the_library_that_sends_its_items() {
+        let plan = contract::compile(
+            "component App:\n  view:\n    svg width=9 height=9:\n      for k in range(2) key=k:\n        circle r=4\n",
+        )
+        .unwrap();
+        let safe = SafeAreaInsets::default();
+        let err = Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure)
+            .err()
+            .unwrap();
+        assert!(err.contains("exact_vector_loops"), "{err}");
+    }
+
+    #[test]
+    fn a_reader_refuses_a_part_from_a_build_that_differs_on_loops() {
+        let plan = contract::compile(SVG_APP).unwrap().encode();
+        let safe = SafeAreaInsets::default();
+        let mut session = Session::boot(&plan, 1, viewport(), safe, FixedMeasure).unwrap();
+        let delta = session.take_and_acknowledge_delta().unwrap();
+        let magic = VECTOR_TAIL_MAGIC.to_le_bytes();
+        let start = delta.windows(4).rposition(|word| word == magic).unwrap();
+        let mut tail = delta[start..].to_vec();
+        assert!(decode_vector_tail(&tail).is_some());
+        // The flags of the first part: the magic, the counts and the drawing's row come before.
+        tail[34] ^= 32;
+        assert_eq!(decode_vector_tail(&tail), None);
+    }
+
+    /// The drawing's table in the first frame of an app and after a press of each button.
+    #[cfg(exact_vector_loops)]
+    fn tails(source: &str, presses: usize) -> Vec<Vec<u8>> {
+        let plan = contract::compile(source).unwrap().encode();
+        let safe = SafeAreaInsets::default();
+        let mut session = Session::boot(&plan, 1, viewport(), safe, FixedMeasure).unwrap();
+        let mut frame = |press: usize| {
+            if press > 0 {
+                let (button, generation) = find_button(&session, &press.to_string());
+                let revision = session.snapshot().header.revision;
+                assert!(session.press(revision, button, generation, 16 * press as u64));
+            }
+            let delta = session.take_and_acknowledge_delta().unwrap();
+            let magic = VECTOR_TAIL_MAGIC.to_le_bytes();
+            let start = delta.windows(4).rposition(|word| word == magic);
+            delta[start.expect("a changed list draws again")..].to_vec()
+        };
+        (0..=presses).map(&mut frame).collect()
+    }
+
+    #[cfg(exact_vector_loops)]
+    #[test]
+    fn a_changed_list_sends_the_elements_it_has_now_in_their_order() {
+        let still = super::chart::stills();
+        let mut ids = std::collections::BTreeSet::new();
+        for (i, tail) in tails(&super::chart::app(), still.len() - 1)
+            .iter()
+            .enumerate()
+        {
+            let tail = decode_vector_tail(tail).unwrap();
+            assert_eq!(tail.upserts.len(), 1);
+            let parts = &tail.upserts[0].overrides;
+            let written = decode_vector_tail(&tails(&still[i], 0)[0]).unwrap();
+            assert_eq!(parts.len(), written.upserts[0].overrides.len(), "state {i}");
+            let fills = |parts: &[exact_android::vectors::VectorPartOverride]| -> Vec<_> {
+                parts.iter().map(|p| (p.fill_argb, p.stroke_argb)).collect()
+            };
+            assert_eq!(
+                fills(parts),
+                fills(&written.upserts[0].overrides),
+                "state {i}"
+            );
+            for (at, part) in parts.iter().enumerate().skip(1) {
+                let parent = part.place.parent;
+                assert!(parts[..at].iter().any(|p| p.place.node == parent));
+            }
+            ids.insert(parts.iter().map(|p| p.place.node).collect::<Vec<_>>());
+        }
+        assert_eq!(ids.len(), still.len() - 1, "a changed value keeps its ids");
+    }
+
+    /// Three rings, of which the first moves and turns to the end before another leaves.
+    #[cfg(exact_vector_loops)]
+    const MOVING: &str = r##"type Ring = { id: string, offset: number }
+component App:
+  state rings = [Ring(id="b", offset=0), Ring(id="c", offset=1), Ring(id="d", offset=2)]
+  action turn():
+    rings = [Ring(id="d", offset=2), Ring(id="c", offset=1), Ring(id="b", offset=8)]
+  action replace():
+    rings = [Ring(id="e", offset=5), Ring(id="d", offset=2), Ring(id="c", offset=1)]
+  view:
+    column:
+      svg width=24 height=24 viewBox="0 0 24 24" stroke="#ff0000" fill="none":
+        for ring in rings key=ring.id:
+          path d="M0 0H20" stroke-dasharray="20 20" stroke-dashoffset=ring.offset transition="stroke-dashoffset 1s linear"
+      button "1" press=turn
+      button "2" press=replace
+"##;
+
+    /// As many equal dots as the list has items, in a drawing that binds no value.
+    #[cfg(exact_vector_loops)]
+    const PLAIN: &str = r##"component App:
+  state dots = ["a", "b"]
+  action more():
+    dots = ["a", "b", "c"]
+  view:
+    column:
+      svg width=24 height=24 viewBox="0 0 24 24":
+        for dot in dots key=dot:
+          circle cx=4 cy=4 r=4 fill="#ff0000"
+      button "1" press=more
+"##;
+
+    /// Compiles the parts of `android.graphics` that record what a test draws.
+    #[cfg(exact_vector_loops)]
+    fn graphics(jdk: &super::tools::Jdk, android_jar: &std::path::Path, out: &std::path::Path) {
+        std::fs::create_dir(out).unwrap();
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/jvm/stubs/android/graphics"
+        );
+        let java = std::fs::read_dir(folder).unwrap();
+        let java = java
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.is_file());
+        let mut compile = jdk.command("javac");
+        compile.args(["--release", "17", "-cp"]).arg(android_jar);
+        let built = compile.arg("-d").arg(out).args(java).status().unwrap();
+        assert!(built.success());
+    }
+
+    #[cfg(exact_vector_loops)]
+    #[test]
+    #[ignore = "compiles the vector renderer and draws on the JVM"]
+    fn a_loop_draws_the_items_it_has_now() {
+        use super::tools;
+        use std::{fs, path::Path, process::Command};
+        let jdk = tools::Jdk::resolve(&["java", "javac"]);
+        let android_jar = tools::android_jar(36, false);
+        let (kotlinc, stdlib) = tools::kotlin(&jdk);
+        let stage = tempfile::tempdir().unwrap();
+        let dir = stage.path();
+        let save = |name: &str, source: &str, presses: usize| {
+            let baked = exact_vector::bake_android(&contract::compile(source).unwrap()).unwrap();
+            fs::write(dir.join(format!("{name}-baked")), baked).unwrap();
+            for (i, tail) in tails(source, presses).iter().enumerate() {
+                fs::write(dir.join(format!("{name}-tail{i}")), tail).unwrap();
+            }
+        };
+        let stills = super::chart::stills();
+        save("loops", &super::chart::app(), stills.len() - 1);
+        for (i, still) in stills.iter().enumerate() {
+            save(&format!("still{i}"), still, 0);
+        }
+        save("moving", MOVING, 2);
+        save("plain", PLAIN, 1);
+
+        let run = |command: &mut Command| {
+            let out = command.output().unwrap();
+            let text = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text));
+            (out.status.success(), text.concat())
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let stubs = dir.join("stubs");
+        graphics(&jdk, &android_jar, &stubs);
+
+        let vectors = root.join("app/src/main/java/exact/android/vectors");
+        let sources = ["VectorLoops.kt", "ExactVectorRenderer.kt"]
+            .map(|file| (file, fs::read_to_string(vectors.join(file)).unwrap()))
+            .map(|(file, code)| (file, code.replace("SystemClock.uptimeMillis()", "clock")));
+        // The host's own code first, then a seeded fault each.
+        let faults = [
+            ("", ""),
+            ("?: NONE.takeIf { loops.isGroup(node) }", ""),
+            ("at = places[items[at].parent]", "at = null"),
+            (
+                "?.takeIf { loops.has(items[it].site) }",
+                "?.takeIf { false }",
+            ),
+            ("if (old.generation == item.generation", "if (false"),
+            ("!(VECTOR_LOOPS && record.loops != null)", "true"),
+            ("((pflags and 32) != 0) == VECTOR_LOOPS", "true"),
+            ("if (VECTOR_LOOPS) 29 else 17", "17"),
+        ];
+        let builds: Vec<_> = (0..faults.len())
+            .map(|i| {
+                let (from, to) = faults[i];
+                assert!(
+                    sources.iter().any(|(_, code)| code.contains(from)),
+                    "{from}"
+                );
+                let folder = dir.join(format!("fault{i}"));
+                fs::create_dir(&folder).unwrap();
+                for (file, code) in &sources {
+                    fs::write(folder.join(file), code.replacen(from, to, 1)).unwrap();
+                }
+                let mut compile = kotlinc();
+                compile
+                    .args([
+                        "-jvm-target",
+                        "17",
+                        "-no-stdlib",
+                        "-no-reflect",
+                        "-nowarn",
+                        "-cp",
+                    ])
+                    .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
+                    .args(["BoundShapes.kt", "BoundDashes.kt"].map(|file| vectors.join(file)))
+                    .args(sources.each_ref().map(|(file, _)| folder.join(file)))
+                    .arg(root.join("tests/jvm/VectorLoopsTest.kt"))
+                    .arg("-d")
+                    .arg(folder.join("classes"));
+                compile.spawn().unwrap()
+            })
+            .collect();
+        for (i, mut build) in builds.into_iter().enumerate() {
+            assert!(build.wait().unwrap().success(), "{:?}", faults[i]);
+            let classes = dir.join(format!("fault{i}/classes"));
+            let path = std::env::join_paths([&classes, &stubs, &stdlib, &android_jar]).unwrap();
+            let mut java = jdk.command("java");
+            java.arg("-cp")
+                .arg(path)
+                .arg("exact.android.VectorLoopsTestKt");
+            let (drawn, text) = run(java.arg(dir).arg(stills.len().to_string()));
+            assert_eq!(drawn, i == 0, "{:?}: {text}", faults[i]);
+            assert!(
+                i == 0 || text.contains(": expected"),
+                "{:?}: {text}",
+                faults[i]
+            );
+        }
+    }
+
+    /// R8 stops at a call to the stub, which the packager leaves out, and D8 keeps each class.
+    #[cfg(exact_vector_loops)]
+    #[test]
+    #[ignore = "needs a JDK, Kotlin and android.jar"]
+    fn an_app_without_loops_links_nothing_of_them() {
+        use super::tools;
+        use std::{fs, path::Path};
+        let jdk = tools::Jdk::resolve(&["java"]);
+        let android_jar = tools::android_jar(36, false);
+        let (kotlinc, stdlib) = tools::kotlin(&jdk);
+        let stage = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let host = root.join("app/src/main/java/exact/android");
+        let mut compile = kotlinc();
+        compile
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-nowarn"])
+            .arg("-cp")
+            .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
+            .args(["BoundShapes.kt", "BoundDashes.kt"].map(|f| host.join("vectors").join(f)))
+            .arg(host.join("vectors/ExactVectorRenderer.kt"))
+            .arg(host.join("VectorLoopsStub.kt"))
+            .arg(root.join("tests/jvm/VectorLoopsTest.kt"));
+        let built = compile.arg("-d").arg(stage.path()).status().unwrap();
+        assert!(built.success());
+        let stub = "VectorLoopsStubKt";
+        assert!(include_str!("../compile/compile-only.txt").contains(&format!("{stub}.class")));
+        let classes = stage.path().join("exact/android");
+        fs::remove_file(classes.join(format!("{stub}.class"))).unwrap();
+        for entry in fs::read_dir(&classes).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(!name.starts_with("Loop"), "{name}");
+            let code = fs::read(&path).unwrap();
+            let calls = code.windows(stub.len()).any(|w| w == stub.as_bytes());
+            assert!(!calls, "{name} calls {stub}");
+        }
+        let javap = jdk
+            .command("javap")
+            .args(["-p", "-c", "-cp"])
+            .arg(stage.path())
+            .arg("exact.android.ExactVectorRenderer")
+            .output()
+            .unwrap();
+        let code = String::from_utf8(javap.stdout).unwrap();
+        let mut steps = code
+            .split("\n\n")
+            .filter(|method| method.contains(" step$") && method.contains("DashCuts.advance"));
+        let step = steps.next().expect("a frame moves the dashes");
+        assert!(
+            !step.contains("java/util/List"),
+            "a frame makes a list: {step}"
+        );
+
+        let tail = &tails(PLAIN, 0)[0];
+        fs::write(stage.path().join("plain-tail0"), tail).unwrap();
+        fs::write(stage.path().join("plain-baked"), []).unwrap();
+        let stubs = stage.path().join("stubs");
+        graphics(&jdk, &android_jar, &stubs);
+        let path = [stage.path(), &stubs, &stdlib, &android_jar];
+        let mut java = jdk.command("java");
+        java.arg("-cp")
+            .arg(std::env::join_paths(path).unwrap())
+            .arg("exact.android.VectorLoopsTestKt");
+        let read = java.arg(stage.path()).arg("0").output().unwrap();
+        assert!(
+            read.status.success(),
+            "{}",
+            String::from_utf8_lossy(&read.stderr)
+        );
     }
 
     #[cfg(not(exact_bound_dashes))]

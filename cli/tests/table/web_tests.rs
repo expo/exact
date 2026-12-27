@@ -8,6 +8,8 @@ mod gestures;
 mod pages;
 #[path = "web_tests/replies.rs"]
 mod replies;
+#[path = "web_tests/streams.rs"]
+mod streams;
 #[path = "web_tests/web_only.rs"]
 mod web_only;
 
@@ -419,6 +421,18 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
 /// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
 /// warning about a reply that the app cannot use names no line.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
+    wrong_lines_fail(BOTH, manifest, app, module, suite)
+}
+
+const BOTH: &[&str] = &["exact test", "exact test web"];
+
+fn wrong_lines_fail(
+    commands: &[&str],
+    manifest: &str,
+    app: &str,
+    module: &str,
+    suite: &str,
+) -> Vec<String> {
     let mut files = vec![
         ("app.json", manifest.as_bytes()),
         ("app.contract", app.as_bytes()),
@@ -439,7 +453,7 @@ fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &st
     }
     let wrong = wrong_lines(suite);
     let mut messages = Vec::new();
-    for command in ["exact test", "exact test web"] {
+    for command in commands {
         let (out, _) = run(command, &files);
         let lines: Vec<_> = (out.findings.iter())
             .filter(|f| f.severity == exact_diag::Severity::Error)
@@ -677,6 +691,97 @@ test "live":
   expect state news.title == "old"
   clock +1
   expect state news.title == "new"
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_frame_tasks_match_the_hostless_driver() {
+    let app = r#"component App:
+  state on = false
+  state shown = false
+  state frames = 0
+  state beats = 0
+  state order = ""
+  state at = 0
+  task roll when on:
+    every(frame, step)
+  task late when on:
+    after(50, mark)
+  task beat when on:
+    every(25, tick)
+  action step:
+    if frames < 4:
+      order = order + "f"
+    frames = frames + 1
+    at = performanceNow()
+  action mark:
+    order = order + "m"
+  action tick:
+    beats = beats + 1
+  action flip:
+    on = !on
+  action show:
+    shown = !shown
+  view:
+    column:
+      button "Go" testId="go" press=flip
+      button "Show" testId="show" press=show
+      text `${frames}` testId="frames"
+      if shown:
+        Dial()
+component Dial:
+  state turns = 0
+  task turn mount:
+    every(frame, step)
+  action step:
+    turns = turns + 1
+  view:
+    text `${turns}` testId="turns"
+"#;
+    // Each check waits for real frames of the browser.
+    let suite = r#"test "frames follow the clock":
+  clock +10
+  tap "go"
+  expect state frames == 0
+  expect text "frames" == "0"
+  clock +16
+  expect state frames == 0
+  clock +1
+  expect state frames == 1
+  expect text "frames" == "1"
+  clock +83
+  expect state frames == 6
+  expect state beats == 4
+  expect state at == 110
+  expect state order == "fffmf"
+  tap "go"
+  clock +1000
+  expect state frames == 6
+  tap "go"
+  clock +1000
+  expect state frames == 66
+  expect state frames == 67 // wrong
+test "another task keeps its own time after a frame":
+  clock +10
+  tap "go"
+  clock +25
+  expect state frames == 1
+  expect state beats == 1
+test "a child counts from its mount":
+  clock +7
+  tap "show"
+  clock +16.6
+  expect text "turns" == "0"
+  clock +0.1
+  expect text "turns" == "1"
+  clock +983.3
+  expect text "turns" == "60"
+test "a frame is no deadline that settles":
+  tap "go"
+  clock settle
+  expect state frames == 0
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
@@ -1098,7 +1203,6 @@ prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
 fail secret "auth.token" as unavailable
-answer events "message" with [at 99 {}]
 emit "id" done with 1
 release emit first
 request POST "/a" {}
@@ -1144,6 +1248,7 @@ tap "id" mediasession "play"
         "Locale",
         "Stored",
         "BeforeData",
+        "AnswerEvents",
         "AnswerFetch",
         "FailFetch",
         "PassFetch",
