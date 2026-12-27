@@ -273,6 +273,28 @@ editor.unmarkText()
 precondition(host.ends.count == 4 && host.ends.last == "前かな仮名後|かな")
 precondition(host.changes.count == 2, "repeat input")
 
+for converted in [true, false] {
+  host.changes.removeAll()
+  editor.selectAll(nil)
+  editor.setMarkedText(
+    "x", selectedRange: NSRange(location: 1, length: 0), replacementRange: current)
+  plain.applyControlledValue("X")
+  editor.setMarkedText("xy", selectedRange: caret, replacementRange: current)
+  precondition(host.candidates.suffix(2) == ["x", "xy"] && editor.string == "xy")
+  if converted {
+    plain.applyControlledValue("XY")
+    editor.insertText("日本", replacementRange: current)
+    precondition(host.changes == ["日本"] && editor.string == "日本")
+  } else {
+    // The input method can finish before the app answers the second candidate.
+    editor.unmarkText()
+    precondition(host.changes.isEmpty && editor.string == "xy", "stale rewrite: \(editor.string)")
+    plain.applyControlledValue("XY")
+    precondition(editor.string == "XY")
+  }
+}
+
+host.changes.removeAll()
 for commit in [true, false] {
   host.ends.removeAll()
   editor.selectAll(nil)
@@ -287,7 +309,7 @@ for commit in [true, false] {
     editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
   }
   waitForEnds(1)
-  precondition(host.ends.count == 1 && editor.string.isEmpty && host.changes.count == 2)
+  precondition(host.ends.count == 1 && editor.string.isEmpty && host.changes.isEmpty)
 }
 
 host.reads = false
@@ -310,7 +332,7 @@ for method in ["unmark", "cancel", "blur"] {
   }
   precondition(host.ends == [method == "cancel" ? "|" : "かな|かな"])
   precondition(plain.draftText == saved && plain.pendingValue == nil, "held write on \(method)")
-  precondition(host.changes.count == 2)
+  precondition(host.changes.isEmpty)
 }
 
 // Bare text starts at the authored inset and stays there when an edit begins.

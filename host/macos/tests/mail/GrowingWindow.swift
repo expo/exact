@@ -356,9 +356,10 @@ extension ExactMacAppDelegate {
     guard let book = preview.textLayoutManager, let content = book.textContentManager,
       let text = preview.textStorage
     else { fatalError("missing Markdown editor") }
-    for marker in ["- ", "10. ", "- [x] ", ""] {
+    for marker in ["", "- ", "10. ", "- [x] ", ""] {
       let fenced = !marker.isEmpty
-      let block = fenced ? "```\nlet a = 1\nlet b = 2\n```\n" : "let a = 1\nlet b = 2\n"
+      let body = "let a = 1\n\nlet b = 2\n\n"
+      let block = fenced ? "```\n" + body + "```\n" : body
       let source = marker + "Ask both teams which list they keep and where.\n\n" + block + "plain"
       let code = (source as NSString).range(of: "let a").location
       preview.applyControlledValue(source)
@@ -385,8 +386,9 @@ extension ExactMacAppDelegate {
         let row = Int(y * CGFloat(image.pixelsHigh) / preview.bounds.height)
         return image.colorAt(x: image.pixelsWide * 9 / 10, y: row)!.alphaComponent > 0
       }
-      let panel = [shaded(0), shaded(code), shaded(code + 10), shaded(text.length - 1)]
-      guard abs(first - next) < 1, panel == [false, fenced, fenced, false] else {
+      let panel = [0, code, code + 10, code + 11, code + body.utf16.count - 1, text.length - 1].map(
+        shaded)
+      guard abs(first - next) < 1, panel == [false, fenced, fenced, fenced, fenced, false] else {
         fatalError("Markdown \(marker) wraps at \(next), first word at \(first), panel \(panel)")
       }
     }

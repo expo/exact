@@ -135,11 +135,22 @@ extension ExactMacAppDelegate {
     precondition(window.makeFirstResponder(loud))
     loud.setSelectedRange(NSRange(location: 4, length: 0))
     until { macEditsSettled(host) }
+    loud.setMarkedText(
+      "x", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    caps += "marked[ABZXx];"
+    until { text("loud") == "ABZXX" && text("caps") == caps && macEditsSettled(host) }
+    loud.setMarkedText(
+      "xy", selectedRange: NSRange(location: 2, length: 0), replacementRange: typing)
+    caps += "marked[ABZXxy];"
+    until { text("loud") == "ABZXXY" && text("caps") == caps && macEditsSettled(host) }
+    precondition(loud.string == "ABZXxy" && loud.hasMarkedText())
+    loud.insertText("a日", replacementRange: typing)
+    shouted("ABZXA日", "insertText[a日]6;move[ABZXA日]6;")
     let long = String(repeating: "wide 🌊 ", count: 12_500)
     precondition(board.clearContents() != 0 && board.setString(long, forType: .string))
     let start = Date()
     precondition(loud.readSelection(from: board))
-    until { text("loud") == "ABZX" + long.uppercased() && macEditsSettled(host) }
+    until { text("loud") == "ABZXA日" + long.uppercased() && macEditsSettled(host) }
     NSLog(
       "pasted %d characters in %.0f ms", long.utf16.count, Date().timeIntervalSince(start) * 1000)
     precondition(text("size") == "\(long.utf16.count)")

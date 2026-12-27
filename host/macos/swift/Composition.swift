@@ -44,10 +44,11 @@ import AppKit
         marked?.heard = heard
       }
       guard let field, let host = field.host, !field.changeOnly, !field.writingValue,
-        marked?.prefix == range.location, marked?.suffix == tail, field.pendingValue == nil
+        marked?.prefix == range.location, marked?.suffix == tail
       else { return }
       let text = field.draftText
       if !macSameUTF8(text, field.lastAuthoredValue), host.deliverMarked(field, generation, text) {
+        field.pendingValue = nil
         field.lastAuthoredValue = text
       }
     } else if marked == nil {
@@ -76,6 +77,13 @@ import AppKit
     // Inline images occupy one editor position but expand in the draft.
     let data = String(editor.string.utf16.dropFirst(marked.prefix).dropLast(marked.suffix)) ?? ""
     let text = field.draftText
+    // A conversion or cancellation gives the binding a new edit to transform.
+    // Keep an explicit Clear so confirmation cannot put the word back.
+    if !field.changeOnly, field.pendingValue?.isEmpty == false,
+      !macSameUTF8(text, field.lastAuthoredValue)
+    {
+      field.pendingValue = nil
+    }
     start.keep(field, editor)
     return { [generation] in
       let host = marked.heard ? field.compositionOwner : field.host

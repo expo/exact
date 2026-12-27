@@ -225,8 +225,11 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     storage.removeAttribute(.markdownRule, range: whole)
     storage.removeAttribute(.markdownCode, range: whole)
     storage.addAttributes(base, range: whole)
-    for p in style.paragraphs where p.count == 6 && p[1] > p[0] {
-      let range = NSRange(location: p[0], length: p[1] - p[0])
+    for p in style.paragraphs where p.count == 6 {
+      var range = NSRange(p[0]..<p[1])
+      // Include the newline that gives a final empty code line its TextKit fragment.
+      if p[2] == 7, p[1] < storage.length { range.length += 1 }
+      guard range.length > 0 else { continue }
       if p[5] > 0 { storage.addAttribute(.foregroundColor, value: secondary, range: range) }
       switch p[2] {
       case 1:
