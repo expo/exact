@@ -9,6 +9,9 @@ pub enum Input<'a> {
     /// Whether the surface's window takes input now. Before a loss, a held pointer is cancelled
     /// and every held key is released.
     Focus(bool),
+    /// Whether the host shows this surface. A surface starts visible. Before hiding it,
+    /// the host ends held keys, contacts and gestures.
+    Visibility(bool),
     /// The text of a `postMessage` to this surface.
     Message(&'a str),
 }

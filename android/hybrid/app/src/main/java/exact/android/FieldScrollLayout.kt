@@ -2,6 +2,7 @@ package exact.android
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.RectF
 import android.util.SparseArray
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -10,7 +11,12 @@ import android.view.ViewConfiguration
 import android.widget.EditText
 import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sin
 
 /** Whether a frame can scale, fade or move a node between two scenes. */
 internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || PRESS_FEEDBACK || HOVER_LOOK || SCROLL_ZOOM
@@ -20,11 +26,14 @@ internal const val FIELD_MOTION = NODE_TRANSFORMS || LAYOUT_MOTION
 
 // Walk from the editor toward the surface. Each viewport clips in editor
 // coordinates, before its own position is added to the running origin.
-internal class FieldPlacement {
+/** With [open] the caller clips on the canvas in each ancestor’s own coordinates. */
+internal class FieldPlacement(val turns: Boolean = false, private val open: Boolean = false) {
     var x = 0f
     var y = 0f
     var scale = 1f
     var scaleY = 1f
+    /** The angle in degrees around ([x], [y]). It stays 0 without [turns], as a field takes no angle. */
+    var turn = 0f
     var alpha = 1f
     var portScale = 1f
     var portScaleY = 1f
@@ -42,6 +51,7 @@ internal class FieldPlacement {
     ): Boolean {
         scale = 1f
         scaleY = 1f
+        turn = 0f
         alpha = 1f
         x = 0f
         y = 0f
@@ -52,15 +62,18 @@ internal class FieldPlacement {
         bottom = field.height
         var node = field
         for (depth in 0 until scene.nodes.size) {
-            val sample = if (NODE_TRANSFORMS) transformFor(node.id) else null
+            // The scene can turn a box in an app that has none of these.
+            val sample = if (NODE_TRANSFORMS || turns) transformFor(node.id) else null
             alpha *= sample.drawnOpacity(node.opacity)
             if (node.isDialogRoot && node.id != root) return false
             if (sample != null) {
                 val (byX, byY) = sample.factors
                 x = x * byX + node.shownWidth * 0.5f * (1f - byX) + sample.tx
                 y = y * byY + sample.heightOr(node.shownHeight) * 0.5f * (1f - byY) + sample.ty
-                scale *= byX
-                scaleY *= byY
+                grow(byX, byY)
+                if (turns && sample.rotateDeg != 0f) {
+                    turnBy(sample.rotateDeg, node.shownWidth * 0.5f + sample.tx, sample.heightOr(node.shownHeight) * 0.5f + sample.ty)
+                }
                 if (scale == 0f || scaleY == 0f) return false
             }
             // The canvas of a dialog has its origin where the layout put the root.
@@ -88,16 +101,75 @@ internal class FieldPlacement {
         return false
     }
 
+    fun grow(byX: Float, byY: Float) {
+        if (turn == 0f) {
+            scale *= byX
+            scaleY *= byY
+            return
+        }
+        // Each side keeps its length. Unequal factors also shear a tilted box, which a view cannot show.
+        val (c, s) = heading()
+        turn = Math.toDegrees(atan2(byY * s, byX * c).toDouble()).toFloat()
+        scale *= hypot(byX * c, byY * s)
+        scaleY *= hypot(byX * s, byY * c) * sign(byX * byY)
+    }
+
+    fun turnBy(angle: Float, cx: Float, cy: Float) {
+        val (dx, dy) = x - cx to y - cy
+        val (c, s) = heading(angle)
+        x = cx + dx * c - dy * s
+        y = cy + dx * s + dy * c
+        turn += angle
+    }
+
+    private fun heading(angle: Float = turn): Pair<Float, Float> {
+        val radians = Math.toRadians(angle.toDouble())
+        return cos(radians).toFloat() to sin(radians).toFloat()
+    }
+
+    /** Where a point of the box is on the surface. */
+    fun shown(px: Float, py: Float): Pair<Float, Float> {
+        val (c, s) = heading()
+        return x + px * scale * c - py * scaleY * s to y + px * scale * s + py * scaleY * c
+    }
+
+    /** Where a point of the surface is in the box. */
+    fun unshown(px: Float, py: Float): Pair<Float, Float> {
+        val (c, s) = heading()
+        return ((px - x) * c + (py - y) * s) / scale to ((py - y) * c - (px - x) * s) / scaleY
+    }
+
+    /** The upright box on the surface around a part of the box. */
+    fun around(l: Float, t: Float, r: Float, b: Float): RectF = bounds(l, t, r, b, ::shown)
+
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
-        // A negative factor swaps the edges.
-        val x1 = (l - x) / scale
-        val x2 = (l + w - x) / scale
-        val y1 = (t - y) / scaleY
-        val y2 = (t + h - y) / scaleY
-        left = maxOf(left, minOf(x1, x2))
-        top = maxOf(top, minOf(y1, y2))
-        right = minOf(right, maxOf(x1, x2))
-        bottom = minOf(bottom, maxOf(y1, y2))
+        if (open) return
+        if (turn == 0f) {
+            // Every frame that moves a field comes here, so this makes no objects. A negative factor swaps the edges.
+            val x1 = (l - x) / scale
+            val x2 = (l + w - x) / scale
+            val y1 = (t - y) / scaleY
+            val y2 = (t + h - y) / scaleY
+            left = maxOf(left, minOf(x1, x2))
+            top = maxOf(top, minOf(y1, y2))
+            right = minOf(right, maxOf(x1, x2))
+            bottom = minOf(bottom, maxOf(y1, y2))
+            return
+        }
+        val port = bounds(l, t, l + w, t + h, ::unshown)
+        left = maxOf(left, port.left)
+        top = maxOf(top, port.top)
+        right = minOf(right, port.right)
+        bottom = minOf(bottom, port.bottom)
+    }
+
+    /** An angle or a negative factor can make any corner the first one. */
+    private inline fun bounds(l: Float, t: Float, r: Float, b: Float, at: (Float, Float) -> Pair<Float, Float>): RectF {
+        val (x1, y1) = at(l, t)
+        val (x2, y2) = at(r, b)
+        val (x3, y3) = at(r, t)
+        val (x4, y4) = at(l, b)
+        return RectF(minOf(x1, x2, minOf(x3, x4)), minOf(y1, y2, minOf(y3, y4)), maxOf(x1, x2, maxOf(x3, x4)), maxOf(y1, y2, maxOf(y3, y4)))
     }
 }
 

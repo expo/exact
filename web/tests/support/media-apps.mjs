@@ -117,6 +117,31 @@ component App:
       text log id="log"
 `;
 
+/** A lesson whose speed the listener changes. */
+export const LESSONS = `component App:
+  state lesson = 1
+  state speed = 1
+  state selections = 0
+  state changes = 0
+  action changed(rate: number):
+    speed = rate
+    selections = selections + 1
+  action counted:
+    changes = changes + 1
+  action next:
+    lesson = lesson + 1
+  action slow:
+    speed = 0.75
+  view:
+    column:
+      video src=\`/clip.webm?\${lesson}\` controls=true playbackRate=speed ratechange=changed testId="lesson"
+      audio "/clip.webm" playbackRate=speed ratechange=counted
+      text \`\${lesson}: \${speed}\` testId="speed"
+      text \`\${selections}/\${changes}\` testId="changes"
+      button "Next" press=next testId="next"
+      button "Slow" press=slow testId="slow"
+`;
+
 /** Audible players that name what plays. */
 export const STORIES = `component App:
   state title = "One"

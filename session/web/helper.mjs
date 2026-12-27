@@ -182,9 +182,9 @@ async function fresh(carried=0){
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],paths=[]},origin,movableDate,fireLimit){
+function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=[]},origin,movableDate,fireLimit){
   if(location.origin!==origin||self!==top)return;
-  Object.assign(exactRequests,{accounts,calls:waits,paths});
+  Object.assign(exactRequests,{accounts,calls:waits,local});
   const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
   // The browser's own timers count up from 1.
   let time=0,serial=2**40,started=0;
@@ -1289,6 +1289,11 @@ try{
       if(authored&&record.answer_call){
         await evaluate(`exactRequests.call(${JSON.stringify(record.answer_call)})`);
         emit({answered:true});
+        continue;
+      }
+      if(authored&&record.play_stream){
+        await evaluate(`exactRequests.play(${JSON.stringify(record.play_stream)})`);
+        emit({played:true});
         continue;
       }
       if(authored&&record.skip_request){
