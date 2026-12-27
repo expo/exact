@@ -27,6 +27,8 @@ mod hints;
 mod hover;
 #[path = "motion.rs"]
 mod motion;
+#[path = "offsets.rs"]
+mod offsets;
 #[path = "opacity.rs"]
 mod opacity;
 #[path = "row_program.rs"]

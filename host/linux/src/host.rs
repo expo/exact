@@ -1287,6 +1287,8 @@ impl<
             .scroll_quiet_interval(node)
             .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
         {
+            // The rows stay, and what reads the offset still follows it.
+            self.engine.move_quiet_window(node, position.offset);
             return false;
         }
         self.engine.post(Event::Scroll {
