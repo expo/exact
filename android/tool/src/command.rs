@@ -171,6 +171,10 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 "bound_dashes",
                 exact_vector::has_live_dashes(&plan, exact_vector::Catalogue::Android),
             );
+            flag(
+                "vector_loops",
+                exact_vector::has_loops(&plan, exact_vector::Catalogue::Android),
+            );
             flag("bound_outlines", exact_vector::lower::binds_outlines(&plan));
             flag(
                 "tap_positions",

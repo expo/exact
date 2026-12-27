@@ -788,6 +788,10 @@ pub(crate) fn own_declaration(
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));
     }
+    if id == StyleId::Fit && crate::text_fit::SCRIPT.selected(plan) {
+        let limit = text.trim_start_matches("shrink ").trim_end_matches('%');
+        css.push_str(&format!("--exact-text-fit:{limit};"));
+    }
     if id == StyleId::FontSmoothing {
         // On macOS Firefox calls WebKit's antialiased setting grayscale.
         let moz = if text == "antialiased" {
@@ -823,13 +827,18 @@ pub(crate) fn value(
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();
+        let font_math = matches!(
+            relative,
+            exact_kernel_style::style::relative::Unit::FontMath(_)
+        );
         let hairline = Some("var(--exact-hairline, 1px)");
-        return if exact_kernel_style::style::css::relative_into(&mut out, relative, value, hairline)
-        {
-            Ok(out)
-        } else {
-            Err(format!("relative style {} projection", id.name()))
-        };
+        if !exact_kernel_style::style::css::relative_into(&mut out, relative, value, hairline) {
+            return Err(format!("relative style {} projection", id.name()));
+        }
+        if font_math {
+            return comparison_css(plan, id, out);
+        }
+        return Ok(out);
     }
     let refused = || format!("style {} value projection", id.name());
     Ok(match (printer, style.get(id)) {

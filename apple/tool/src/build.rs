@@ -73,6 +73,8 @@ pub use surface::{
     has_drawer, hears_surfaces, linux_library, swift_hooks as surface_swift_hooks,
     web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
 };
+mod canonical;
+pub use canonical::canonical_archive;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
@@ -120,28 +122,6 @@ pub use http_links::{
     APP_HTTP_HEADER, APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 
-/// Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
-pub fn app_secrets(ibc: Option<&[u8]>) -> bool {
-    ibc.is_some_and(|bytes| exact_js_ibex::secret_grants(bytes).is_ok_and(|l| !l.is_empty()))
-}
-
-/// Whether the app in `dir` keeps secrets, in `app.ts` or in the `app.ibc` that stands for it.
-pub fn keeps_secrets(dir: &Path) -> bool {
-    if dir.join("app.ts").is_file() {
-        return exact_js_ts_build::calls::imports_secrets(dir);
-    }
-    app_secrets(fs::read(dir.join("app.ibc")).ok().as_deref())
-}
-
-/// The Keychain keeps a secret under the app's identifier, and a build makes up the same one for
-/// every app that names none. Such an app would read the secrets of another.
-pub fn check_secret_owner(manifest: &contract::Manifest) -> std::result::Result<(), String> {
-    match exact_apple_stamp::plist::declared_bundle_id(manifest) {
-        Some(_) => Ok(()),
-        None => Err("exact:secrets needs an app identity, because iOS keeps each secret under it. Put `{ \"app\": { \"id\": \"com.example.app\", \"name\": \"Example\" } }` in app.json beside app.contract, with an id and a name of your own.".into()),
-    }
-}
-
 mod activities;
 pub mod measured;
 mod page;
@@ -160,6 +140,8 @@ pub mod prebuilt;
 mod publication;
 pub mod reader;
 mod scene_headers;
+mod secrets;
+pub use secrets::{app_secrets, check_secret_owner, keeps_secrets};
 mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
@@ -1425,6 +1407,9 @@ fn build_at(
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
+    let drawing = (&app_worlds, &given);
+    let target = (!compile_only).then(|| catalogue::target(simulator));
+    let keep_world = keeps && own.packages.selected();
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
             share_code: share_code.as_ref(),
@@ -1462,7 +1447,7 @@ fn build_at(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
-            given: &given,
+            world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

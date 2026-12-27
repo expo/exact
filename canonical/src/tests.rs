@@ -642,12 +642,68 @@ fn a_clip_that_cuts_nothing_takes_no_group() {
 #[test]
 fn seeded_page_of_too_many_clips_is_refused() {
     let mut host = Host::new();
-    host.show(&clipped(255, 99.), 0);
-    let why = host.renderer.show(&clipped(256, 99.)).unwrap_err();
+    host.show(&clipped(511, 99.), 0);
+    let why = host.renderer.show(&clipped(512, 99.)).unwrap_err();
     assert!(
-        why.contains("256 boxes that scroll or cut") && why.contains("fix: "),
+        why.contains("512 boxes that scroll or cut") && why.contains("fix: "),
         "{why}"
     );
+    // A rounded clip takes twice as much again.
+    let rounded = |count| {
+        let mut page = clipped(count, 99.);
+        for group in &mut page.groups[1..] {
+            group.corners.x = [9.; 4];
+            group.corners.y = [9.; 4];
+        }
+        page
+    };
+    host.show(&rounded(170), 0);
+    let why = host.renderer.show(&rounded(171)).unwrap_err();
+    assert!(why.contains("171 that are rounded"), "{why}");
+}
+
+#[test]
+fn a_rounded_clip_takes_the_corners_inside_the_border_and_cuts_only_there() {
+    let card = Drawing {
+        rectangle: (0., 0., 100., 40.),
+        paint: Some(Paint {
+            top_left_x: 12.,
+            top_left_y: 12.,
+            ..bordered(4.)
+        }),
+        ..boxed(filled())
+    };
+    let clipper = Clipper {
+        node: card.node,
+        within: None,
+        clip: (4., 4., 92., 32.),
+        content: None,
+    };
+    let group_of = |rectangle| {
+        let inside = Drawing {
+            node: 8,
+            rectangle,
+            within: Some(card.node),
+            ..boxed(filled())
+        };
+        let page = lower(
+            &[card.clone(), inside],
+            std::slice::from_ref(&clipper),
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            2.,
+        )
+        .unwrap();
+        assert_eq!(page.groups[1].corners.x, [16., 0., 0., 0.]);
+        let mut host = Host::new();
+        writes(&host.show(&page, 0))[1]
+    };
+    // The viewport and the page's own group; then the clip's too, with its rounded box.
+    let (free, cut) = (16 + 32, 16 + 2 * 32 + 64);
+    assert_eq!(group_of((4., 12., 92., 24.)), free);
+    assert_eq!(group_of((12., 4., 84., 32.)), free);
+    assert_eq!(group_of((11., 4., 84., 32.)), cut);
 }
 
 #[test]

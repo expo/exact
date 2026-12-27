@@ -906,7 +906,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let pixels = CGSize(
       width: ceil(max(64, size.width > 0 ? size.width : 256) * displayScale),
       height: ceil(max(64, size.height > 0 ? size.height : 256) * displayScale))
-    let target = RasterTarget(pixels: pixels, fit: fit)
+    // The canonical renderer resamples every picture from its own pixels, which `fit: none` keeps.
+    let target = RasterTarget(pixels: pixels, fit: macosIsCanonical ? 4 : fit)
     guard target != rasterTarget else { return }
     rasterTarget = target
     loadRaster()
@@ -1079,6 +1080,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   }
 
   func applyBoxChrome(_ paint: ExactScenePaint?, dark: Bool) {
+    if macosIsCanonical { return }
     applySurfacePaint(paint, dark: dark, curve: .circular)
     updateClip()
   }
@@ -1106,7 +1108,16 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     }
   }
 
+  /// Gives the canonical renderer the decoded picture, once this view is on a page.
+  func givePicture() {
+    guard kind != 2, let currentImage else { return }
+    let above = sequence(first: self as NSView, next: \.superview)
+    guard let host = above.first(where: { $0 is SessionView }) as? SessionView else { return }
+    giveMacCanonical(host, source, currentImage)
+  }
+
   private func applyImageLayer() {
+    if macosIsCanonical { return givePicture() }
     if imageLayer.frame != bounds { imageLayer.frame = bounds }
     // The layer already holds the tinted pixels. Layout only changes how they fit.
     if let cg = currentImage, kind != 2, let tint = tintColor?.cgColor {

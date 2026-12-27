@@ -9330,7 +9330,7 @@ component A:
 ### `lower-symbol-platform`
 
 ```text
-symbol `sf/…` draws only on Apple, and the app ships …, where it is blank. … an icon token for them: in app.forma's `icons` (a new app.forma's first line is `forma <name>`), `icon.… = icon(sf "…", svg "icons/….svg")`, with `assets/icons/….svg` drawn as … (a Material Symbols SVG is), and write `symbol:icon.…`…
+symbol `sf/…` draws only on Apple, and the app ships …, where it is blank. … an icon in app.forma's `icons` block, for example `icon.… = icon(sf "…", role "pencil")`. Choose a role from `contract vocab symbol` or replace `role "pencil"` with `svg "icons/….svg"` and draw `assets/icons/….svg` as …. Use `symbol:icon.…`…
 symbol `sf/…` is blank on … too: declare `icon.…` as the first `lower-symbol-platform` warning shows, and write `symbol:icon.…`
 symbol `sf/…` is blank on … too: write `symbol:…`, the role, which draws on every host
 ```
@@ -10012,6 +10012,8 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
+Remove `…` from `…` on `…`. …
+Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
@@ -10370,7 +10372,6 @@ No `…` has id `…`
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
 Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
-`map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.
 `map-user` needs the web. On `…`, show the position with a `map-marker`. Use `if page.platform == "web":` with the resource `page = exactPage()` to draw `map-user` only on the web.
 `mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
@@ -10668,13 +10669,17 @@ Source secret `…` needs a valid `secret.keep …` grant or the name in app.jso
 the plan names app …, but app.json names …
 ```
 
+### `app-json`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `app-manifest`
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
-No host draws with the canonical renderer yet. Remove `renderer` from app.json.
+Only the Mac host draws with the canonical renderer yet. Remove `renderer` from app.json.
 web_routes.transition requires the web publisher. Remove it from this target's app.json.
 ```
 
@@ -10977,6 +10982,10 @@ This target does not read event_streams. Remove the declaration and read a separ
 `…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web.
 ```
 
+### `ios-driving`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `ios-image-data-url`
 
 ```text
@@ -11051,7 +11060,6 @@ This plan is for another platform. Rebuild it for ….
 ### `style-undrawn`
 
 ```text
-`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line that does not wrap, so they cut this text off at its own font size (…). iOS, macOS and Linux shrink it. For the web, choose a `font-size` that fits, or write `white-space="nowrap"` for one line
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
 ```
 
@@ -11267,7 +11275,7 @@ a design starts `forma <name>`
 
 ```text
 … has no source for …
-… has no source for …, which draws an icon only from an `svg` source: add `svg "icons/….svg"`, with `assets/icons/….svg` drawn as … (a Material Symbols SVG is)……
+… has no source for …. … or supply `svg "icons/….svg"` with `assets/icons/….svg` drawn as ……
 … has no source for …: a watch draws an icon only as an SF Symbol (an `sf` source)
 ```
 

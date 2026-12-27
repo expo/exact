@@ -158,6 +158,7 @@ row_hooks! {
     artwork: &'static str = "",
     /// The page has an element that the browser fills, which its empty row must not empty.
     filled: bool = false,
+    block_handles: bool = false,
     record: String = String::new(),
     binding: String = String::new(),
     rebind: Option<String> = None,
@@ -186,6 +187,7 @@ row_hooks! {
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
+    inert: crate::control::Inert = Default::default(),
     /// A row hears its swipe actions open and close.
     swipe_toggles: bool = false,
     /// A layout pan starts only near one side of its box.
@@ -262,13 +264,18 @@ impl RowHooks {
     /// What the walk does with an element that has no row.
     pub(crate) fn remove(&self) -> String {
         let now = self.remove_now();
-        match (self.holds_leaving, self.select) {
+        let remove = match (self.holds_leaving, self.select) {
             (false, _) => now,
             (true, false) => "gone.set(node,parent);".into(),
             (true, true) => {
                 let choice = pick(self.option_groups, "||node.localName==='optgroup'");
                 format!("if(node.localName==='option'{choice}){now}else gone.set(node,parent);")
             }
+        };
+        if self.block_handles {
+            format!("if(!node._blockHandle){remove}")
+        } else {
+            remove
         }
     }
 

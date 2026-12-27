@@ -60,6 +60,10 @@ struct MacInlineHits {
     else { return nil }
     let local = view.convert(point, from: view.superview)
     guard let (_, id) = layout(view).first(where: { $0.0.contains(local) }) else { return nil }
+    return Self.link(id, in: view)
+  }
+
+  @MainActor static func link(_ id: UInt32, in view: NSView) -> SceneLinkTextView? {
     var stack = view.subviews
     while let child = stack.popLast() {
       if let link = child as? SceneLinkTextView, link.nodeId == id {
@@ -72,14 +76,21 @@ struct MacInlineHits {
   }
 }
 
+// A plan with a shaped paragraph links the concrete overload.
+@inline(__always) private func glyphLinkParts<T: NSView>(_: T) -> [(CGRect, UInt32)]? { nil }
+
 extension SceneLinkTextView {
   // A paragraph draws its links. Each link has a control but no layout box.
   private func fragments(_ visit: (NSView, NSRect) -> Void) -> (NSView, NSRect)? {
     guard bounds.isEmpty, !isHiddenOrHasHiddenAncestor else { return nil }
     var parent = superview
-    while let view = parent as? SceneTextView {
+    while let view = parent {
+      let label = view as? SceneTextView
+      guard let parts = label.map({ $0.inlineHits.layout($0) }) ?? glyphLinkParts(view) else {
+        break
+      }
       var frame = NSRect.null
-      for (rect, id) in view.inlineHits.layout(view) where id == nodeId && !rect.isEmpty {
+      for (rect, id) in parts where id == nodeId && !rect.isEmpty {
         frame = frame.union(rect)
         visit(view, rect)
       }

@@ -32,8 +32,11 @@ pub fn build_target_world_archive_with_options(
         (&worlds, given),
         target,
         out,
-        debug_info,
-        snapshot_capture,
+        super::world::ArchiveOptions {
+            debug_info,
+            snapshot_capture,
+            ..Default::default()
+        },
     )?;
     Ok(Some((archive, worlds)))
 }

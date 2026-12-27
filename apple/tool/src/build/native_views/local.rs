@@ -396,8 +396,13 @@ fn resolve_packages(
             library.swift(&module)
         } else {
             let mut bindings = String::new();
-            if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
-                bindings.push_str("typealias MapSurface = MapCamera\n");
+            if id == local::MAPS_PROVIDER {
+                let level = local::maps::Level::of(plan);
+                if level == local::maps::Level::Camera {
+                    bindings.push_str("typealias MapSurface = MapCamera\n");
+                } else if !level.has_points() {
+                    bindings.push_str("typealias MapSurface = MapLayers\n");
+                }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
             for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
@@ -685,6 +690,25 @@ enum Composition<'a> {
 }
 
 impl Packages {
+    pub(crate) fn check_widget_product(&self, manifest: &contract::Manifest) -> Result<(), String> {
+        if let Some(name) = crate::build::widgets::own::product(manifest) {
+            self.graph.widget(name)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::build) fn attach_widget_product(
+        &self,
+        name: &str,
+        ctx: &Build<'_>,
+        args: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let mut graph = self.graph.widget(name)?;
+        let search = graph.build(ctx, &self.lock, args)?;
+        args.extend(search);
+        graph.copy_bundles(ctx.resources)
+    }
+
     pub(in crate::build) fn ios_entitlements(
         &self,
         manifest: &contract::Manifest,

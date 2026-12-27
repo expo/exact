@@ -98,7 +98,7 @@ fn only_finder_drop_targets_admit_import_errors() {
 }
 
 #[test]
-fn android_rotation_requires_a_leaf_after_mounting() {
+fn android_rotation_refuses_a_field_inside_after_mounting() {
     let source = br#"component App:
   state shown = true
   view:

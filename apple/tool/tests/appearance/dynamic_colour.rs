@@ -21,6 +21,9 @@ extension Snapshot {
     return out
   }
 }
+@MainActor func refreshBarSchemes(_ host: SessionView, _ changed: Set<UInt32>) {
+  host.barChanges = changed
+}
 @MainActor func paintGroupedLines(_ host: SessionView, _ id: UInt32) {
   guard let sep = host.groupedSeparators[id], let view = host.views[id] else { return }
   sep.fillColor = UIColor.separator.resolvedColor(with: view.traitCollection).cgColor
@@ -305,6 +308,12 @@ struct DynamicDirectMain {
       "removing scope via presentColourScopes must restore light fill; got \(bytes(box.layer.backgroundColor))"
     )
     host.mountedRoots = []
+
+    host.installedColourScopes.insert(7)
+    var removal = Revision()
+    removal.removals = [7, 8].map { Revision.Removal(table: SceneTable.node.rawValue, key: $0) }
+    host.presentColourScopes(removal, mounted: [])
+    check(host.barChanges == [7], "only removed nodes with scopes should refresh bars")
 
     // 4. In-place row recycling with MotionHost clearing layer.backgroundColor must still restore
     //    the new row's identical dynamic fill when style(new) runs.

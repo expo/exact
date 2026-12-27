@@ -657,7 +657,7 @@ impl SimpleBox {
                 |value, basis| resolve_border_axis(value, basis, s.box_sizing, edges, calc);
             self.size[a] = match resolve(s.size[a], basis[a]) {
                 Some(size) => size,
-                None if a == 0 && s.fits_content() => None,
+                None if s.size[a].is_intrinsic_keyword() && (a == 1 || s.fits_content()) => None,
                 None => return None,
             };
             if !ignore_bounds[a] {

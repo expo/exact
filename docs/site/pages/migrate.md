@@ -108,7 +108,7 @@ cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 
 Exact 3 has 23 `@exact/*` packages: `auth-session`, `background`, `barcode-scanner`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `local-auth`, `local-network`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `photos`, `shader`, `sign-in`, `translation` and `webview`.
 
-Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS, macOS and Android apps without collections, and Linux apps without collections or `app.ts`, also support `readText` from a button press. On iOS the app must also omit Canvas drawers and `worlds`. The same Android and Linux apps and the web support `writeHtml`. Linux and the web also support `writeUrl`. On Android and the web, `app.ts` can call `writePng`. Only Linux supports `clipboardKinds`. Standalone iOS, macOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Adding a grant cannot enable a missing operation.
+Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS, macOS and Android apps without collections, and Linux apps without collections or `app.ts`, also support `readText` from a button press. On iOS the app must also omit Canvas drawers and `worlds`. The same Android and Linux apps and the web support `writeHtml`. Linux and the web also support `writeUrl`. On Android and the web, `app.ts` can call `writePng`. Only Linux supports `clipboardKinds`. Standalone iOS, macOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Linux supports both [with a device-local collection](data.md#check-which-hosts-run-it) or without a collection. Adding a grant cannot enable a missing operation.
 
 On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android apps without collections can use the same calls. On iOS the app must also omit Canvas drawers, `surfaces` and `worlds`.
 
@@ -149,7 +149,7 @@ To compare the next screen with a safe-area guide on the first one, write `remem
 
 ## Migrate an SVG chart to iOS
 
-iOS and macOS draw a `for` loop inside an `svg`, as the web does. Give each series a stable ID as its key. The order of the list is the paint order. A series that stays in the list keeps its shapes when you add, remove or move another one.
+iOS, macOS, Android, Linux and Windows draw a `for` loop inside an `svg`, as the web does. Give each series a stable ID as its key. The order of the list is the paint order. A series that stays in the list keeps its shapes when you add, remove or move another one.
 
 ```contract
 type Series = { id: string, d: string }
@@ -164,20 +164,7 @@ component App:
 
 The `opacity` and `clip-path` of a group apply to all its series together. On iOS, define a `clipPath` or gradient beside the loop, because a definition inside a loop is refused. The chart keeps its size when the list is empty.
 
-`exact check` refuses a `for` inside an `svg` on Android, Linux and Windows. If the items share one fill and stroke style, [draw them as one `path`](contract-grammar.md#svg) whose `d` a `fn` computes from the list. For independent paths, move the loop outside the `svg`:
-
-```contract
-type Series = { id: string, d: string }
-component App:
-  state series = [Series(id="sales", d="M0 0L10 10"), Series(id="costs", d="M0 10L10 0")]
-  view:
-    column width=20 height=20 position="relative":
-      for s in series key=s.id:
-        svg position="absolute" inset=0 width=20 height=20 viewBox="0 0 20 20":
-          path d=s.d stroke="#127654" fill="none"
-```
-
-The column keeps the chart's size. Give every SVG the original dimensions, `viewBox` and `preserveAspectRatio` so the paths line up in list order. Paths that share a clip, blending or group opacity belong in one drawing, because splitting them can change how overlaps look.
+If the items share one fill and stroke style, you can also [draw them as one `path`](contract-grammar.md#svg) whose `d` a `fn` computes from the list.
 
 ## Shade the inside of an SVG stroke on the web
 

@@ -1034,7 +1034,7 @@ component App:
 }
 
 #[test]
-fn a_map_takes_points_from_a_file_on_android_and_the_web() {
+fn a_map_takes_points_from_a_file() {
     use exact_module_schema::local::maps::Level;
     let app = App::new("map-points");
     app.write("app.json", r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
@@ -1075,11 +1075,7 @@ component App:
         assert_eq!(check(source, target), Ok(Level::Points), "{target}");
     }
     for target in ["ios", "macos"] {
-        let refused = check(source, target).unwrap_err();
-        assert!(
-            refused.contains("`map-points` needs Android or the web"),
-            "{target}: {refused}"
-        );
+        assert_eq!(check(source, target), Ok(Level::Points), "{target}");
         let without: Vec<_> = source
             .lines()
             .filter(|l| !l.contains("map-points"))

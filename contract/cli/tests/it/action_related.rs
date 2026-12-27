@@ -238,6 +238,11 @@ fn all_event_payload_arities_share_the_lowering_rule() {
             refusal(&root("text \"hello\"", &wrong));
         }
     }
+    // An action can leave the speed that `ratechange` hands it.
+    assert_eq!(
+        contract_analyze::handler_arity("ratechange", 1),
+        Some(1..=2)
+    );
     // `scroll`'s two offsets and `panrelease`'s two velocities, then an optional record.
     for event in ["scroll", "panrelease"] {
         assert_eq!(contract_analyze::handler_arity(event, 0), Some(2..=3));

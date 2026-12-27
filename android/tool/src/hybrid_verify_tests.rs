@@ -835,3 +835,5 @@ mod rtl_tests;
 
 #[path = "hybrid_verify/playback_tests.rs"]
 mod playback_tests;
+#[path = "hybrid_verify/television_tests.rs"]
+mod television_tests;

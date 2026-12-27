@@ -61,6 +61,8 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
+A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
+
 ### Size a component where it is used
 
 A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
@@ -228,23 +230,22 @@ component App:
 
 | Host | A line with `white-space="nowrap"` | A text that wraps |
 |---|---|---|
-| iOS, macOS, Linux | shrinks | shrinks |
-| Web | shrinks | keeps its font size and is cut off |
+| Web, iOS, macOS, Linux | shrinks | shrinks |
 | Android, Windows | shrinks | `exact check` refuses `text-fit` |
 
-On iOS, macOS and Linux, a text that wraps shrinks until three things hold:
+A text that wraps shrinks until three things hold:
 
 - It has no more lines than its `line-clamp`.
 - It is no higher than its box, if the box has a `height` or a `max-height`. In a `column` of a fixed height, `min-height=0` on the text lets the column bound it.
 - No word is wider than the box, unless `overflow-wrap` lets a word break.
 
-A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. `exact check` refuses `markup` and images in it. The size follows the words, the box and the reader's text size.
+A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. iOS, macOS and Linux refuse `markup` and images in it. The size follows the words, the box and the reader's text size.
 
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
 The title of a native button can shrink on iOS and macOS, and in part on the web: see [Buttons](controls.md#buttons).
 
-For a web app, choose a `font-size` that fits a text that wraps. `exact check web` names the first such text with a `line-clamp`, a `height` or a `max-height`.
+A browser shrinks only a line that does not wrap ([CSS Text 5](https://drafts.csswg.org/css-text-5/)). For a text that wraps, Exact adds a script to the page. The text then has the largest size that fits even in a browser without `text-fit`. Without scripts it keeps its font size and is cut off.
 
 ### Fit a corner to the box around it
 
@@ -545,7 +546,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
-| `::backdrop` | Yes | Refused | Refused | Yes | The colour |
+| `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
@@ -566,20 +567,23 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor aria-label="Edit draft":
+      dialog id="editor" class=Editor aria-label="Edit draft" background-color="#ffffff":
         input aria-label="Draft"
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
 
-Android and Linux draw the backdrop of a dialog that `showModal()` or `command="show-modal"` opens:
+On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 
+- iOS draws the backdrop when the dialog has a visible background colour and no sheet detents or explicit grabber.
+- macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
+- On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
 - Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so.
-- An alert on Android and a popover on either host keep the system's look. `exact check` says so at the block.
-- Both read a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
+- Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
+- For a native backdrop, use a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
 
-iOS, macOS and Windows open a dialog over their own dimming, and `exact check` refuses the block there.
+Windows opens a dialog over its own dimming. `exact check windows` refuses this block.
 
 ## Style or press words in a paragraph
 
@@ -638,6 +642,8 @@ On iOS and macOS, `exact check` refuses any other image there, and a margin or a
 ## Font sizes
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
+
+To scale a word with its split column, write `text "東京駅" font-size="clamp(28px, 15cqw, 96px)"`. At 400 points wide the column gives the word a size of 60 points. At 600 it gives 90. Use `vw` when the window should set the size. Without a fixed pane width, `cqw` falls back to the viewport.
 
 ## Font smoothing on a Mac
 
@@ -736,7 +742,7 @@ The button is as wide as the longest of these titles and its own, in its current
 `image "symbol:<name>"` draws an icon. `color` paints it, and `font` sets its natural size: `font="-exact-title1"` follows the reader's text size. `width` and `height` size its box. A symbol comes from one of three sources:
 
 - `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role on an `image` is refused with `lower-attr-value`. In data that an image may read, such as a record's field, it warns with `lower-symbol-unknown`. Another name for a role, such as `gearshape`, warns with `lower-symbol-alias` in either place.
-- `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank. `exact check <host>`, such as `exact check web`, limits this warning to that host.
+- `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `lower-symbol-platform` warns that a target may leave the image blank. This warning is advisory. The web build checks the artwork separately. If the image has no portable glyph, `exact check web` and the build fail with `web.static-required`.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
 On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`, in a native button and in a pill too. On Linux, `symbol:back` and `symbol:forward` turn around there too.
@@ -764,13 +770,14 @@ component Filter(icon: string, title: string):
 
 The star is filled while the button is selected. Wi-Fi has no filled form and stays as it is, and so does a name that already has `fill` in it. Colour, rendering mode and accessible name do not change. `-exact-symbol-variant="none"` on an image or a box inside keeps the names as written. The icons of a tab bar follow the system. Symbols in native toolbars and inline text keep their original names. SVG files have no variants. The web, Android, Linux and Windows refuse the style.
 
-This `app.forma` declares the icon for the app below:
+To keep an SF Symbol on Apple devices and use an existing role elsewhere, pair `sf` with `role` in `app.forma`. Apple devices draw `hand.tap` for Gestures. Other hosts draw their own pencil. The compiler checks the role at its declaration. Use either `role` or `svg` for the fallback.
 
 ```forma
 forma icons
 
 icons
   icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")
+  icon.gestures = icon(sf "hand.tap", role "pencil")
 ```
 
 ```contract
@@ -779,14 +786,16 @@ component App:
     row gap=16 padding=16 align-items="center":
       image "symbol:add" aria-label="Add"
       image "symbol:icon.split" aria-label="Split view" font="-exact-title1"
+      image "symbol:icon.gestures" aria-label="Gestures" font="-exact-title1"
       image "symbol:icon.split" aria-label="Split view" width=24 height=24 color="AccentColor"
 ```
 
-With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` alone needs an `svg` for the web, Android, Linux and Windows.
+With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` needs a `role` or `svg` for the web, Android, Linux and Windows.
 
 | Source | Web | iOS | macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- |
 | `symbol:<role>` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `symbol:icon.<name>` with `sf` and `role` | Yes | Yes | Yes | Yes | Yes for literals and fixed lists. A `state` list needs a declared data origin. | Yes |
 | `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused | Refused |
 
@@ -882,7 +891,9 @@ The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${ga
 
 To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
 
-**Limits.** A calculation holds one changing number. If two pixel values change, combine them inside one slot, as in `` width=`calc(50% - ${gap + inset}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+Two changing numbers can be added or subtracted if both are in `px`, `rem`, `%` or the same viewport or container unit, as in `` width=`calc(50% - ${gap}px - ${inset}px)` ``.
+
+**Limits.** A calculation holds one changing number, or two that one sum adds in one of those units. Combine others inside one slot, as in `` width=`calc(50% - ${gap + inset + edge}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
 
 ## SwiftUI's spacing
 

@@ -17,6 +17,9 @@ pub static EXACT_BOUND_SHAPES: u8 = 1;
 #[cfg(all(target_os = "android", exact_bound_dashes))]
 #[no_mangle]
 pub static EXACT_BOUND_DASHES: u8 = 1;
+#[cfg(all(target_os = "android", exact_vector_loops))]
+#[no_mangle]
+pub static EXACT_VECTOR_LOOPS: u8 = 1;
 
 /// What a part binds of its shape. A part without these values draws no bound outline or stroke.
 #[cfg(exact_bound_shapes)]
@@ -82,12 +85,27 @@ impl DashValues {
     }
 }
 
+/// Where a part stands in the scene. A list can have many parts of one site.
+#[cfg(exact_vector_loops)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub node: u32,
+    /// A new element can take over the id of an old one.
+    pub generation: u32,
+    pub parent: u32,
+}
+
+/// Set on each part in a build with loops, and on none in a build without them.
+const PLACE: u8 = 32;
+/// The least bytes of a part.
+const PART_BYTES: usize = if cfg!(exact_vector_loops) { 29 } else { 17 };
+
 /// Per-part dynamic paint override relative to an `<svg>` root's plan site.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VectorPartOverride {
     pub rel_site: u32,
     /// Bit 0 = fill set, bit 1 = stroke set, bit 2 = currentColor set, bit 3 = shape values follow,
-    /// bit 4 = dash values follow.
+    /// bit 4 = dash values follow, bit 5 = the place in the scene follows them.
     pub flags: u8,
     pub fill_argb: u32,
     pub stroke_argb: u32,
@@ -96,6 +114,8 @@ pub struct VectorPartOverride {
     pub shape: Option<ShapeValues>,
     #[cfg(exact_bound_dashes)]
     pub dashes: Option<DashValues>,
+    #[cfg(exact_vector_loops)]
+    pub place: Place,
 }
 
 /// Decoded vector root row emitted over the `EXVC` delta tail.
@@ -106,6 +126,7 @@ pub struct VectorTailRow {
     /// Bit 0 = effective dark scheme, bit 1 = explicit `currentColor` set.
     pub flags: u8,
     pub current_argb: u32,
+    /// In document order.
     pub overrides: Vec<VectorPartOverride>,
 }
 
@@ -135,7 +156,7 @@ fn build_svg_row(snapshot: &Snapshot, svg_id: u32, dark: bool) -> Option<VectorT
     };
     let flags = u8::from(dark) | (u8::from(has_current) << 1);
 
-    let mut overrides_by_site: BTreeMap<u32, VectorPartOverride> = BTreeMap::new();
+    let mut overrides = Vec::new();
     let mut visited: BTreeSet<u32> = BTreeSet::new();
     let mut stack: Vec<u32> = vec![svg_id];
     while let Some(nid) = stack.pop() {
@@ -181,24 +202,33 @@ fn build_svg_row(snapshot: &Snapshot, svg_id: u32, dark: bool) -> Option<VectorT
                 if dashes.is_some() {
                     pflags |= DASH_VALUES;
                 }
-                overrides_by_site.insert(
+                #[cfg(exact_vector_loops)]
+                let place = Place {
+                    node: nid,
+                    generation: snapshot.item(nid)?.node.generation,
+                    parent: snapshot.parent(nid).unwrap_or(u32::MAX),
+                };
+                #[cfg(exact_vector_loops)]
+                {
+                    pflags |= PLACE;
+                }
+                overrides.push(VectorPartOverride {
                     rel_site,
-                    VectorPartOverride {
-                        rel_site,
-                        flags: pflags,
-                        fill_argb,
-                        stroke_argb,
-                        current_argb: cur_argb,
-                        #[cfg(exact_bound_shapes)]
-                        shape,
-                        #[cfg(exact_bound_dashes)]
-                        dashes,
-                    },
-                );
+                    flags: pflags,
+                    fill_argb,
+                    stroke_argb,
+                    current_argb: cur_argb,
+                    #[cfg(exact_bound_shapes)]
+                    shape,
+                    #[cfg(exact_bound_dashes)]
+                    dashes,
+                    #[cfg(exact_vector_loops)]
+                    place,
+                });
             }
         }
         if let Some(item) = snapshot.item(nid) {
-            for &child in &item.children {
+            for &child in item.children.iter().rev() {
                 stack.push(child);
             }
         }
@@ -209,7 +239,7 @@ fn build_svg_row(snapshot: &Snapshot, svg_id: u32, dark: bool) -> Option<VectorT
         site,
         flags,
         current_argb,
-        overrides: overrides_by_site.into_values().collect(),
+        overrides,
     })
 }
 
@@ -252,6 +282,13 @@ pub(crate) fn encode_vector_tail(
             for row in &rev.vectors {
                 if let Some(root_id) = find_svg_root(snapshot, row.node) {
                     dirty.insert(root_id);
+                }
+            }
+            // An item that came, left or moved can leave all paints as they were.
+            #[cfg(exact_vector_loops)]
+            for node in &rev.nodes {
+                if matches!(Kind::of(node.kind), Some(Kind::Svg | Kind::SvgPart)) {
+                    dirty.extend(find_svg_root(snapshot, node.node));
                 }
             }
             for r in &rev.removals {
@@ -318,6 +355,10 @@ pub(crate) fn encode_vector_tail(
             if let Some(dashes) = &ov.dashes {
                 dashes.write(buf);
             }
+            #[cfg(exact_vector_loops)]
+            for value in [ov.place.node, ov.place.generation, ov.place.parent] {
+                buf.extend_from_slice(&value.to_le_bytes());
+            }
         }
     }
 }
@@ -341,9 +382,12 @@ pub fn decode_vector_tail(bytes: &[u8]) -> Option<VectorTail> {
             site: row.u32().ok()?,
             flags: row.u8().ok()?,
             current_argb: row.u32().ok()?,
-            overrides: crate::wire::rows(row, 17, usize::MAX, |part| {
+            overrides: crate::wire::rows(row, PART_BYTES, usize::MAX, |part| {
                 let rel_site = part.u32().ok()?;
                 let flags = part.u8().ok()?;
+                if (flags & PLACE != 0) != cfg!(exact_vector_loops) {
+                    return None;
+                }
                 Some(VectorPartOverride {
                     rel_site,
                     flags,
@@ -369,6 +413,12 @@ pub fn decode_vector_tail(bytes: &[u8]) -> Option<VectorTail> {
                                 n.u32().ok().map(f32::from_bits)
                             })?,
                         }),
+                    },
+                    #[cfg(exact_vector_loops)]
+                    place: Place {
+                        node: part.u32().ok()?,
+                        generation: part.u32().ok()?,
+                        parent: part.u32().ok()?,
                     },
                 })
             })?,

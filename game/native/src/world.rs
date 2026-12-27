@@ -210,6 +210,11 @@ pub enum Shown {
 
 /// Where the world presents: a window, an offscreen target, or a test's double.
 pub trait Display {
+    /// Picture format to select before registering a live world's producers.
+    fn target_format(&self) -> exact_gpu_device::Format {
+        exact_gpu_device::Format::Rgba8Unorm
+    }
+
     fn show(&mut self, frame: Frame, read: bool) -> Result<Shown, String>;
     /// The submitting session can identify a producer if compilation fails.
     fn show_for(

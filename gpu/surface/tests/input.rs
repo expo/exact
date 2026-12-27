@@ -119,6 +119,7 @@ fn a_surface_that_hides_hears_the_end_of_everything() {
         "wheel Some(Cancel) 0",
         "pinch Cancel 1",
         "Leave 0 at 4",
+        "Visibility(false)",
     ];
     assert_eq!(heard, expected);
 }
