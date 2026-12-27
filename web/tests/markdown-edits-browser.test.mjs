@@ -293,9 +293,9 @@ test.each(engines)('%s: a saved range is checked against the live text and repla
     const count=()=>page.getByTestId('ticks').textContent().then(Number);
     async function save(name,value,start,end){
       const field=page.getByLabel(name);
-      // Another selection first, so that `latest` cannot show an earlier range.
-      await put(field,value,value.length);
-      await shows('latest',value.length+'-'+value.length);
+      // Assigning the value already puts the caret at the end. Move it to trigger selectionchange.
+      await put(field,value,0);
+      await shows('latest','0-0');
       await field.evaluate((n,[a,b])=>n.setSelectionRange(a,b),[start,end]);
       await shows('latest',start+'-'+end);
       await press('Save');
