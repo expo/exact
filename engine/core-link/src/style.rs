@@ -1341,7 +1341,7 @@ pub(super) fn guards(
 
 #[path = "lengths.rs"]
 mod lengths;
-pub use lengths::loaded_input;
+pub use lengths::{loaded_input, record_texts};
 #[path = "open_lengths.rs"]
 mod open_lengths;
 pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing};

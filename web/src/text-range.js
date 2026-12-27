@@ -22,7 +22,7 @@ function textRange(node){
   return [node.selectionStart??0,node.selectionEnd??0,mount+'.'+held.edits];
 }
 // Checks a range and replaces its text, in one step with one Undo.
-function commitRange([[start,end,name],replacement]){
+function commitRange([[first,last,name],replacement,start=first,end=last]){
   const [mount,edits]=name.split('.');
   seeRanges();
   const held=rangeTexts.get(mount);
@@ -35,8 +35,8 @@ function commitRange([[start,end,name],replacement]){
   const top=document.activeElement?.closest('dialog:modal'),dialogs=top?[top]:[...r.querySelectorAll('dialog:modal')];
   // The field of a styled editor is a `div`, which never matches `:disabled`.
   if(node.readOnly||node.disabled||node.matches(':disabled')||node.closest('[inert]')||node.selectionStart==null||!node.checkVisibility({visibilityProperty:true})||dialogs.length&&!dialogs.some(dialog=>dialog.contains(node)))return ['readonly',null];
-  const splits=at=>at>text.length||at>0&&/^[\ud800-\udbff][\udc00-\udfff]/.test(text.slice(at-1,at+1));
-  if(splits(start)||splits(end))return ['invalid',null];
+  const invalid=at=>!Number.isInteger(at)||at<0||at>text.length||at>0&&/^[\ud800-\udbff][\udc00-\udfff]/.test(text.slice(at-1,at+1));
+  if(start>first||end<last||invalid(start)||invalid(end))return ['invalid',null];
   if(replacement===null)return ['current',[start,end,name]];
   let insert=replacement.replace(/\r\n?/g,'\n');
   if(node.matches('input'))insert=insert.replaceAll('\n','');

@@ -877,10 +877,16 @@ impl Hooks {
         } else {
             "controlRepair(n,true);".to_owned()
         };
+        // Writing under a held thumb cancels WebKit's change on release. The
+        // recorder runs before listeners are installed on range-only pages.
+        let drag = pick(
+            self.picks && self.range,
+            "if(n.type==='range'){const p=r._picks?.held.get(n);if(p?.input&&p.at===p.site(n._k??n.dataset.k??n.dataset.x))return;}",
+        );
         let [typing, outside] = self.typing();
         let writer = format!(
             "function controlRepair(n,write=false){{{replay}{postpone}{click}{typing}{select}{checked}{paint}}}\
-             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{outside}{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
+             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{drag}{outside}{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
         );
         let offer = pick(self.change, "function controlOffer(n,p){n._offer=p;if(p)controlOffers.add(n);else controlOffers.delete(n);}function controlRetire(n){if(n._offer){n._ended=n._edit;controlOffer(n,null);}}");
         let retire = pick(self.change, "controlRetire(n);");

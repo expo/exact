@@ -33,6 +33,7 @@ mod drag;
 pub mod editor;
 #[cfg(feature = "facts")]
 mod facts;
+mod fonts;
 #[cfg(feature = "commands")]
 mod forms;
 #[cfg(feature = "notifications")]
@@ -1064,8 +1065,10 @@ async fn session(
         glib::Propagation::Stop
     });
     let context = window.pango_context();
+    let [row, edges] = text::theme_row(options.skip_theme_row);
     let font = text::Font {
-        row: text::theme_row(options.skip_theme_row),
+        row,
+        edges,
         #[cfg(feature = "commands")]
         slider: options
             .slider
@@ -1290,6 +1293,20 @@ async fn session(
             tray::ask(state.tray.as_ref(), *ask);
             continue;
         }
+        #[cfg(feature = "signed-live")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    fonts: Some(change),
+                    ..
+                })),
+                _,
+            )) => {
+                change.run();
+                continue;
+            }
+            event => event,
+        };
         if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
             #[cfg(feature = "tray")]
             if let Some(tray) = &state.tray {
