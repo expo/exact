@@ -1,0 +1,57 @@
+//! What a browser test shows of the published page, and what it says of a wrong one.
+use super::run;
+
+/// Fills the canvas with one opaque red rectangle.
+const RED: &str = r#"(module
+  (@custom "exact.drawer.layout" "{\22version\22:3,\22args\22:[{\22Scalar\22:\22Number\22}]}")
+  (memory (export "memory") 1 1)
+  (global (export "__heap_base") i32 (i32.const 1024))
+  (func (export "draw_layout") (result i32) i32.const 583116882)
+  (func (export "draw_run") (param i32 i32 i32) (result i32)
+    (f64.store offset=16 (local.get 2) (f64.const 1000))
+    (f64.store offset=24 (local.get 2) (f64.const 1000))
+    (i32.store offset=32 (local.get 2) (i32.const 0xff0000ff))
+    (i32.store offset=36 (local.get 2) (i32.const 1))
+    i32.const 1))"#;
+
+#[test]
+#[ignore = "reads the pixels of a real browser"]
+fn a_drawing_fills_its_canvas() {
+    let app = br##"component App:
+  state x = 10
+  action more:
+    x = x + 1
+  view:
+    column:
+      canvas surface=paint(x) width=40 height=40 testId="art"
+      view width=40 height=40 background-color="#ff0000" testId="red"
+      view width=40 height=40 background-color="#0000ff" testId="blue"
+      button "More" press=more testId="more"
+"##;
+    let suite = br#"test "at once" on web:
+  remember screenshot "red" at 10 10 size 20 20 as red
+  expect screenshot "art" at 10 10 size 20 20 matches red within 0
+test "after a change" on web:
+  tap "more"
+  remember screenshot "red" at 10 10 size 20 20 as red
+  expect screenshot "art" at 10 10 size 20 20 matches red within 0
+test "another colour" on web:
+  remember screenshot "blue" at 10 10 size 20 20 as blue
+  expect screenshot "art" at 10 10 size 20 20 matches blue within 0
+"#;
+    let drawer = wat::parse_str(RED).unwrap();
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"web_drawers":{"paint":{"wasm":"drawers/paint.wasm","memory_pages":1}}}"#,
+        ),
+        ("app.contract", app),
+        ("app.test.contract", suite),
+        ("drawers/paint.wasm", &drawer),
+    ];
+    let (out, _) = run("exact test web", files);
+    let [wrong] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    assert_eq!(wrong.range.as_ref().unwrap().line, 10, "{wrong:?}");
+}

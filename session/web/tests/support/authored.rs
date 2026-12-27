@@ -373,7 +373,7 @@ component App:
 
 /// The real helper serves a test publication without a browser until its first launch.
 #[test]
-fn a_missing_text_file_answers_404() {
+fn a_missing_file_answers_404() {
     use std::io::Read;
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
@@ -395,15 +395,20 @@ fn a_missing_text_file_answers_404() {
     let resources: Value =
         serde_json::from_slice(&std::fs::read(web.dir.join("resources.json")).unwrap()).unwrap();
     assert!(resources["browser"].is_null(), "{resources}");
-    let status = |tag: &str| {
+    let status = |path: &str| {
         let port = resources["port"].as_u64().unwrap() as u16;
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(stream, "GET /exact-texts/{tag}.json HTTP/1.0\r\n\r\n").unwrap();
+        write!(stream, "GET {path} HTTP/1.0\r\n\r\n").unwrap();
         let mut reply = String::new();
         stream.read_to_string(&mut reply).unwrap();
         reply.split(' ').nth(1).unwrap().to_owned()
     };
-    assert_eq!([status("fr"), status("de")], ["200", "404"]);
+    let paths = [
+        "/exact-texts/fr.json",
+        "/exact-texts/de.json",
+        "/drawers/none.wasm",
+    ];
+    assert_eq!(paths.map(status), ["200", "404", "404"]);
     let closed = web.send(Record::Close).result;
     assert!(matches!(closed, Ok(Answered::Closed)), "{closed:?}");
 }
