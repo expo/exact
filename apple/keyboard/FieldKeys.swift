@@ -2,7 +2,7 @@ import UIKit
 
 struct HeldKey {
   let node: UInt32, generation: UInt32, key: UIKey
-  let focus: HeldKeyFocus
+  var focus: HeldKeyFocus
 
   var prefix: String {
     guard sendsKeyTarget && focus.id != node else { return "" }
@@ -153,12 +153,17 @@ extension SessionView {
     guard let target = scene.nativeTarget(id) else { return }
     let old = heldKeys[key.keyCode]
     let repeated = old?.node == id && old?.generation == target.target.generation
-    let held = HeldKey(
+    var held = HeldKey(
       node: id, generation: target.target.generation, key: key, focus: HeldKeyFocus(id: focus))
     let value = held.prefix + keyboardPayload(key, repeated: repeated, composing: composing)
-    if let old, !repeated {
-      heldKeys[key.keyCode] = nil
-      releaseKey(old, key)
+    if let old {
+      if repeated {
+        // The release names the focus of the first press.
+        held.focus = old.focus
+      } else {
+        heldKeys[key.keyCode] = nil
+        releaseKey(old, key)
+      }
     }
     guard !pressed || nativeInput(target, .key, value: value) else { return }
     heldKeys[key.keyCode] = held

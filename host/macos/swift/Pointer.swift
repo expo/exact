@@ -283,8 +283,10 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     return true
   }
 
+  /// A move that still waits for the display must not arrive after the pointer has left.
   func leaveHover() {
     if macPointerMovement { hoverContact = nil }
+    if pending !== held { pending = nil }
   }
 
   func moved(_ host: SessionView, _ event: NSEvent, _ hit: NSView?) {

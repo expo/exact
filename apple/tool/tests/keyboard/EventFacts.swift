@@ -51,5 +51,15 @@ extension Repeat {
     host.addSubview(button)
     let listener = window.keyListener(button, in: host, scene: host.snapshot!)
     check(listener?.0 == 1 && listener?.1 == 2, "modal key target: \(String(describing: listener))")
+
+    let key = Key()
+    for focus: UInt32 in [2, 3] {
+      host.receiveKey(key, 1, host.snapshot!, focus: focus, composing: false)
+      check(host.heard.last?.hasPrefix(" @\(focus) ") == true, "key focus: \(host.heard)")
+    }
+    host.releaseKey(host.heldKeys.removeValue(forKey: key.keyCode)!, key)
+    check(
+      host.heard.last?.hasPrefix(" @2 ") == true && host.heard.last?.hasSuffix(" up") == true,
+      "a repeat moved the release: \(host.heard)")
   }
 }

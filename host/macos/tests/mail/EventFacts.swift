@@ -109,5 +109,22 @@ extension ExactMacAppDelegate {
     host.leavePointer()
     mouse(.mouseMoved, 25, 15)
     expect("drag mouse pad true 1x1 0,0 true false")
+    for leave in [{ mouse(.mouseMoved, 180, 10) }, { host.leavePointer() }] {
+      mouse(.mouseMoved, 25, 15)
+      expect("drag mouse pad true 1x1 0,0 true false")
+      mouse(.mouseMoved, 30, 20)
+      expect("drag mouse pad true 1x1 5,5 true false")
+      mouse(.mouseMoved, 40, 20)
+      leave()
+      RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+      // A move that waited for the display would report 10,0.
+      expect("drag mouse pad true 1x1 5,5 true false")
+    }
+
+    // A group that paints nothing still gets a view when it listens, so its point is local.
+    guard host.views[find("group")!] != nil else { fatalError("a listening group has no view") }
+    surface = host.views[find("first")!]!
+    mouse(.rightMouseDown, 20, 20)
+    expect("menu mouse first false 1x1 0,0 true false")
   }
 }
