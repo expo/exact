@@ -1239,6 +1239,10 @@ impl<'a> Pass<'a> {
                 let fields = (0..n).map(|i| self.field(value, i)).collect();
                 self.record(fields)
             }
+            Form::Option(_) if row.kind == TypeKind::Option => {
+                let item = self.element(value);
+                self.option(item)
+            }
             Form::List(_) if row.kind == TypeKind::List => {
                 let item = self.element(value);
                 self.list(value.size, item, value.input)

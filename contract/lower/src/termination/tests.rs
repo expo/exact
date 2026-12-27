@@ -653,10 +653,11 @@ component Picker:
   state saved: Row? = none
   derive chosen = second ? saved : rows.at(0)
   derive either = match (second ? rows.at(1) : rows.at(0)) { case some(row) => row.name.includes("b"), case none => false }
+  derive inline = match (second ? saved : rows.at(0)) { case some(row) => row.name.includes("c"), case none => false }
   derive named = match chosen { case some(row) => row.name.includes("a"), case none => false }
   derive tagged = match chosen { case some(row) => row.tags.includes("a"), case none => false }
   view:
-    text ((named || either) && tagged ? "Both" : "Other")
+    text ((named || either || inline) && tagged ? "Both" : "Other")
 "#,
     );
     let bounds = termination_bounds(&plan);
@@ -665,5 +666,5 @@ component Picker:
         .filter(|site| !site.holds_for_all_admitted_values())
         .map(|site| site.site)
         .collect();
-    assert_eq!(unsafe_sites, [Site::Derive(DerivesId(3))]);
+    assert_eq!(unsafe_sites, [Site::Derive(DerivesId(4))]);
 }
