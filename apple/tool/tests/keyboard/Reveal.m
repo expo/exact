@@ -179,12 +179,17 @@ static void hide(void) {
     step = 2;
     rest = top;
     [window endEditing:YES];
-  } else if (frames == 0 && fabs(top - rest) < 100) {
+  } else if (frames == 0 && fabs(top - rest) < ([arguments containsObject:@"--early"] ? 1 : 100)) {
     return;
   } else if ([arguments containsObject:@"--send"]) {
     if (frames == 0) [self press:@"send"];
     if (++frames == 40) [self finish];
   } else {
+    // Give the finger room to take over the visible offset even though the port
+    // already has its final height and the list was at its end.
+    if (!frames && step == 2) {
+      port.contentSize = CGSizeMake(port.contentSize.width, port.contentSize.height + 500);
+    }
     [self drag];
     if (touch.phase == UITouchPhaseEnded) [self finish];
   }

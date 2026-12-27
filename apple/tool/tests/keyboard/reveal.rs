@@ -96,6 +96,12 @@ fn a_list_kept_at_its_end_travels_with_the_keyboard() {
         let rows = sim.tree_in(&documents, "reveal.json", pid).unwrap();
         rows.as_array().unwrap().clone()
     };
+    for args in [["--back", "--early"], ["--back", "--mid"]] {
+        let rows = run(&product, &args);
+        let error = slip(&rows);
+        eprintln!("{args:?} drag slipped {error:.1} points");
+        assert!(error < 12.0);
+    }
     let rows = run(&product, &[]);
     for (step, motion) in [
         (1, "opening"),

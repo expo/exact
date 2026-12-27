@@ -192,8 +192,16 @@ private let revealTravel = "exact-reveal"
 /// Ends the travel of a reveal with the content where the screen shows it.
 @MainActor func endRevealTravel(_ scroll: UIScrollView) {
   let layer = scroll.layer
-  guard layer.animation(forKey: revealTravel) != nil else { return }
+  // When a growing port reaches the end, UIKit animates its own offset correction.
+  // The finger takes over both offsets while the port continues to grow.
+  let resizing =
+    scroll.isTracking && layer.animation(forKey: "bounds.origin") != nil
+    && layer.animationKeys()?.contains {
+      (layer.animation(forKey: $0) as? CABasicAnimation)?.keyPath == "bounds.size"
+    } == true
+  guard resizing || layer.animation(forKey: revealTravel) != nil else { return }
   let shown = layer.presentation()?.bounds.origin
+  if resizing { layer.removeAnimation(forKey: "bounds.origin") }
   layer.removeAnimation(forKey: revealTravel)
   guard let shown else { return }
   let inset = scroll.adjustedContentInset
@@ -201,6 +209,10 @@ private let revealTravel = "exact-reveal"
   let port = scroll.bounds.size
   // The caller can run inside an animation of UIKit's.
   UIView.performWithoutAnimation {
+    if resizing {
+      scroll.contentOffset = shown
+      return
+    }
     scroll.contentOffset = CGPoint(
       x: max(-inset.left, min(shown.x, size.width + inset.right - port.width)),
       y: max(-inset.top, min(shown.y, size.height + inset.bottom - port.height)))
