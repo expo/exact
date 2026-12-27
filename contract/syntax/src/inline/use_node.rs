@@ -180,8 +180,8 @@ fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
     expr
 }
 
-/// Protect file data only where the destination would capture its name.
-fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
+/// Protect file data and the page's router only where the destination would capture the name.
+fn outer_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
     let file = ctx.file;
     let hidden = ctx.hidden_data.get_or_init(|| {
         file.data_decls()
@@ -190,10 +190,13 @@ fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<Strin
             .filter(|name| file.shadows_data(&file.components[0], name))
             .collect()
     });
-    hidden
+    let data = hidden
         .iter()
         .filter(|name| !file.shadows_data(c, name))
-        .map(|name| (name.to_string(), Expr::Ident(format!("{name}@"), span)))
+        .map(|name| (name, format!("{name}@")));
+    let router = ctx.hidden_router.as_ref().filter(|name| !c.declares(name));
+    data.chain(router.map(|name| (name, page_router(name))))
+        .map(|(name, outer)| (name.to_string(), Expr::Ident(outer, span)))
         .collect()
 }
 
@@ -446,7 +449,7 @@ fn prepare_use<'a>(
         );
         return None;
     };
-    let mut child_subst = data_reads(c, *span, ctx);
+    let mut child_subst = outer_reads(c, *span, ctx);
     let mut value_names = value_names(c);
     value_names.extend(child_subst.keys().cloned());
     let action_data = (!c.actions.is_empty()).then(|| child_subst.clone());
@@ -1113,6 +1116,17 @@ fn prepare_use<'a>(
 }
 
 impl Component {
+    /// Whether the component gives `name` a meaning of its own.
+    pub fn declares(&self, name: &str) -> bool {
+        let inputs = self.props.iter().chain(&self.injects).map(|p| &p.name);
+        let bindings = self.states.iter().chain(&self.derives).map(|b| &b.name);
+        (inputs.chain(bindings))
+            .chain(self.resources.iter().map(|r| &r.name))
+            .chain(self.mutations.iter().map(|m| &m.name))
+            .chain(self.actions.iter().map(|a| &a.name))
+            .any(|declared| declared == name)
+    }
+
     pub(crate) fn binding_pair(
         &self,
         value: &str,

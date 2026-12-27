@@ -380,7 +380,7 @@ pub fn expand_selective_sites(
     let flags = (capture_callers, mode);
     // Inlining a prepared body would substitute caller actions into nested defaults.
     let (mut expanded, root_errors) =
-        owned::expand_prepared(&called, flags, Some(compiled), sites, true);
+        owned::expand_prepared(&called, flags, Some(compiled), sites, Root::App);
     let (body_instances, body_errors) =
         vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
     let records = record_constructors(&called);
@@ -508,21 +508,35 @@ fn expand_with_sites(
     // Same-component calls first, each in its own component's scope (LLP
     // 1089 D7): lifting then substitutes caller and callee alike.
     let (called, mut called_errors) = calls::expand_file(file);
-    let (expanded, mut errors) = owned::expand_prepared(&called, flags, compiled, None, true);
+    let (expanded, mut errors) = owned::expand_prepared(&called, flags, compiled, None, Root::App);
     called_errors.append(&mut errors);
     (expanded, called_errors)
+}
+
+/// What an expansion starts from.
+#[derive(Clone, Copy)]
+enum Root<'a> {
+    App,
+    /// The body of a shared component, in a page with this router.
+    Body(Option<&'a str>),
+}
+
+/// The name of the page's router in a shared body that gives `router` another meaning. No
+/// component can declare it.
+pub fn page_router(router: &str) -> String {
+    format!("{router}@")
 }
 
 /// One expansion, which also inlines the retained calls at `unshared`. Returns the calls
 /// it retained that should be inlined ([`Ctx::check_fill`]), or `None` when it stopped at
 /// [`owned::MAX_SITES`].
-fn expand_once(
-    file: &File,
+fn expand_once<'a>(
+    file: &'a File,
     (capture_callers, mode): (bool, Expansion),
-    compiled: Option<&BTreeSet<String>>,
-    compiled_sites: Option<&KeepSite<'_>>,
-    app_root: bool,
-    unshared: &BTreeSet<crate::Span>,
+    compiled: Option<&'a BTreeSet<String>>,
+    compiled_sites: Option<&'a KeepSite<'a>>,
+    root_kind: Root<'a>,
+    unshared: &'a BTreeSet<crate::Span>,
 ) -> (Expanded, Vec<SyntaxError>, Option<BTreeSet<crate::Span>>) {
     let Some(source) = file.components.first() else {
         return (
@@ -562,6 +576,7 @@ fn expand_once(
         members: Default::default(),
         span: source.span,
     };
+    let app_root = matches!(root_kind, Root::App);
     // Only the app owns the device facts shared by all instances.
     if app_root {
         for c in file.components.iter().skip(1) {
@@ -607,6 +622,10 @@ fn expand_once(
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
         hidden_data: std::cell::OnceCell::new(),
+        hidden_router: match root_kind {
+            Root::Body(router) => router.filter(|name| source.declares(name)),
+            Root::App => None,
+        },
         component_index,
         resolved_derives_cache: HashMap::new(),
         records: &records,
@@ -753,6 +772,8 @@ struct Ctx<'a> {
     string_inputs: BTreeMap<crate::Span, &'a TypeExpr>,
     clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
     hidden_data: std::cell::OnceCell<Vec<&'a str>>,
+    /// The router's name, when the shared body being expanded declares it.
+    hidden_router: Option<&'a str>,
     file: &'a File,
     /// First-declared component index by name for O(1) lookups during inlining.
     component_index: HashMap<&'a str, usize>,

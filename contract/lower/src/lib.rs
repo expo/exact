@@ -810,7 +810,10 @@ fn lower_body<'a>(
         l.actions.push(id);
     }
     // Bodies.
-    let scope = types.component_scope(root, root_types);
+    let mut scope = types.component_scope(root, root_types);
+    if let Some(routes) = &file.routes {
+        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
+    }
     l.sharing.root_scope = scope.clone();
     for (i, s) in root.states.iter().enumerate() {
         if ex.owners[i] == Owner::Root && !(i == 0 && file.routes.is_some()) {
