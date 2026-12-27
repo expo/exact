@@ -1,6 +1,6 @@
 //! What a check says of the files under `assets/`, before a build packages them.
 
-use super::run;
+use crate::{run, Envelope};
 
 fn check(host: &str, source: &str, own: &str, files: &[(&str, &[u8])]) -> Option<String> {
     let manifest = format!(r#"{{"app":{{"id":"org.example.tape","name":"Tape"}}{own}}}"#);
@@ -47,8 +47,7 @@ fn a_mac_build_refuses_such_a_page_as_the_check_does() {
     ];
     let checked = run("exact check macos", files).0;
     let built = run("exact build macos --unsigned", files).0;
-    let said =
-        |out: &super::Envelope| (out.findings[0].id.clone(), out.findings[0].message.clone());
+    let said = |out: &Envelope| (out.findings[0].id.clone(), out.findings[0].message.clone());
     assert_eq!(said(&built), said(&checked));
 }
 

@@ -22,8 +22,6 @@ mod ios_development;
 mod ios_filters;
 #[path = "table/lengths.rs"]
 mod lengths;
-#[path = "table/listed_assets.rs"]
-mod listed_assets;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "table/macos_build.rs"]

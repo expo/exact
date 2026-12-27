@@ -5,6 +5,9 @@ use super::{finding, finding_sites, run, Files};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 
+#[path = "listed_assets.rs"]
+mod listed_assets;
+
 const HOSTS: [&str; 4] = ["android", "ios", "macos", "web"];
 
 /// The page's declaration and an app with `body` in its column.
