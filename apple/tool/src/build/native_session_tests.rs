@@ -327,6 +327,26 @@ fn seeded_a_presenter_without_its_companion_is_refused_by_name() {
 }
 
 #[test]
+fn only_field_hosts_link_keyboard_dismissal_on_removal() {
+    for (host, view, linked) in [
+        (Host::default(), r#"text "Ready""#, false),
+        (
+            Host::default().field().native_hints().command_drain(),
+            r#"input aria-label="Name""#,
+            true,
+        ),
+    ] {
+        let files = host.emit(&plan(view)).unwrap().required_sources;
+        assert_eq!(
+            files
+                .iter()
+                .any(|file| file.ends_with("keyboard/LeavingField.swift")),
+            linked
+        );
+    }
+}
+
+#[test]
 fn seeded_a_field_without_submit_keeps_the_delivery_stubs() {
     let plan = plan("input aria-label=\"Name\" value=text input=edit");
     let field = || Host::default().field().field_input().command_drain();
