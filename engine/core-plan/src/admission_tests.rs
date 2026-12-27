@@ -72,6 +72,11 @@ fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
     };
     use AdmissionHost::*;
     for mode in ["manual", "auto"] {
+        let automatic = plan(mode, r#"navigationDetent="auto""#, "");
+        assert!(supports(&automatic, UIKit));
+        for host in [AppKit, Gtk, AndroidCanvas] {
+            assert!(!supports(&automatic, host));
+        }
         let p = plan(mode, r#"navigationDetent="medium large""#, "");
         assert!(supports(&p, UIKit));
         assert_eq!(supports(&p, Portable), !cfg!(exact_native));
