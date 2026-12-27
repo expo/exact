@@ -325,7 +325,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::Severity | P::Alpha |
+        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }

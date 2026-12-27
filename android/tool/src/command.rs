@@ -1,14 +1,14 @@
 //! The commands of `exact-android-tool`, which the Android build script runs.
 use crate::{
     self as host, build, build_game, build_rust_modules, generate_world_table,
-    parse_verify_hybrid_args, preflight, read_plan, stage_delivery, stage_hybrid,
+    parse_verify_hybrid_args, preflight, read_plan, stage_delivery, stage_hybrid, surfaces,
     verify_hybrid_apk, Baker, Product, Result,
 };
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>], exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode>, exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>], exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
 fn command(args: Vec<OsString>) -> Result<()> {
     match args.as_slice() {
@@ -43,9 +43,14 @@ fn command(args: Vec<OsString>) -> Result<()> {
             host::stage_icon(Path::new(app), Path::new(res))?;
         }
         [command, app_dir, out_dir] if command == "gen-world-table" => {
-            // The generator resolves the checkout only after it finds a world.
+            // Only a declared world or surface needs the game workspace.
             let workspace = contract::root::checkout();
-            match generate_world_table(&workspace, Path::new(app_dir), Path::new(out_dir))? {
+            let (app_dir, out_dir) = (Path::new(app_dir), Path::new(out_dir));
+            if surfaces::generate(&workspace, app_dir, out_dir)? {
+                println!("surfaces=1");
+                return Ok(());
+            }
+            match generate_world_table(&workspace, app_dir, out_dir)? {
                 Some(gen) => {
                     let mode = match gen.baker {
                         Baker::Shaders => "shaders",
@@ -66,6 +71,14 @@ fn command(args: Vec<OsString>) -> Result<()> {
                     println!("world_none=1");
                 }
             }
+        }
+        [command, app_dir, plan, table, built] if command == "bake-surfaces" => {
+            let workspace = contract::root::checkout();
+            let [app_dir, plan, table, built] = [app_dir, plan, table, built].map(Path::new);
+            println!(
+                "{}",
+                surfaces::bake(&workspace, app_dir, plan, table, built)?
+            );
         }
         [command, file] if command == "ibex-links" => {
             let ibc = std::fs::read(file)

@@ -474,6 +474,8 @@ pub(super) fn select_opt_in_hosts(
         || exact_core_plan::needs_slider_text(plan)
         || exact_core_plan::own_spinbutton(plan);
     hooks.slider_neutral = hooks.slider && (reloadable || exact_core_plan::slider_neutral(plan));
+    hooks.slider_thumbless =
+        hooks.slider && (reloadable || exact_core_plan::slider_thumbless(plan));
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");

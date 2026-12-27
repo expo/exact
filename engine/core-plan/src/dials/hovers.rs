@@ -1,5 +1,10 @@
-//! The declarations whose look under a pointer follows a dial.
-use crate::{modes, paint::hover::Looks, sites::BindingKey, vocab::StyleId};
+//! The declarations whose look in a state follows a dial.
+use crate::{
+    modes,
+    paint::hover::{Looks, StateLooks},
+    sites::BindingKey,
+    vocab::StyleId,
+};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     vec::Vec,
@@ -9,7 +14,15 @@ use exact_plan::{ArmsId, NodesId, Plan};
 
 /// Each declaration with the dials that its look reads. A text colour also reaches what is
 /// inside the element and has none of its own.
-pub(super) fn of(p: &Plan, looks: &Looks) -> BTreeMap<u32, DialSet> {
+pub(super) fn of(p: &Plan, looks: &StateLooks) -> BTreeMap<u32, DialSet> {
+    let mut reads = BTreeMap::new();
+    for (node, dials) in looks.iter().flat_map(|looks| reads_of(p, looks)) {
+        *reads.entry(node).or_default() |= dials;
+    }
+    reads
+}
+
+fn reads_of(p: &Plan, looks: &Looks) -> BTreeMap<u32, DialSet> {
     let mut reads = BTreeMap::new();
     let mut inks = BTreeMap::new();
     for (node, paint, ink) in looks.dials() {

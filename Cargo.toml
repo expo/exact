@@ -219,6 +219,7 @@ members = [
     "text/typeset",
     "toolchain",
     "toolchain/api",
+    "toolchain/surfaces",
     "toolchain/web-bake",
     "trust",
     "vector",

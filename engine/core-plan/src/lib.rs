@@ -129,6 +129,12 @@ pub const COLOR_WELLS: bool = cfg!(all(
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
 /// Whether a row can say that its swipe actions opened or closed (LLP 1263.004 D14).
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
+/// Whether an app's own Rust can draw a canvas here (LLP 1009). Such a canvas can fail.
+pub const SURFACES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_apple_world,
+    exact_android_surfaces
+));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask where a scroller is.
@@ -546,6 +552,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a range can show its track without a thumb.
+pub fn slider_thumbless(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SliderThumbless)
+}
+
 /// Whether a slider limits selection independently of its track.
 pub fn slider_limits(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::EnabledMin)
@@ -638,11 +649,21 @@ pub fn shared_elements(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SharedElement)
 }
 
-/// Whether a `:hover` block writes something that a native host draws. It draws no
-/// `box-shadow` and no `outline`.
+/// Whether a `:hover` block writes something that a native host draws.
 pub fn hover_looks(plan: &Plan) -> bool {
+    draws_look(plan, 1)
+}
+
+/// Whether a `:focus-visible` block writes something that a native host draws.
+pub fn focus_looks(plan: &Plan) -> bool {
+    draws_look(plan, 2)
+}
+
+/// Whether a block of the state `held` writes something that a native host draws. It draws no
+/// `box-shadow` and no `outline`.
+fn draws_look(plan: &Plan, held: u8) -> bool {
     use crate::vocab::StyleId as S;
-    let looks = plan.looks.iter().filter(|look| look.held() == 1);
+    let looks = plan.looks.iter().filter(|look| look.held() == held);
     let rows = looks.flat_map(|look| look.bindings.iter());
     rows.filter_map(|id| plan.binding(id).style_id()).any(|id| {
         matches!(
@@ -915,7 +936,7 @@ impl Links {
             || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
-                && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
+                && (SURFACES || IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         #[cfg(all(exact_native, exact_core_product))]
         let authored = false;

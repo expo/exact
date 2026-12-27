@@ -1078,7 +1078,9 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return Ok(());
     } else if super::plan_uses_refresh(p) {
         "pull-to-refresh requires a native Table::Refresh presenter. Remove `refresh` and `refreshing`. Use a button to run the refresh action."
-    } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
+    } else if !matches!(host, Some(AdmissionHost::AppKit | AdmissionHost::Gtk))
+        && super::plan_uses_press_feedback(p)
+    {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {
         "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"
