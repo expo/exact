@@ -353,6 +353,70 @@ ${keyed?`      for page in [body.length, 42] key=page:
   }
 },30000);
 
+test('the documents of a site share one Markdown reader',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'exact-shared-reader-')),app=join(root,'app'),out=join(root,'site');
+  let browser,server;
+  const errors=[],asked=[];
+  try{
+    mkdirSync(app);
+    writeFileSync(join(app,'app.json'),JSON.stringify({app:{id:'dev.exact.pages',name:'Pages'},name:'Pages',web_live_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`routes nav:
+  home "/"
+  note "/notes/:id"
+  about "/about"
+component App:
+  state draft = "**one**"
+  action edit(text: string):
+    draft = text
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      if top(nav).name == "home":
+        link "About" href="/about"
+        input value=draft input=edit aria-label="Draft"
+        text draft markup="markdown" testId="preview"
+      if top(nav).name == "note":
+        h1 \`Note \${top(nav).params.id}\`
+        input value=draft input=edit aria-label="Draft"
+        text draft markup="markdown" testId="preview"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
+    writeFileSync(out+'.json',built.stdout);
+    const [reader,...others]=[...new Bun.Glob('assets/reader.*.wasm').scanSync(out)];
+    expect(others).toEqual([]);
+    const serve=staticPublication(out);
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
+      const {pathname}=new URL(req.url),{found}=await serve(pathname);
+      asked.push(pathname);
+      if(!found)return new Response('',{status:404});
+      if(pathname==='/'+reader)return new Response(found.body,{headers:{'Content-Type':'application/wasm','Cache-Control':'no-store'}});
+      expect(found.policy).toContain("'wasm-unsafe-eval'");
+      const html=found.body.toString();
+      expect(html.split('/'+reader).length).toBe(3);
+      expect(html).not.toContain('atob(');
+      return new Response(found.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':found.policy}});
+    }});
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('console',msg=>{if(['warning','error'].includes(msg.type()))errors.push(msg.text());});
+    page.setDefaultTimeout(4000);
+    for(const path of ['/','/notes/7']){
+      await page.goto(new URL(path,server.url).href);
+      await page.getByLabel('Draft').fill('a *'+path+'* b');
+      await page.getByTestId('preview').getByText(path,{exact:true}).waitFor();
+      expect(await page.getByTestId('preview').textContent()).toBe('a '+path+' b');
+    }
+    // The script takes what the head asked for.
+    expect(asked).toEqual(['/','/'+reader,'/notes/7','/'+reader]);
+    expect(errors).toEqual([]);
+  }finally{
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root,{recursive:true,force:true});
+  }
+},30000);
+
 for(const [dev,styled] of [[false,false],[true,false],[false,true]])test('Markdown editing preserves UTF-16 ranges, undo and safe link sharing dev='+dev+' styled='+styled,async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-editor-')),out=join(app,'site');
   let browser;
