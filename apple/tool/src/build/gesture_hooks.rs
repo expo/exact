@@ -40,6 +40,11 @@ void exact_gesture_reorder_companions(void *, void *, ExactReorderOffsetEmit);\n
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
 
+pub(in crate::build) fn needs_gesture_cues(plan: &exact_plan::Plan) -> bool {
+    exact_apple_stamp::gesture::needs_reorder(plan)
+        || exact_core_plan::presentation::gesture_cues(plan)
+}
+
 impl super::SwiftHooks {
     pub(in crate::build) fn select_gestures(
         &mut self,
@@ -51,14 +56,8 @@ impl super::SwiftHooks {
         self.gestures = template || super::needs_gesture_bridge(plan);
         self.gesture_commits = template || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();
-        self.gesture_cues = template
-            || exact_apple_stamp::gesture::needs_reorder(plan)
-            || exact_core_plan::presentation::gesture_cues(plan);
-        self.swipe_haptics = template
-            || plan
-                .strings
-                .iter()
-                .any(exact_core_plan::presentation::swipe_haptic);
+        self.gesture_cues = template || needs_gesture_cues(plan);
+        self.swipe_haptics = template || exact_core_plan::presentation::changes_swipe_cues(plan);
         self.percent_knees = template || exact_core_plan::presentation::percent_knees(plan);
         // A resident UIKit host can admit its first pan after linking the text seed.
         self.layout_pan = if template || resident.is_some_and(|recipe| !recipe.kind.draws()) {

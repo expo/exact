@@ -25,6 +25,11 @@ final class Observe: XCTestCase {
 
   func testReviewCues() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = ["--review-suite"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Done"].waitForExistence(timeout: 5))
+    app.terminate()
+    app.launchArguments = []
     app.launch()
     defer { app.terminate() }
     let card = app.descendants(matching: .any).matching(identifier: "review-card").firstMatch

@@ -707,7 +707,7 @@ fn swipe_cues_cross_the_apple_bridge_in_both_directions() {
             (
                 "",
                 true,
-                if cfg!(target_os = "macos") {
+                if SWIPE_DEFAULT == SwipeHaptic::None {
                     &[][..]
                 } else {
                     &[3][..]
@@ -793,4 +793,39 @@ fn retuning_a_held_swipe_keeps_its_pose_crossings_and_release() {
     let commits = s.take_commits();
     assert_eq!(commits.len(), 1);
     assert!(matches!(commits[0].kind, GestureCommitKind::SwipeRight));
+}
+
+#[test]
+fn omitted_swipe_cues_use_the_host_default_on_registration_and_retune() {
+    let omitted = "swipe(both, knee=64)";
+    let both = "swipe(both, knee=64, haptic=both)";
+    for default in [SwipeHaptic::None, SwipeHaptic::Outward] {
+        for initial in [omitted, both] {
+            let mut s = AppleGestureSession::new();
+            s.runtime
+                .register_host_with_default(&mut s.engine, 5, initial, default)
+                .unwrap();
+            if initial != omitted {
+                assert!(s.runtime.retune_with_default(5, initial, omitted, default));
+            }
+            use PointerPhase::{Down, Move, Up};
+            for (i, (phase, x)) in [(Down, 0.), (Move, 5.), (Move, 95.), (Move, 35.), (Up, 35.)]
+                .into_iter()
+                .enumerate()
+            {
+                s.step_pointer(PointerSample::new(1, phase, x, 0., i as f64 * 0.1), &[5])
+                    .unwrap();
+            }
+            let mut cues = [0; 3];
+            let n = unsafe {
+                exact_gesture_take_haptics((&raw mut s).cast(), cues.as_mut_ptr(), cues.len())
+            };
+            let expected: &[u32] = if default == SwipeHaptic::Outward {
+                &[3]
+            } else {
+                &[]
+            };
+            assert_eq!(&cues[..n], expected, "{initial} {default:?}");
+        }
+    }
 }

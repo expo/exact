@@ -187,9 +187,9 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 #[path = "gesture_hooks.rs"]
 mod gesture_hooks;
 pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
-pub(super) use gesture_hooks::plan_uses_gesture_commits;
 pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
 pub(crate) use gesture_hooks::{bridge_events, is_gesture_commit};
+pub(super) use gesture_hooks::{needs_gesture_cues, plan_uses_gesture_commits};
 
 /// Selects the prebuilt Rust scene catalogue directory name for an Apple build.
 pub fn scene_catalogue(
@@ -472,6 +472,7 @@ pub(super) struct SwiftHooks {
     pub notes_acceptance: bool,
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
+    pub review_checks: bool,
     pub appearance_acceptance: bool,
     pub alerts_acceptance: bool,
     pub fields_acceptance: bool,
@@ -608,6 +609,7 @@ impl SwiftHooks {
         suites! {
             tabs_acceptance, "tabs", "TabChecks";
             navigation_acceptance, "navigation", "NavigationChecks";
+            review_checks, "review", "ReviewChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";

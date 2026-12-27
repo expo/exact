@@ -1188,6 +1188,75 @@ pub fn gesture_cues(plan: &Plan) -> bool {
     })
 }
 
+/// A fixed gesture needs no code to change its cues, even in a computed dataset.
+#[cfg(not(exact_core_product))]
+pub fn changes_swipe_cues(plan: &Plan) -> bool {
+    use exact_motion::gesture::{
+        parse_gesture_dsl, CrossingDirection, GestureClause, GestureProgram, ReleaseRule,
+    };
+    plan.bindings.iter().any(|b| {
+        if !b.is_prop(PropId::Dataset)
+            || crate::native_tables::literal_string(plan, b.expr).is_some()
+            || whole_gesture(plan, &b).is_some()
+        {
+            return false;
+        }
+        // Keys are unconditional. The next key follows the join of the gesture's arms.
+        let mut join = 0;
+        let mut first: Option<Vec<_>> = None;
+        for i in gesture_code(plan, &b) {
+            if matches!(
+                i.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                join = join.max(i.args[0] as usize);
+            }
+            if i.op != Opcode::Str {
+                continue;
+            }
+            if join != 0 && i.pc >= join {
+                break;
+            }
+            let text = plan.str(StrId(i.args[0] as u32));
+            // An interpolation can supply the value immediately after haptic=.
+            if option_values(text, "haptic").any(str::is_empty) {
+                return true;
+            }
+            let Ok(dsl) = parse_gesture_dsl(text) else {
+                continue;
+            };
+            let cues: Vec<_> = dsl
+                .clauses
+                .iter()
+                .filter_map(|clause| {
+                    let GestureClause::Program(GestureProgram::Single(p)) = clause else {
+                        return None;
+                    };
+                    if !matches!(p.release, ReleaseRule::CommitThreshold { .. }) {
+                        return None;
+                    }
+                    // Both sides of one swipe share a policy. Outward depends on its side.
+                    Some(match p.haptics.first()?.direction {
+                        CrossingDirection::Falling => CrossingDirection::Rising,
+                        direction => direction,
+                    })
+                })
+                .collect();
+            if cues.is_empty() {
+                continue;
+            }
+            if first
+                .as_ref()
+                .is_some_and(|old| old.len() == cues.len() && *old != cues)
+            {
+                return true;
+            }
+            first = Some(cues);
+        }
+        false
+    })
+}
+
 /// Only explicit cues play on a trackpad.
 #[cfg(not(exact_core_product))]
 pub fn trackpad_swipe_cues(plan: &Plan) -> bool {

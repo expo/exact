@@ -218,7 +218,7 @@ final class GestureSessionHost {
     display(at: link.timestamp)
   }
 
-  fileprivate func display(at time: Double) {
+  func display(at time: Double) {
     setDisplayLink(sampleBridges(time, active: tickReorder(time)))
   }
 
