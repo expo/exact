@@ -82,7 +82,6 @@ fn follow_login(ndjson: bool) {
     let source = format!(
         r#"source changes() -> Profile:
   url "{url}"
-  header "Accept" "{media}"
   header "Authorization" "Bearer {{secret:auth.access_token}}"
 
 "#
@@ -124,18 +123,26 @@ fn follow_login(ndjson: bool) {
     }
     write!(client, "\r\n").unwrap();
     let expected = format!("Authorization: Bearer {}", host.carrier.bearers()[0]);
-    assert!(BufReader::new(&peer)
+    let headers: Vec<_> = BufReader::new(&peer)
         .lines()
         .map(Result::unwrap)
         .take_while(|l| !l.is_empty())
-        .any(|l| l == expected));
+        .collect();
+    assert!(headers.contains(&expected));
+    assert!(headers.contains(&format!("Accept: {media}")));
     write!(peer, "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\n\r\n").unwrap();
     let mut reader = BufReader::new(client);
     let mut response = String::new();
     for _ in 0..3 {
         reader.read_line(&mut response).unwrap();
     }
-    input(old, first.id, 0, media);
+    let content_type = response
+        .lines()
+        .nth(1)
+        .unwrap()
+        .strip_prefix("Content-Type: ")
+        .unwrap();
+    input(old, first.id, 0, content_type);
     let mut send = |value: &str| {
         let json = format!(r#"{{"subject":"{value}"}}"#);
         if ndjson {
