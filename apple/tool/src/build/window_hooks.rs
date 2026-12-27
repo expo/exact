@@ -1216,6 +1216,9 @@ impl super::SwiftHooks {
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
             sources.swift(self.sidebar_lists(), "panes/SidebarList");
+            self.sidebar_counts = self.sidebar_lists()
+                && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
+            sources.swift(self.sidebar_counts, "panes/SidebarCount");
         }
     }
 
@@ -1249,6 +1252,16 @@ public func exactUIKitGroupedInsets(
             } else {
                 "@inline(__always) func groupedSymbol(_ snapshot: Snapshot, _ child: ExactSceneNode) -> Bool { false }\n"
             });
+            if self.sidebar_lists() && !self.sidebar_counts {
+                out.push_str(
+                    r#"struct SidebarCount {
+  static func link(_: Snapshot, _ row: UInt32) -> UInt32 { row }
+  static func reset(_: UIView?) {}
+  func select(_: SessionView, _: Snapshot, _: UInt32?) {}
+}
+"#,
+                );
+            }
             if !self.sidebar_lists() {
                 out.push_str("struct SidebarLists {}\n");
             } else if !self.images {
