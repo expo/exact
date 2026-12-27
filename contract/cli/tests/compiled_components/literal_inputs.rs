@@ -296,15 +296,49 @@ fn a_style_around_children_does_not_read_a_prop_that_the_view_hides() {
 /// A call with a key cannot supply a color that the system's scheme chooses.
 #[test]
 fn a_call_with_a_key_checks_the_scheme_that_chooses_its_colors() {
-    for card in [
-        "  view\n    column\n      text `${n}` color=tone\n",
-        "  derive ink = tone\n  view\n    column\n      with style(color=ink)\n        text `${n}`\n",
+    let own = "component Card(tone: string)\n  state n = 0\n  view\n    column\n      text `${n}` color=tone\n";
+    let with = "component Card(tone: string)\n  state n = 0\n  derive ink = tone\n  view\n    column\n      with style(color=ink)\n        text `${n}`\n";
+    let row = own.replace("Card", "Row");
+    let nested =
+        format!("component Card(tone: string)\n  view\n    column\n      Row(tone=tone)\n{row}");
+    let chosen = format!("component Card(dark: bool)\n  view\n    column\n      Row(tone=(dark ? \"#fff\" : \"#000\"))\n{row}");
+    let dark = "m.prefersColorScheme == \"dark\"";
+    for (arg, card) in [
+        (format!("tone=({dark} ? \"#fff\" : \"#000\")"), own),
+        (format!("tone=({dark} ? \"#fff\" : \"#000\")"), with),
+        (format!("tone=({dark} ? white : black)"), &nested),
+        (format!("dark=({dark})"), &chosen),
     ] {
-        let page = format!("type M = {{\n  prefersColorScheme: string,\n}}\ncomponent App\n  resource m = exactViewport() as shape M\n  view\n    column\n      Card(tone=(m.prefersColorScheme == \"dark\" ? \"#fff\" : \"#000\")) key=1\ncomponent Card(tone: string)\n  state n = 0\n{card}");
+        let page = format!("type M = {{\n  prefersColorScheme: string,\n}}\ncomponent App\n  state white = \"#fff\"\n  state black = \"#000\"\n  resource m = exactViewport() as shape M\n  view\n    column\n      text `${{white}}${{black}}`\n      Card({arg}) key=1\n{card}");
         let plain = contract::compile_inline(&page.replace(" key=1", "")).unwrap_err();
         let keyed = contract::compile(&page).unwrap_err();
         assert_eq!(keyed.id, "lower-scheme-color", "{page}\n{keyed}");
         assert_eq!((keyed.id, keyed.span), (plain.id, plain.span), "{page}");
+    }
+}
+
+/// A color that the source fixes is checked before the app runs, however it is composed.
+#[test]
+fn a_call_with_a_key_checks_a_color_that_the_source_composes() {
+    let page = |call: &str, state: &str, color: &str| {
+        format!("component App\n  derive ink = \"INK\"\n  view\n    column\n      text ink\n      {call}\ncomponent Card(tone: string)\n  state n = 0\n{state}  view\n    column\n      text `${{n}}` color={color}\n")
+    };
+    let started = "  state own = tone\n";
+    for (call, state, color, at) in [
+        ("Card(tone=\"INK\") key=1", "", "`${tone}`", (11, 25)),
+        ("Card(tone=\"INK\") key=1", started, "own", (6, 17)),
+        ("Card(tone=`${\"INK\"}`) key=1", "", "tone", (6, 17)),
+        ("Card(tone=ink) key=1", "", "tone", (2, 16)),
+    ] {
+        let source = page(call, state, color);
+        let refused = contract::compile(&source.replace("INK", "nope")).unwrap_err();
+        assert_eq!(refused.id, "lower-attr-value", "{source}\n{refused}");
+        assert_eq!((refused.span.line, refused.span.col), at, "{source}");
+        let keyed = source.replace("INK", "red");
+        let plain = contract::compile_inline(&keyed.replace(" key=1", "")).unwrap();
+        let [keyed, plain] =
+            [contract::compile(&keyed).unwrap(), plain].map(|plan| snap_tree(&boot(plan).unwrap()));
+        assert_eq!(keyed, plain, "{source}");
     }
 }
 

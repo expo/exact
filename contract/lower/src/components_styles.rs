@@ -7,7 +7,7 @@
 
 use crate::components::{router_read, ContextKey, SiteContexts};
 use crate::tags::{self, AttrTarget};
-use crate::values::{check_style_value, scheme_colour};
+use crate::values::{check_style_value, reads_scheme, scheme_colour};
 use crate::{err, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::inline::{is_popover, resolved_derives, subst_values};
 use contract_syntax::{Attr, Component, Expr, Node, Owner, Span, VisitSpans};
@@ -72,14 +72,22 @@ fn same(a: &Attr, b: &Attr) -> bool {
     a.name == b.name && bare(a) == bare(b)
 }
 
-/// The strings that `value` can be.
-fn strings<'e>(value: &'e Expr, out: &mut Vec<&'e Expr>) {
+/// The strings that `value` can be, as far as the source gives them.
+fn strings(value: &Expr, out: &mut Vec<Expr>) {
     for result in crate::components_frames::style_results(value) {
         match result {
             Expr::Typed(inner, ..) => strings(inner, out),
-            Expr::Str(..) => out.push(result),
-            _ => {}
+            _ => out.extend(constant_string(result)),
         }
+    }
+}
+
+/// A string that is written, or composed of what is written.
+fn constant_string(value: &Expr) -> Option<Expr> {
+    match value {
+        Expr::Str(..) => Some(value.clone()),
+        _ => crate::keyframes::computed_string(value, &|_| None)
+            .map(|text| Expr::Str(text, value.span())),
     }
 }
 
@@ -360,6 +368,18 @@ impl<'a> Lowerer<'a> {
         args: BTreeMap<String, Expr>,
         scope: &Scope,
     ) -> Result<(), LowerError> {
+        if !self.components.styled.called.contains_key(name) {
+            return Ok(());
+        }
+        let mut args = args;
+        let derived = |name: &String| self.root.derives.iter().any(|d| d.name == *name);
+        if args.values().any(|v| free_names(v).iter().any(derived)) {
+            let mut fixed = derives(self.root);
+            fixed.retain(|_, value| constant_string(value).is_some());
+            for value in args.values_mut() {
+                *value = subst_values(value, &fixed);
+            }
+        }
         let mut pending = vec![(name.to_owned(), args)];
         let mut next = 0;
         while let Some((name, args)) = pending.get(next).cloned() {
@@ -375,7 +395,8 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Check the styles in the body of `name`. Return the calls there that pass a string on.
+    /// Check the styles in the body of `name`. Return the calls there that pass on a string or
+    /// a choice by the system's scheme.
     fn check_strings(
         &self,
         name: &str,
@@ -388,6 +409,21 @@ impl<'a> Lowerer<'a> {
         };
         let derives = derives(c);
         let given = |value: &Expr| subst_values(&subst_values(value, &derives), args);
+        let starts = c.states.iter();
+        let starts = starts
+            .map(|s| (s.name.clone(), subst_values(&s.expr, &derives)))
+            .collect();
+        // The start of a state can be a string that the call supplies. A scheme read there is a
+        // sample, which chooses no color later.
+        let first = |value: &Expr| {
+            let next = given(&subst_values(&subst_values(value, &derives), &starts));
+            let lasting = given(value);
+            if reads_scheme(&next) && !reads_scheme(&lasting) {
+                lasting
+            } else {
+                next
+            }
+        };
         for node in Node::walk(&c.view) {
             let attrs = match node {
                 Node::Element { attrs, .. } | Node::WithStyle { attrs, .. } => attrs,
@@ -395,8 +431,9 @@ impl<'a> Lowerer<'a> {
                     let mut inner = named(args);
                     let mut supplied = false;
                     for value in inner.values_mut() {
-                        let next = given(value);
-                        supplied |= !new_strings(value, &next).is_empty();
+                        let next = first(value);
+                        supplied |= !new_strings(value, &next).is_empty()
+                            || (reads_scheme(&next) && !reads_scheme(value));
                         *value = next;
                     }
                     if supplied {
@@ -422,7 +459,7 @@ impl<'a> Lowerer<'a> {
                 if folded.is_none() {
                     scheme_colour(&row(given(&a.value)), rows)?;
                 }
-                for value in new_strings(&a.value, &given(&a.value)) {
+                for value in new_strings(&a.value, &first(&a.value)) {
                     let span = value.span();
                     let shapes = &self.types.shapes;
                     check_style_value(&self.cx, &row(value), rows, &Ty::String, &[], scope, shapes)
@@ -439,6 +476,6 @@ fn new_strings(written: &Expr, next: &Expr) -> Vec<Expr> {
     let (mut before, mut after) = (Vec::new(), Vec::new());
     strings(written, &mut before);
     strings(next, &mut after);
-    let new = after.into_iter().filter(|value| !before.contains(value));
-    new.cloned().collect()
+    after.retain(|value| !before.contains(value));
+    after
 }
