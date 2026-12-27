@@ -450,6 +450,7 @@ pub(super) fn select_opt_in_hosts(
         resident,
         canvas,
         tier2_text: own.is_tier2(),
+        canonical: own.config.canonical,
         video,
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
@@ -686,6 +687,7 @@ pub(super) fn host_defines(
         (flags.status_announcements, "STATUS_ANNOUNCEMENTS"),
         (flags.authored_inert, "AUTHORED_INERT"),
         (hooks.colour_scopes, "COLOUR_SCOPES"),
+        (hooks.canonical, "CANONICAL"),
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
@@ -756,6 +758,8 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
     pub world_archive: Option<PathBuf>,
+    /// The canonical renderer, for an app that chooses it.
+    pub canonical: Option<PathBuf>,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,
@@ -1012,7 +1016,10 @@ pub(super) fn compile_and_link(
             args.extend(["-I".into(), jobs.transport.display().to_string()]);
         }
     }
-    for directory in [ctx.out.to_path_buf(), root().join("apple/include")] {
+    let renderer = ctx.canonical.as_ref();
+    let renderer = renderer.map(|_| root().join("canonical/apple/include"));
+    let directories = [ctx.out.to_path_buf(), root().join("apple/include")];
+    for directory in directories.into_iter().chain(renderer) {
         args.extend(["-I".into(), directory.display().to_string()]);
     }
     let ordinary_resident = ctx.resident.filter(|recipe| !recipe.kind.draws());

@@ -2,6 +2,61 @@
 use super::{finding, finding_sites, run, run_app};
 
 #[test]
+fn the_web_and_android_hear_a_pinch_and_the_other_hosts_name_it() {
+    let check = |host: &str, gesture: &str| {
+        let source = format!(
+            r#"component App:
+  state size = 1
+  action zooming(scale: number, x: number, y: number):
+    size = scale
+  action settled(scale: number, x: number, y: number):
+    size = 1
+  view:
+    list height=200 {gesture} pinch=zooming pinchrelease=settled:
+      for name in ["A", "B"] key=name:
+        text `${{name}} ${{size}}`
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[
+                (
+                    "app.json",
+                    br#"{"app":{"id":"example.photos","name":"Photos"}}"#,
+                ),
+                ("app.contract", source.as_bytes()),
+            ],
+        )
+        .0
+    };
+    for host in ["web", "android"] {
+        let out = check(host, r#"gesture="pinch(min-delta=0.05)""#);
+        assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+    }
+    for host in ["ios", "macos", "linux"] {
+        let out = check(host, r#"gesture="pinch(min-delta=0.05)""#);
+        for event in ["handlers.event.pinch", "handlers.event.pinchrelease"] {
+            let hint = finding(&out, event)
+                .unwrap_or_else(|| panic!("{host}: {:?}", out.findings))
+                .expected
+                .as_deref()
+                .unwrap();
+            assert!(hint.contains("buttons"), "{hint}");
+        }
+    }
+    for gesture in ["", r#"gesture="tap(taps=2)""#] {
+        let out = check("web", gesture);
+        let named = |f: &&exact_diag::Diagnostic| f.message.contains("[lower-gesture-handler]");
+        assert_eq!(
+            out.findings.iter().filter(named).count(),
+            2,
+            "{:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
 fn the_web_and_android_hear_a_snap_change_and_the_other_hosts_name_it() {
     let check = |host: &str, container: &str| {
         let source = format!(
