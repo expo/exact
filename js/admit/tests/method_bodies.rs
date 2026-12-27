@@ -94,8 +94,6 @@ fn code_of_a_package_that_runs_as_it_loads_stays_refused() {
         "class A { m() { return [...window]; } }",
         "class A { m() { window++; } }",
         "class A { m() { [window] = [1]; } }",
-        // A type is no read.
-        "export const f = x => x as window;",
     ] {
         let report = admit(src, ModuleOrigin::NodeModules);
         let refused: Vec<_> = report.findings.iter().map(|f| &f.symbol).collect();

@@ -1129,7 +1129,7 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
 
 /// Whether a statement can end after this token. The words excluded here take the
 /// `typeof` that follows them as their operand or type.
-fn ends_operand(kind: &TokKind<'_>) -> bool {
+pub(crate) fn ends_operand(kind: &TokKind<'_>) -> bool {
     use TokKind::*;
     match kind {
         Num | Str(_) | Regex | RParen | RBracket | TemplateEnd | PostfixUpdate => true,
