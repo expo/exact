@@ -27,7 +27,8 @@ private final class SeveralContacts: OneContact {
 extension ContactAddress {
   init(_ address: CNPostalAddress) {
     self.init(
-      addressLine: address.street.split(separator: "\n").map(String.init),
+      addressLine: address.street.split(whereSeparator: \.isNewline)
+        .filter { !$0.allSatisfy(\.isWhitespace) }.map(String.init),
       dependentLocality: address.subLocality,
       city: address.city,
       region: address.state,

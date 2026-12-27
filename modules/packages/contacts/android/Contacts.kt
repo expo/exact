@@ -58,8 +58,10 @@ private fun request(properties: List<String>, multiple: Boolean): Intent {
     return Intent(Intent.ACTION_PICK, rows)
 }
 
+private fun Cursor.text(index: Int) = if (index < 0) null else getString(index)
+
 private fun address(rows: Cursor): ContactAddress {
-    fun part(column: String) = rows.getString(rows.getColumnIndexOrThrow(column)).orEmpty()
+    fun part(column: String) = rows.text(rows.getColumnIndex(column)).orEmpty()
     return ContactAddress(
         addressLine = (part(StructuredPostal.STREET).lines() + part(StructuredPostal.POBOX)).filter(String::isNotBlank),
         dependentLocality = part(StructuredPostal.NEIGHBORHOOD),
@@ -84,11 +86,10 @@ private fun read(resolver: ContentResolver, uri: Uri, properties: List<String>):
                 val names = if ("name" in properties) listOfNotNull(rows.getString(name)) else emptyList()
                 ContactInfo(name = names, email = emptyList(), tel = emptyList(), address = emptyList())
             }
-            val found = if (kind < 0 || value < 0) null else rows.getString(value)
-            if (found == null) continue
-            people[id] = when (properties.find { kinds[it] == rows.getString(kind) }) {
-                "email" -> person.copy(email = person.email + found)
-                "tel" -> person.copy(tel = person.tel + found)
+            val mime = rows.text(kind) ?: continue
+            people[id] = when (properties.find { kinds[it] == mime }) {
+                "email" -> person.copy(email = person.email + (rows.text(value) ?: continue))
+                "tel" -> person.copy(tel = person.tel + (rows.text(value) ?: continue))
                 "address" -> person.copy(address = person.address + address(rows))
                 else -> person
             }

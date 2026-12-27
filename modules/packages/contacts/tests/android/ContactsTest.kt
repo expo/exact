@@ -108,6 +108,25 @@ fun main() {
     same(checkNotNull(closed.asked).extras, mapOf(SYSTEM to true, Intent.EXTRA_ALLOW_MULTIPLE to false, FIELDS to arrayListOf("name")))
     check(runCatching { Pick(emptyList()).people() }.isFailure) { "a pick without a property opened" }
 
+    val postal = Cursor(
+        DATA + listOf("data4", "data7"),
+        listOf("a", "Ada", "address", null, "Main St", "Springfield"),
+        listOf("a", "Ada", "address", "Oak St", "Oak St", null),
+    )
+    val addresses = Pick(listOf("address"), rows = postal)
+    same(
+        addresses.people().single(),
+        Person(
+            emptyList(), emptyList(), emptyList(),
+            listOf(
+                listOf(listOf("Main St"), "Springfield", "", "", "", ""),
+                listOf(listOf("Oak St"), "", "", "", "", ""),
+            ),
+        ),
+    )
+    same(addresses.asked?.action, "android.provider.action.PICK_CONTACTS")
+    same(addresses.asked?.extras?.get(FIELDS), arrayListOf("address"))
+
     Build.VERSION.SDK_INT = 36
     for ((properties, rows) in mapOf(
         listOf("name", "email", "tel") to "phones", listOf("name", "email") to "emails", listOf("name") to "contacts",
