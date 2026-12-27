@@ -35,7 +35,7 @@ extension SessionView {
       leave()
       return false
     }
-    guard let path = dropPath(sender.draggingLocation, root, scene, item) else {
+    guard let path = dropPath(sender.draggingLocation, root, scene, item, commit: commit) else {
       leave()
       return nil
     }
@@ -47,10 +47,10 @@ extension SessionView {
     return path.hasReceiver ? path.receiver != nil : nil
   }
 
-  func dropPath(_ point: NSPoint, _ root: NSView, _ scene: Snapshot, _ item: LocalLinkTransfer)
-    -> DropPath?
-  {
-    if let path = macSidebarDropPath(self, point, root, scene, item) { return path }
+  func dropPath(
+    _ point: NSPoint, _ root: NSView, _ scene: Snapshot, _ item: LocalLinkTransfer, commit: Bool
+  ) -> DropPath? {
+    if let path = macSidebarDropPath(self, point, root, scene, item, commit: commit) { return path }
     let client = root.convert(point, from: nil)
     var hit = LocalLinkTransfer.hitOwner.withValue(ObjectIdentifier(self)) {
       contentHit(at: point)

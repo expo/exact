@@ -1,6 +1,11 @@
 import UIKit
 
 extension TabBarHost {
+  @available(iOS 17.0, *)
+  func barItemFrames(in tabs: UITabBarController, window: UIWindow) -> [CGRect?] {
+    authoredItems(in: tabs)?.map { $0.frame(in: window) } ?? []
+  }
+
   /// The tab that UIKit draws at a point of the window, with its frame there. UIKit gives a tab no
   /// view, and none of its bars has a callback for a long press.
   func tab(at place: CGPoint) -> (item: ItemSpec, frame: CGRect)? {
@@ -13,7 +18,7 @@ extension TabBarHost {
     if #available(iOS 18.0, *) {
       frames = tabs.tabs.map { $0.frame(in: window) }
     } else {
-      frames = (tabs.tabBar.items ?? []).map { $0.frame(in: window) }
+      frames = barItemFrames(in: tabs, window: window)
     }
     for (item, frame) in zip(currentItems, frames) {
       if let frame, frame.contains(place) { return (item, frame) }

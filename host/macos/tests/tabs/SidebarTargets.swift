@@ -128,6 +128,13 @@ extension ExactMacAppDelegate {
     test.press("remove")
     expect(list.numberOfRows == 3, "the tab is not back")
     expect(!drop(moving), "a tab takes a card that was over another")
+    // The pointer crosses a row boundary between AppKit's last proposal and release.
+    let crossing = drag(over: 1).drag
+    hears(" enter", "library", "a card near the edge")
+    crossing.draggingLocation = center(2)
+    let redirected = drop(crossing)
+    expect(!redirected, "a release changes the proposed tab")
+    hears(" leave", "library", "a release over an unproposed tab")
     let last = drag(over: 1).drag
     hears(" enter", "library", "a card over the new tab")
     last.draggingLocation = center(2)

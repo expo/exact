@@ -396,6 +396,9 @@ selection_flags! {
         radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
         tab_sidebar: true from exact_core_link::plan_uses_native_tab_bar(plan)
             && exact_core_link::plan_uses_sidebar_tabs(plan),
+        sidebar_menus: true derived(base.tab_sidebar
+            && (selection::tab_menus(plan) || selection::tab_contexts(plan))),
+        sidebar_drops: true derived(base.tab_sidebar && selection::tab_drops(plan)),
         choice_states: true from selection::native_property(plan, &[
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),

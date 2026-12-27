@@ -1,4 +1,4 @@
-//! What a page's header and navigation bar need.
+//! What headers, navigation bars and tabs need.
 use super::*;
 
 pub(crate) fn leading_titles(plan: &Plan) -> bool {
@@ -212,4 +212,48 @@ fn bar_look(plan: &Plan, word: &str) -> bool {
         node_props(plan, &node)
             .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, word))
     })
+}
+
+/// Whether the element can be a tab.
+fn is_tab(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| {
+        b.is_prop(PropId::AccessibilityRole) && b.direct_text(plan).is_none_or(|role| role == "tab")
+    })
+}
+
+fn any_tab(plan: &Plan, test: impl Fn(&NodesRow) -> bool) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| is_tab(plan, &node) && test(&node))
+}
+
+pub fn tab_menus(plan: &Plan) -> bool {
+    any_tab(plan, |node| has_prop(plan, node, PropId::ContextPopover))
+}
+
+pub fn tab_contexts(plan: &Plan) -> bool {
+    any_tab(plan, |node| handles(plan, node, EventKind::Contextmenu))
+}
+
+pub fn tab_drops(plan: &Plan) -> bool {
+    use EventKind::{Dragenter, Dragleave, Dragover};
+    any_tab(plan, |node| {
+        has_prop(plan, node, PropId::DropAccept)
+            || [Dragenter, Dragover, Dragleave]
+                .iter()
+                .any(|&event| handles(plan, node, event))
+    })
+}
+
+/// The tabs that open a menu, hear a long press or take a drop.
+pub(crate) fn tab_targets(plan: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    (0..plan.nodes.iter().count() as u32)
+        .map(NodesId)
+        .filter(|&id| {
+            let node = plan.node(id);
+            is_tab(plan, &node)
+                && (has_prop(plan, &node, PropId::ContextPopover)
+                    || has_prop(plan, &node, PropId::DropAccept)
+                    || handles(plan, &node, EventKind::Contextmenu))
+        })
 }

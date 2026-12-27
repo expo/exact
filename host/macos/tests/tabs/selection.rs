@@ -75,9 +75,9 @@ fn only_plans_with_selectable_plain_tabs_or_radios_link_a_strip() {
 }
 
 #[test]
-fn a_sidebar_links_the_menus_and_drops_that_the_app_uses() {
+fn a_sidebar_links_the_menus_and_drops_that_its_tabs_use() {
     let cfg = MacosAppConfig::defaults_for("tabs");
-    let links = |adaptive: bool, tab: &str| {
+    let links = |adaptive: bool, page: &str, tab: &str| {
         let place = match adaptive {
             true => " toolbarPlacement=\"sidebar-adaptable\"",
             false => "",
@@ -91,7 +91,7 @@ component App:
     nav = select(nav, name)
   view:
     main height="100%" navigationKey=`${{top(nav).id}}`:
-      column flex=1 navigationKey=`${{top(nav).id}}`:
+      column {page} flex=1 navigationKey=`${{top(nav).id}}`:
         link href="/review" draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1"):
           text "Rain"
       column id="options" popover="auto" role="menu":
@@ -115,10 +115,16 @@ component App:
     };
     let menu = "contextPopover=\"options\"";
     let drop = "dropAccept=\"x-exact/card\" drop=pick(\"review\")";
-    assert_eq!(links(true, ""), [false, false]);
-    assert_eq!(links(true, menu), [true, false]);
-    assert_eq!(links(true, drop), [false, true]);
-    assert_eq!(links(false, &format!("{menu} {drop}")), [false, false]);
+    let action = r#"contextmenu=pick("review")"#;
+    assert_eq!(
+        links(true, &format!("{menu} {action} {drop}"), ""),
+        [false, false]
+    );
+    assert_eq!(links(true, "", action), [true, false]);
+    assert_eq!(links(true, "", ""), [false, false]);
+    assert_eq!(links(true, "", menu), [true, false]);
+    assert_eq!(links(true, "", drop), [false, true]);
+    assert_eq!(links(false, "", &format!("{menu} {drop}")), [false, false]);
 }
 
 #[test]

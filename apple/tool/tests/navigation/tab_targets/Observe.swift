@@ -67,6 +67,11 @@ final class Observe: XCTestCase {
       choose(
         "start aim-review-true settings settings settings settings hear--1 aim-review-true settings"
       )
+      let before = app.staticTexts["log-library"].label
+      tab(app, "Stats").rightClick()
+      hears(app, "library", before + " hear-2")
+      tab(app, "Stats").tap()
+      hears(app, "stats", before + " hear-2 stats")
     }
     app.terminate()
     let again = launch(sidebar: sidebar)

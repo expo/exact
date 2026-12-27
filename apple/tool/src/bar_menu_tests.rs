@@ -799,41 +799,9 @@ component App:
 /// A press opens the tab, and a hold opens the menu, whatever comes first.
 #[test]
 fn a_tab_can_open_a_menu_and_run_an_action_on_a_hold() {
-    let app = |attrs: &str| {
-        let review = format!(r#"press=pick("review") {attrs}"#);
-        format!(
-            r#"routes nav:
-  tab library "/" Library
-  tab review "/review" Review
-component App:
-  state result = ""
-  action pick(name: string):
-    nav = select(nav, name)
-  action settings:
-    result = "Review settings"
-  view:
-    main navigationKey=`${{top(nav).id}}` width="100%" height="100%" display="flex" flex-direction="column":
-      text result
-      column flex=1 min-height=0 position="relative":
-        outlet
-      column id="options" popover="auto" role="menu":
-        button "Settings" press=settings popovertarget="options" popovertargetaction="hide"
-      row role="tablist" toolbarPlacement="sidebar-adaptable":
-        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
-          image "symbol:book"
-          text "Library"
-        button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") {review}:
-          image "symbol:star"
-          text "Review"
-component Library:
-  view:
-    text "Library"
-component Review:
-  view:
-    text "Review"
-"#
-        )
-    };
+    let menu = r#"contextPopover="options""#;
+    let app =
+        |attrs: &str| include_str!("../tests/navigation/tab_menu.contract").replace(menu, attrs);
     for (attrs, legal) in [
         (r#"contextPopover="options""#, true),
         (r#"contextPopover="options" contextmenu=settings"#, true),
@@ -853,7 +821,6 @@ component Review:
         });
         crate::admit::unplaced_tabs(&plan, manifest.as_ref()).len()
     };
-    let menu = r#"contextPopover="options""#;
     assert_eq!(warned(menu, None), 1);
     assert_eq!(warned(menu, Some("16.4")), 1);
     assert_eq!(warned(menu, Some("17.0")), 0);

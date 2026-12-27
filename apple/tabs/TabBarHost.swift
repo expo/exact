@@ -825,7 +825,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   }
 
   // The last visible item can be UIKit’s More control.
-  private func authoredItems(in tbc: UITabBarController) -> ArraySlice<UITabBarItem>? {
+  func authoredItems(in tbc: UITabBarController) -> ArraySlice<UITabBarItem>? {
     guard let items = tbc.tabBar.items else { return nil }
     return items.count < slotControllers.count ? items.dropLast() : items[...]
   }

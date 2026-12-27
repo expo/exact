@@ -39,7 +39,7 @@ final class SceneBoxView: NSView {
   func enclosingSessionView() -> SessionView? { superview as? SessionView }
 }
 @MainActor func macSidebarDropPath(
-  _: SessionView, _: NSPoint, _: NSView, _: Snapshot, _: LocalLinkTransfer
+  _: SessionView, _: NSPoint, _: NSView, _: Snapshot, _: LocalLinkTransfer, commit: Bool
 ) -> DropPath? { nil }
 func macLocalTransfer(_ sender: NSDraggingInfo?) -> LocalLinkTransfer? { nil }
 func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String]) -> Bool {

@@ -512,7 +512,7 @@ A long press on **Review**, or a secondary click on an iPad with a pointer, open
 
 A `contextmenu` action on the tab runs before its menu opens. It also runs on a tab without a menu. `offsetX` and `offsetY` count from the corner of the tab in the bar or in the sidebar.
 
-On iOS 16 a tab opens no menu and runs no `contextmenu` action, because UIKit does not say where the bar draws it. `exact check ios` warns about such a tab until you set `host.ios.minimumOS` to `"17.0"` or later. A tab that iOS lists under **More** has no menu either.
+On iOS 16 a tab opens no menu and runs no `contextmenu` action, because UIKit does not say where the bar draws it. `exact check ios` warns about such a tab until you set `host.ios.minimumOS` to `"17.0"` or later. The **More** button and the tabs it lists have no tab menu.
 
 ### Open a submenu
 
@@ -1627,10 +1627,10 @@ The action receives `none` after the last row with a grip, even when “Add…�
 
 A tab with `dropAccept` and `drop` takes a drag from the same app in a [native tab bar or sidebar](navigation.md#tabs) of iOS and macOS. Add `dropAccept="x-exact/card" drop=receive` to the **Review** tab of the [example above](#open-a-menu-from-a-tab) and a card can be dropped on it.
 
-The action gets the same `DragEvent` as from any other target, and runs once. A drag that leaves the tab or is cancelled runs no `drop`. If the tab goes away under a drag, the tab that takes its place gets nothing until the drag leaves that place.
+The action gets the same `DragEvent` as from any other target, and runs once. A drag that leaves the tab or is cancelled runs no `drop`. If a tab disappears under a drag, move the pointer out of its old row and onto the new target before releasing. Releasing alone cannot redirect the drop.
 
-- On an iPad with iOS 18 or later, a drag that rests on a tab opens it. That is the system's own behavior: the `press` action of the tab runs, and the drop still arrives.
-- On iOS 16 a tab in the bar takes no drop, and `exact check ios` warns as it does for a menu.
+- On iPadOS 18 or later, the system opens a tab when a drag rests on it. The tab’s `press` action runs once and the drop still arrives.
+- The **More** button takes no drop for the tabs it lists. On iOS 16 no tab in the bar takes a drop, and `exact check ios` warns as it does for a menu.
 
 ### Reorder a grid of tiles
 

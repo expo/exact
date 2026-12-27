@@ -11,7 +11,10 @@ private final class ContextProbe: UIEvent {
 /// Takes the press that its delegate lets through. A control refuses a tap recognizer of a view
 /// around it, so this is none.
 private final class SecondaryPress: UIGestureRecognizer {
-  override func touchesBegan(_: Set<UITouch>, with _: UIEvent) { state = .recognized }
+  // A native tab can select on button-up. Keep the gesture active until then.
+  override func touchesBegan(_: Set<UITouch>, with _: UIEvent) { state = .began }
+  override func touchesEnded(_: Set<UITouch>, with _: UIEvent) { state = .ended }
+  override func touchesCancelled(_: Set<UITouch>, with _: UIEvent) { state = .cancelled }
 }
 
 /// Runs `contextmenu` for a long press or a secondary click on an element without a menu of its
@@ -145,10 +148,10 @@ final class ContextClick: NSObject, UIGestureRecognizerDelegate {
   }
 
   @objc private func run(_ recognizer: UIGestureRecognizer) {
-    if recognizer === hold, recognizer.state == .ended || recognizer.state == .cancelled {
+    if recognizer.state == .ended || recognizer.state == .cancelled {
       DispatchQueue.main.async { [weak self] in self?.ran = nil }
     }
-    guard recognizer.state == .began || recognizer === click && recognizer.state == .ended,
+    guard recognizer.state == .began,
       let host, let id = target, let input = host.snapshot?.nativeTarget(id)
     else { return }
     if tab?.id == id {

@@ -1283,11 +1283,11 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    clear_bars, leading_titles, prominent_header_button, uikit_navigation_chrome,
+    clear_bars, leading_titles, prominent_header_button, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    search_controls, uikit_search,
+    search_controls, tab_contexts, tab_drops, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
 
@@ -1299,52 +1299,6 @@ pub fn local_drops(plan: &Plan) -> bool {
                 .handlers
                 .iter()
                 .any(|h| matches!(h.event, Dragenter | Dragover | Dragleave)))
-}
-
-/// Whether the element can be a tab.
-fn is_tab(plan: &Plan, node: &NodesRow) -> bool {
-    node_bindings(plan, node).any(|b| {
-        b.is_prop(PropId::AccessibilityRole) && b.direct_text(plan).is_none_or(|role| role == "tab")
-    })
-}
-
-fn any_tab(plan: &Plan, test: impl Fn(&NodesRow) -> bool) -> bool {
-    plan.nodes
-        .iter()
-        .any(|node| is_tab(plan, &node) && test(&node))
-}
-
-pub fn tab_menus(plan: &Plan) -> bool {
-    any_tab(plan, |node| has_prop(plan, node, PropId::ContextPopover))
-}
-
-pub fn tab_contexts(plan: &Plan) -> bool {
-    any_tab(plan, |node| {
-        exact_core_plan::handles(plan, node, EventKind::Contextmenu)
-    })
-}
-
-pub fn tab_drops(plan: &Plan) -> bool {
-    use EventKind::{Dragenter, Dragleave, Dragover};
-    any_tab(plan, |node| {
-        has_prop(plan, node, PropId::DropAccept)
-            || [Dragenter, Dragover, Dragleave]
-                .iter()
-                .any(|&event| exact_core_plan::handles(plan, node, event))
-    })
-}
-
-/// The tabs that open a menu, hear a long press or take a drop.
-pub(crate) fn tab_targets(plan: &Plan) -> impl Iterator<Item = NodesId> + '_ {
-    (0..plan.nodes.iter().count() as u32)
-        .map(NodesId)
-        .filter(|&id| {
-            let node = plan.node(id);
-            is_tab(plan, &node)
-                && (has_prop(plan, &node, PropId::ContextPopover)
-                    || has_prop(plan, &node, PropId::DropAccept)
-                    || exact_core_plan::handles(plan, &node, EventKind::Contextmenu))
-        })
 }
 
 pub fn drag_links(plan: &Plan) -> bool {

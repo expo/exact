@@ -52,7 +52,7 @@ extension MacTabList {
 /// its place under the pointer. It is no target before the drag leaves that place.
 @MainActor func macSidebarDropPath(
   _ host: SessionView, _ point: NSPoint, _ root: NSView, _ scene: Snapshot,
-  _ item: LocalLinkTransfer
+  _ item: LocalLinkTransfer, commit: Bool
 ) -> DropPath? {
   guard root === host, let sidebar = host.window?.contentViewController as? MacTabSidebar,
     let tab = sidebar.target(at: point)
@@ -60,11 +60,12 @@ extension MacTabList {
   var path = DropPath(hitRoot: true)
   let list = sidebar.list
   var aim = objc_getAssociatedObject(list, SidebarAim.key) as? SidebarAim
-  if aim?.item !== item || aim?.row.contains(list.convert(point, from: nil)) != true {
+  if !commit, aim?.item !== item || aim?.row.contains(list.convert(point, from: nil)) != true {
     aim = SidebarAim(item, tab.row, tab.node, tab.generation)
     objc_setAssociatedObject(list, SidebarAim.key, aim, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
-  guard aim?.node == tab.node, aim?.generation == tab.generation else { return path }
+  guard aim?.item === item, aim?.node == tab.node, aim?.generation == tab.generation
+  else { return path }
   path.include(tab.node, scene, item, client: root.convert(point, from: nil)) { tab.offset }
   return path
 }
