@@ -91,6 +91,7 @@ pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
 mod option_lines;
+mod orientation_lock;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
