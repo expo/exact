@@ -1634,6 +1634,38 @@ the class, and pass it what it needs as arguments.
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
 
+### Leave a module out of one host
+
+Put each use of the module under a condition on
+[`page.platform`](PACKAGES.md#call-a-package-on-some-platforms-only). This
+Android app draws its own field:
+
+```contract
+use item-entry from "local/item-entry"
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state code = ""
+  action enter(value: string):
+    code = value
+  view:
+    column:
+      if page.platform != "android":
+        item-entry(prompt="Enter item code", entered=enter, width="100%", height=44)
+      else:
+        input(value=code, input=enter, aria-label="Item code")
+```
+
+The module needs no `android/` provider, and the Android build has none of its
+libraries, permissions or manifest entries. `exact module inspect android`
+lists what the build selects. A use that Android can reach still needs the
+provider, and `exact check android` refuses the app without it.
+
+To put a module in the binary before the app uses it, so that a later update
+can, add `"link": ["local/item-entry"]` to `app.json`. Every host then links the
+module, whatever the conditions say, and needs its provider.
+
 ### Write a provider in Rust
 
 Put the provider in `modules/<slug>/rust/lib.rs`, written as for Linux. Each
