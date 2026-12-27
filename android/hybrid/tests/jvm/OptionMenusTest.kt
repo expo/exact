@@ -126,6 +126,8 @@ object OptionMenusTest {
             same(direction, fresh.layoutDirection, "a row reads as its select does")
             same(rows[index].isHeading, fresh.isAccessibilityHeading, "heading")
             if (index == 2) {
+                same(ViewGroup.LayoutParams.WRAP_CONTENT, fresh.layoutParams.height, "room for a large explanation")
+                same(84, fresh.minimumHeight, "the theme's preferred row height")
                 val span = (text as Spanned).getSpans(0, text.length, TextAppearanceSpan::class.java).single()
                 same("Audio on front", text.substring(text.getSpanStart(span), text.getSpanEnd(span)), "the small line")
             }
