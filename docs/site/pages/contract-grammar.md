@@ -2357,14 +2357,18 @@ component App:
       text(kept)
 ```
 
+To replace the word around a selection, pass both `start` and `end` as absolute UTF-16 offsets. For example, the last 日 in `今日と今日` occupies `[4, 5)`. Save that range as `saved` while the dictionary looks up 今日. The visible selection can stay where it is. When the reading arrives, `send result = commitTextRange(range=saved, start=3, end=5, replacement=some("きょう"))` checks the saved range and changes the text to `今日ときょう` in one step. The inserted range is `[3, 6)`.
+
+The requested range must contain the entire saved range. Omit both offsets to use the saved range itself. With `replacement=none`, a successful check returns the requested range without moving the selection.
+
 | `status` | Meaning | `range` |
 | --- | --- | --- |
 | `applied` | The text replaced the range, as one step of the system's Undo. | The inserted text. `none` if the app's own `input` handler has already changed it. |
-| `current` | `replacement=none` asked only for a check, and the range is unchanged. | The same range |
+| `current` | `replacement=none` asked only for a check, and the range is unchanged. | The checked range |
 | `stale` | The range has ended. Nothing changed. | `none` |
 | `composing` | An input method has marked text. Nothing changed. | `none` |
 | `readonly` | The field is read-only, disabled or inert. Nothing changed. | `none` |
-| `invalid` | An offset is past the text or inside a character. Nothing changed. | `none` |
+| `invalid` | The range excludes part of the saved selection, or an offset is fractional, outside the text or inside a surrogate pair. Nothing changed. | `none` |
 
 A range ends with any edit, with a composition, with Undo, with a write by the app that changes the text and when the field is removed. An edit that puts the same text back ends it too. Losing the focus, moving the selection and changing other state leave it valid.
 

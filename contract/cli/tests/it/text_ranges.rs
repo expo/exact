@@ -69,6 +69,31 @@ fn a_selection_and_a_selection_action_give_a_range_that_a_commit_takes_back() {
 }
 
 #[test]
+fn a_commit_can_name_both_ends_of_the_enclosing_word() {
+    let field = APP.replace(MENU, "");
+    let with =
+        |args: &str| field.replace("range=range, replacement", &format!("{args}, replacement"));
+    let word = with("end=range.end, range=range, start=range.start - 1");
+    for host in ["ios", "macos"] {
+        assert_eq!(refused(&word, host).2, "");
+    }
+    for host in ["web", "android", "linux", "windows"] {
+        assert_eq!(refused(&word, host).0, "lower-text-range");
+    }
+    for (args, remedy) in [
+        ("range=range, start=0", "end="),
+        ("range=range, end=1", "start="),
+        ("range=range, start=0, end=1, start=1", "start="),
+        ("range=range, start=reading, end=1", "`start=`"),
+        ("range=range, start=0, end=false", "`end=`"),
+    ] {
+        let (_, line, message) = refused(&with(args), "ios");
+        assert_eq!(line, 18, "{args}: {message}");
+        assert!(message.contains(remedy), "{args}: {message}");
+    }
+}
+
+#[test]
 fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
     let send = "commitTextRange(range=range, replacement=some(reading))";
     let field = r#"textarea id="word" bind=word aria-label="Word" selectionchange=remember"#;
