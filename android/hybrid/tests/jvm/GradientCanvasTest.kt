@@ -299,6 +299,14 @@ object GradientCanvasTest {
         beyond(1, 20, 100)
         requireChannelNear(0xFFFF0000.toInt(), card.getPixel(50, 10), 4, "behind the handle")
         requireEquals(0, card.getPixel(50, 30), "the page below the handle keeps its own rows")
+
+        val page = scene.nodes.getValue(1)
+        page.radiusTR = 10f
+        page.radiusBL = 10f
+        page.radiiY = floatArrayOf(0f, 30f, 0f, 30f)
+        beyond(1, 20, 120)
+        requireEquals(255, card.getPixel(99, 35) ushr 24, "under the tall upper corner")
+        requireEquals(255, card.getPixel(0, 105) ushr 24, "under the tall lower corner")
     }
 
     private fun testTintedGlass() {

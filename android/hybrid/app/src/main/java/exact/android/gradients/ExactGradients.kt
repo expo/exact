@@ -133,8 +133,9 @@ internal class ExactGradients {
         val paint = paintFor(node.id, width, height) ?: return
         // An opaque gradient can lie under the node, and fills its round corners and its cut last row.
         val under = isOpaque(node.id)
-        val upper = if (under) maxOf(node.radiusTL, node.radiusTR) * density else 0f
-        val lower = if (under) maxOf(node.radiusBL, node.radiusBR) * density + 1f else 0f
+        val y = node.radiiY
+        val upper = if (under) maxOf(y?.get(0) ?: node.radiusTL, y?.get(1) ?: node.radiusTR) * density else 0f
+        val lower = if (under) maxOf(y?.get(3) ?: node.radiusBL, y?.get(2) ?: node.radiusBR) * density + 1f else 0f
         if (above > 0) canvas.drawRect(0f, -above.toFloat(), width, upper, paint)
         if (end > height) canvas.drawRect(0f, height - lower, width, end.toFloat(), paint)
         paint.shader = null
