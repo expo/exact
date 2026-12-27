@@ -3805,7 +3805,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "caret": "AppKit uses the same inherit, auto and rgba tags as accent. Auto stops inheritance and restores the system insertion point colour.",
+        "caret": "AppKit and UIKit use the same inherit, auto and rgba tags as accent. Auto stops inheritance and gives a field its own insertion point back: the system colour on AppKit, the tint of the field on UIKit.",
         "scheme": "An authored light or dark applies to the node and its descendants. An omitted or inherited value and a bound normal follow the surrounding scheme, ultimately that of the window. The bits above the low two hold font smoothing, which only AppKit receives: 0 inherits, 1 is auto and 2 is antialiased.",
         "accent": "An authored colour gives the node and its descendants their tint. Auto reads the window tint. Omission and inherit follow the enclosing view's tint."
       }
