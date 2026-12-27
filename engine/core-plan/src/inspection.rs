@@ -848,6 +848,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
                     Some("handlers.selectionchange-target")
                 }
+                E::Selectionchange
+                    if host == AndroidCanvas && !selectable_text::<SELECT>(p, node_id, host) =>
+                {
+                    Some("handlers.selectionchange-target")
+                }
                 #[cfg(not(exact_core_no_std))]
                 E::Toggle if host == AndroidCanvas && !presentation::has_swipe(p, &n) => {
                     Some("handlers.toggle-target")

@@ -16,6 +16,13 @@ internal fun ExactCanvasView.Companion.accessibilityScrollAxis(node: SceneNode, 
 internal fun ExactCanvasView.Companion.computeAccessibilityScrollStep(node: SceneNode, forward: Boolean, axis: Int = SCROLL_AXIS_NONE): ExactCanvasView.ScrollStepResult? =
     computeCanvasAccessibilityScrollStep(node, forward, axis)
 
+internal fun ExactCanvasView.moveAlong(node: SceneNode, across: Boolean, offset: Float) {
+    val report = if (across) node.moveScroll(offset, node.scrollY) else node.moveScroll(node.scrollX, offset)
+    scrolledLocally(node)
+    if (report) reports.moved(node)
+    if (report) reports.offer(node, force = false)
+}
+
 internal fun ExactCanvasView.Companion.tryDrawSimpleNode(
     canvas: Canvas,
     scene: SceneState,

@@ -26,15 +26,6 @@ pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> 
     if !exact_core_plan::atom_faces(plan) {
         return Ok(());
     }
-    let mut cache = Default::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
-    let nested = plan.nodes.iter().any(|node| {
-        node_bindings(plan, &node).any(|b| b.is_prop(PropId::AtomFaces))
-            && mounts
-                .ancestors(&node)
-                .iter()
-                .any(|&id| plan.node(id).node_type == NodeType::Text as u8)
-    });
     let presses = |id| plan.handler(id).event == exact_plan::EventKind::Atompress;
     let styled = plan.nodes.iter().any(|node| {
         let prop = |id| node_bindings(plan, &node).find(|b| b.is_prop(id));
@@ -45,8 +36,6 @@ pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> 
     });
     Err(if styled {
         "prop.atomFaces: Android draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`."
-    } else if nested {
-        "prop.atomFaces: Android draws atoms in a `text` that is not inside another. Move it out, or remove `atoms` and `atomFaces`."
     } else if tier2 {
         "prop.atomFaces: Tier-2 text cannot draw them. Remove them, or the styles that need Tier-2 text."
     } else {

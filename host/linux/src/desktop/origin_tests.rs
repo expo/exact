@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
 
 #[path = "origin_tests/menus.rs"]
@@ -13,13 +14,7 @@ pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 
 #[track_caller]
 pub(in crate::desktop) fn page(frames: &mut Pages) -> Frame {
-    let next = glib::MainContext::new().block_on(async {
-        let limit = glib::timeout_future(Duration::from_secs(8));
-        match select(frames.next(), limit).await {
-            Either::Left((frame, _)) => frame,
-            _ => None,
-        }
-    });
+    let next = wait(frames.next()).flatten();
     let frame = next.expect("collection worker did not present a frame");
     frame.unwrap()
 }
@@ -889,12 +884,10 @@ pub(in crate::desktop) fn click(
 pub(in crate::desktop) fn approval(input: &Sender<Action>, frame: &Frame) -> links::Grant {
     let (help, reply) = click(frame, "Help");
     input.send(help).unwrap();
-    glib::MainContext::new().block_on(async {
-        match select(reply, glib::timeout_future(Duration::from_secs(8))).await {
-            Either::Left((Ok(grant), _)) => grant,
-            _ => panic!("No browser approval for the displayed link"),
-        }
-    })
+    match wait(reply) {
+        Some(Ok(grant)) => grant,
+        _ => panic!("No browser approval for the displayed link"),
+    }
 }
 
 #[cfg(feature = "commands")]

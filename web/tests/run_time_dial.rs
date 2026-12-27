@@ -1,5 +1,5 @@
 //! A design's dial that an action changes (LLP 1172.020 E3), as published for the web.
-use exact_color::dial::{Formula, Hue};
+use exact_color::dial::{Colour, Formula, Hue};
 use exact_static_web::request;
 use std::fmt::Write;
 use std::io::Cursor;
@@ -216,6 +216,25 @@ const FORMS: [(f64, f64, f64, f64, u8, f64); 7] = [
     (0.35, 0.05, 0.04, 20.0, 8, 60.0),
 ];
 
+/// Mixes of a colour that follows the dial: with each kind of space, way round the hues and
+/// share, with a gray, and with a second one that follows it.
+const MIXES: [&str; 14] = [
+    "in oklch, oklch(0.5 0.1 240) 85%, oklch(0.5 0.1 HUE) 15%",
+    "in oklch longer hue, oklch(0.6 0.08 HUE) 30%, color(srgb 0.2 0.4 0.6) 70%",
+    "in oklch, oklch(0.6 0.08 HUE) 40%, color(srgb 0.5 0.5 0.5) 60%",
+    "in oklab, oklch(0.6 0.08 HUE) 8%, color(srgb 1 1 1) 92%",
+    "in oklab, oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((HUE - 295) * 1deg)), 3)) HUE) 60%, oklch(0.9 0.02 calc(HUE + 60)) 40%",
+    "in lab, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in lch increasing hue, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in srgb, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in srgb-linear, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in xyz-d50, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in hsl, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in hwb, oklch(0.6 0.08 HUE) 50%, color(srgb 0.2 0.4 0.6) 50%",
+    "in oklab, oklch(0.6 0.08 HUE) 50%, hsl(210 50% 40%) 50%",
+    "in hsl, oklch(0.6 0.08 HUE) 50%, hwb(210 20% 40%) 50%",
+];
+
 /// A design and an app with a row for each form, and the colour of each at
 /// every hue as the design's check computes it: null outside sRGB.
 fn forms() -> (String, String, serde_json::Value) {
@@ -223,8 +242,8 @@ fn forms() -> (String, String, serde_json::Value) {
     let mut design = head.to_owned();
     let mut rows = String::new();
     let mut expected = Vec::new();
-    for (i, (l, c0, c1, peak, n, offset)) in FORMS.into_iter().enumerate() {
-        let formula = Formula {
+    let formulas = FORMS.map(|(l, c0, c1, peak, n, offset)| {
+        Colour::One(Formula {
             l,
             a: 1.0,
             c0,
@@ -232,7 +251,13 @@ fn forms() -> (String, String, serde_json::Value) {
             peak,
             n,
             hue: Hue::Own(offset),
-        };
+        })
+    });
+    let mixes = MIXES.map(|mix| {
+        let text = format!("color-mix({})", mix.replace("HUE", "var(--exact-dial-hue)"));
+        Colour::parse(&text).expect(mix).0
+    });
+    for (i, formula) in formulas.into_iter().chain(mixes).enumerate() {
         let text = formula.css("hue").replace("var(--exact-dial-hue)", "hue");
         writeln!(design, "  form.n{i} = {text}  scheme=fixed").unwrap();
         writeln!(
@@ -508,6 +533,27 @@ fn a_page_rendered_for_a_request_has_the_script_only_with_its_actions() {
     assert!(head_script(&live.html).is_some());
 }
 
+/// A page of the design tool, and the edit of one formula that it offers. The lobe is 0 at the
+/// default hue, so both formulas have one colour there.
+fn edited_formula(root: &Path, out: &Path) {
+    let mut design = exact_static_web::Design::read(&app(root, DESIGN, APP)).unwrap();
+    let launched = design.publish(out);
+    assert_eq!(launched.exit_code, 0, "{:?}", launched.findings);
+    let lobe = "light-dark(oklch(0.985 calc(0.005 + 0.1 * max(0, cos((hue - 120) * 1deg))) hue), oklch(0.17 0.015 hue))";
+    let edit = design.prepare_token_edit("bg.page", lobe).unwrap();
+    assert!(!edit.requires_reopen());
+    std::fs::write(out.join("edit.json"), edit.table.to_string()).unwrap();
+}
+
+#[test]
+fn an_edit_of_a_formula_alone_changes_the_open_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("site");
+    edited_formula(&temp.path().join("app"), &out);
+    let edit = std::fs::read_to_string(out.join("edit.json")).unwrap();
+    assert!(edit.contains("cos((var(--exact-dial-hue) - 120)"), "{edit}");
+}
+
 /// The sites that `run-time-dial-browser.test.mjs` opens.
 #[test]
 #[ignore = "browser publications"]
@@ -543,6 +589,7 @@ fn run_time_dial_publications() {
     }
     let source = account_app(&temp.path().join("kept-account"), "");
     publish(&source, &out.join("kept-account-false"), false, None);
+    edited_formula(&temp.path().join("edited"), &out.join("edited"));
     let server = request::prepare(&temp.path().join("kept-request")).unwrap();
     let live = request::render_interactive(&server, "/products/7", LIMITS, product).unwrap();
     let page = out.join("kept-request-false/products/7");
