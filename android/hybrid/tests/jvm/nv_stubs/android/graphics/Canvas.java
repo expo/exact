@@ -36,7 +36,15 @@ public class Canvas {
         }
     }
 
-    public boolean isHardwareAccelerated() { return true; }
+    /** The picture that a software canvas fills, or null for the hardware canvas of a view. */
+    private final Bitmap picture;
+    private float left, top;
+    private final List<float[]> corners = new ArrayList<>();
+
+    public Canvas() { this(null); }
+    public Canvas(Bitmap bitmap) { picture = bitmap; }
+
+    public boolean isHardwareAccelerated() { return picture == null; }
     public final List<DrawOp> ops = new ArrayList<>();
     private int saveCount = 1;
 
@@ -52,24 +60,32 @@ public class Canvas {
 
     public int save() {
         int id = saveCount++;
+        corners.add(new float[]{left, top});
         ops.add(new DrawOp("save", 0, 0, 0, 0, 0, 255, false, false));
         return id;
     }
 
     public int saveLayer(float l, float t, float r, float b, Paint paint) {
         int id = saveCount++;
+        corners.add(new float[]{left, top});
         ops.add(new DrawOp("saveLayer", l, t, r, b, 0, 255, false, false));
         return id;
     }
 
     public int saveLayerAlpha(float l, float t, float r, float b, int alpha) {
         int id = saveCount++;
+        corners.add(new float[]{left, top});
         ops.add(new DrawOp("saveLayerAlpha", l, t, r, b, 0, alpha, false, false));
         return id;
     }
 
     public void restoreToCount(int count) {
         saveCount = Math.max(1, count);
+        while (corners.size() >= saveCount) {
+            float[] corner = corners.remove(corners.size() - 1);
+            left = corner[0];
+            top = corner[1];
+        }
         ops.add(new DrawOp("restore", 0, 0, 0, 0, 0, count, false, false));
     }
 
@@ -106,6 +122,8 @@ public class Canvas {
     }
 
     public void translate(float dx, float dy) {
+        left += dx;
+        top += dy;
         ops.add(new DrawOp("translate", dx, dy, 0, 0, 0, 255, false, false));
     }
 
@@ -123,7 +141,16 @@ public class Canvas {
         ops.add(new DrawOp("scale", sx, sy, px, py, 0, 255, false, false));
     }
 
+    private void fill(float l, float t, float r, float b, int color) {
+        for (int y = Math.max(0, Math.round(t)); y < Math.min(picture.getHeight(), Math.round(b)); y++) {
+            for (int x = Math.max(0, Math.round(l)); x < Math.min(picture.getWidth(), Math.round(r)); x++) {
+                picture.setPixel(x, y, color);
+            }
+        }
+    }
+
     public void drawRect(float l, float t, float r, float b, Paint p) {
+        if (picture != null) fill(left + l, top + t, left + r, top + b, p.getColor());
         ops.add(new DrawOp("drawRect", l, t, r, b, p != null ? p.getColor() : 0, 255,
             isClearPaint(p), p != null && p.getStyle() == Paint.Style.STROKE));
     }

@@ -583,7 +583,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D5 — a guest's window request and its downloads.
         "newwindow" => Handler("newwindow"),
         "download" => Handler("download"),
-        // @ref LLP 1020.002 D7 — the answer to a frame's `captureScreenshot`.
+        // @ref LLP 1020.002 D7 — the answer to the `captureScreenshot` of a canvas or a frame.
         "capture" => Handler("capture"),
         // @ref LLP 1020.002 D9 — an agent-controlled frame's dialog.
         "userpromptopened" => Handler("userpromptopened"),
@@ -730,6 +730,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // HTML's attribute is `inputmode`; the kernel's prop keeps the DOM
         // property's spelling, as the schema does for every prop.
         "inputmode" => Prop(InputMode),
+        "-exact-keyboard-accessory" => Prop(KeyboardAccessory),
         "enterkeyhint" => Prop(EnterKeyHint),
         "autocomplete" => Prop(Autocomplete),
         "alt" => Prop(AccessibilityLabel),

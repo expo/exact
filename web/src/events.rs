@@ -116,6 +116,9 @@ macro_rules! press_point {
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
 pub(crate) const WITHIN: &str = "FocusEvent.within";
+/// What saves a canvas picture on the web, where an app writes no file by path.
+pub(crate) const CANVAS_FILE: &str =
+    "Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives";
 const FOCUS_IDS: &str = "[e.target.id??'',e.relatedTarget?.id||null]";
 
 #[rustfmt::skip]
@@ -206,7 +209,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Atompress => Disposition::Lowered(Lowered { dom: "atompress", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Newwindow => Disposition::Refused("newwindow needs its own web delivery mechanism"),
         E::Download => Disposition::Refused("download needs its own web delivery mechanism"),
-        E::Capture => Disposition::Refused("capture needs its own web delivery mechanism"),
+        E::Capture => Disposition::Refused(CANVAS_FILE),
         E::Userpromptopened => Disposition::Refused("userpromptopened needs its own web delivery mechanism"),
         E::Enterpictureinpicture => Disposition::Lowered(Lowered { dom: "enterpictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Leavepictureinpicture => Disposition::Lowered(Lowered { dom: "leavepictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
@@ -326,9 +329,6 @@ pub(crate) fn on_node(
     }
     if matches!(kind, EventKind::Copy | EventKind::Cut) && html() {
         row.carried = Carried::Fixed(COPY_HTML_ARGS);
-    }
-    if kind == EventKind::Toggle && exact_core_plan::presentation::has_swipe(plan, &node) {
-        return Err("the web has no swipe actions, so it reports no `toggle` for them. Remove `toggle` here and use explicit buttons".into());
     }
     if kind == EventKind::Error && exact_core_plan::file_input(plan, &node) {
         return Err("the web copies no files for a file input, so it reports no `error` for one. Remove `error` here, and report a failed read where the app's web module reads the files".into());
@@ -787,6 +787,7 @@ pub(crate) fn runtime_for_plan(
             bound_dialog: contract::binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
+            swipe_toggles: exact_core_plan::swipes::has_swipe_toggles(plan),
             pan_start: pan_start(plan),
             pan_switch: pan_switch(plan),
             fieldset,
@@ -1162,6 +1163,11 @@ fn runtime_for(
         removal.push_str(&hooks.page_events);
         out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");
     }
+    // A row that left the page hears that it closed, so its script takes the action itself.
+    out.push_if(
+        hooks.swipe_toggles,
+        &format!("if(row.event[0]==='toggle'&&n.hasAttribute('data-exact-swipe')){{n._swiped=()=>{call};return;}}"),
+    );
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");

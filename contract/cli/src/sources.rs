@@ -428,6 +428,7 @@ impl Loader<'_, '_> {
                         }
                         crate::dials::expand(file, &scopes, dial_words)?;
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
+                        crate::placed::name_kinds(file)?;
                         crate::modules::desugar(file, &scopes, provider)?;
                         crate::modules::service_types(file, manifest)?;
                         crate::modules::programs(file, manifest, target)

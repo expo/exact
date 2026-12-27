@@ -49,7 +49,7 @@ final class Snapshot {
 }
 enum SceneNativeEvent { case controlinput, controlchange, filecancel }
 func linksFileCancel() -> Bool { true }
-func registerPickedFiles(_ host: SessionView, _ directory: URL, _ paths: [String]) {}
+func registerPickedFiles(_ host: SessionView, _ directory: URL, _ paths: [(String, String)]) {}
 final class SessionView {
   var snapshot: Snapshot?
   var views = [UInt32: UIView]()
