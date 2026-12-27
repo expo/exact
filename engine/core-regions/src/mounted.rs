@@ -237,6 +237,7 @@ impl Sites {
                 | EventKind::Dragend
                 | EventKind::Drop
                 | EventKind::Paste
+                | EventKind::Playing
                 | EventKind::Ratechange
         ) || params.len() < takes as usize
         {

@@ -5,6 +5,71 @@ use std::{fs, path::Path};
 // The first source includes the fragment, the second omits or replaces it.
 pub const UIKIT: &[(&str, &str, &str, &str)] = &[
     (
+        "copied-insets",
+        r#"type Box = { edge: string }
+component App:
+  state box = Box(edge="calc(10vw + 1px)")
+  state entries: string[3] = ["calc(10vw + 3px)", "calc(10vw + 4px)", "calc(1em + 3vw)"]
+  state index = 0
+  state inset = "0px"
+  action record:
+    let next = Box(edge="calc(10vw + 2px)")
+    let current = box
+    inset = current.edge
+    index = 0
+    box = next
+  action list:
+    inset = entries.at(index) ?? "0px"
+    index = index + 1
+  view:
+    main width="100%" height="100%":
+      button "Record" testId="record" press=record
+      button "List" testId="list" press=list
+      view position="absolute" left=40 top=0 width=10 height=10 testId="literal-40"
+      view position="absolute" left=41 top=0 width=10 height=10 testId="literal-41"
+      view position="absolute" left=42 top=0 width=10 height=10 testId="literal-42"
+      view position="absolute" left=43 top=0 width=10 height=10 testId="literal-43"
+      view position="absolute" left=inset top=0 width=10 height=10 testId="box"
+"#,
+        "left=inset",
+        "left=0",
+    ),
+    (
+        "picker-inset",
+        r#"routes nav:
+  home "/" Home:
+    picker "/picker" Picker
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home:
+  state amount = "0"
+  action choose(value: string):
+    amount = value
+  action pick:
+    nav = push(nav, path("picker"), result=choose)
+  view:
+    column width="100%" height="100%":
+      button "Pick" testId="pick" press=pick
+      view position="absolute" left=44 top=0 width=10 height=10 testId="literal-44"
+      view position="absolute" left=45 top=0 width=10 height=10 testId="literal-45"
+      if amount != "0":
+        view position="absolute" left=`calc(10vw + ${amount}px)` top=0 width=10 height=10 testId="box"
+component Picker:
+  action first:
+    nav = back(nav, result="5")
+  action second:
+    nav = back(nav, result="6")
+  view:
+    column:
+      button "First" testId="first" press=first
+      button "Second" testId="second" press=second
+"#,
+        "`calc(10vw + ${amount}px)`",
+        "0",
+    ),
+    (
         "scroll-padding",
         r#"component App:
   state n = 7

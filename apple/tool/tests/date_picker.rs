@@ -406,3 +406,14 @@ fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     simctl(&["uninstall", &sim.id, &id]).unwrap();
     run.unwrap();
 }
+
+#[test]
+#[ignore = "adjusts a select and opens a menu in a release app on an iOS Simulator"]
+fn wheel_select_tracks_the_bound_value_through_an_insertion() {
+    tap_release_app(
+        "wheel-select",
+        include_str!("select/wheel.contract"),
+        "testWheelSelect",
+        include_str!("select/Wheel.swift"),
+    );
+}
