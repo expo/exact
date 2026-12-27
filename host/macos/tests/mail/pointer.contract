@@ -18,6 +18,23 @@ component App:
   state edges = ""
   state replaced = false
   state shape = "crosshair"
+  state drawing = false
+  state log = ""
+  state pointer = ""
+  action record(tag: string):
+    pointer = pointer + tag
+  action grade(dx: number, dy: number):
+    log = log + "M"
+    drawing = true
+  action cancelGrade:
+    log = log + "K"
+  action finishGrade(vx: number, vy: number):
+    log = log + "R"
+  action outer(dx: number, dy: number):
+    log = log + "O"
+  action mode:
+    drawing = !drawing
+    log = log + "B"
   state panX = 0
   state panY = 0
   state motionLog = ""
@@ -117,13 +134,18 @@ component App:
           text "more" href="https://example.test/more" title="More"
         text detail testId="detail"
       text ((inside ? "in/" : "out/") + exits.toString()) testId="hover"
-      row width=420 height=40:
+      row width=680 height=40:
         column width=(40 + panX) height=40
         column rotate="450deg" pan=shift panrelease=lift width=50 height=40 testId="thumb"
         button "Slide" rotate="0 0 -1 90deg" press=tapped pan=shift panrelease=lift pancancel=interrupted touch-action="pan-y" width=120 height=40 testId="slider"
+        row pan=outer width=220 height=40:
+          row pan=(drawing ? none : grade) panrelease=finishGrade pancancel=cancelGrade touch-action="pan-y" width=220 height=40 testId="card":
+            button "Mode" press=mode width=80 height=40 testId="mode"
+            text log testId="log"
       text ((panX.toString() + "/" + panY.toString()) + "/" + motionLog + "/" + velocity) testId="pan-state"
       row height=120:
-        box width=300
+        box width=120 height=60 testId="empty" pan=(drawing ? none : grade) pancancel=cancelGrade panrelease=finishGrade pointermove=record("M") pointerup=record("U")
+        text pointer width=180 testId="pointer"
         button "Chart" testId="chart" press=place width=200 height=100 box-sizing="border-box" border="6px solid red" scale=1.25 rotate="30deg"
         text local testId="local"
       list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:

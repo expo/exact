@@ -375,6 +375,17 @@ final class SessionView {
       "Engine turns without a cancel handler = \(host.turns - before)")
     scene.generation += 1
     scene.limits = .init(flags: 64, min: 0, max: 0)
+    let covered = await openFile(from: owner)
+    scene.blocked = true
+    file.isUserInteractionEnabled = false
+    if owner.presentedViewController === covered && !covered.isBeingDismissed {
+      report("Covered picker stayed open")
+    }
+    await wait { self.owner.presentedViewController == nil }
+    scene.blocked = false
+    file.isUserInteractionEnabled = true
+    file.documentPickerWasCancelled(covered)
+    precondition(host.events.isEmpty && host.turns == before)
     let old = await openFile(from: owner)
     scene.generation += 1
     file.apply(host, 8)

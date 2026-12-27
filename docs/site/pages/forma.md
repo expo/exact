@@ -114,7 +114,7 @@ component App:
 
 ## Light and dark
 
-`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme.
+`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme. On iOS, the outer element of a screen also gives its scheme to the native navigation bar and toolbar of that screen, pushed or in a sheet.
 
 ## App modes
 

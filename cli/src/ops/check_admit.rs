@@ -204,6 +204,10 @@ fn authored_styles(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<BTree
     styles.map(|id| id.map(name)).collect()
 }
 
+fn omit_call(host: &str) -> String {
+    format!("To keep the call on the other hosts, put it under `if page.platform != \"{host}\":`, with `resource page = exactPage() as shape Page` in the component and `type Page = {{ platform: string }}` in the file.")
+}
+
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
@@ -534,6 +538,10 @@ pub(super) fn push_admission_missing(
                 Some(GRID_REPAIR.into())
             } else {
                 guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from))
+            };
+            let hint = match key.starts_with("command.") && host != "preview" {
+                true => Some([hint, Some(omit_call(host))].into_iter().flatten().collect::<Vec<_>>().join(" ")),
+                false => hint,
             };
             let what = match names.as_str() {
                 "" => format!("`{key}` ({uses})"),

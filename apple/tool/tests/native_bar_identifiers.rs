@@ -22,6 +22,8 @@ mod outlet;
 mod page_menus;
 #[path = "native_bar_identifiers/pages.rs"]
 mod pages;
+#[path = "native_bar_identifiers/schemes.rs"]
+mod schemes;
 #[path = "support/ui.rs"]
 mod ui;
 

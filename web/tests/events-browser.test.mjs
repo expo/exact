@@ -1,7 +1,7 @@
 import {afterAll,beforeAll,expect,test} from 'bun:test';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname,join,resolve} from 'node:path';
+import {basename,dirname,join,resolve} from 'node:path';
 import {cdpBrowser,closePage,suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady,webPublisher} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
@@ -356,6 +356,61 @@ test('paste reaches the action before the field, and files stay out of the field
   ]);
 }, 60000);
 
+/** In Firefox and WebKit, a page can start a real drag of its own element, but not of a file from the system.
+ * Each trusted event of that drag then offers what `window.offered` holds: its files can only be read at the drop. */
+const offersFiles = engine === 'chromium' ? undefined : `
+  for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) addEventListener(type, ({dataTransfer}) => {
+    if (!window.offered) return;
+    const made = new DataTransfer();
+    for (const [name, type] of offered.files) made.items.add(new File(['x'], name, {type}));
+    for (const [type, text] of offered.texts) made.setData(type, text);
+    Object.defineProperties(dataTransfer, {types: {value: made.types}, items: {value: made.items},
+      files: {value: type === 'drop' ? made.files : new DataTransfer().files}, getData: {value: type => made.getData(type)}});
+  }, true);
+  // What a page does not cancel, the browser does itself: it opens the file.
+  for (const type of ['dragover', 'drop']) addEventListener(type, event => setTimeout(() => {
+    window.opensFile = !event.defaultPrevented;
+  }), true);`;
+
+/** Drags files or text over `page`, whose app is in `frame`. A step is `dragEnter`, `dragOver` or `drop`. */
+async function dragInput(page, frame = page) {
+  if (engine === 'chromium') {
+    const client = await page.context().newCDPSession(page);
+    return (type, x, y, {files = [], texts = []}) => client.send('Input.dispatchDragEvent', {type, x, y, data: {
+      dragOperationsMask: 1, files, items: texts.map(([mimeType, data]) => ({mimeType, data}))}});
+  }
+  return async (type, x, y, {files = [], texts = []}) => {
+    await frame.evaluate(offered => { window.offered = offered; },
+      {files: files.map(file => [basename(file), Bun.file(file).type.split(';')[0]]), texts});
+    if (type === 'dragEnter') {
+      const {width, height} = page.viewportSize();
+      await page.mouse.move(width - 20, height - 20);
+      // The last drag can have ended without a drop.
+      await page.mouse.up();
+      await page.evaluate(() => {
+        const source = document.createElement('div');
+        source.draggable = true;
+        source.style.cssText = 'position:fixed;right:0;bottom:0;width:40px;height:40px';
+        source.ondragstart = event => {
+          event.dataTransfer.effectAllowed = 'copy';
+          event.dataTransfer.setData('text/plain', 'dragged');
+        };
+        source.ondragend = () => source.remove();
+        document.documentElement.append(source);
+      });
+      await page.mouse.down();
+      // The drag starts in the document of its element, before it enters a frame.
+      await page.mouse.move(width - 10, height - 10);
+    }
+    await page.mouse.move(x, y);
+    if (type !== 'drop') return;
+    await page.mouse.up();
+    if (await frame.evaluate(() => new Promise(done => setTimeout(() => done(window.opensFile))))) {
+      throw Error('the browser opens what was dropped');
+    }
+  };
+}
+
 test('a file drag enters and leaves each drop target once, and a drop leaves only the others', async () => {
   await published(`component App:
   state log = ""
@@ -389,17 +444,16 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     await top.goto('https://app.test/frame');
     const page = top.frames()[1];
     await page.getByTestId('edge').waitFor();
-    const client = await top.context().newCDPSession(top);
-    const file = join(app, 'a.pdf');
-    const drag = async (type, id, x, y, data = {items: [], files: [file]}) => {
+    const input = await dragInput(top, page);
+    const drag = async (type, id, x, y, data = {files: [join(app, 'a.pdf')]}) => {
       const box = await (id === 'outside' ? top : page).getByTestId(id).boundingBox();
-      await client.send('Input.dispatchDragEvent',
-        {type, x: box.x + x, y: box.y + y, data: {dragOperationsMask: 1, ...data}});
+      await input(type, box.x + x, box.y + y, data);
     };
     const logged = async pattern => {
       await page.waitForFunction(pattern => new RegExp(`^${pattern}$`).test(
         document.querySelector('[data-testid=log]').textContent), pattern);
-      await page.getByRole('button', {name: 'Clear'}).click();
+      // A real press would end the drag.
+      await page.getByRole('button', {name: 'Clear'}).dispatchEvent('click');
     };
     // The outer element has no drop of its own, so its edge takes no files.
     await drag('dragEnter', 'edge', 5, 5);
@@ -417,14 +471,18 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     for (const id of ['child', 'inner']) {
       await drag('dragOver', id, 5, 5);
       await page.getByText('Drop it here').waitFor();
+      // Firefox does not leave a detached element. It enters the new one at the next move.
+      if (engine === 'firefox') await drag('dragOver', id, 6, 6);
       await drag('dragOver', 'outside', 5, 5);
       await logged(String.raw`\+outer\+inner@\S+F0-inner-outer`);
     }
     await drag('dragOver', 'edge', 5, 5);
     await drag('dragOver', 'child', 5, 5);
     await drag('drop', 'child', 5, 5);
-    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+:copy`);
-    const text = {items: [{mimeType: 'text/plain', data: 'words'}], files: []};
+    // WebKit names no effect that the page has not set.
+    const effect = engine === 'webkit' ? 'none' : 'copy';
+    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+:${effect}`);
+    const text = {texts: [['text/plain', 'words']]};
     await drag('dragEnter', 'child', 5, 5, text);
     await drag('dragOver', 'inner', 12, 150, text);
     await logged('');
@@ -436,7 +494,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     ['n !== taker && ', ''],
     ['drops ? path : []', 'path'],
     ["if (!e.dataTransfer?.types.includes('Files')) return;", ''],
-  ]);
+  ], {init: offersFiles});
 }, 60000);
 
 const named = `export const implementation = () => ({
@@ -579,13 +637,11 @@ test('a file dropped where no target takes it leaves the page open', async () =>
       text "Beside" testId="beside"
       text log testId="log"
 `, async (page, app) => {
-    const client = await page.context().newCDPSession(page);
+    const input = await dragInput(page);
     const drop = async (id, name) => {
       const {x, y} = await page.getByTestId(id).boundingBox();
       writeFileSync(join(app, name), 'x');
-      const data = {items: [], files: [join(app, name)], dragOperationsMask: 1};
-      for (const type of ['dragEnter', 'dragOver', 'drop'])
-        await client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await input(type, x + 5, y + 5, {files: [join(app, name)]});
       await page.waitForTimeout(100);
     };
     for (const [id, name] of [['beside', 'a.png'], ['tables', 'a.png'], ['beside', 'a.csv']]) {
@@ -595,7 +651,7 @@ test('a file dropped where no target takes it leaves the page open', async () =>
     }
     await drop('tables', 'a.csv');
     await page.getByText('a.csv').waitFor();
-  }, named, [["for (const type of ['dragover', 'drop']) ", 'for (const type of []) ']]);
+  }, named, [["for (const type of ['dragover', 'drop']) ", 'for (const type of []) ']], {init: offersFiles});
 }, 60000);
 
 test('a drop that the app cannot take leaves its target', async () => {
@@ -616,8 +672,7 @@ test('a drop that the app cannot take leaves its target', async () => {
       text (over ? "Drop it here" : \`Received \${taken}\`) testId="state"
       textarea dragleave=leave paste=pasted aria-label="Note"
 `, async (page, app, errors) => {
-    const client = await page.context().newCDPSession(page);
-    const data = {items: [], files: [join(app, 'a.pdf')], dragOperationsMask: 1};
+    const input = await dragInput(page);
     const {x, y} = await page.getByTestId('zone').boundingBox();
     const failed = async (...reasons) => {
       for (const reason of reasons) {
@@ -625,7 +680,7 @@ test('a drop that the app cannot take leaves its target', async () => {
       }
       errors.splice(0);
     };
-    const drag = async type => client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+    const drag = type => input(type, x + 5, y + 5, {files: [join(app, 'a.pdf')]});
     const refused = async (...reasons) => {
       for (const type of ['dragEnter', 'dragOver']) await drag(type);
       await page.getByText('Drop it here').waitFor();
@@ -634,31 +689,37 @@ test('a drop that the app cannot take leaves its target', async () => {
       await page.getByText('Received 0').waitFor();
     };
     await refused('too many files');
-    await refused('late', 'pickFiles must return an array');
+    await refused('late');
+    await refused('pickFiles must return an array');
     // A paste that fails says nothing about a drag.
     for (const type of ['dragEnter', 'dragOver']) await drag(type);
     await page.getByText('Drop it here').waitFor();
     await page.getByRole('textbox').evaluate(node => {
       const clipboardData = new DataTransfer();
       clipboardData.items.add(new File(['x'], 'a.pdf'));
-      node.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable: true}));
+      const event = new ClipboardEvent('paste', {cancelable: true});
+      Object.defineProperty(event, 'clipboardData', {value: clipboardData});
+      node.dispatchEvent(event);
     });
     await failed('no paste');
     expect(await page.getByTestId('state').textContent()).toBe('Drop it here');
     await page.route('**/exact-modules.*', route => route.abort());
     await page.reload();
-    await failed('Failed to fetch');
-    await refused('Failed to fetch');
+    const unloaded = {chromium: 'Failed to fetch', firefox: 'error loading dynamically imported module',
+      webkit: 'Importing a module script failed'}[engine];
+    await failed(unloaded);
+    await refused(unloaded);
   }, `let calls = 0;
 export const implementation = () => ({pickFiles() {
   if (++calls === 2) return Promise.reject(Error('late'));
+  if (calls === 3) return Promise.resolve('a.pdf');
   throw Error(calls === 1 ? 'too many files' : 'no paste');
 }});`, [
     ['data.target._drag?.dragleave?.(data);', ''],
-    ["if (!Array.isArray(dropped.picked)) throw Error('pickFiles must return an array');", ''],
+    ["if (!Array.isArray(picked)) throw Error('pickFiles must return an array');", ''],
     ['return function (event) { return (event.files.length ? take : handler).call(this, event); };',
       'return function (event) { return take.call(this, event).catch(error => {event.target._drag.dragleave(event); throw error;}); };'],
-  ]);
+  ], {init: offersFiles});
 }, 60000);
 
 for (const takes of [true, false]) {
@@ -698,6 +759,22 @@ export function saveFile(path: string, name: string) {
   }, 30000);
 }
 
+/** A plain page beside `page` reads and fills the clipboard with the keyboard, which every engine allows. */
+async function clipboardOf(page) {
+  const plain = await page.context().newPage(), area = plain.locator('textarea');
+  await plain.setContent('<textarea></textarea>');
+  const press = async (text, key) => {
+    await plain.bringToFront();
+    await area.fill(text);
+    await area.selectText();
+    await plain.keyboard.press(`ControlOrMeta+${key}`);
+    const value = await area.inputValue();
+    await page.bringToFront();
+    return value;
+  };
+  return {clipboard: () => press('nothing', 'v'), put: text => press(text, 'c')};
+}
+
 test('beforeinput reaches the action before the field, which can cancel the edit', async () => {
   await published(`atom mention prefix="@"
 component App:
@@ -728,7 +805,7 @@ component App:
       button "Open" press=open
       text seen testId="seen"
 `, async page => {
-    const client = await page.context().newCDPSession(page);
+    const {put} = await clipboardOf(page);
     const shows = (label, value, seen) => page.waitForFunction(([label, value, seen]) =>
       document.querySelector(`[aria-label=${label}]`).value === value
       && document.querySelector('[data-testid=seen]').textContent === seen, [label, value, seen]);
@@ -766,16 +843,19 @@ component App:
         await shows(label, 'ab', `history${keys.includes('Shift') ? 'Redo' : 'Undo'}|none|ab|2`);
       }
       for (const [text, value] of [['no', 'ab'], ['cd', 'abcd']]) {
-        await page.evaluate(text => navigator.clipboard.writeText(text), text);
+        await put(text);
         await page.keyboard.press('ControlOrMeta+v');
         await shows(label, value, `insertFromPaste|${text}|ab|2`);
       }
-      // The Edit menu runs this command of the browser. The key itself has no meaning.
       await field.press('End');
       await page.keyboard.type('e');
       await shows(label, 'abcde', 'insertText|e|abcd|4');
       if (!styled) {
-        await client.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'F20', commands: ['undo']});
+        if (engine === 'chromium') {
+          // The Edit menu runs this command of the browser. The key itself has no meaning.
+          const client = await page.context().newCDPSession(page);
+          await client.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'F20', commands: ['undo']});
+        } else await page.keyboard.press('ControlOrMeta+z');
         await shows(label, 'abcde', 'historyUndo|none|abcde|5');
       }
     }
@@ -935,19 +1015,7 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
 `, async page => {
     const seen = () => page.getByTestId('seen').textContent();
     const saw = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
-    // A plain page reads and fills the clipboard with the keyboard, which every engine allows.
-    const plain = await page.context().newPage();
-    await plain.setContent('<textarea></textarea>');
-    const onPlain = async (text, key) => {
-      await plain.bringToFront();
-      await plain.locator('textarea').fill(text);
-      await plain.locator('textarea').selectText();
-      await plain.keyboard.press(`ControlOrMeta+${key}`);
-      const value = await plain.locator('textarea').inputValue();
-      await page.bringToFront();
-      return value;
-    };
-    const clipboard = () => onPlain('nothing', 'v'), put = text => onPlain(text, 'c');
+    const {clipboard, put} = await clipboardOf(page);
     const press = key => page.keyboard.press(`ControlOrMeta+${key}`);
     const drag = async id => {
       const box = await page.getByTestId(id).boundingBox(), y = box.y + box.height / 2;

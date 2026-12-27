@@ -739,7 +739,8 @@ extension SessionView {
       }
       applyScrollIndicators(view, n)
       worked("gates", id)
-      let enabled = !inputInert(id) && n.flags & SceneFlag.disabled == 0
+      let available = n.flags & SceneFlag.disabled == 0
+      let enabled = available && !inputInert(id)
       #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
         if !enabled { cancelFieldChange(id) }
       #endif
@@ -751,8 +752,9 @@ extension SessionView {
       if view.isUserInteractionEnabled != interactive {
         view.isUserInteractionEnabled = interactive
       }
-      if let control = view as? UIControl, control.isEnabled != enabled {
-        control.isEnabled = enabled
+      if let control = view as? UIControl {
+        let showEnabled = n.kind == SceneKind.field.rawValue ? enabled : available
+        if control.isEnabled != showEnabled { control.isEnabled = showEnabled }
       }
       #if FIELD && !HOVER
         if view is UITextField {
