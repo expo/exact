@@ -1,5 +1,5 @@
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {extname, join, resolve} from 'node:path';
 import {prepareZXingModule, writeBarcode} from 'zxing-wasm/writer';
@@ -587,6 +587,67 @@ component App:
     await page.getByText('13 formats').waitFor();
   } finally {
     site = join(work, 'app-site');
+  }
+}, 60000);
+
+test('a site that opens offline can leave the decoder for its first use', async () => {
+  const settings = {...manifest, host: {web: {offline: {except: ['@exact/barcode-scanner']}}}};
+  const one = publish('offline', source, settings), sdk = join(work, 'offline-next/node_modules/zxing-wasm');
+  // Another release of the decoder: an empty custom section changes the bytes and so the address.
+  cpSync(zxing, sdk, {recursive: true});
+  appendFileSync(join(sdk, 'dist/reader/zxing_reader.wasm'), Buffer.from([0, 2, 1, 0x78]));
+  const two = publish('offline-next', source, settings, false);
+  const later = [one, two].map(out => {
+    const [, list] = /,later=(\[.*?\]);/.exec(readFileSync(join(out, 'exact-offline.js'), 'utf8'));
+    return JSON.parse(list);
+  });
+  for (const list of later) expect(list.map(path => path.split('/').pop())).toEqual(['decoder.mjs', 'zxing_reader.wasm']);
+  expect(later[0].filter(path => later[1].includes(path))).toEqual([]);
+
+  // The site cannot open without the script that a package starts with.
+  const copies = `use writeText from "@exact/clipboard"
+component App:
+  action copy:
+    writeText(text="code")
+  view:
+    button "Copy" press=copy
+`;
+  for (const [name, why] of [['@exact/clipboard', 'without @exact/clipboard/clipboard.mjs, a script that its module starts with'],
+    ['@exact/barcode-scanner', 'publishes no such file or folder']]) {
+    const refused = build('entry', copies, {...settings, packages: ['@exact/clipboard'], grants: ['clipboard.write'],
+      host: {web: {offline: {except: [name]}}}}, false);
+    expect([refused.code, refused.text]).toEqual([1, expect.stringContaining(why)]);
+  }
+
+  const before = site;
+  site = one;
+  try {
+    const {page, press, refused, show, codes} = await open('chromium');
+    const stored = name => page.evaluate(async name =>
+      (await (await caches.open('exact-offline')).keys()).some(({url}) => new URL(url).pathname.endsWith(name)), name);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    expect([loaded(), await stored('/index.html'), await stored('/decoder.mjs')]).toEqual([[], true, false]);
+
+    const code1 = code('QRCode', 'TICKET-1', 400, 100);
+    await page.context().setOffline(true);
+    await page.reload();
+    await press('Scan');
+    await refused('failed: The code reader did not load.');
+    await page.context().setOffline(false);
+    await page.reload();
+    await press('Scan');
+    await show(code1);
+    await codes(1);
+    expect(loaded().map(path => path.slice(1))).toEqual(later[0]);
+    while (!await stored('/decoder.mjs') || !await stored('/zxing_reader.wasm')) await pause(50);
+
+    await page.context().setOffline(true);
+    await page.reload();
+    await press('Scan');
+    await show(code1);
+    expect((await codes(1))[0]).toStartWith('qr_code TICKET-1 ');
+  } finally {
+    site = before;
   }
 }, 60000);
 
