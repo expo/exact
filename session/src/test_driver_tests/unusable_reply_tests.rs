@@ -68,8 +68,10 @@ test "a refusal by the server":
         "{failed:?}"
     );
     let warned = warnings(&outcome);
+    let long =
+        ["long", "long again, and a step that cannot run"].map(|test| format!("{test}: {LONG}"));
     let kind = format!("a kind, and a step that cannot run: {KIND}");
-    assert_eq!(warned, [format!("long: {LONG}"), kind]);
+    assert_eq!(warned, [long.as_slice(), &[kind]].concat());
 }
 
 #[test]

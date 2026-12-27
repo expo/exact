@@ -93,7 +93,7 @@ pub mod sounds;
 #[cfg(exact_rust_sources)]
 mod sources;
 #[cfg(exact_event_streams)]
-mod streams;
+pub mod streams;
 #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
 mod surfaces;
 #[cfg(exact_canvas_images)]
@@ -394,6 +394,9 @@ pub struct BootInputs<'a> {
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
+    /// The rows of `event_streams`, as `Manifest::android_streams` gives them.
+    #[cfg(exact_event_streams)]
+    pub event_streams: &'a str,
     /// Explicit Rust drivers can supply names and drive SourceSession themselves.
     /// The JNI launcher always pairs the names with a factory via with_linked_sources.
     #[cfg(exact_rust_sources)]
@@ -537,6 +540,8 @@ impl Session {
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        #[cfg(exact_event_streams)]
+        engine.declare_event_streams(inputs.event_streams);
         let dark = inputs.dark;
         let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
@@ -1057,6 +1062,25 @@ impl Session {
                 true,
             );
             return self.post_one(Event::Observed { record, value }, now_ms);
+        }
+        // How a reveal ended: its ticket, a space and the outcome. The ticket names the reveal,
+        // whatever revision the canvas shows by now.
+        #[cfg(all(exact_native, any(not(exact_core_product), exact_reveal_results)))]
+        if wire_kind == NativeEvent::RevealEnd as u32 {
+            let Some((ticket, outcome)) = value.split_once(' ') else {
+                return false;
+            };
+            let Ok(request) = ticket.parse() else {
+                return false;
+            };
+            let shown = self.snapshot.header.revision;
+            let event = Event::Native {
+                target: Target::new(shown, node, generation),
+                kind: NativeEvent::RevealEnd,
+                request,
+                value: outcome.into(),
+            };
+            return self.run_displayed(shown, generation, event.into(), now_ms, false);
         }
         #[cfg(exact_native)]
         {

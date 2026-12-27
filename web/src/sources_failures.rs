@@ -228,15 +228,22 @@ pub(crate) fn has_messages(plan: &Plan) -> bool {
 }
 
 /// What the engine says before it names the place where an answer leaves its declared type.
-/// A page that reads no failure has no use for the words.
+/// A page that reads no failure has no use for the words, but a test does.
 pub(crate) fn misfit(plan: &Plan) -> &'static str {
     let read = failures(plan).payload && has_messages(plan);
-    pick(read, "the answer does not fit its type: ")
+    pick(
+        read || plan.facts.test_hooks,
+        "the answer does not fit its type: ",
+    )
 }
 
-/// The small validator names types in short. Give it the engine's words on a page that shows them.
+/// The small validator names types in short. Give it the engine's words on a page that shows them,
+/// or for a test.
 pub(crate) fn engine_words(plan: &Plan, script: String) -> String {
-    let shown = failures(plan).message || plan.handles_failures() || plan.reads_local_failure();
+    let shown = failures(plan).message
+        || plan.handles_failures()
+        || plan.reads_local_failure()
+        || plan.facts.test_hooks;
     if !shown {
         return script;
     }
