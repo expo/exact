@@ -466,12 +466,20 @@ pub(super) fn find_row_root_rect(
     if list.viewport_size.contains(&0.) {
         return None;
     }
-    let pos = list.slots.iter().position(|s| s.key == drag.origin_key)?;
-    let mut rect = list.slot_rect(pos);
-    if !list.is_grid() {
-        rect[0] = drag.landing_x(list);
+    let (pos, slot) = list
+        .slots
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.key == drag.origin_key)?;
+    if list.is_grid() {
+        return Some(list.slot_rect(pos));
     }
-    Some(rect)
+    Some([
+        drag.landing_x(list),
+        list.document_y() + slot.y,
+        list.viewport_size[0],
+        slot.height,
+    ])
 }
 
 /// Resolves insertion `before_key` in `target` at unpreviewed `content_y` using

@@ -18,3 +18,19 @@ internal fun SceneState.tileScroller(grid: SceneNode, root: Int): SceneNode {
     }
     return node
 }
+
+/** Plain lists keep just the vertical map. A grid clears both axes together on each frame and on teardown. */
+internal class ReorderOffsets(capacity: Int) : HashMap<Int, Float>(capacity) {
+    private val horizontal = HashMap<Int, Float>(capacity)
+
+    fun x(row: Int): Float = horizontal[row] ?: 0f
+
+    fun putX(row: Int, dx: Float) {
+        horizontal[row] = dx
+    }
+
+    override fun clear() {
+        super.clear()
+        horizontal.clear()
+    }
+}

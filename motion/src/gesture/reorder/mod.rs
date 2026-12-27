@@ -144,11 +144,15 @@ impl ReorderListDesc {
     }
 
     /// The root-space box of the slot at `pos`. A row is as wide as its list.
+    #[inline]
     fn slot_rect(&self, pos: usize) -> [f64; 4] {
         let slot = &self.slots[pos];
-        let [x, width] = self.tile(pos).unwrap_or([0., self.viewport_size[0]]);
-        let y = self.document_y() + slot.y;
-        [self.document_x + x, y, width, slot.height]
+        let [x, width] = self
+            .tile(pos)
+            .map_or([self.document_x, self.viewport_size[0]], |[left, width]| {
+                [self.document_x + left, width]
+            });
+        [x, self.document_y() + slot.y, width, slot.height]
     }
 
     /// The nearest rows before and after `key`, past the ones that `drag` lifts.
@@ -1229,6 +1233,7 @@ impl ReorderSession {
     }
 
     /// Samples how far `row_node` has moved on each axis to make room. Only a tile moves sideways.
+    #[inline]
     pub fn sibling_shift(&self, row_node: u64, engine: &Engine) -> [f64; 2] {
         if !self.seeded_siblings.contains(&row_node) {
             return [0.0; 2];

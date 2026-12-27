@@ -112,8 +112,7 @@ class GestureController(
     private var lastFrameS = 0.0
 
     // Reorder host state (LLP 1215.004): private overlay RenderNode, additive sibling offsets, auto-scroll.
-    private val reorderSiblingOffsets = HashMap<Int, Float>(16)
-    private val tileOffsetsX = if (TILE_REORDER) HashMap<Int, Float>(16) else null
+    private val reorderSiblingOffsets = ReorderOffsets(16)
     private val composedTransforms = HashMap<Int, TransformState>(16)
     private val initialScrollReported = HashSet<Int>(4)
     private var reorderArmed = false
@@ -248,11 +247,11 @@ class GestureController(
         }
         val height = if (!direct && sheet != null) transforms[sheet]?.heightOverride else null
         val rdy = reorderSiblingOffsets[nodeId]
-        val rdx = if (TILE_REORDER) tileOffsetsX?.get(nodeId) ?: 0f else 0f
-        if (height == null && (rdy == null || abs(rdy) <= 0.01f) && rdx == 0f) return base
+        if (height == null && rdy == null) return base
+        val rdx = if (TILE_REORDER) reorderSiblingOffsets.x(nodeId) else 0f
         val out = composedTransforms.getOrPut(nodeId) { TransformState() }
         if (base != null) {
-            out.tx = base.tx + rdx
+            out.tx = if (TILE_REORDER) base.tx + rdx else base.tx
             out.ty = base.ty + (rdy ?: 0f)
             out.scale = base.scale
             out.scaleY = base.scaleY
@@ -642,7 +641,7 @@ class GestureController(
     }
 
     private fun tileScroller(grid: SceneNode): SceneNode =
-        scene.tileScroller(grid, (hostView as? ExactCanvasView)?.renderRootOverride ?: 0)
+        scene.tileScroller(grid, canvasRoot)
 
     fun rejectReorderHold() {
         val h = handle
@@ -709,7 +708,6 @@ class GestureController(
         }
 
         reorderSiblingOffsets.clear()
-        if (TILE_REORDER) tileOffsetsX?.clear()
         var siblingActive = false
         val raw = Native.gestureReorderSiblingOffsets(h, nowS)
         if (raw != null && raw.isNotEmpty()) {
@@ -717,13 +715,13 @@ class GestureController(
             siblingActive = state and 1 != 0
             val stride = if (TILE_REORDER && state and 2 != 0) 3 else 2
             var i = 0
-            while (i + 1 < raw.size - 1) {
+            while (i + stride <= raw.lastIndex) {
                 val rowId = raw[i].toInt()
                 val dy = raw[i + stride - 1].toFloat()
                 val dx = if (TILE_REORDER && stride == 3) raw[i + 1].toFloat() else 0f
                 if (abs(dy) > 0.01f || abs(dx) > 0.01f) {
                     reorderSiblingOffsets[rowId] = dy
-                    if (TILE_REORDER && dx != 0f) tileOffsetsX?.put(rowId, dx)
+                    if (TILE_REORDER && dx != 0f) reorderSiblingOffsets.putX(rowId, dx)
                 }
                 i += stride
             }

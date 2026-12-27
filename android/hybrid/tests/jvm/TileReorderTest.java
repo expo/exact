@@ -168,6 +168,10 @@ final class TileReorderTest {
         same(List.of("reorder 0 208,90 on " + (HANDLE + 1), "reorder 1 208,130", "reorder 2 208,130"),
                 Native.received, "the contact");
         same(List.of(0f, 0f), test.shift(TILE + 3), "a tile after the drop");
+        // An incomplete triple must not treat the state flag as a vertical offset.
+        Native.siblings = new double[] {TILE, 56, 3};
+        test.frame();
+        same(List.of(0f, 0f), test.shift(TILE), "a truncated tile");
         // Rows send no sideways offset.
         Native.siblings = new double[] {TILE, 56, 1};
         test.frame();
