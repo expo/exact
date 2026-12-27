@@ -154,3 +154,56 @@ fn seeded_an_extra_app_call_arrival_is_refused() {
     assert!(why.contains("expected (8, 8, 0, 23); counted (8, 8, 0, 31)"), "{why}");
     println!("{why}");
 }
+
+#[test]
+fn a_dependent_press_keeps_the_ordering_gap_and_still_checks_the_new_reply() -> Result<(), String> {
+    let dir = replay::Dir(replay::fresh()?);
+    let app = dir.0.join("app.contract");
+    std::fs::write(
+        &app,
+        r#"type Item = {
+  title: string,
+}
+
+component Catalog:
+  state page = "first"
+  resource item = load(page) as shape Item else empty()
+  action advance:
+    page = "next"
+  view:
+    column:
+      text item.title
+      if item.title == "Loaded" && page == "first":
+        button "Next" press=advance
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+    let compiled = Compiled::new(&app)?;
+    let plan = compiled.plan();
+    let projection = Projection::new(plan)?;
+    let journal = Journal::default();
+    let ctx = walk::Context::new("", &journal, &projection, plan);
+    let opts = Options { depth: 2, budget: 8, ..Options::default() };
+    let make = || CoreEngine::compiled(&compiled, crate::SESSION);
+    let answer = |_: &str, _: &[u8]| {
+        Reply::Called(Ok(
+            exact_plan::Value::record(vec![exact_plan::Value::from("Loaded")]).to_bytes()
+        ))
+    };
+    let walked =
+        walk::walk(&make, &mut World::new(Some(Box::new(answer))), &["/".into()], &ctx, &opts)?;
+    let claim = walked.results.claim(
+        &walked.walked,
+        TestApp::new(&dir.0, &exact_session::built_carrier()),
+        &ctx,
+        true,
+    );
+    assert_eq!(claim.verdict(), "unknown", "{claim}");
+    let report = claim.to_string();
+    assert!(report.contains("was not accepted"), "{report}");
+    assert!(
+        report.contains("2 app-call schedules, 2 late, 2 duplicate, 0 newer-first"),
+        "{report}"
+    );
+    Ok(())
+}

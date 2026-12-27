@@ -58,14 +58,29 @@ impl Checks {
                 facts::joined(&seen.path)
             );
             let run = || -> Result<(), Fault> {
-                let mut engine = make()?;
-                #[cfg(test)]
-                {
-                    self.work.0 += 1;
-                    self.work.1 += seen.path.len() as u64;
-                }
-                let held = CallReleases::holding(ticket, earlier);
-                let mut released = walk::drive_calls(&mut engine, world, &seen.path, held)??;
+                let mut paired = earlier;
+                let (mut engine, mut released) = loop {
+                    let mut engine = make()?;
+                    #[cfg(test)]
+                    {
+                        self.work.0 += 1;
+                        self.work.1 += seen.path.len() as u64;
+                    }
+                    let held = CallReleases::holding(ticket, paired);
+                    match walk::drive_calls(&mut engine, world, &seen.path, held)? {
+                        Ok(released) => break (engine, released),
+                        Err(why) => {
+                            // The older reply may render the control that releases this call.
+                            // Keep the pair unknown and check the newer ticket on its own.
+                            let Some(older) = paired.take() else {
+                                return Err(Fault::Gap(why));
+                            };
+                            self.gap.get_or_insert_with(|| {
+                                format!("{name} while holding ticket {older}: {why}")
+                            });
+                        }
+                    }
+                };
                 if seen.path.len() <= options.depth as usize {
                     let tick = Event::Clock { by_ms: Some(0.) };
                     if walk::post(&mut engine, tick) == Verdict::Accepted {
@@ -104,7 +119,7 @@ impl Checks {
                 if options.seed == Some(Seed::ResultExtraArrival) {
                     self.arrive(&mut fork, ticket, (&capability, reply), Some("duplicate"))?;
                 }
-                if let Some(older) = earlier {
+                if let Some(older) = paired {
                     let older_call = matching(&fork.released.calls, older, &calls.all[&older])?;
                     let capability = older_call.capability.clone();
                     let reply = fork.world.arrival(older_call, E::info(&capability));
