@@ -830,6 +830,7 @@ component App:
       button(running ? "Stop" : "Start", press=toggle)
 ```
 
+- A route's screen, a tab panel and an optional `match` arm cannot own a task. [Timers](contract.md#timers) shows where to declare it.
 - `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
 - `every` and `after` can compute their milliseconds, as in `every(pace, poll)`. They read the number when the timer starts and when `key=` changes, never while the timer runs. To slow a poller down, use `key=pace`. The number cannot read `performanceNow()`.
 - A computed number rounds up to a whole millisecond. It must be finite and at most 4,294,967,295. `every` also needs at least 1, and `after` runs a number below 1 as 1. Any other number refuses the action that starts the timer, and undoes its writes.
@@ -930,10 +931,9 @@ component App:
 - `tag#name` sets the element's `id`.
 - In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` (on `input`), `multiple` (on `input` and `select`), and `document` (on `scroll`) turn that setting on instead, as in `select(multiple, change=choose, aria-label="Filters")`. [`select multiple`](controls.md#choose-several-values-on-the-web) works only on the web.
 - Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
-- On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time.
-- On the web, `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
+- On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time. `delete=ask` on that `list` runs the action for the selected rows on macOS: Edit > Delete and the two Delete keys send it.
+- `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
   - Declare an optional state that starts as `none` in the same component, such as `state pending: string? = none`, without `persist`. Give each dialog its own state, and put the dialog outside repeated rows.
-  - iOS, macOS, Android, Linux and Windows refuse `bind` on a `dialog`. There, call `showModal("remove")` with the dialog's `id` in the action that sets `pending`, and clear `pending` in the dialog's `close` action.
 - A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.
@@ -1349,6 +1349,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple`: web |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | Web, iOS and macOS. For the other hosts, put the options directly in the `select`. |
+| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered under a text field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. Linux marks a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
@@ -1358,7 +1359,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. | All five |
 | `video` | A video. | Web, iOS, macOS, Android |
-| `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs two. | Web, iOS, and in a `video` on macOS. On the other hosts, write one `src`. |
+| `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, Android, and in a `video` on macOS. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android refuses `currentTime` and takes `fastSeek`. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Linux and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Android and Windows refuse `surfaces`, and Windows refuses `canvas`. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS takes a local HTML file or a `data:text/html` URL. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
@@ -1366,7 +1367,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 #### Let the page show through a video
 
-The background of a video file can be transparent, and the page then shows through it. No file does this everywhere. Safari, iOS and macOS need HEVC with alpha, and Chrome, Edge and Firefox need VP9 with alpha. Name both files in `source` elements:
+The background of a video file can be transparent, and the page then shows through it. No file does this everywhere. Safari, iOS and macOS need HEVC with alpha, and Chrome, Edge and Firefox need VP9 with alpha. Android's player shows neither with a clear background, so an Android app takes an ordinary MP4 file whose frames hold the picture and its mask. Name the files in `source` elements:
 
 ```contract
 component App:
@@ -1375,17 +1376,26 @@ component App:
       video autoplay=true loop=true muted=true playsinline=true width=240 height=320 aria-label="The mascot waves":
         source "assets/mascot.mov" type="video/quicktime; codecs=hvc1"
         source "assets/mascot.webm" type="video/webm; codecs=vp9"
+        source "assets/mascot-stacked.mp4" type="video/mp4" alpha="stacked"
 ```
 
-Keep this order, and copy both types whole. Safari also plays the second file, but without its transparency. If the first `type` names no codec, Firefox plays the HEVC file on a black background.
+Keep this order, and copy the types whole. Safari also plays the second file, but without its transparency. If the first `type` names no codec, Firefox plays the HEVC file on a black background.
 
 On a Mac, `avconvert --preset PresetHEVCHighestQualityWithAlpha --source mascot-master.mov --output mascot.mov` makes the first file from a movie with transparency, such as ProRes 4444. `ffmpeg -i mascot-master.mov -c:v libvpx-vp9 -pix_fmt yuva420p mascot.webm` makes the second.
+
+`alpha="stacked"` says that each frame of a file is twice as high as the picture. The upper half holds the colours, not multiplied by the opacity, and the lower half the mask: white shows the picture, black shows the page, and grey mixes them. This makes such a file:
+
+```sh
+ffmpeg -i mascot-master.mov -filter_complex "[0:v]format=rgba,split[a][b];[b]alphaextract,format=rgba[m];[a][m]vstack,format=yuv420p" -c:v libx264 -movflags +faststart mascot-stacked.mp4
+```
 
 - Write each `source` directly in the `video` or `audio`, which then takes no `src`.
 - When the path of a `source` changes, the browser chooses again.
 - `error` runs with `src-not-supported` when the browser can play none of the files.
 - A browser chooses while the page runs. An iOS or macOS app keeps the first file whose `type` is not WebM or Ogg, so it plays the HEVC file here. Without a `type`, the ending of the file decides.
-- The other hosts take no `source`, and a check that names one of them, such as `exact check android`, refuses it (`lower-media-source`). Put the `video` in a component and [use another file on one platform](contract.md#use-another-file-on-one-platform), where it takes one `src`.
+- An Android app keeps the first stacked file, and without one the first that is no WebM, Ogg or QuickTime file. No other host takes a stacked file.
+- Android draws a stacked video as part of the page, so other elements can lie below and above it. The page is drawn again for each of its frames, so keep such a video small. It has no `controls`: draw buttons that set `paused` and `muted`.
+- Linux and Windows take no `source`, and a check that names one of them, such as `exact check linux`, refuses it (`lower-media-source`). Put the `video` in a component and [use another file on one platform](contract.md#use-another-file-on-one-platform), where it takes one `src`.
 
 ### SVG
 
@@ -1401,14 +1411,12 @@ On a Mac, `avconvert --preset PresetHEVCHighestQualityWithAlpha --source mascot-
 
 State can change these values of a shape. A choice is one between literals, as in `stroke=(done ? "green" : "gray")`.
 
-| Value | Web | iOS, macOS, Linux, Windows | Android |
-| --- | --- | --- | --- |
-| `fill`, `stroke` | A choice | Yes | Yes |
-| `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes | Yes |
-| `stroke-width`, `stroke-opacity` | A choice | Yes | Yes |
-| `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes | No |
+| Value | Web | iOS, macOS, Android, Linux, Windows |
+| --- | --- | --- |
+| `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes |
+| `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes |
 
-`pathLength` takes a literal everywhere except on Android. A shape with dashes keeps a literal outline there. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+`pathLength` takes a literal everywhere. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
 To fill or stroke a shape with a gradient on the web and iOS, define the gradient in the same `svg` and name its `id`:
 
@@ -1519,9 +1527,10 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 
 | State | Hosts |
 | --- | --- |
-| `:hover`, `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
+| `:hover` | Web, Android, Linux. Android and Linux draw every row but `box-shadow` and `outline`. iOS and macOS accept the block and show the resting style. |
+| `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
 | `:active` | Web, iOS, macOS, Android. iOS, macOS and Android take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Linux and Windows refuse the block. |
-| `#name:` in one of these three | Web, and in `:active` iOS and Android, with the rows of the line above. In `:active`, macOS accepts the same rows as iOS and Android and shows the child's resting style, and Linux and Windows refuse the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
+| `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:active` also iOS and Android, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Linux and Windows refuse the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:disabled`, `:checked` | All five |
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
@@ -1586,7 +1595,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |
 | `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
-| `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, Android |
+| `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
@@ -1622,7 +1631,7 @@ On the web, iOS and Android, `input` also runs for each change in between, with 
 
 If your action gives the field another `value` in between, such as the text in capitals, the field on the web and Android keeps the marked text and takes the new value when the composition ends. A press on a button ends it first, so a Send button finds the whole text and a Clear button empties the field. Leaving the field or the app ends it too.
 
-There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. iOS can set the flag in `input` where `isComposing` is true. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
+There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
 
 `beforeinput` runs before the field changes. The record holds the value and the selection as they are, and `inputType` and `data` name the [edit that the browser proposes](https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes). `preventDefault()` stops the edit where `cancelable` is true, which it is not while an input method composes. An app with an undo history of its own can answer the browser’s Undo this way:
 
@@ -1681,10 +1690,10 @@ On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All five |
-| `keyup` | The same | `key: string` | `KeyboardEvent` | All five |
-| `keycapture` | The same | `key: string` | `KeyboardEvent` | All five |
+| `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
+| `keycapture` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 
-Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` with `tabindex` and `keydown`, and does not send `keyup`. Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard).
+Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` with `tabindex` and `keydown`, and does not send `keyup`. Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard). On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
 
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
 
@@ -1692,9 +1701,9 @@ Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Windows: any element but a range, a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
-| `pointercancel` | Any element | | `PointerEvent` | Web. Linux: on an `input` with `type="range"` |
-| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. |
+| `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Windows: any element but a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
+| `pointercancel` | Any element | | `PointerEvent` | Web. Windows: as `pointerdown`. Linux: on an `input` with `type="range"` |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. Windows refuses it on text inside other text. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS and Android need a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. macOS accepts it and does not send it. |
@@ -1747,8 +1756,8 @@ These events end a drag that resizes or moves an element:
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
-| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, standalone iOS, Android. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. |
-| `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, standalone iOS. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
+| `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, iOS without a `canvas` drawer or `worlds`, Android. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. |
+| `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, iOS without a `canvas` drawer or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
 
 ### Drag, drop and reorder
@@ -2191,8 +2200,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy` and `paste`. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown`, `keyup` and `keycapture`. Android on `keydown` and `keycapture`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy` and `paste`. |
+| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown`, `keyup` and `keycapture`. Android on `keydown` and `keycapture`. Linux on `keydown`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
 
 ### Scrolling
 
@@ -2249,6 +2258,7 @@ and returns immediately.
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
 | `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, Android |
+| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |

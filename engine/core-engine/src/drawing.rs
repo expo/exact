@@ -635,8 +635,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let row = session.reader().get(slot)?;
         let layout = row.layout?;
         #[cfg(exact_accent_roles)]
-        let layout = (engine.view.sites.accent(session.style_reader(), &row, None))
-            .map_or(Some(layout), |accented| accented.row.layout)?;
+        let layout = (engine
+            .view
+            .sites
+            .accent(&session.style_reader(), &row, None))
+        .map_or(Some(layout), |accented| accented.row.layout)?;
         let [_, _, width, height] = core.host_frame(&row);
         use exact_core_plan::paint::ScopeColor;
         let role = layout.text.role_ink()
@@ -1284,6 +1287,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     forward_methods! { CoreDrawing;
         fn live_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Verdict;
+        fn present_frames(&mut self, interval_ms: f64) -> Verdict;
         fn deadline(&self) -> Option<Deadline>;
         fn armed_deadline(&mut self) -> Option<ArmedDeadline>;
         fn post_deadline(&mut self, arm: ArmedDeadline, now_ms: f64) -> Verdict;

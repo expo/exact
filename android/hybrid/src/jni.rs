@@ -1253,7 +1253,7 @@ session_jni!(Java_exact_android_Native_nextDeadline(
     if !out_arr.is_null() {
         let len_fn: extern "C" fn(JNIEnv, JArray) -> JSize =
             std::mem::transmute(env_fn(env, FN_GET_ARRAY_LENGTH));
-        if len_fn(env, out_arr) < 2 {
+        if len_fn(env, out_arr) < 3 {
             return 0;
         }
     }
@@ -1262,12 +1262,20 @@ session_jni!(Java_exact_android_Native_nextDeadline(
         return 0;
     };
     if !out_arr.is_null() {
-        let pair = [scheduled.delay_ms, scheduled.at_ms];
+        let answer = [scheduled.delay_ms, scheduled.at_ms, scheduled.frame_ms];
         let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
             std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
-        set(env, out_arr, 0, 2, pair.as_ptr());
+        set(env, out_arr, 0, 3, answer.as_ptr());
     }
     scheduled.token as JLong
+});
+
+#[cfg(any(not(exact_core_product), exact_clock))]
+session_jni!(Java_exact_android_Native_presentFrames(
+    _env, session: &mut Session,
+    interval_ms: JDouble,
+) -> (), fallback(()) {
+    session.present_frames(interval_ms);
 });
 
 #[cfg(any(not(exact_core_product), exact_clock))]

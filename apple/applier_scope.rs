@@ -14,6 +14,7 @@ const NON_APPLIER: &[&str] = &[
     "AutomationScroll.swift",
     "Reports.swift",
     "Wake.swift",
+    "FrameWake.swift",
     "WallClock.swift",
     "GestureBridge.swift",
     // Scroll arbitration and dismissal handle touches against the displayed snapshot.

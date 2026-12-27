@@ -244,7 +244,7 @@ fn seeded_pointer_events_need_the_standard_program() {
     };
     let runner = |events: &str| admit(&page(events), &App::default()).unwrap();
     assert_eq!(runner(""), Runner::Plain);
-    for event in ["pointerdown", "pointermove", "pointerup"] {
+    for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
         assert_eq!(runner(&format!(" {event}=at")), Runner::Standard, "{event}");
         for (element, why) in [
             (r#"text "Outer" {event}=at"#, None),
@@ -258,7 +258,7 @@ fn seeded_pointer_events_need_the_standard_program() {
             ),
             (
                 r#"input type="range" value=x aria-label="Level" {event}=at"#,
-                Some("`type=\"range\"`"),
+                None,
             ),
             (
                 r#"input value="" aria-label="Name" {event}=at"#,
@@ -274,6 +274,27 @@ fn seeded_pointer_events_need_the_standard_program() {
                 Some(why) => assert!(refused(&page).contains(why), "{element}"),
             }
         }
+    }
+}
+
+#[test]
+fn seeded_a_part_of_a_paragraph_that_does_something_is_refused() {
+    for part in [
+        "hover=over",
+        "press=go role=\"button\"",
+        "href=\"https://example.com\"",
+    ] {
+        let page = |outer: &str, inner: &str| {
+            plan(&format!(
+                "component App:\n  state on = false\n  action over(now: bool):\n    on = now\n  action go:\n    on = true\n  view:\n    text {outer}:\n      text \"Outer \"\n      text \"inner\" {inner}\n"
+            ))
+        };
+        admit(&page("hover=over", ""), &App::default()).unwrap();
+        let why = refused(&page("hover=over", part));
+        assert!(
+            why.contains("inside another `text`, and opens no link"),
+            "{why}"
+        );
     }
 }
 
@@ -575,6 +596,11 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     );
     let motion = using("motion(transition=\"none\")");
     assert!(motion.contains("each change already shows at once"));
+    let ended = using("motion(\"a\", then=seen)\n  action seen:\n    focus(\"a\")");
+    assert!(
+        ended.contains("do what `seen` does in this action"),
+        "{ended}"
+    );
     // Nobody could bring back the window of an app that does not keep running.
     let hidden = using("hideWindow()");
     assert!(hidden.contains("requires a primary window with keepRunning or a status item"));
@@ -586,6 +612,42 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     );
     let zoom = using("setPageZoom(1.5)");
     assert_eq!(zoom, "Windows does not run the command `setPageZoom` yet.");
+}
+
+/// The plain program names few of the characters that a person types.
+#[test]
+fn seeded_keydown_needs_the_standard_program() {
+    let page = |event: &str| {
+        plan(&format!(
+            "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n    preventDefault()\n  view:\n    column {event}=hear:\n      text last\n"
+        ))
+    };
+    let runner = admit(&page("keydown"), &App::default()).unwrap();
+    assert_eq!(runner, Runner::Standard);
+    let on = |element: &str| {
+        refused(&plan(&format!(
+            "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n  view:\n    column:\n      {element}\n      text last\n"
+        )))
+    };
+    for element in [
+        "text \"A\" keydown=hear",
+        "text \"A\" href=\"https://example.com\" keydown=hear",
+        "image \"https://example.com/a.png\" alt=\"A\" keydown=hear",
+    ] {
+        let message = on(element);
+        assert!(message.contains("never has the focus"), "{message}");
+    }
+    for element in [
+        "input aria-label=\"A\" keydown=hear",
+        "button \"A\" keydown=hear",
+    ] {
+        assert_eq!(on(element), "");
+    }
+    for event in ["keyup", "keycapture"] {
+        let message = refused(&page(event));
+        let expected = format!("deliver `{event}` yet");
+        assert!(message.contains(&expected), "{message}");
+    }
 }
 
 /// The runner sends these with the rules of LLP 1271.004 D3, and no others.
@@ -951,4 +1013,37 @@ fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
         let message = refused(&page(&format!("aria-keyshortcuts={keys}")));
         assert!(message.contains("Write `Mod`"), "{message}");
     }
+}
+
+#[test]
+fn only_an_app_with_a_stream_needs_the_streams_program() {
+    let feed = |header: &str| {
+        plan(&format!(
+            "source edits() -> string:\n  url \"https://example.test/edits\"\n{header}component App:\n  resource event = edits() as shape string else empty()\n  view:\n    text event\n"
+        ))
+    };
+    let (mut app, _) = hello();
+    let header = "  header \"Authorization\" \"Bearer x\"\n";
+    assert_eq!(admit(&feed(""), &app).unwrap(), Runner::Standard);
+    assert!(refused(&feed(header)).contains("Windows cannot send"));
+    app.streams = "event record - - 60000 0 0".into();
+    let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
+    assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
+    assert!(decode(&bytes, Runner::Web).is_err());
+    let secret = header.replace("Bearer x", "Bearer {secret:token}");
+    assert!(admit(&feed(&secret), &app).is_err());
+    let rows = exact_linux_api::Binding {
+        version: 1,
+        url: "https://example.test/edits".into(),
+        rows: Vec::new(),
+    };
+    let app = App {
+        local: Some(rows),
+        ..app
+    };
+    let refusals = format!("{:?}", admit(&feed(""), &app).unwrap_err());
+    assert!(
+        refusals.contains("Sample rows cannot answer a stream"),
+        "{refusals}"
+    );
 }

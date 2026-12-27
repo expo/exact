@@ -275,17 +275,26 @@ pub(super) fn for_hosts(
 ) -> Outcome {
     let mut out = run(None);
     let common = out.findings.len();
+    let mut found: Vec<(Diagnostic, Vec<&str>)> = Vec::new();
     for &host in hosts {
-        for mut d in run(Some(host)).findings {
-            if !out.findings[..common].contains(&d) {
-                d.message = format!("[{host}] {}", d.message);
-                out.findings.push(d);
+        for d in run(Some(host)).findings {
+            if out.findings.contains(&d) {
+                continue;
+            }
+            match found.iter_mut().find(|(other, _)| *other == d) {
+                Some((_, named)) if named.contains(&host) => {}
+                Some((_, named)) => named.push(host),
+                None => found.push((d, vec![host])),
             }
         }
     }
-    if out.findings.len() > common {
+    if !found.is_empty() {
+        let own = found.into_iter().map(|(mut d, named)| {
+            d.message = format!("[{}] {}", named.join(", "), d.message);
+            d
+        });
+        let own: Vec<_> = own.collect();
         // The refusal of one host stands for the warning that the others give about the same element.
-        let own = out.findings.split_off(common);
         let refused = |d: &Diagnostic| {
             let error = exact_diag::Severity::Error;
             own.iter()
@@ -1119,12 +1128,11 @@ fn check_report(
             let modules = host == "ios" && plan.package_extensions().values().any(own);
             let refusal = modules.then(|| super::dev::module_refusal(app_dir, false));
             if let Some(Err((message, setting))) = refusal {
-                let entry = app_dir.join("app.contract").display().to_string();
-                let build = "cargo run --locked -p exact-apple-tool -- build simulator core --app";
+                // Built from a checkout, `exact dev ios` links the whole app instead.
                 let fix = Fix::command(
-                    "Build a standalone app from the root of an Exact checkout",
+                    "On a Mac, a CLI built from an Exact checkout links this app whole and opens it",
                     Applicability::None,
-                    build.split(' ').chain([entry.as_str()]),
+                    ["exact", "dev", "ios"],
                 );
                 let finding = Diagnostic::new(ids::CHECK_WARNING, message);
                 findings.push(finding.actual(setting.unwrap_or("modules".into())).fix(fix));
