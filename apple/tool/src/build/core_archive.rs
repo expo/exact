@@ -192,6 +192,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
+            (plan.layout_pan, "exact_layout_pan"),
             (plan.invokers, "exact_invokers"),
             (plan.uikit.arrangement, "exact_arrangement"),
             (plan.uikit.hatches, "exact_hatches"),
@@ -508,6 +509,7 @@ pub struct CoreArchivePlan {
     pub header_default: bool,
     pub title_segments: bool,
     pub invokers: bool,
+    pub layout_pan: bool,
     pub interest: bool,
     pub file_picker: bool,
     pub file_cancel: bool,
@@ -607,6 +609,7 @@ impl CoreArchivePlan {
             reach,
             gaps,
         )?;
+        self.layout_pan = exact_core_plan::presentation::hears_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)

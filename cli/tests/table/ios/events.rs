@@ -248,7 +248,7 @@ fn block_handles_need_a_host_that_offers_the_moves() {
 }
 
 #[test]
-fn a_pan_with_a_condition_needs_the_web() {
+fn a_pan_with_a_condition_on_web_and_ios() {
     let check = |host: &str, pan: &str| {
         let source = format!(
             r#"component App:
@@ -272,9 +272,11 @@ fn a_pan_with_a_condition_needs_the_web() {
         run(&format!("exact check {host}"), &files).0.findings
     };
     let choice = "(drawing ? none : drag)";
-    let findings = check("web", choice);
-    assert!(findings.is_empty(), "{findings:?}");
-    for host in ["ios", "macos", "android"] {
+    for host in ["web", "ios"] {
+        let findings = check(host, choice);
+        assert!(findings.is_empty(), "{host} {findings:?}");
+    }
+    for host in ["macos", "android"] {
         assert!(check(host, "drag").is_empty(), "{host}");
         let findings = check(host, choice);
         assert_eq!(findings.len(), 1, "{host} {findings:?}");

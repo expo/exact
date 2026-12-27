@@ -1843,7 +1843,7 @@ The distance is measured from the element's own box, where it is on the screen w
 
 ### Turn a pan off
 
-On the web, `pan=(off ? none : action)` turns the `pan` of an element off while the condition is true. This card stops taking grading drags while its owner draws on it, and the button in it still works:
+On the web and iOS, `pan=(off ? none : action)` turns the `pan` of an element off while the condition is true. This card stops taking grading drags while its owner draws on it, and the button in it still works:
 
 ```contract
 component App:
@@ -1872,7 +1872,7 @@ Turning the pan off ends a drag at once. The element gets one `pancancel` and no
 
 While the pan is off, a drag can go to a `pan` on an element around it. A pan that is turned on again starts with the next contact. Write `none` on either side of the choice. `touch-action` does not depend on the condition. Only `pan` takes one.
 
-`exact check` refuses the condition on iOS, macOS and Android. There, name one action in `pan=` and draw the content in a box without `pan` while the pan is off.
+`exact check` refuses the condition on macOS and Android. There, name one action in `pan=` and draw the content in a box without `pan` while the pan is off.
 
 ### Place a card beside the hovered element
 
