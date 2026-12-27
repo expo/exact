@@ -28,12 +28,15 @@ final class Observe: XCTestCase {
     XCTAssertTrue(app.staticTexts["Forward"].exists)
 
     // The pager listens only for release. The same delegate serves the unsnapped list above.
-    let card = app.staticTexts["Card 0"].coordinate(
-      withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+    let first = app.staticTexts["Card 0"]
+    let initialFrame = first.frame
+    let card = first.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
     card.press(
       forDuration: 0.05, thenDragTo: card.withOffset(CGVector(dx: -175, dy: 0)), withVelocity: 1450,
       thenHoldForDuration: 0)
     expect("GHRSSGFSP")
-    XCTAssertTrue(app.staticTexts["Card 1"].isHittable)
+    XCTAssertTrue(
+      app.staticTexts["Card 1"].wait(for: \.frame, toEqual: initialFrame, timeout: 10),
+      app.debugDescription)
   }
 }
