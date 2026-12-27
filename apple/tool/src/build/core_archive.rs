@@ -301,6 +301,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
         (true, "exact_share_html"),
+        (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
@@ -424,6 +425,7 @@ pub struct UIKitFeatures {
     pub(super) access_focus: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
+    pub(super) show_picker: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
 }
@@ -691,6 +693,7 @@ impl CoreArchivePlan {
             && !self.ibex_carrier
             && !self.app_modules
             && !self.clipboard_writer
+            && !self.uikit.show_picker
             && self.event_streams.is_empty()
             && self.mac_store.is_none()
             && self.catalogue == "rust"
@@ -778,6 +781,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
         (plan.share_html, "exact_share_html"),
+        (plan.uikit.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
         (plan.text_ranges, "exact_text_ranges"),
         (plan.selection_events, "exact_selection_events"),

@@ -435,6 +435,32 @@ pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     )
 }
 
+/// Only a footer that always occupies a box in normal flow can supply the
+/// same bottom margin to every section. Its card always precedes it.
+pub fn section_footer_margin(p: &Plan, node: &exact_plan::NodesRow) -> Option<BindingsRow> {
+    if node.order == 0 || crate::literal_text(p, node, PropId::SemanticTag) != Some("footer") {
+        return None;
+    }
+    let mut bottom = None;
+    for b in crate::sites::node_bindings(p, node) {
+        match b.style_id() {
+            Some(StyleId::MarginBottom) => bottom = Some(b),
+            Some(StyleId::Display)
+                if matches!(b.direct_text(p), None | Some("none" | "contents")) =>
+            {
+                return None
+            }
+            Some(StyleId::PositionType)
+                if matches!(b.direct_text(p), None | Some("absolute" | "fixed")) =>
+            {
+                return None
+            }
+            _ => {}
+        }
+    }
+    bottom
+}
+
 /// Whether the list declares a style, so that its rows can be sections.
 pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
     matches!(
@@ -524,6 +550,7 @@ pub(crate) enum Follow<'a> {
 #[derive(Clone)]
 pub(crate) struct Options {
     pub estimate: f64,
+    pub percentage_height: bool,
     pub initial: usize,
     pub margin: Margin,
     pub follow_end: bool,
@@ -557,6 +584,11 @@ impl Options {
 
         let mut opt = Self {
             estimate: 32.0,
+            percentage_height: single_row_template(p, id)
+                .ok()
+                .and_then(|(_, row)| unique_style_binding(p, row, StyleId::Height))
+                .and_then(|b| unthemed_literal(p, &b))
+                .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
             initial: 0,
             margin: Margin::default(),
             follow_end: false,
@@ -866,7 +898,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.content-alignment", "Start the list content at its block start instead of aligning overflowing rows to the center or end"),
         ("list.collapsing-margin", "Put the vertical spacing inside the row or use a flex parent to contain the list margin"),
         ("list.window-flex-percentage-height", "Give the flex row a fixed height or its descendants fixed height bounds"),
-        ("list.row-percentage-height", "Use fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
+        ("list.row-percentage-height", "Use a percentage height directly on the row or fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
         ("list.row-percentage-inset", "Give vertical padding and margins inside the row fixed point lengths"),
         ("list.row-image", "Use a row with supported content until image layout and publication are available"),
         ("list.row-margin", "Give the outer row nonnegative fixed vertical margins"),
