@@ -885,7 +885,12 @@ fn record_gesture(
         };
         spec
     };
-    if cfg!(exact_mac_swipes) && !exact_core_plan::presentation::swipes(&spec) {
+    if cfg!(exact_mac_swipes)
+        && !exact_core_plan::presentation::swipes(&spec)
+        && !spec
+            .split(';')
+            .any(|clause| clause.trim_start().starts_with("pan"))
+    {
         return;
     }
     let mut mask = 0u32;

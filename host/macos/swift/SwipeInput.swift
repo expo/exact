@@ -1,4 +1,4 @@
-/// Moves a box with a `swipe(...)` gesture under a click-drag and sends its action on release.
+/// Moves a box with a swipe or pan under a click-drag and sends its action on release.
 ///
 /// A box is known here only while it is away from its authored place. Placement adds the distance,
 /// so its hit area, shadow and accessibility frame go with it.
@@ -6,10 +6,10 @@
   private struct Card {
     let generation: UInt32
     var spec: String
-    var authored: CGFloat
+    var authored: CGPoint
     /// The authored place that the runtime knows. It takes no new one during a contact.
-    var observed: CGFloat
-    var distance: CGFloat = 0
+    var observed: CGPoint
+    var distance: CGPoint = .zero
     /// Whether the press under the drag lasts until the knee.
     let keepsPress: Bool
   }
@@ -21,8 +21,8 @@
   /// Where the contact began, until its drag counts.
   private var start: CGPoint?
 
-  func distance(_ id: UInt32, _ scene: Snapshot) -> CGFloat {
-    guard let card = cards[id], scene.node(id)?.generation == card.generation else { return 0 }
+  func distance(_ id: UInt32, _ scene: Snapshot) -> CGPoint {
+    guard let card = cards[id], scene.node(id)?.generation == card.generation else { return .zero }
     return card.distance
   }
 
@@ -59,11 +59,11 @@
       let row: ExactSceneGesture = scene.row(id, .gesture)
     else { return }
     var spec = scene.sideText(id, .gesture)
-    let place = CGFloat(row.tx)
+    let place = CGPoint(x: CGFloat(row.tx), y: CGFloat(row.ty))
     cards[id] = Card(
       generation: node.generation, spec: spec, authored: place, observed: place,
       keepsPress: spec.contains("cancel-press"))
-    exact_gesture_observe_style(raw, UInt64(id), 0, place, 0, 0)
+    exact_gesture_observe_style(raw, UInt64(id), 0, place.x, place.y, 0)
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
   }
 
@@ -90,7 +90,8 @@
     let now = c.last.timestamp
     let point = parent.convert(c.last.locationInWindow, from: nil)
     if phase == 0 {
-      start = point
+      // Pan travel begins at the actual sample that activated the recognizer.
+      start = chain.contains { cards[$0]?.spec.contains("pan") == true } ? nil : point
     } else if let from = start {
       // The runtime counts from the first sample beyond its slop of 4 points. A fast mouse is
       // far from there by its first event.
@@ -115,7 +116,7 @@
     chain = []
     for (node, kind, value) in gestureCommits() {
       guard let event = SceneNativeEvent(rawValue: kind),
-        event == .swipeleft || event == .swiperight,
+        event == .swipeleft || event == .swiperight || event == .panrelease,
         let id = UInt32(exactly: node), let card = cards[id]
       else { continue }
       took = true
@@ -161,10 +162,12 @@
           cards[id]?.spec = next
         }
       }
-      guard CGFloat(row.tx) != card.authored else { continue }
+      let place = CGPoint(x: CGFloat(row.tx), y: CGFloat(row.ty))
+      guard place != card.authored else { continue }
       // The spring takes the box from where it is to its new place.
-      cards[id]?.authored = CGFloat(row.tx)
+      cards[id]?.authored = place
       host.views[id]?.layer?.removeAnimation(forKey: "exact.transform.translation.x")
+      host.views[id]?.layer?.removeAnimation(forKey: "exact.transform.translation.y")
       moved = true
     }
     if moved { settle() }
@@ -189,17 +192,18 @@
     for (id, card) in cards {
       if card.observed != card.authored && !chain.contains(id) {
         cards[id]?.observed = card.authored
-        exact_gesture_observe_style(raw, UInt64(id), 0, card.authored, 0, now)
+        exact_gesture_observe_style(raw, UInt64(id), 0, card.authored.x, card.authored.y, now)
       }
       var pose = [Double](repeating: 0, count: 6)
       let active = exact_gesture_sample_transform(raw, UInt64(id), now, &pose)
-      let distance = CGFloat(pose[0]) - card.authored
+      let distance = CGPoint(
+        x: CGFloat(pose[0]) - card.authored.x, y: CGFloat(pose[1]) - card.authored.y)
       if distance != card.distance {
         cards[id]?.distance = distance
         place(id, host, scene)
       }
       if chain.contains(id) { continue }
-      if active { settling = true } else if distance == 0 { forget(id) }
+      if active { settling = true } else if distance == .zero { forget(id) }
     }
     return settling
   }
@@ -219,6 +223,7 @@
 
 extension SessionView {
   func swiped(_ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> CGRect {
-    frame.offsetBy(dx: pointerInput.distance(id, snapshot), dy: 0)
+    let delta = pointerInput.distance(id, snapshot)
+    return frame.offsetBy(dx: delta.x, dy: delta.y)
   }
 }

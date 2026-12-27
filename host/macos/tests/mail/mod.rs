@@ -1364,3 +1364,22 @@ extension ExactMacAppDelegate {
         exercise_window(dir, &out, "StoreMail", &exercise, false);
     }
 }
+
+#[test]
+#[ignore = "posts mouse drags to competing pan clauses in an AppKit window"]
+fn pan_clauses() {
+    exercise_list_fixture(
+        false,
+        "PanClauses",
+        r#"component App:
+  state log = ""
+  action lifted(vx: number, vy: number, e: PanEvent):
+    log = log + `${e.clause}/${e.dx}/${e.dy} `
+  view:
+    column:
+      box width=320 height=240 testId="photo" gesture="pan(x, slop=12); pan(y, slop=30)" panrelease=lifted
+      text log testId="log"
+"#,
+        include_str!("PanClauses.swift"),
+    );
+}
