@@ -2,14 +2,12 @@ import UIKit
 
 /// The screen's link, stepped by the test.
 class CADisplayLink: NSObject {
-  static var last: CADisplayLink!
   var preferredFrameRateRange = CAFrameRateRange()
   var isPaused = false
   private let target: NSObject, selector: Selector
   init(target: NSObject, selector: Selector) {
     (self.target, self.selector) = (target, selector)
     super.init()
-    Self.last = self
   }
   func add(to: RunLoop, forMode: RunLoop.Mode) {}
   func invalidate() {}
@@ -45,7 +43,8 @@ struct FrameSettles {
     }
     func frame() -> [String] {
       host.log = []
-      CADisplayLink.last.frame()
+      let link = Mirror(reflecting: frames).children.lazy.compactMap { $0.value as? CADisplayLink }
+      link.first!.frame()
       return host.log
     }
     arm(100)
