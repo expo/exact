@@ -37,6 +37,7 @@ component App:
       button "A" press=ask("A12") testId="ask-a"
       button "B" press=ask("B34") testId="ask-b"
       button "Dismiss" press=dismiss testId="dismiss"
+      button "Leave" press=leave testId="leave"
       button "Arrive" press=arrive testId="arrive"
       button "Guard" press=guard testId="guard"
       button "Follow" press=follow testId="follow"
@@ -47,6 +48,5 @@ component App:
       text closes testId="closes"
       dialog id="remove" role="alertdialog" bind=pending close=finish cancel=keep aria-label="Remove" testId="remove":
         text target testId="target"
-        button "Leave" press=leave testId="leave"
         button "Cancel" commandfor="remove" command="close" testId="cancel"
         button "Remove" press=confirm destructive=true commandfor="remove" command="close" testId="confirm"
