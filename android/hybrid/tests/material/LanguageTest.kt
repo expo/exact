@@ -1,5 +1,6 @@
 package exact.android
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,6 +10,7 @@ import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.LocaleSpan
+import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -18,6 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -62,6 +65,47 @@ class LanguageTest {
         assertEquals("ko", neighbour.textLocale.toLanguageTag())
         label.reset(2)
         assertEquals("", label.language)
+    }
+
+    /** An editor is reused, and only its language changes. */
+    @Test
+    fun aFieldHasTheGlyphsOfALabelInItsLanguage() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val page = FrameLayout(activity)
+        activity.setContentView(page)
+        val scene = SceneState()
+        val nodes = listOf(1 to 0, 2 to FLAG_FIELD_MULTILINE).map { (id, what) ->
+            SceneNode(id).apply {
+                kind = KIND_FIELD
+                flags = FLAG_EDITABLE or what
+                width = 200f
+                height = 60f
+                fontSize = 40f
+                text = "骨と骨"
+                scene.nodes[id] = this
+                scene.editableIds.add(id)
+            }
+        }
+        scene.roots = intArrayOf(1, 2)
+        val fields = ExactFieldHost(
+            activity, activity.packageName, page, scene, null,
+            onDispatchText = { _, _, _, _, _, _ -> }, onDispatchEnd = { _, _, _, _, _, _ -> },
+            onDispatchFocus = { _, _, _, _ -> },
+        )
+        fields.sync(darkMode = false)
+        val edits = nodes.map { fields.bindings.getValue(it.id).view }
+        edits.forEach { it.setSelection(1, 2) }
+        for (language in listOf("ja", "zh-Hans", "", "ja")) {
+            nodes.forEach { it.language = language }
+            fields.sync(darkMode = false)
+            val label = picture(measurer.drawPaintFor(label(language), Color.BLACK))
+            for (edit in edits) {
+                val paint = TextPaint(edit.paint).apply { color = Color.BLACK }
+                assertTrue(language, picture(paint).sameAs(label))
+                assertEquals("骨と骨", edit.text.toString())
+                assertEquals(1 to 2, edit.selectionStart to edit.selectionEnd)
+            }
+        }
     }
 
     @Test
