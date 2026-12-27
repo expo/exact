@@ -1574,13 +1574,9 @@
         "android": "View"
       },
       "presented": [
-        "appkit"
+        "appkit",
+        "uikit"
       ],
-      "uikit_refusal": {
-        "key": "host.ios.unpresented-iframe",
-        "description": "an `iframe`",
-        "guidance": "Use Contract content or an app-owned widget. For hosted pages, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it."
-      },
       "uikit_catalogue": "native"
     },
     {

@@ -136,6 +136,14 @@ pub fn tier2_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
+/// A shared host has no bundle for the documents of an app (LLP 1253.002 D1).
+pub fn unlinked_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_link::reader::selected(plan).then_some((
+        "host.ios.unpresented-iframe",
+        "An `iframe` needs its own bundle for local documents. Build a standalone UIKit app without a collection, a `canvas` drawer or `worlds`.",
+    ))
+}
+
 /// The shared shell has no per-window orientation reader (LLP 1172.008.001 D3).
 pub fn unlinked_orientationlock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::orientationlock_required(plan).then_some((

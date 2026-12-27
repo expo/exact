@@ -988,7 +988,7 @@ impl SourceMap {
         }
         let unfitted = sites.frame_sizing.iter().filter(|_| target != "android");
         for &span in unfitted {
-            let own = if matches!(target, "macos" | "linux" | "windows") {
+            let own = if matches!(target, "ios" | "macos" | "linux" | "windows") {
                 " Without `height`, a document of the app already sets the height of its `iframe` there."
             } else {
                 ""
