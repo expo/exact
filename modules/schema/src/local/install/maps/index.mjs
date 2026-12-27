@@ -53,89 +53,6 @@ function overlay(item) {
 }
 
 /*layers*/
-/*points*/
-const ink = '#164985', blue = '#0a7aff', paper = '#ffffff';
-const cluster = ['has', 'point_count'];
-const point = ['==', ['geometry-type'], 'Point'];
-const placed = { 'icon-allow-overlap': true, 'icon-ignore-placement': true };
-
-// The layers of each source, from the bottom up.
-const PLACES = [
-  { type: 'circle', filter: ['!', cluster],
-    paint: { 'circle-radius': 7, 'circle-color': ink, 'circle-stroke-width': 2, 'circle-stroke-color': paper } },
-  { type: 'symbol', filter: cluster,
-    layout: { ...placed, 'icon-image': ['concat', 'exact-count-', ['get', 'point_count_abbreviated']] } },
-];
-const PEOPLE = [
-  { type: 'fill', filter: ['!', point], paint: { 'fill-color': blue, 'fill-opacity': 0.15 } },
-  { type: 'symbol', filter: ['has', 'heading'],
-    layout: { ...placed, 'icon-image': 'exact-heading', 'icon-rotate': ['get', 'heading'], 'icon-rotation-alignment': 'map' } },
-  { type: 'circle', filter: point,
-    paint: { 'circle-radius': 7, 'circle-color': blue, 'circle-stroke-width': 3, 'circle-stroke-color': paper } },
-];
-
-function person({ center, accuracy, heading }) {
-  const at = position(center);
-  if (!Number.isFinite(accuracy ?? 0) || accuracy < 0) throw Error('Set accuracy to a nonnegative distance in meters');
-  if (!((heading ?? 0) >= 0 && (heading ?? 0) <= 360)) throw Error('Set heading between 0 and 360 degrees');
-  const feature = (type, coordinates, properties = {}) => ({ type: 'Feature', properties, geometry: { type, coordinates } });
-  const dot = feature('Point', at, heading == null ? {} : { heading });
-  if (!accuracy) return [dot];
-  // The points at this distance on a sphere of the Earth's mean radius.
-  const rad = Math.PI / 180, far = accuracy / 6371008.8, north = at[1] * rad;
-  // Rotate a circle on the unit sphere. atan2 stays defined at either pole.
-  const pole = north < 0 ? -1 : 1;
-  const ring = Array.from({ length: 64 }, (_, i) => {
-    const turn = i * Math.PI / 32;
-    const toward = pole * Math.sin(far) * Math.cos(turn);
-    const x = Math.cos(north) * Math.cos(far) - Math.sin(north) * toward;
-    const y = Math.sin(far) * Math.sin(turn);
-    const z = Math.sin(north) * Math.cos(far) + Math.cos(north) * toward;
-    return [at[0] + Math.atan2(y, x) / rad, Math.atan2(z, Math.hypot(x, y)) / rad];
-  });
-  // A circle around a pole closes along the edge of the world.
-  if (Math.abs(north) + far >= Math.PI / 2) {
-    ring[0][0] = at[0] + 180;
-    ring.push([at[0] - 180, ring[0][1]], [at[0] - 180, pole * 90], [at[0] + 180, pole * 90]);
-  }
-  ring.push(ring[0]);
-  return [feature('Polygon', [ring]), dot];
-}
-
-// Drawn here, so a count needs no glyphs from the style.
-function icon(name, document, ratio) {
-  const count = name.startsWith('exact-count-') && name.slice(12);
-  const radius = count ? 14 + 3 * count.length : 36;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = Math.ceil(2 * radius * ratio);
-  const draw = canvas.getContext('2d');
-  draw.scale(ratio, ratio);
-  draw.translate(radius, radius);
-  draw.beginPath();
-  if (count) {
-    draw.arc(0, 0, radius - 1, 0, 2 * Math.PI);
-    draw.fillStyle = ink;
-    draw.fill();
-    draw.lineWidth = 2;
-    draw.strokeStyle = draw.fillStyle = paper;
-    draw.stroke();
-    draw.font = '600 13px system-ui, sans-serif';
-    draw.textAlign = 'center';
-    draw.textBaseline = 'middle';
-    draw.fillText(count, 0, 1);
-  } else {
-    const fade = draw.createRadialGradient(0, 0, 0, 0, 0, radius);
-    fade.addColorStop(0, blue);
-    fade.addColorStop(1, blue + '00');
-    draw.moveTo(0, 0);
-    draw.arc(0, 0, radius, -2 / 3 * Math.PI, -1 / 3 * Math.PI);
-    draw.fillStyle = fade;
-    draw.fill();
-  }
-  return draw.getImageData(0, 0, canvas.width, canvas.height);
-}
-
-/*points*/
 class MapView {
   constructor({ element, props, events, implementation }) {
     this.style = props.styleUrl === undefined && implementation?.styleUrl;
@@ -144,10 +61,6 @@ class MapView {
     this.markers = new Map();
     this.images = implementation?.images ?? {};
     /*layers*/
-    /*points*/
-    this.places = new Map();
-    this.points = new Map();
-    /*points*/
     this.host = element.ownerDocument.createElement('div');
     this.host.style.height = '100%';
     element.append(this.host);
@@ -190,23 +103,9 @@ class MapView {
       /*layers*/
       this.map.on('render', this.separate);
       /*layers*/
-      /*points*/
-      this.map.on('styleimagemissing', ({ id }) => {
-        if (!id.startsWith('exact-') || this.map.hasImage(id)) return;
-        const pixelRatio = devicePixelRatio;
-        this.map.addImage(id, icon(id, this.host.ownerDocument, pixelRatio), { pixelRatio });
-      });
-      this.map.on('click', this.press);
-      this.map.on('mousemove', event => {
-        this.map.getCanvas().style.cursor = this.hit(event) ? 'pointer' : '';
-      });
-      /*points*/
       this.map.on('style.load', () => {
         this.styleState = 'ready';
         this.draw?.();
-        /*points*/
-        this.drawPoints();
-        /*points*/
       });
       this.setProps(props);
     } catch (error) {
@@ -218,7 +117,7 @@ class MapView {
   setProps(props) {
     const { styleUrl = this.style, center, zoom, zoomLevel = Math.min(22, Math.max(0, zoom)) } = props;
     const padding = props.cameraPaddingBottom ?? 0;
-    let next, pins, overlays, people, files;
+    let next, pins, overlays;
     try {
       if (!styleUrl.trim()) throw Error('Set styleUrl to a MapLibre style URL');
       if (zoomLevel < -2 || zoomLevel > 22) throw Error('Set zoomLevel between -2 and 22');
@@ -235,10 +134,6 @@ class MapView {
       const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
       overlays = keyed(ordered.map(overlay));
       /*layers*/
-      /*points*/
-      people = { type: 'FeatureCollection', features: (props.users ?? []).flatMap(person) };
-      files = keyed(props.geojson ?? []);
-      /*points*/
     } catch (error) {
       // Throwing retires the view. Only the first mount has no valid map to keep.
       if (!this.styleUrl) throw error;
@@ -267,11 +162,6 @@ class MapView {
     if (this.styleState === 'ready') this.draw();
     this.setMarkers(pins);
     /*layers*/
-    /*points*/
-    if (JSON.stringify(people) !== JSON.stringify(this.people)) this.people = people;
-    this.setPlaces(files);
-    if (this.styleState === 'ready') this.drawPoints();
-    /*points*/
   }
 
   setCamera(camera, center, zoom) {
@@ -482,119 +372,8 @@ class MapView {
   }
 
   /*layers*/
-  /*points*/
-  setPlaces(files) {
-    const places = new Map();
-    for (const [id, { src, cluster }] of files) {
-      const place = this.places.get(id) ?? {};
-      this.places.delete(id);
-      places.set(id, place);
-      place.cluster = cluster === true;
-      if (place.src === src) continue;
-      place.load?.abort();
-      place.load = new AbortController();
-      place.src = src;
-      this.load(place);
-    }
-    for (const { load } of this.places.values()) load.abort();
-    this.places = places;
-  }
-
-  // The points of the last file stay until those of the next one are here.
-  async load(place) {
-    const { src, load: { signal } } = place;
-    try {
-      const response = await fetch(this.images[src] ?? src, { signal });
-      if (!response.ok) throw Error('the server answered ' + response.status);
-      const data = await response.json();
-      if (signal.aborted) return;
-      const features = data?.features;
-      const valid = f => {
-        const coords = f?.geometry?.coordinates;
-        return f?.type === 'Feature' && (typeof f.id === 'string' || Number.isFinite(f.id))
-          && f.geometry?.type === 'Point' && Array.isArray(coords)
-          && Number.isFinite(coords[0]) && Number.isFinite(coords[1]);
-      };
-      if (data?.type !== 'FeatureCollection' || !Array.isArray(features) || !features.every(valid)) {
-        throw Error('use a GeoJSON FeatureCollection in which each feature is a Point with an id');
-      }
-      // MapLibre turns the id of a feature into an integer, and copies every property to its worker.
-      place.data = {
-        type: 'FeatureCollection',
-        features: features.map(({ id, geometry }) => ({ type: 'Feature', properties: { id: String(id) }, geometry })),
-      };
-      if (this.styleState === 'ready') this.drawPoints();
-    } catch (error) {
-      if (!signal.aborted) this.events.emit('unavailable', `Cannot show ${src}: ${error.message}`);
-    }
-  }
-
-  drawPoints() {
-    const map = this.map;
-    const next = new Map();
-    for (const [id, { data, cluster }] of this.places) {
-      if (data) next.set(`exact-places-${cluster}-${id}`, { data, cluster, layers: PLACES });
-    }
-    if (this.people.features.length) {
-      next.set('exact-people', { data: this.people, cluster: false, layers: PEOPLE });
-    }
-    for (const [source, { layers }] of this.points) {
-      if (next.has(source) || !map.getSource(source)) continue;
-      for (const { type } of layers) map.removeLayer(source + type);
-      map.removeSource(source);
-    }
-    const order = [];
-    for (const [source, { data, cluster, layers }] of next) {
-      const live = map.getSource(source);
-      if (!live) {
-        map.addSource(source, { type: 'geojson', data, cluster });
-        for (const layer of layers) map.addLayer({ ...layer, id: source + layer.type, source });
-      } else if (this.points.get(source).data !== data) live.setData(data);
-      order.push(...layers.map(({ type }) => source + type));
-    }
-    this.points = next;
-    // Routes and areas stay below the places, and the places below the people.
-    if (order.length) {
-      const top = map.getLayersOrder().slice(-order.length);
-      if (order.some((id, i) => id !== top[i])) for (const id of order) map.moveLayer(id);
-    }
-  }
-
-  /** The place or cluster at a pointer, or the nearest one within 12 px of it. */
-  hit({ point: { x, y }, originalEvent }) {
-    const layers = [...this.points].filter(([, p]) => p.layers === PLACES)
-      .flatMap(([source]) => PLACES.map(({ type }) => source + type));
-    // A marker of the app lies above the canvas and answers for itself.
-    if (!layers.length || originalEvent.target !== this.map.getCanvas()) return;
-    const away = feature => {
-      const at = this.map.project(feature.geometry.coordinates);
-      return Math.hypot(at.x - x, at.y - y);
-    };
-    for (const area of [[x, y], [[x - 12, y - 12], [x + 12, y + 12]]]) {
-      const found = this.map.queryRenderedFeatures(area, { layers });
-      if (found.length) return found.sort((a, b) => away(a) - away(b))[0];
-    }
-  }
-
-  press = async event => {
-    const feature = this.hit(event);
-    if (!feature) return;
-    const { id, cluster_id: cluster } = feature.properties;
-    if (cluster === undefined) return this.events.emit('markerpress', id);
-    try {
-      const zoom = await this.map.getSource(feature.source).getClusterExpansionZoom(cluster);
-      if (this.host.isConnected) this.map.easeTo({ center: feature.geometry.coordinates, zoom: Math.min(22, zoom) });
-    } catch {
-      // New points came between the tap and the answer, and the cluster is gone.
-    }
-  };
-
-  /*points*/
   destroy() {
     this.stopWatching();
-    /*points*/
-    this.setPlaces(new Map());
-    /*points*/
     /*layers*/
     this.setMarkers(new Map());
     /*layers*/

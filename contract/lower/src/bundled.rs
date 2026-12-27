@@ -1,6 +1,8 @@
 //! Check literal media sources in the app's bundled folders. For UIKit,
 //! also collect complete SVG paths an image can select (LLP 1240.003 D4).
 
+mod points;
+
 use crate::LowerError;
 use contract_syntax::{Component, Expr, File, Node, Span};
 use std::collections::{HashMap, HashSet};
@@ -25,13 +27,12 @@ pub(crate) fn check(
         if !seen.insert((what, source.clone(), span)) {
             return;
         }
-        if what == MARKER {
-            out.extend(marker_refusal(root, &source, span));
-            return;
-        }
-        if what == GEOJSON {
-            out.extend(geojson_refusal(root, &source, span));
-            return;
+        match what {
+            MARKER => return out.extend(marker_refusal(root, &source, span)),
+            points::SOURCE | points::COLOR => {
+                return out.extend(points::refusal(what, root, &source, span));
+            }
+            _ => {}
         }
         out.extend(refusal(what, &source, span));
         if what != "image source" {
@@ -243,25 +244,23 @@ fn sources(view: &[Node], mut visit: impl FnMut(&'static str, String, Span)) {
         };
         // The view of `@exact/maps`, whose records have no element of their own.
         for list in attrs.iter().filter(|_| tag == "exact-map") {
-            let (what, field) = match list.name.as_str() {
-                "markers" => (MARKER, "image"),
-                "geojson" => (GEOJSON, "src"),
-                _ => continue,
-            };
             for part in list.value.walk() {
-                match part {
-                    Expr::NamedArg(name, value, _) if name == field => {
-                        literals(value, &mut |source, span| visit(what, source, span));
-                    }
-                    _ => {}
-                }
+                let Expr::NamedArg(name, value, _) = part else {
+                    continue;
+                };
+                let what = match (list.name.as_str(), name.as_str()) {
+                    ("markers", "image") => MARKER,
+                    ("points", "src") => points::SOURCE,
+                    ("points", "color") => points::COLOR,
+                    _ => continue,
+                };
+                literals(value, &mut |source, span| visit(what, source, span));
             }
         }
     }
 }
 
 const MARKER: &str = "marker image";
-const GEOJSON: &str = "map-geojson src";
 
 fn extension(source: &str) -> Option<&str> {
     Path::new(source).extension()?.to_str()
@@ -291,17 +290,6 @@ fn marker_refusal(root: &Path, source: &str, span: Span) -> Option<LowerError> {
     Some(LowerError {
         id: "lower-asset-path",
         message,
-        span,
-    })
-}
-
-/// A map loads its points from an address, or from a file of the app.
-fn geojson_refusal(root: &Path, source: &str, span: Span) -> Option<LowerError> {
-    let file = source.starts_with("assets/") && !is_outside(source) && root.join(source).is_file();
-    let address = source.starts_with("https://") || source.starts_with('/');
-    (!file && !address).then(|| LowerError {
-        id: "lower-asset-path",
-        message: format!("{GEOJSON} `{source}` is not a file of the app. Add the file under assets/ and write \"assets/<name>\", or write an address that starts with `https://` or `/`."),
         span,
     })
 }

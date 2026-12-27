@@ -38,10 +38,7 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         let (slice, digest) = match provider {
             local::MAPS_PROVIDER => (
                 "core",
-                extension
-                    .strip_prefix(local::maps::CAMERA)
-                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS))
-                    .or_else(|| extension.strip_prefix(local::maps::POINTS)),
+                extension.strip_prefix(local::maps::Level::from_extension(extension).prefix()),
             ),
             _ => {
                 let view = local::standard_view(provider)?;
@@ -295,9 +292,16 @@ fn check_target_with(
             Span::default(),
         )]);
     }
-    let points = map_points_refusals(plan, target, sources);
-    if !points.is_empty() {
-        return Err(points);
+    if let Some(error) = map_user_refusal(plan, target, sources) {
+        return Err(vec![error]);
+    }
+    if local::maps::Level::of(plan).has_points() && matches!(target, "ios" | "macos") {
+        let message = "`map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.";
+        return Err(vec![name_error(
+            "contract-view-prop",
+            message.into(),
+            Span::default(),
+        )]);
     }
     if sources.is_none() && !can_bind_dialog(target) && binds_dialog(plan) {
         return Err(vec![dialog_bind_refusal(target, Span::default())]);

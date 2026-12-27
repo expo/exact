@@ -744,7 +744,7 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::dials::refusals(full, target, Some(map)));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
-        errors.extend(crate::module_targets::map_points_refusals(
+        errors.extend(crate::module_targets::map_user_refusal(
             full,
             target,
             Some(&map.sources),

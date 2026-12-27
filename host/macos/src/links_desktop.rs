@@ -79,6 +79,7 @@ pub(crate) fn emit_button_spinner(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/ButtonSpinner.swift")
     ] else r#"@inline(__always) func macButtonSpinner(_ face: MacButtonFace, _ source: String) -> NSImage? { nil }
 @inline(__always) func placeMacButtonSpinner(_ face: MacButtonFace) {}
+@inline(__always) func hasMacButtonSpinner(_ face: MacButtonFace?) -> Bool { false }
 @inline(__always) func isMacToolbarSpinner(_ symbol: String?) -> Bool { false }
 @inline(__always) func showMacToolbarSpinner(_ symbol: String?, in button: NSButton) {}
 "#);

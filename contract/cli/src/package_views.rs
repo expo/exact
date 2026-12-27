@@ -31,8 +31,8 @@ pub struct PackageView {
     pub agent: String,
     /// The prop and event types checked at each use (LLP 1133.021 §9).
     pub declared: contract_lower::DeclaredView,
-    /// The lists of a placed map that some hosts do not draw, and where each has its first item.
-    pub points: Vec<(String, Span)>,
+    /// First reachable position, for the host refusal.
+    pub map_user: Option<Span>,
 }
 
 impl crate::sources::Sources {
@@ -43,23 +43,15 @@ impl crate::sources::Sources {
 
     /// Link the layers of the map that `file` draws, once [`map_children`] made its lists.
     pub(crate) fn select_map_layers(&mut self, file: &contract_syntax::File) {
-        use exact_module_schema::local::maps::{CAMERA, OVERLAYS, POINTS};
         let mut views = self.views.values_mut();
         let Some(map) = views.find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
         else {
             return;
         };
-        let mut layers = map_layers(file, &map.tag);
-        let linked = !layers.is_empty();
-        layers.retain(|(name, _)| matches!(name.as_str(), "users" | "geojson"));
-        let prefix = match (linked, layers.is_empty()) {
-            (false, _) => CAMERA,
-            (true, true) => OVERLAYS,
-            (true, false) => POINTS,
-        };
+        let (level, user) = map_layers(file, &map.tag);
         let digest = map.extension.rsplit(':').next().unwrap_or_default();
-        map.extension = format!("{prefix}{digest}");
-        map.points = layers;
+        map.extension = format!("{}{digest}", level.prefix());
+        map.map_user = user;
     }
 }
 
@@ -260,7 +252,7 @@ fn views(
             extension: extension.to_owned(),
             package: package.to_owned(),
             agent: agent.clone(),
-            points: Vec::new(),
+            map_user: None,
             displayed: decl.is_some_and(|d| d.get("displayed") == Some(&Value::Bool(true))),
             binds: decl
                 .and_then(|d| d.get("props"))
@@ -524,8 +516,7 @@ pub(crate) fn local(
     Ok(exported)
 }
 
-/// The first item that a list of a map can draw. A list whose items a condition never takes on
-/// the target draws none.
+/// Locate a reachable item without removing untaken branches before type checking.
 fn drawn(list: &Expr) -> Option<Span> {
     match list {
         Expr::List(items, _) => items.iter().find_map(drawn),
@@ -546,14 +537,15 @@ fn drawn(list: &Expr) -> Option<Span> {
     }
 }
 
-const MAP_LISTS: [&str; 5] = ["polylines", "polygons", "markers", "users", "geojson"];
-
 /// Check every component, but link layers only for placements reachable
 /// from the entry or a route. Both arms of a live condition can appear.
-/// The answer has each list of a reachable map, and where its first item is.
-fn map_layers(file: &contract_syntax::File, tag: &str) -> Vec<(String, Span)> {
+fn map_layers(
+    file: &contract_syntax::File,
+    tag: &str,
+) -> (exact_module_schema::local::maps::Level, Option<Span>) {
     use contract_syntax::Node;
-    let mut layers = Vec::new();
+    use exact_module_schema::local::maps::Level;
+    let (mut layers, mut points, mut user) = (false, false, None);
     let mut views: BTreeMap<_, _> = file
         .components
         .iter()
@@ -585,19 +577,33 @@ fn map_layers(file: &contract_syntax::File, tag: &str) -> Vec<(String, Span)> {
             Node::Element {
                 tag: name, attrs, ..
             } if name == tag => {
-                let lists = attrs.iter().filter(|a| MAP_LISTS.contains(&&*a.name));
-                layers.extend(lists.filter_map(|a| Some((a.name.clone(), drawn(&a.value)?))));
+                for attr in attrs {
+                    match attr.name.as_str() {
+                        "users" => user = user.or_else(|| drawn(&attr.value)),
+                        "points" => points |= drawn(&attr.value).is_some(),
+                        "markers" | "polylines" | "polygons" => {
+                            layers |= drawn(&attr.value).is_some()
+                        }
+                        _ => {}
+                    }
+                }
             }
             _ => {}
         }
         nodes.extend(node.children());
     }
-    layers
+    let level = match (points, user.is_some()) {
+        (true, true) => Level::PointsAndUser,
+        (true, false) => Level::Points,
+        (false, true) => Level::User,
+        _ if layers => Level::Layers,
+        _ => Level::Camera,
+    };
+    (level, user)
 }
 
 /// A map is one native leaf. Bind its children to the provider's scoped record
 /// names before type checking, so no child owns a layout box or a native view.
-/// A list that draws nothing goes, so a provider without the list can take the map.
 pub(crate) fn map_children(
     view: &PackageView,
     file: &mut contract_syntax::File,
@@ -629,6 +635,9 @@ fn map_nodes(
                 continue;
             }
         };
+        if children.is_empty() {
+            continue;
+        }
         let lists = map_lists((view, defaults), std::mem::take(children), None)?;
         for (name, value) in lists {
             let span = value.span();
@@ -646,7 +655,6 @@ fn map_nodes(
                 written: true,
             });
         }
-        parent.retain(|a| !MAP_LISTS.contains(&&*a.name) || drawn(&a.value).is_some());
     }
     Ok(())
 }
@@ -767,7 +775,7 @@ fn map_lists(
     Ok(chunks.into_iter().map(|(k, v)| (k, join(v))).collect())
 }
 
-/// One child as a call of its record. In a loop, the key is the ID of a child that names none.
+/// A loop key supplies a missing ID for markers, lines and polygons.
 fn map_record(
     (view, defaults): (&PackageView, &FieldDefaults),
     node: contract_syntax::Node,
@@ -776,7 +784,7 @@ fn map_record(
     let span = node.span();
     let invalid = || {
         crate::sources::name_error("contract-view-prop",
-        "Use map-marker, map-polyline, map-polygon, map-user or map-geojson under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.".into(), span)
+        "Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.".into(), span)
     };
     let contract_syntax::Node::Element {
         tag,
@@ -796,7 +804,7 @@ fn map_record(
         "map-polygon" => "polygons",
         "map-marker" => "markers",
         "map-user" => "users",
-        "map-geojson" => "geojson",
+        "map-points" => "points",
         _ => return Err(invalid()),
     };
     let record = view
@@ -805,7 +813,8 @@ fn map_record(
         .get(prop)
         .and_then(|s| s.strip_prefix("option<")?.strip_suffix("[]>"))
         .ok_or_else(invalid)?;
-    let id = key.filter(|_| prop != "users" && attrs.iter().all(|a| a.name != "id"));
+    let id =
+        key.filter(|_| !matches!(prop, "users" | "points") && attrs.iter().all(|a| a.name != "id"));
     let fields = attrs
         .into_iter()
         .map(|a| {
