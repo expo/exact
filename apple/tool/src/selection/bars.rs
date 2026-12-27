@@ -197,17 +197,25 @@ fn replacement_back(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a page can show a navigation bar. The page for an unknown address does not count,
-/// so that an app without bars prepares none.
-pub(crate) fn shows_bar(plan: &Plan) -> bool {
+/// Whether an app can start without a navigation bar and show one later. The page for an unknown
+/// address does not count, so that an app without bars prepares none.
+pub(crate) fn late_bar(plan: &Plan) -> bool {
     use PropId::{NavigationBack, NavigationKey};
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let headed = headers::always(plan, &mounts);
     // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
-    plan.nodes.iter().enumerate().any(|(i, page)| {
-        has_prop(plan, &page, NavigationKey)
-            && !has_prop(plan, &page, NavigationBack)
-            && !bar_disabled(plan, &page)
-            && !headers::added_page(plan, NodesId(i as u32))
-    })
+    let pages: Vec<_> = (plan.nodes.iter().enumerate())
+        .map(|(i, page)| (NodesId(i as u32), page))
+        .filter(|(id, page)| {
+            has_prop(plan, page, NavigationKey)
+                && !has_prop(plan, page, NavigationBack)
+                && !headers::added_page(plan, *id)
+        })
+        .collect();
+    // The first page of a stack has a bar only for its header.
+    pages.iter().any(|(_, page)| !bar_disabled(plan, page))
+        && (pages.iter()).any(|(id, page)| !headed.contains(id) || page_look(plan, page, "none"))
 }
 
 /// Whether a page can hide its navigation bar.
@@ -221,10 +229,12 @@ pub(crate) fn clear_bars(plan: &Plan) -> bool {
 }
 
 fn bar_look(plan: &Plan, word: &str) -> bool {
-    plan.nodes.iter().any(|node| {
-        node_props(plan, &node)
-            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, word))
-    })
+    plan.nodes.iter().any(|node| page_look(plan, &node, word))
+}
+
+fn page_look(plan: &Plan, page: &NodesRow, word: &str) -> bool {
+    node_props(plan, page)
+        .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, word))
 }
 
 /// Whether the element can be a tab.

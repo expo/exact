@@ -4,15 +4,19 @@ import UIKit
 /// for several frames. An app that starts without a bar would drop them in its first push, so it
 /// lays out a bar that nobody sees while its first page rests.
 @MainActor func prepareFirstBar(_ host: SessionView) {
-  guard #available(iOS 26.0, tvOS 26.0, *), !host.navigation.isEmpty else { return }
-  // The request runs in the default mode, so it waits while a finger or its momentum scrolls.
-  host.perform(#selector(SessionView.layOutFirstBar), with: nil, afterDelay: 0.5)
+  guard #available(iOS 26.0, tvOS 26.0, *) else { return }
+  let timer = Timer(timeInterval: 0.5, repeats: false) { [weak host] _ in
+    MainActor.assumeIsolated { host?.layOutFirstBar() }
+  }
+  // In the default mode it waits while a finger or its momentum scrolls.
+  RunLoop.main.add(timer, forMode: .default)
 }
 
 extension SessionView {
-  @objc fileprivate func layOutFirstBar() {
-    let stacks = navigation.values
-    guard let window, stacks.allSatisfy(\.isNavigationBarHidden) else { return }
+  fileprivate func layOutFirstBar() {
+    // The pages of sheets and of other columns have stacks of their own. A closed session has none.
+    let stacks = controllers.values.compactMap(\.navigationController)
+    guard let window, !stacks.isEmpty, stacks.allSatisfy(\.isNavigationBarHidden) else { return }
     if stacks.contains(where: { $0.transitionCoordinator != nil }) { return prepareFirstBar(self) }
     let bar = UINavigationBar(frame: CGRect(x: 0, y: 0, width: window.bounds.width, height: 54))
     let page = UINavigationItem()

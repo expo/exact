@@ -877,6 +877,30 @@ fn a_bar_is_laid_out_before_the_first_push() {
                 "a shown bar did not end the request",
             ),
             (
+                "main-stacks",
+                "controllers.values.compactMap(\\.navigationController)",
+                "navigation.values",
+                "a shown bar did not end the request",
+            ),
+            (
+                "closed",
+                "!stacks.isEmpty, ",
+                "",
+                "a closed session laid out a bar",
+            ),
+            (
+                "kept",
+                "[weak host]",
+                "[host = Optional(host)]",
+                "the request kept its session",
+            ),
+            (
+                "scrolling",
+                "add(timer, forMode: .default)",
+                "add(timer, forMode: .tracking)",
+                "the bar was laid out during a scroll",
+            ),
+            (
                 "in-motion",
                 "$0.transitionCoordinator != nil",
                 "$0.transitionCoordinator == nil && false",

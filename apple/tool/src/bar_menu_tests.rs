@@ -1112,13 +1112,33 @@ component Card:
     }
 }
 
-/// An app whose pages all go without a bar does not link the one that is laid out ahead.
+/// Only an app that can start without a bar and show one later links the one laid out ahead.
 #[test]
-fn a_page_with_a_bar_selects_the_first_bar() {
-    for (look, links) in [
-        (r#""none""#, false),
-        (r#"(e.name == "home" ? "none" : "auto")"#, true),
-        (r#""auto""#, true),
+fn a_bar_after_the_first_page_selects_the_first_bar() {
+    let home = r#"(e.name == "home" ? "none" : "auto")"#;
+    let header = "header:\n            h2 \"Notes\"";
+    let hidden = header.replace(':', " display=(e.name == \"home\" ? \"none\" : \"flex\"):");
+    let some = "if e.name == \"page\":\n            header:\n              h2 \"Notes\"";
+    let below = format!("if e.name == \"home\":\n            text \"Home\"\n          {header}");
+    // An author can give a text the test id of the page that Contract adds.
+    let titled = "column:\n            h1 \"None\" testId=\"not-found-title\"";
+    let own = format!("{header}\n          {titled}");
+    for (look, body, links) in [
+        (r#""none""#, "text e.name", false),
+        (r#""none""#, header, false),
+        (home, "text e.name", true),
+        (home, header, true),
+        (r#""auto""#, "text e.name", true),
+        (r#""auto""#, header, false),
+        (
+            r#""auto""#,
+            &header.replace(':', " display=\"flex\":"),
+            false,
+        ),
+        (r#""auto""#, &hidden, true),
+        (r#""auto""#, some, true),
+        (r#""auto""#, &below, true),
+        (home, &own, true),
     ] {
         let source = format!(
             r#"routes nav:
@@ -1129,11 +1149,11 @@ component App:
     main navigationKey=`${{top(nav).id}}`:
       for e in stack(nav) key=e.id:
         column navigationKey=`${{e.id}}` navigationBar={look}:
-          text e.name
+          {body}
 "#
         );
-        let plan = contract::compile(&source).unwrap();
-        assert_eq!(crate::selection::shows_bar(&plan), links, "{look}");
+        let (_, plan) = compile_ios_plan(&source);
+        assert_eq!(crate::selection::late_bar(&plan), links, "{look} {body}");
     }
 }
 

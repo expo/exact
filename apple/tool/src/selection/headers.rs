@@ -1,7 +1,7 @@
 //! The controls of a page's `header` that the native bar takes.
 
 use super::bars::{bar_disabled, bottom_toolbar, is_header, search_fields};
-use super::{appearance_none, has_prop, literal_string, names_role, node_styles};
+use super::{appearance_none, has_prop, literal_string, may_return_word, names_role, node_styles};
 use exact_apple_stamp::popovers::last_prop;
 use exact_core_plan::{handles, literal_text, literal_value, BindingKey, ComponentCache, Mounts};
 use exact_plan::{EventKind, NodesId, NodesRow, Plan, Value};
@@ -39,25 +39,41 @@ pub(super) fn bars(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
     bars
 }
 
-/// Whether this is the page that Contract adds for an unknown address.
+/// The pages that show a header as their bar in every state.
+pub(super) fn always(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
+    let fixed = |id: &NodesId| {
+        let header = plan.node(*id);
+        // A conditional sibling before the header would take its place.
+        (header.parent).is_some_and(|page| plan.node(page).arm == header.arm)
+            && header.order == 0
+            && !has_prop(plan, &header, PropId::Popover)
+            && !node_styles(plan, &header)
+                .any(|b| b.is_style(StyleId::Display) && may_return_word(plan, &b, "none"))
+    };
+    (bars(plan, mounts).iter().filter(|id| fixed(id)))
+        .filter_map(|&id| plan.node(id).parent)
+        .collect()
+}
+
+/// Whether this is the page that Contract adds for an unknown address. It repeats the only title
+/// of its header in its text.
 pub(super) fn added_page(plan: &Plan, page: NodesId) -> bool {
-    plan.nodes.iter().any(|node| {
-        literal_text(plan, &node, PropId::TestId) == Some("not-found-title")
-            && node.parent.and_then(|body| plan.node(body).parent) == Some(page)
-    })
+    let within = |node: &NodesRow| node.parent.and_then(|id| plan.node(id).parent) == Some(page);
+    let in_header = |node: &NodesRow| {
+        node.parent
+            .is_some_and(|id| is_header(plan, &plan.node(id)))
+    };
+    let mut marked = false;
+    plan.nodes.iter().filter(within).all(|node| {
+        marked |= literal_text(plan, &node, PropId::TestId) == Some("not-found-title");
+        !in_header(&node) || literal_text(plan, &node, PropId::Text) == Some("Not Found")
+    }) && marked
 }
 
 /// Whether UIKit presents a page with a header or a bottom toolbar, which its bars show.
 pub(crate) fn presented(plan: &Plan) -> bool {
     // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
     let root = |node: &NodesRow| has_prop(plan, node, PropId::NavigationBack);
-    // The added page repeats its only title in its text.
-    let added = |page: NodesId, header: NodesId| {
-        plan.nodes.iter().all(|node| {
-            node.parent != Some(header)
-                || literal_text(plan, &node, PropId::Text) == Some("Not Found")
-        }) && added_page(plan, page)
-    };
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
     let mut toolbar = false;
@@ -67,8 +83,9 @@ pub(crate) fn presented(plan: &Plan) -> bool {
             && has_prop(plan, &page, PropId::NavigationKey)
             && !root(&page);
     });
-    let header =
-        |id| (plan.node(id).parent).is_none_or(|page| !root(&plan.node(page)) && !added(page, id));
+    let header = |id| {
+        (plan.node(id).parent).is_none_or(|page| !root(&plan.node(page)) && !added_page(plan, page))
+    };
     plan.nodes.iter().any(|node| root(&node))
         && (toolbar || bars(plan, &mounts).into_iter().any(header))
 }
