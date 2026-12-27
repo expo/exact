@@ -177,7 +177,9 @@ extension SessionView {
         type = inlineTextType(self, n, type)
         type = textBoxType(self, id, type)
       #endif
-      if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
+      #if !CANONICAL  // The glyph view selects by the glyphs that the renderer draws.
+        if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
+      #endif
       type = foregroundTextType(self, id, type)
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
         // Blur can switch label classes. Empty text can do so even at a fixed blur radius. So can
@@ -234,7 +236,9 @@ extension SessionView {
     controlFace(id)
     applyControlFace(self, id, n.kind)
     bindPressFeedback(self, id)
-    vectorFace(id)
+    #if !CANONICAL
+      vectorFace(id)
+    #endif
     hrefFace(id)
     gestureFace(id)
     imageFace(id)

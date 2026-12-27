@@ -181,6 +181,8 @@ pub(super) fn parse_core_gesture_commit(
                 // A gesture program adds the pan's travel and clause to a layout pan's velocity.
                 PanRelease if value.matches(',').count() == 4 => 5,
                 DoubleTap | Pan | PanRelease | DetentRelease | HeightRelease => 2,
+                #[cfg(any(not(exact_core_product), exact_pinch))]
+                Pinch | PinchRelease => 3,
                 TransformGeometry => 4,
                 TransformRelease => 6,
                 _ => return None,
@@ -194,6 +196,8 @@ pub(super) fn parse_core_gesture_commit(
                 PanRelease => nums
                     .get(4)
                     .is_none_or(|&n| n >= 0.0 && n == n as u32 as f64),
+                #[cfg(any(not(exact_core_product), exact_pinch))]
+                Pinch | PinchRelease => nums.iter().copied().all(pixel) && nums[0] as f32 > 0.0,
                 TransformRelease => nums[..3].iter().copied().all(pixel) && nums[2] as f32 > 0.0,
                 _ => true,
             };
@@ -412,7 +416,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(args) = parse_core_gesture_commit(kind, value, edge, self.pointer_names()) else {
             return Verdict::AppRefused;
         };
-        let slot = self.live_native_slot(target, true);
+        let ends_pinch =
+            cfg!(any(not(exact_core_product), exact_pinch)) && kind == NativeEvent::PinchRelease;
+        let slot = if ends_pinch {
+            self.navigable(target, kind)
+        } else {
+            self.live_native_slot(target, true)
+        };
         #[cfg(exact_canvas_pans)]
         let slot = slot.filter(|&id| {
             use exact_scene::NativeEvent::{Pan, PanCancel, PanRelease};
