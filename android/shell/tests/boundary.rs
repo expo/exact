@@ -198,3 +198,24 @@ fn world_surface_ondestroy_clears_ready_and_guards_haptics_and_input() {
         "internKeyIndex must fail closed with -1 when full instead of aliasing face 0: {intern_body}"
     );
 }
+
+/// The system gives glyphs from API 31. Android 10 and 11 draw the same text by cluster.
+#[test]
+fn world_text_is_drawn_below_api_31() {
+    for (method, end, below) in [
+        (
+            "byte[] shapeLine(",
+            "TextRunShaper.shapeTextRun(",
+            "return shapeClusters(",
+        ),
+        (
+            "byte[] rasterizeGlyph(",
+            "canvas.drawGlyphs(",
+            "canvas.drawText(cluster,",
+        ),
+    ] {
+        let body = WORLD_GLYPHS_JAVA.split_once(method).expect(method).1;
+        let body = body.split_once(end).expect(end).0;
+        assert!(body.contains(below), "{method} draws nothing below API 31");
+    }
+}

@@ -3,29 +3,37 @@ package dev.exact.shell;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.fonts.Font;
 import android.graphics.fonts.FontVariationAxis;
 import android.graphics.text.PositionedGlyphs;
 import android.graphics.text.TextRunShaper;
+import android.icu.lang.UCharacter;
+import android.icu.lang.UProperty;
+import android.icu.text.BreakIterator;
 import android.os.Build;
 import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
 
 /**
  * Session-scoped Android OS text shaper and glyph rasterizer for embedded
- * Vulkan worlds (API 31+, P12: zero static mutable state; owned per
+ * Vulkan worlds (P12: zero static mutable state; owned per
  * {@link ExactWorldSurface} instance).
  *
  * Uses {@link TextRunShaper#shapeTextRun} to resolve system fonts (including
  * color emoji fonts such as NotoColorEmoji) and {@link Canvas#drawGlyphs} to
  * rasterize individual glyphs into packed little-endian {@code "EXSL"} /
  * {@code "EXOG"} buffers decoded by {@code exact-game-os-text}.
+ *
+ * Below API 31 the system gives an app no glyphs, so each grapheme cluster is drawn as text and
+ * stands for one glyph. Clusters do not join, so connected scripts show their separate forms.
  */
 final class ExactWorldGlyphs {
     static final int MAX_GLYPH_DIM = 254;
@@ -119,9 +127,12 @@ final class ExactWorldGlyphs {
     private final ArrayList<Font> faces = new ArrayList<>();
     private final ArrayList<Boolean> faceIsColor = new ArrayList<>();
     private final HashMap<String, Integer> faceIndexByKey = new HashMap<>();
+    // Below API 31: the clusters by glyph ID. Face 0 is regular and face 1 is bold.
+    private final ArrayList<String> clusters = new ArrayList<>();
+    private final HashMap<String, Integer> clusterIds = new HashMap<>();
 
     byte[] shapeLine(String text, float sizePx, boolean bold) {
-        if (Build.VERSION.SDK_INT < 31 || text == null || !Float.isFinite(sizePx) || sizePx <= 0.0f) {
+        if (text == null || !Float.isFinite(sizePx) || sizePx <= 0.0f) {
             return null;
         }
         try {
@@ -140,6 +151,9 @@ final class ExactWorldGlyphs {
                 buf.putFloat(0.0f);
                 buf.putInt(0);
                 return buf.array();
+            }
+            if (Build.VERSION.SDK_INT < 31) {
+                return shapeClusters(text, paint, bold ? 1 : 0, ascent, descent, leading);
             }
 
             PositionedGlyphs shaped = TextRunShaper.shapeTextRun(
@@ -197,35 +211,93 @@ final class ExactWorldGlyphs {
         }
     }
 
+    private byte[] shapeClusters(
+            String text, Paint paint, int face, float ascent, float descent, float leading) {
+        float[] widths = new float[text.length()];
+        paint.getTextWidths(text, widths);
+        BreakIterator breaks = BreakIterator.getCharacterInstance(Locale.ROOT);
+        breaks.setText(text);
+        ByteBuffer buf = ByteBuffer.allocate(24 + Math.min(text.length(), MAX_LINE_GLYPHS) * 20)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        buf.position(24);
+        int count = 0;
+        float x = 0.0f;
+        int start = 0;
+        for (int end = breaks.next(); end != BreakIterator.DONE; start = end, end = breaks.next()) {
+            float advance = 0.0f;
+            for (int i = start; i < end; i++) advance += widths[i];
+            if (count < MAX_LINE_GLYPHS) {
+                String cluster = text.substring(start, end);
+                int id = internCluster(cluster);
+                if (id < 0) return null;
+                // U+FE0F asks for the emoji form of a character that is text by default.
+                boolean emoji = cluster.indexOf('\uFE0F') >= 0
+                        || UCharacter.hasBinaryProperty(
+                                cluster.codePointAt(0), UProperty.EMOJI_PRESENTATION);
+                buf.putInt(face).putShort((short) id);
+                buf.putShort((short) (emoji ? FLAG_COLOR_FONT : 0));
+                buf.putFloat(x).putFloat(0.0f).putFloat(advance);
+                count++;
+            }
+            x += advance;
+        }
+        byte[] line = Arrays.copyOf(buf.array(), buf.position());
+        ByteBuffer.wrap(line).order(ByteOrder.LITTLE_ENDIAN)
+                .put((byte) 'E').put((byte) 'X').put((byte) 'S').put((byte) 'L')
+                .putFloat(ascent).putFloat(descent).putFloat(leading).putFloat(x).putInt(count);
+        return line;
+    }
+
+    private int internCluster(String cluster) {
+        synchronized (lock) {
+            Integer known = clusterIds.get(cluster);
+            if (known != null) return known;
+            int id = clusters.size();
+            if (id > 0xFFFF) return -1;
+            clusters.add(cluster);
+            clusterIds.put(cluster, id);
+            return id;
+        }
+    }
+
     byte[] rasterizeGlyph(int faceIndex, int gid, float sizePx) {
-        if (Build.VERSION.SDK_INT < 31
-                || faceIndex < 0
+        if (faceIndex < 0
                 || gid < 0
                 || gid > 0xFFFF
                 || !Float.isFinite(sizePx)
                 || sizePx <= 0.0f) {
             return null;
         }
-        Font font;
-        boolean knownColorFont;
+        Font font = null;
+        String cluster = null;
+        boolean knownColorFont = false;
         synchronized (lock) {
-            if (faceIndex >= faces.size()) {
-                return null;
+            if (Build.VERSION.SDK_INT < 31) {
+                if (gid >= clusters.size()) return null;
+                cluster = clusters.get(gid);
+            } else {
+                if (faceIndex >= faces.size()) return null;
+                font = faces.get(faceIndex);
+                knownColorFont = faceIsColor.get(faceIndex);
             }
-            font = faces.get(faceIndex);
-            knownColorFont = faceIsColor.get(faceIndex);
-        }
-        if (font == null) {
-            return null;
         }
 
         try {
-            Paint paint = makePaint(sizePx, false);
+            Paint paint = makePaint(sizePx, font == null && faceIndex == 1);
             paint.setColor(0xFFFFFFFF);
             RectF rect = new RectF();
-            float adv = font.getGlyphBounds(gid, paint, rect);
             Paint.FontMetrics fm = new Paint.FontMetrics();
-            font.getMetrics(paint, fm);
+            float adv;
+            if (font == null) {
+                Rect bounds = new Rect();
+                paint.getTextBounds(cluster, 0, cluster.length(), bounds);
+                rect.set(bounds);
+                adv = paint.measureText(cluster);
+                paint.getFontMetrics(fm);
+            } else {
+                adv = font.getGlyphBounds(gid, paint, rect);
+                font.getMetrics(paint, fm);
+            }
             if (!Float.isFinite(fm.ascent) || !Float.isFinite(fm.descent) || fm.ascent == 0.0f) {
                 fm = paint.getFontMetrics();
             }
@@ -259,9 +331,13 @@ final class ExactWorldGlyphs {
             Bitmap bitmap = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888);
             try {
                 Canvas canvas = new Canvas(bitmap);
-                int[] glyphIds = new int[] { gid };
-                float[] positions = new float[] { plan.drawX, plan.drawY };
-                canvas.drawGlyphs(glyphIds, 0, positions, 0, 1, font, paint);
+                if (font == null) {
+                    canvas.drawText(cluster, plan.drawX, plan.drawY, paint);
+                } else {
+                    int[] glyphIds = new int[] { gid };
+                    float[] positions = new float[] { plan.drawX, plan.drawY };
+                    canvas.drawGlyphs(glyphIds, 0, positions, 0, 1, font, paint);
+                }
 
                 byte[] rgba = new byte[rawW * rawH * 4];
                 ByteBuffer pixelBuf = ByteBuffer.wrap(rgba);
