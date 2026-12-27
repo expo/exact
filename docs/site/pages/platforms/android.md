@@ -57,9 +57,10 @@ The dump lists the texts and controls with their bounds in pixels. A `testId` is
 
 For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
 
+For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, [put a complete literal in each arm of a condition](../styles.md#layer-gradients-behind-a-container). Check and build refuse an interpolated angle, a computed string and a `match`.
+
 Run `adb logcat -s Exact:W` with a development build. Each refusal below logs one warning naming `launch` or the action, the property and the fix.
 
-- For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, put a complete literal in each arm of a choice. Interpolating the angle or computing the whole string can leave Android without a gradient to draw.
 - For `border-width`, write a number such as `border-width=0.5` or include the unit in the string, as in `border-width="0.5px"`. A nonzero width like `"0.5"` lacks a unit.
 - For `z-index`, write an integer such as `z-index=2` or use `z-index="auto"`. A fractional level such as `"0.5"` is invalid.
 

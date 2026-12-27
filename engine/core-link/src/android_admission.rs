@@ -184,6 +184,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         OpenAnimation,
+        OpenBackground,
         HitSlop,
         InitialColour,
         Input(String),
@@ -316,6 +317,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             {
                 record(Gap::OpenAnimation, site);
             }
+        } else if b.is_style(StyleId::BackgroundImage) {
+            // Admission names a listed value that Android cannot draw.
+            let any = |_: &Plan, _: &BindingsRow, _: &_| Some(exact_core_plan::Declaration::Clear);
+            if crate::literal_value(p, &b).is_none()
+                && exact_core_plan::guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, any).is_none()
+            {
+                record(Gap::OpenBackground, site);
+            }
         } else if b.id == StyleId::Transition as u16 {
             // One entry the row cannot carry drops the whole list.
             let plays = |property| {
@@ -360,6 +369,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.animation".into(),
                 "Android cannot read every value of this animation.".into(),
                 "Write a complete animation string as a literal or choose between complete literal strings.".into(),
+            ),
+            Gap::OpenBackground => (
+                "host.android.background-image".into(),
+                "Android cannot read every value of this `background-image`.".into(),
+                "Write one complete linear gradient as a literal, or choose between complete literals, as in `background-image=(on ? \"linear-gradient(red, blue)\" : \"none\")`.".into(),
             ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),

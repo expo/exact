@@ -96,6 +96,8 @@ internal object ExactPredictiveBack {
         val incomingAlpha: Float = 1f,
         /** The pages fade one after the other over their outlet, so neither needs a surface behind it. */
         val slides: Boolean = false,
+        /** Only the outgoing page moves. The incoming one is in its place. */
+        val over: Boolean = false,
     )
 
     /** Clamp raw progress to `[0, 1]`, treating `NaN` or non-finite inputs as `0`. */
@@ -641,6 +643,16 @@ internal class PredictiveBackController : RouteZoom() {
     /** Whether pages move without a finger. */
     val sliding get() = slide.running
 
+    /** Only the old page moves, as a picture over the new one. */
+    val slidesOver get() = slide.over
+
+    /** Whether the page that `leavingPage` gave will go over the one beneath it. */
+    val leavesOver get() = slide.leavesOver
+
+    /** The page beneath the one that slides in, or 0. */
+    val coveredNodeId get() = slide.covered
+    val incomingNodeId get() = target?.primaryIncomingNodeId ?: 0
+
     private var cachedFrame: ExactPredictiveBack.StackFrame? = null
     private var cachedFrameW: Float = -1f
     private var cachedFrameH: Float = -1f
@@ -657,7 +669,7 @@ internal class PredictiveBackController : RouteZoom() {
 
     /** A page that moves or fades, so that what is behind it shows. */
     val movingNodeId: Int
-        get() = if (sliding && outgoingNodeId == 0) target?.primaryIncomingNodeId ?: 0 else outgoingNodeId
+        get() = if (sliding && outgoingNodeId == 0) incomingNodeId else outgoingNodeId
 
     fun isIncomingNode(nodeId: Int): Boolean =
         isActive && (target?.containsIncoming(nodeId) == true)
@@ -778,7 +790,7 @@ internal class PredictiveBackController : RouteZoom() {
             growing(scene, top, before, density, widthPx, heightPx) ?: slide.open(scene, top, before, density)
         } ?: return false
         target = page
-        if (closed != null) {
+        if (closed != null || slidesOver) {
             commitExitStartMs = nowMs
             phase = ExactPredictiveBack.Phase.SETTLING_COMMIT
         } else {
@@ -864,7 +876,7 @@ internal class PredictiveBackController : RouteZoom() {
     private fun stepCommitExit(nowMs: Long): Boolean {
         if (phase != ExactPredictiveBack.Phase.SETTLING_COMMIT || target == null) return false
         val elapsed = (nowMs - commitExitStartMs).coerceAtLeast(0L)
-        val duration = if (sliding) PAGE_SLIDE_MS else ExactPredictiveBack.COMMIT_EXIT_MS
+        val duration = if (sliding) slide.duration else ExactPredictiveBack.COMMIT_EXIT_MS
         if (elapsed >= duration) {
             resetPreviewOnly()
             return false
@@ -981,11 +993,12 @@ internal class PredictiveBackController : RouteZoom() {
                 return true
             }
             val liveIncoming = filterLiveUncoveredIncoming(scene, cur.incomingNodeIds)
-            if (liveIncoming.isEmpty() ||
+            val conflicts = !slidesOver && (
                 ExactPredictiveBack.anyHasEditableDescendant(scene, liveIncoming) ||
-                anyHasVideoDescendant(scene, liveIncoming, videoAncestorCheck) ||
-                cannotSlide(scene, liveIncoming)
-            ) {
+                    anyHasVideoDescendant(scene, liveIncoming, videoAncestorCheck) ||
+                    cannotSlide(scene, liveIncoming)
+                )
+            if (liveIncoming.isEmpty() || conflicts) {
                 resetPreviewOnly()
                 return true
             }
