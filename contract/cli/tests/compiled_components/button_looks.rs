@@ -282,3 +282,34 @@ if kind == "b":
         assert!(!plan.strings.iter().any(|s| s == "large" || s == "other"));
     }
 }
+
+#[test]
+fn a_call_beside_a_shared_body_checks_both_arms_and_emits_only_one() {
+    let calls = "      Plain(label=\"p\")\n".repeat(8);
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+{calls}      Card(big=false)
+{PLAIN}
+component Card(big: bool):
+  view:
+    column:
+      if big:
+        button testId="gone":
+          text "large"
+      else:
+        text "small"
+"#
+    );
+    let (shared, _) = accepted(&source);
+    assert!(!shared.component_defs.is_empty());
+    assert!(shared.strings.iter().any(|s| s == "small"));
+    assert!(!shared.strings.iter().any(|s| s == "gone" || s == "large"));
+
+    let invalid = source.replace("text \"large\"", "text \"large\" \"extra\"");
+    super::assert_both_refused(
+        super::compile_both_source(&invalid).unwrap(),
+        "lower-positional",
+    );
+}

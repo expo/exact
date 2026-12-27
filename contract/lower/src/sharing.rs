@@ -168,6 +168,20 @@ fn always_has_content(node: &Node, components: &crate::components::Compiled<'_>)
 }
 
 impl Lowerer<'_> {
+    /// Keep the diagnostics. Code and shared derive ids created in the scratch
+    /// plan are meaningful only there, so restore their indexes with the builder.
+    #[inline(never)]
+    pub(super) fn check_arm(&mut self, lower: impl FnOnce(&mut Self)) {
+        let scratch = crate::PlanBuilder::from_plan(self.b.plan().clone());
+        let builder = std::mem::replace(&mut self.b, scratch);
+        let fixed = self.fixed.clone();
+        let rows = self.sharing.rows.clone();
+        lower(self);
+        self.b = builder;
+        self.fixed = fixed;
+        self.sharing.rows = rows;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn nodes(
         &mut self,

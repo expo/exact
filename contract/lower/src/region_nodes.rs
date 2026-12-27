@@ -176,19 +176,21 @@ impl Lowerer<'_> {
         let (arm0, arm1, inner, prev_arm) = self.prepare_when(
             tag, cond, span, parent, arm, order, scope, locals, svg_limit,
         )?;
-        self.nodes_ordered(then, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
+        let lower = |this: &mut Self, nodes: &[Node], id, index| {
+            let emit = |l: &mut Self| {
+                l.nodes_ordered(nodes, None, Some(id), &mut 0, &inner, locals, parent_tag);
+            };
+            if this.cx.scratch_arms.remove(&(tag, index)) {
+                this.check_arm(emit);
+            } else {
+                emit(this);
+            }
+        };
+        lower(self, then, arm0, 0);
         if let Some(old) = prev_arm {
             self.route_arm_name = old;
         }
-        self.nodes_ordered(
-            otherwise,
-            None,
-            Some(arm1),
-            &mut 0,
-            &inner,
-            locals,
-            parent_tag,
-        );
+        lower(self, otherwise, arm1, 1);
         Ok(())
     }
 

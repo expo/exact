@@ -153,6 +153,8 @@ impl LowerReads {
 /// Per-compilation design/theme/icon/view state threaded explicitly through lowering and checks.
 #[derive(Default)]
 pub(crate) struct LowerCx {
+    /// Region tag and arm index of each branch checked without emitting its rows.
+    pub scratch_arms: std::collections::BTreeSet<(u32, u8)>,
     pub shortcut_platform: Option<&'static str>,
     pub named_host: Option<&'static str>,
     pub hostless: bool,

@@ -6,6 +6,7 @@ use crate::{
 use contract_analyze::Analysis;
 use contract_types::Checked;
 use exact_plan::{collection::CollectionPlan, Plan};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Component compilation tier selected by the caller (`LLP 1243.002` §1).
@@ -388,6 +389,99 @@ struct Pruned<'a> {
     options: LowerOptions,
 }
 
+/// A site map needs the whole plan. Without one, a branch of plain elements can be
+/// checked in place if removing it cannot change instance numbering or a parent's face.
+fn scratch_arms(
+    file: &contract_syntax::File,
+    prep: &crate::components::Prepared,
+) -> Option<BTreeSet<(u32, u8)>> {
+    use contract_syntax::{inline::settled, Node};
+    // A condition in an inlined helper of a shared body belongs to that body's
+    // own tag space. Let the full expansion handle those and changes of owner.
+    if prep.expanded.folded_arms
+        || prep.called.iter().skip(1).any(|c| {
+            prep.expanded.body_instances.contains_key(&c.name)
+                && Node::walk(&c.view)
+                    .any(|n| matches!(n, Node::When { cond, .. } if settled(cond).is_some()))
+        })
+    {
+        return None;
+    }
+    let mut arms = BTreeSet::new();
+    let written: BTreeMap<_, _> = file
+        .components
+        .iter()
+        .flat_map(|c| Node::walk(&c.view))
+        .filter(|n| matches!(n, Node::When { .. }))
+        .map(|n| (n.span(), n))
+        .collect();
+    let mut pending = vec![(&prep.expanded.root.view[..], false)];
+    while let Some((nodes, boxed)) = pending.pop() {
+        for node in nodes {
+            let inner = boxed || crate::buttons::boxes_buttons(node);
+            pending.extend(
+                node.child_lists()
+                    .filter(|list| !list.is_empty())
+                    .map(|list| (list, inner)),
+            );
+            let Node::When {
+                tag,
+                span,
+                cond,
+                then,
+                otherwise,
+            } = node
+            else {
+                continue;
+            };
+            let Some(taken) = settled(cond) else { continue };
+            let hidden = if taken { otherwise } else { then };
+            if hidden.is_empty() {
+                continue;
+            }
+            let Node::When {
+                cond,
+                then,
+                otherwise,
+                ..
+            } = written.get(span)?
+            else {
+                unreachable!()
+            };
+            if settled(cond).is_some() {
+                continue;
+            }
+            let original = if taken { otherwise } else { then };
+            if boxed
+                || Node::walk(original).any(|n| !matches!(n, Node::Element { .. }))
+                || !Node::walk(hidden).all(plain)
+            {
+                return None;
+            }
+            arms.insert((*tag, u8::from(taken)));
+        }
+    }
+    // Bound the cost of copying the plan prefix for each scratch builder.
+    (!arms.is_empty() && arms.len() <= 8).then_some(arms)
+}
+
+fn plain(node: &contract_syntax::Node) -> bool {
+    use contract_syntax::{Expr, Node};
+    let Node::Element { tag, attrs, .. } = node else {
+        return false;
+    };
+    matches!(tag.as_str(), "text" | "button" | "view" | "column" | "row")
+        && attrs
+            .iter()
+            .all(|a| matches!(a.name.as_str(), "id" | "testId" | "press" | "aria-label"))
+        && node.exprs().flat_map(Expr::walk).all(|e| {
+            matches!(
+                e,
+                Expr::Ident(..) | Expr::Str(..) | Expr::Template(..) | Expr::Typed(..)
+            )
+        })
+}
+
 /// Lower with every component in `apart` expanded.
 #[allow(clippy::too_many_arguments)]
 fn lower_expanded<'a>(
@@ -398,7 +492,7 @@ fn lower_expanded<'a>(
     origin: Option<&mut Origin>,
     options: LowerOptions,
     capture_out: Option<&mut LowerCapture>,
-    apart: &std::collections::BTreeSet<String>,
+    apart: &BTreeSet<String>,
 ) -> Result<Lowered<'a>, Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     let mut var_tokens = crate::var_tokens::FileTokens::new(checked_ref.file);
@@ -425,7 +519,7 @@ fn lower_expanded<'a>(
     let admit = |checked: &Checked<'_>,
                  expanded: &contract_syntax::Expanded,
                  census: Option<&mut crate::FramingCensus>,
-                 apart: &mut std::collections::BTreeSet<String>| {
+                 apart: &mut BTreeSet<String>| {
         crate::components::prepare_with_expanded_tier(
             checked.file,
             &checked.types,
@@ -507,7 +601,15 @@ fn lower_expanded<'a>(
     // Collection origins keep both arms.
     let ordinary = origin.is_none();
     let excluded = full_ex.folded_arms || full_ex.decided_arms;
-    let retry = (ordinary && excluded).then(|| options.clone());
+    let scratch =
+        if ordinary && full_ex.decided_arms && !full_ex.folded_arms && !capture.is_mapped() {
+            selective
+                .as_ref()
+                .and_then(|p| scratch_arms(checked.file, p))
+        } else {
+            None
+        };
+    let retry = (ordinary && excluded && scratch.is_none()).then(|| options.clone());
     let undecided =
         |c: &contract_syntax::Component| crate::buttons::undecided(&c.view).next().is_some();
     let refers = crate::labelled_by::has_reference(&full_ex.root.view, describes);
@@ -518,6 +620,7 @@ fn lower_expanded<'a>(
         })
         .map(|_| options.clone());
     let mut cx = LowerCx::from_options(options);
+    cx.scratch_arms = scratch.unwrap_or_default();
     if let Some(entries) = manifest.and_then(|m| m["live_activities"].as_array()) {
         cx.activity_states = entries
             .iter()
