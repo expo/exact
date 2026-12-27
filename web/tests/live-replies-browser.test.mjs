@@ -355,7 +355,7 @@ ${keyed?`      for page in [body.length, 42] key=page:
 
 test('the documents of a site share one Markdown reader',async()=>{
   const root=mkdtempSync(join(tmpdir(),'exact-shared-reader-')),app=join(root,'app'),out=join(root,'site');
-  let browser,server;
+  let browser,server,altered;
   const errors=[],asked=[];
   try{
     mkdirSync(app);
@@ -373,6 +373,7 @@ component App:
       if top(nav).name == "home":
         link "About" href="/about"
         input value=draft input=edit aria-label="Draft"
+        text \`fetch('/assets/reader.x" title="') \${draft.length}\`
         text draft markup="markdown" testId="preview"
       if top(nav).name == "note":
         h1 \`Note \${top(nav).params.id}\`
@@ -389,10 +390,10 @@ component App:
       const {pathname}=new URL(req.url),{found}=await serve(pathname);
       asked.push(pathname);
       if(!found)return new Response('',{status:404});
-      if(pathname==='/'+reader)return new Response(found.body,{headers:{'Content-Type':'application/wasm','Cache-Control':'no-store'}});
+      if(pathname==='/'+reader)return new Response(altered??found.body,{headers:{'Content-Type':'application/wasm','Cache-Control':'no-store'}});
       expect(found.policy).toContain("'wasm-unsafe-eval'");
       const html=found.body.toString();
-      expect(html.split('/'+reader).length).toBe(3);
+      expect(html.match(/<link rel="preload"[^>]*>/g)).toEqual([`<link rel="preload" as="fetch" href="/${reader}" crossorigin>`]);
       expect(html).not.toContain('atob(');
       return new Response(found.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':found.policy}});
     }});
@@ -410,6 +411,12 @@ component App:
     // The script takes what the head asked for.
     expect(asked).toEqual(['/','/'+reader,'/notes/7','/'+reader]);
     expect(errors).toEqual([]);
+    // An empty custom section leaves a reader that would run, but has another digest.
+    altered=Buffer.concat([readFileSync(join(out,reader)),Buffer.from([0,2,1,0x78])]);
+    await page.goto(server.url.href);
+    await page.getByLabel('Draft').fill('a *b*');
+    await until(()=>errors.some(text=>text.includes('Showing literal text.')),'refusal of the altered reader');
+    expect(await page.getByTestId('preview').textContent()).toBe('a *b*');
   }finally{
     await browser?.close();
     server?.stop(true);

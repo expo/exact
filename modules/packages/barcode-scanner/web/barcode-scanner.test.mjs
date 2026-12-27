@@ -597,24 +597,29 @@ test('a site that opens offline can leave the decoder for its first use', async 
   cpSync(zxing, sdk, {recursive: true});
   appendFileSync(join(sdk, 'dist/reader/zxing_reader.wasm'), Buffer.from([0, 2, 1, 0x78]));
   const two = publish('offline-next', source, settings, false);
-  const later = [one, two].map(out => {
-    const [, list] = /,later=(\[.*?\]);/.exec(readFileSync(join(out, 'exact-offline.js'), 'utf8'));
-    return JSON.parse(list);
-  });
-  for (const list of later) expect(list.map(path => path.split('/').pop())).toEqual(['decoder.mjs', 'zxing_reader.wasm']);
+  const list = out => JSON.parse(/,later=(\[.*?\]);/.exec(readFileSync(join(out, 'exact-offline.js'), 'utf8'))[1]);
+  const later = [one, two].map(list);
+  for (const paths of later) expect(paths.map(path => path.split('/').pop())).toEqual(['decoder.mjs', 'zxing_reader.wasm']);
   expect(later[0].filter(path => later[1].includes(path))).toEqual([]);
+  const larger = publish('offline-file', source, {...manifest,
+    host: {web: {offline: {except: ['@exact/barcode-scanner/zxing_reader.wasm']}}}});
+  expect(list(larger)).toEqual(later[0].filter(path => path.endsWith('.wasm')));
 
-  // The site cannot open without the script that a package starts with.
-  const copies = `use writeText from "@exact/clipboard"
+  // The site cannot open without the script that a package starts with, or one that it imports.
+  const reminds = `use setAppBadge, scheduleLocal from "@exact/notifications"
 component App:
-  action copy:
-    writeText(text="code")
+  action remind:
+    setAppBadge(count=1)
+    scheduleLocal(id="due", title="Due", body="Today")
   view:
-    button "Copy" press=copy
+    button "Remind" press=remind
 `;
-  for (const [name, why] of [['@exact/clipboard', 'without @exact/clipboard/clipboard.mjs, a script that its module starts with'],
-    ['@exact/barcode-scanner', 'publishes no such file or folder']]) {
-    const refused = build('entry', copies, {...settings, packages: ['@exact/clipboard'], grants: ['clipboard.write'],
+  for (const [name, why] of [
+    ['@exact/notifications/both.mjs', 'without @exact/notifications/both.mjs, a script that its module starts with'],
+    ['@exact/notifications/badge.mjs', 'without @exact/notifications/badge.mjs, a script that its module starts with'],
+    ['@exact/barcode-scanner', 'publishes no such file or folder'],
+  ]) {
+    const refused = build('entry', reminds, {...settings, packages: ['@exact/notifications'], grants: ['notifications.deliver'],
       host: {web: {offline: {except: [name]}}}}, false);
     expect([refused.code, refused.text]).toEqual([1, expect.stringContaining(why)]);
   }

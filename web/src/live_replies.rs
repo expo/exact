@@ -477,17 +477,16 @@ fn theme_colors(plan: &Plan) -> String {
     out
 }
 
-/// The start of the call that loads the shared reader. Its path follows the first slash.
-const READER_CALL: &str = "fetch('/assets/reader.";
-
 /// Asks for the shared reader in the head of a document whose script loads it, because a page
 /// can start that script as late as its first input.
 pub(crate) fn preload(plan: &Plan, script: &str) -> Option<String> {
-    plan.facts.replies.files.as_ref()?;
-    let (_, rest) = script.split_once(READER_CALL)?;
-    let (name, _) = rest.split_once('\'')?;
+    let files = plan.facts.replies.files.as_ref()?.lock().unwrap();
+    // The script can also contain text of the app, so only a published path counts.
+    let path = files
+        .keys()
+        .find(|path| script.contains(&format!("fetch('/{path}'")))?;
     Some(format!(
-        r#"<link rel="preload" as="fetch" href="/assets/reader.{name}" crossorigin>"#
+        r#"<link rel="preload" as="fetch" href="/{path}" crossorigin>"#
     ))
 }
 
