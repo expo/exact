@@ -763,9 +763,9 @@ On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both
 
 ## Scrolling
 
-On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
-`scrollLeft` and `scrollTop`. The initial position, `"auto"` and Reduce
-Motion apply the offset immediately. To reveal a mounted date by its id,
+On iOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
+`scrollLeft` and `scrollTop`. The initial position and `"auto"` apply the offset
+immediately, as Reduce Motion does on iOS. To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
 In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.

@@ -107,6 +107,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
         ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, use `files` for any Finder file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
@@ -468,6 +469,7 @@ pub struct Playback {
     pub video_seek: bool,
     pub video_reports: bool,
     pub video_ticks: bool,
+    pub video_seeked: bool,
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
@@ -516,7 +518,7 @@ pub(crate) fn playback(
 ) -> Result<Playback, (&'static str, &'static str)> {
     use exact_apple_stamp::classify::{
         unlinked_audio, unlinked_video_events, unlinked_video_part, unlinked_video_picture,
-        unlinked_video_policy, unlinked_video_seek,
+        unlinked_video_policy, unlinked_video_seek, video_handles,
     };
     let mode = modules::requests_background_audio(manifest);
     if mode && !standalone {
@@ -599,7 +601,8 @@ pub(crate) fn playback(
         audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),
-        video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
+        video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
+        video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
         part: part.is_some(),
         picture: picture.is_some() || button,
