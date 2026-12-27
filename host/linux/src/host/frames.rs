@@ -75,6 +75,23 @@ impl Default for Surroundings {
 impl Surroundings {
     /// Tell an engine whose clock is at `at`.
     fn tell(&self, engine: &mut Engine, at: Duration) -> Result<(), String> {
+        let window = WindowFacts {
+            full: false,
+            dark: self.dark,
+            reduced: self.reduced_motion,
+        };
+        let previous = engine.viewport_sample().preferences;
+        let change = window.news(previous);
+        if let Some(next) = change {
+            let told = engine.resize_preferences(next);
+            if !matches!(told, Verdict::Accepted | Verdict::Idle) {
+                let why = engine.resize_refusal();
+                let why = why.map_or(String::new(), |why| {
+                    format!(": {}. {}", why.detail, why.fix)
+                });
+                return Err(format!("the app refused the scheme or the motion{why}"));
+            }
+        }
         let since = |early: SystemTime, late: SystemTime| {
             let time = late.duration_since(early).ok()?;
             Some(time.as_nanos() as f64 / 1e6)
@@ -89,22 +106,15 @@ impl Surroundings {
             facts.time_zone.clone_from(&self.time_zone);
         });
         if told != Verdict::Accepted {
-            return Err("the app refused the time".into());
-        }
-        let window = WindowFacts {
-            full: false,
-            dark: self.dark,
-            reduced: self.reduced_motion,
-        };
-        if let Some(next) = window.news(engine.viewport_sample().preferences) {
-            let told = engine.resize_preferences(next);
-            if !matches!(told, Verdict::Accepted | Verdict::Idle) {
-                let why = engine.resize_refusal();
-                let why = why.map_or(String::new(), |why| {
-                    format!(": {}. {}", why.detail, why.fix)
-                });
-                return Err(format!("the app refused the scheme or the motion{why}"));
+            if change.is_some()
+                && !matches!(
+                    engine.resize_preferences(previous),
+                    Verdict::Accepted | Verdict::Idle
+                )
+            {
+                return Err("the app refused the time and could not restore its preferences. Reopen the frame session".into());
             }
+            return Err("the app refused the time".into());
         }
         Ok(())
     }
@@ -205,8 +215,8 @@ impl<C: Calls, H: Http> Frames<C, H> {
         Ok(frames)
     }
 
-    /// Change what surrounds the app. The session's clock stays where it is. When the app
-    /// refuses the scheme or the motion, it keeps the ones it has.
+    /// Change what surrounds the app without advancing the session's clock.
+    /// If the app refuses the time or preferences, it keeps the previous surroundings.
     pub fn surround(&mut self, around: &Surroundings) -> Result<(), String> {
         around.tell(&mut self.host.engine, self.at)?;
         self.host.set_dark(around.dark);

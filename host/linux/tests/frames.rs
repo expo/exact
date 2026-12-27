@@ -298,28 +298,37 @@ component App
 #[test]
 fn seeded_refused_surroundings_are_reported_and_change_nothing() {
     // Layout refuses to scroll a reversed column.
-    let source = r##"type Media = { prefersReducedMotion: bool }
-component App
-  resource media = exactViewport() as shape Media
-  view
-    column width=20 height=20 overflow-y="auto" flex-direction=`column${media.prefersReducedMotion ? "-reverse" : ""}`
-      box width=10 height=10 flex-shrink=0 background-color="light-dark(#ff0000, #0000ff)"
-"##;
-    let mut frames = open(source);
-    frames.frame();
     let mut around = Surroundings {
         dark: true,
         reduced_motion: true,
-        ..Default::default()
+        ..at_minute(1)
     };
-    let error = frames.surround(&around).unwrap_err();
-    assert!(error.contains("put the reversed"), "{error}");
-    frames.poll().unwrap();
-    assert_eq!(frames.frame().damage, None);
-    assert!(Frames::open_in(compile(source), (), (), SMALL, &around).is_err());
+    let refused = |reverse: &str, wide: &str, why: &str| {
+        let source = format!(
+            r##"type Media = {{ prefersReducedMotion: bool }}
+component App
+  resource media = exactViewport() as shape Media
+  resource time = exactTime()
+  view
+    column width=20 height=20 overflow-y="auto" flex-direction=`column${{{reverse} ? "-reverse" : ""}}`
+      box width=({wide} ? 16 : 10) height=10 flex-shrink=0 background-color="light-dark(#ff0000, #0000ff)"
+"##
+        );
+        let mut frames = open(&source);
+        frames.frame();
+        let error = frames.surround(&around).unwrap_err();
+        assert!(error.contains(why), "{error}");
+        frames.poll().unwrap();
+        assert_eq!(frames.frame().damage, None);
+        assert!(Frames::open_in(compile(&source), (), (), SMALL, &around).is_err());
+        frames
+    };
+    let (motion, time) = ("media.prefersReducedMotion", "time.epochAtZero > 0");
+    refused(time, motion, "time");
+    let mut frames = refused(motion, time, "put the reversed");
     around.reduced_motion = false;
     frames.surround(&around).unwrap();
-    assert_eq!(pixel(&frames.frame(), 5, 5), [255, 0, 0, 255]);
+    assert_eq!(pixel(&frames.frame(), 15, 5), [255, 0, 0, 255]);
 }
 
 const COUNTER: &str = r#"component App
@@ -472,6 +481,34 @@ fn seeded_scrolled_row_is_drawn_and_pressed_where_it_shows() {
     .unwrap();
     dense.scroll(40, 40, 80.).unwrap();
     assert_eq!([51, 52].map(|y| pixel(&dense.frame(), 40, y)), [white, red]);
+}
+
+#[test]
+fn seeded_wrapped_alert_title_leaves_room_for_the_body() {
+    let body_top = |title: &str| {
+        let source = format!(
+            r#"component App
+  action ask
+    showModal("sure")
+  view
+    column
+      dialog id="sure" role="alertdialog" aria-label="{title}"
+        text "Body" width=200 height=20 background-color="red"
+        button commandfor="sure" command="close"
+          text "Cancel"
+"#
+        );
+        let mut frames = sized(&source, 360, 280, 1.).unwrap();
+        frames.act("ask", &[]).unwrap();
+        let frame = frames.frame();
+        (0..280)
+            .find(|&y| pixel(&frame, 100, y) == [0, 0, 255, 255])
+            .unwrap()
+    };
+    let short = body_top("Discard changes?");
+    let long =
+        body_top("Discard all the changes you made to this document since it was last saved?");
+    assert!(long > short, "body starts at {short} and {long}");
 }
 
 #[test]
