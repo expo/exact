@@ -12,9 +12,10 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
     val focus = intArrayOf(7, 3, 0, 0, 0, 0)
     val blur = intArrayOf(0, 4, 0, 0, 0, 0)
     val namedBlur = intArrayOf(7, 4, 0, 0, 0, 0)
+    val select = intArrayOf(8, 5, 0, 0, 0, 0)
     val margin = intArrayOf(2, 0, 64, 0, 0, 0)
     val reveal = intArrayOf(2, 1, 0, 3, 1, 0)
-    val mixed = commands(blur, margin, reveal, focus, reveal, namedBlur)
+    val mixed = commands(blur, margin, reveal, focus, select, reveal, namedBlur)
     check(mixed.blursField(0, 0, 7)) { "dismiss must not restore a blurred page field" }
     check(!mixed.blursField(0, 7, 7)) { "a dialog blur must leave the page restoration intact" }
     check(commands(reveal, blur, focus).blursField(7, 7, 7)) { "a blur may follow a reveal" }
@@ -27,8 +28,8 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
             order.add("reveal ${batch.int}")
             batch.position(batch.position() + 20)
         }
-    }, { id, isBlur -> order.add(if (isBlur) "blur $id" else "focus $id") })
-    requireHybridEquals(listOf("blur 0", "reveal 2", "reveal 2", "focus 7", "reveal 2", "blur 7"), order, "command order")
+    }, { id, kind -> order.add("${listOf("focus", "blur", "select")[kind - 3]} $id") })
+    requireHybridEquals(listOf("blur 0", "reveal 2", "reveal 2", "focus 7", "select 8", "reveal 2", "blur 7"), order, "command order")
     requireHybridEquals(listOf(false, true), finalBatches, "only the last reveal can glide")
     check(!mixed.hasRemaining())
     requireThrows("missing editor") { commands(focus, intArrayOf(0, 3, 0, 0, 0, 0)) }

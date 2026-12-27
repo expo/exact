@@ -1124,8 +1124,8 @@ impl Links {
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     // A test answers it. No native host can yet.
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
-                    "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
+                    "command.scrollIntoView" | "command.selectText" => apple || host == AdmissionHost::AndroidCanvas,
+                    "command.format" | "command.scrollBy" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.openURL" => url_opener(host, apple, preview),

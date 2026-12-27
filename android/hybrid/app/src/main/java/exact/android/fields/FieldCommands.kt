@@ -10,7 +10,7 @@ internal open class FieldCommandHost : DisclosureHost() {
     var focusCommand = 0L
 }
 
-internal fun ExactFieldHost.applyFieldCommand(id: Int, blur: Boolean) {
+internal fun ExactFieldHost.applyFieldCommand(id: Int, blur: Boolean, select: Boolean = false) {
     if (!isSurfaceActive()) return
     val node = scene.nodes[id]
     val binding = if (id == 0) {
@@ -33,6 +33,7 @@ internal fun ExactFieldHost.applyFieldCommand(id: Int, blur: Boolean) {
     if (node == null || node.inert || node.isCovered || node.isDisabled ||
         node.isReadonlyField || !edit.isShown || !edit.requestFocus()
     ) return
+    if (select) edit.selectAll()
     val command = ++focusCommand
     savedFocusByScope.remove(scene.enclosingEntryVisit(id))
     if (edit.showSoftInputOnFocus) edit.postWithWindowFocus {
@@ -51,7 +52,7 @@ internal fun ByteBuffer.blursField(surface: Int, top: Int, field: Int): Boolean 
     }
 
 // Pass each run of reveals, including its insets, to the canvas in authored order.
-internal inline fun ByteBuffer.applyFieldCommands(reveal: (ByteBuffer, Boolean) -> Unit, field: (id: Int, blur: Boolean) -> Unit) {
+internal inline fun ByteBuffer.applyFieldCommands(reveal: (ByteBuffer, Boolean) -> Unit, field: (id: Int, kind: Int) -> Unit) {
     val end = limit()
     var start = position()
     // Only the last reveal may start a glide, even with field commands in between.
@@ -59,7 +60,7 @@ internal inline fun ByteBuffer.applyFieldCommands(reveal: (ByteBuffer, Boolean) 
     while (last >= start && getInt(last + 4) >= 3) last -= 24
     while (start < end) {
         if (getInt(start + 4) >= 3) {
-            field(getInt(start), getInt(start + 4) == 4)
+            field(getInt(start), getInt(start + 4))
             start += 24
         } else {
             position(start)

@@ -1187,9 +1187,10 @@ open class ExactActivity : CaptureActivity() {
                                 if (FIELD_COMMANDS) {
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
-                                    }) { id, blur ->
+                                    }) { id, kind ->
+                                        val blur = kind == 4
                                         val fields = if (sheet) dialogHost.topFields() else fieldHost
-                                        fields?.applyFieldCommand(id, blur)
+                                        fields?.applyFieldCommand(id, blur, select = kind == 5)
                                         if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
                                     }
                                 } else {
