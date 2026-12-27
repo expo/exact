@@ -950,6 +950,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
     internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?) = fieldTouch(event, hit)
     override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
+    internal fun oldPageTakes(event: android.view.MotionEvent) = false
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var passThroughUnclaimedTouches = false
     internal var videoPaint: VideoPaint? = null
@@ -1080,6 +1081,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/DisplayCornerStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/RevealResultsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/DisclosureStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldCommandsStub.kt"))

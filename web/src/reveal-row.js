@@ -21,7 +21,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
     const target=state.next[i].key;
     beginReveal(()=>{
       const at=state.keys.get(target)??-1;
-      if(at<0||!node.isConnected||!node.checkVisibility()||node.closest('[inert]'))return null;
+      if(at<0||!revealShown(node))return null;
       if(offset)return [[port,null,null]];
       const start=offsetAt(at),end=offsetAt(at+1)-port.clientHeight;
       const y=port===node?port.scrollTop/*padded{*/-state.inset/*}else{*//*}padded*/:-rail.getBoundingClientRect().top;

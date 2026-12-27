@@ -213,6 +213,7 @@ final class RevealResultsTest {
         var modal = new RevealResultsTest();
         modal.openSheet();
         modal.run(ticket(1), reveal(SHEET, 4, true));
+        modal.expect(modal.page.framesForTest.size() == 1, "looks that wait: " + modal.page.framesForTest.size());
         modal.answered("1 arrived");
         modal.run(ticket(2), reveal(SHEET, 4, true));
         modal.answered("2 unchanged");

@@ -23,6 +23,7 @@ internal class RevealResults(private val page: ExactCanvasView) {
     }
 
     private val reveals = ArrayList<Reveal>()
+    private val frame = Runnable(::advance)
 
     /**
      * Carries out a reveal. It takes over the scrollers that it moves from the ones before it.
@@ -51,12 +52,18 @@ internal class RevealResults(private val page: ExactCanvasView) {
         }
         reveals.removeAll { it.ticket == ticket }
         // The commands that came with this one end before the first answer.
-        if (reveals.isEmpty()) page.postOnAnimation(::advance)
+        advanceNext()
         reveals.add(Reveal(ticket, canvas, moved, look, to, outcome))
     }
 
+    /** The frames count how long a scroller rests, so each has one look at it. */
+    private fun advanceNext() {
+        page.removeCallbacks(frame)
+        page.postOnAnimation(frame)
+    }
+
     private fun advance() {
-        val root = page.scene.roots.firstOrNull() ?: return page.postOnAnimation(::advance)
+        val root = page.scene.roots.firstOrNull() ?: return advanceNext()
         for (reveal in reveals) if (reveal.outcome == null) {
             val now = reveal.look()
             val places = now.places()
@@ -76,7 +83,7 @@ internal class RevealResults(private val page: ExactCanvasView) {
         }
         val done = reveals.filter { it.outcome != null }
         reveals.removeAll(done)
-        if (reveals.isNotEmpty()) page.postOnAnimation(::advance)
+        if (reveals.isNotEmpty()) advanceNext()
         for (reveal in done) page.commitGesture(root, REVEAL_END, "${reveal.ticket} ${reveal.outcome}")
     }
 

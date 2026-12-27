@@ -130,6 +130,43 @@ component Far:
         box height=900 flex-shrink=0
 `;
 
+// The sheet stays modal while its exit plays.
+const sheets = `keyframes leave:
+  from opacity=1
+  to opacity=0
+component App:
+  state log = ""
+  action ended(name: string, outcome: string):
+    log = \`\${log}\${name} \${outcome}, \`
+  action row:
+    scrollIntoView("rows", "r60", ${smooth}, then=ended("row"))
+  action mark:
+    scrollIntoView("mark", ${smooth}, then=ended("mark"))
+  action inside:
+    scrollIntoView("inside", ${smooth}, then=ended("inside"))
+  action open:
+    showModal("sheet")
+  action closed:
+    close("sheet")
+    scrollIntoView("mark", ${smooth}, then=ended("closed"))
+  view:
+    column:
+${['row', 'mark', 'inside', 'open', 'closed'].map(name => `      button "${name}" press=${name} testId="${name}"\n`).join('')}      text log testId="log"
+      list id="rows" testId="rows" virtualized=true estimated-item-height=40 height="200px":
+        for i in range(80) key=\`r\${i}\`:
+          box height=60
+            text i.toString()
+      scroll testId="box" height=100:
+        box height=900 flex-shrink=0
+        box id="mark" height=40 flex-shrink=0
+        box height=900 flex-shrink=0
+      dialog id="sheet" testId="sheet" aria-label="Sheet" -exact-exit-animation="leave 400ms linear":
+        scroll height=100 width=100:
+          box height=900 flex-shrink=0
+          box id="inside" height=40 flex-shrink=0
+          box height=900 flex-shrink=0
+`;
+
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-reveal-end-'));
 beforeAll(() => {
   writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"dev.exact.test.reveal-end","name":"RevealEnd"},"host":{"web":{}}}');
@@ -229,6 +266,29 @@ test('a target that leaves the page on the way is removed', async () => {
   await moving(page, 'box');
   await press(page, 'unmark');
   await answers(page, 'far removed, mark removed, ');
+  await page.close();
+});
+
+test('a dialog that opens on the way removes the target behind it', async () => {
+  const page = await open(sheets);
+  let said = '';
+  for (const [name, port] of [['row', 'rows'], ['mark', 'box']]) {
+    await press(page, name);
+    await moving(page, port);
+    await press(page, 'open');
+    await answers(page, said += `${name} removed, `);
+    await press(page, name);
+    await answers(page, said += `${name} removed, `);
+    await press(page, 'inside');
+    await answers(page, said += `inside ${name === 'row' ? 'arrived' : 'unchanged'}, `);
+    // The dialog is still there while it leaves, but the page is back.
+    await page.evaluate(() => { document.querySelector('[data-testid="box"]').scrollTop = 0; });
+    await press(page, 'closed');
+    expect(await page.evaluate(() => document.querySelector('dialog').matches(':modal'))).toBe(true);
+    await answers(page, said += 'closed arrived, ');
+    await until(() => page.evaluate(() => !document.querySelector('dialog').open), 'the end of the exit');
+    await page.evaluate(() => { document.querySelector('[data-testid="box"]').scrollTop = 0; });
+  }
   await page.close();
 });
 

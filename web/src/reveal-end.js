@@ -59,9 +59,15 @@ function ownsState(slot,key){
   return false;
 }
 /*}else{*//*}own*/
+// A modal dialog makes the rest of the page inert without an attribute. The one on top has the focus.
+// A dialog that is inert itself is leaving, and covers nothing any more.
+function revealShown(node){
+  const open='dialog:modal:not([inert])',top=document.activeElement?.closest(open),dialogs=top?[top]:[...r.querySelectorAll(open)];
+  return node.isConnected&&node.checkVisibility()&&!node.closest('[inert],dialog:modal')?.matches('[inert]')&&(!dialogs.length||dialogs.some(dialog=>dialog.contains(node)));
+}
 // Where the browser puts each scroller around an element (CSSOM View, "scroll a target into view").
 function revealAims(target,block,inline,offset){
-  if(!target.isConnected||!target.checkVisibility()||target.closest('[inert]'))return null;
+  if(!revealShown(target))return null;
   const aims=[],box=target.getBoundingClientRect(),own=getComputedStyle(target);
   const px=(value,size)=>(parseFloat(value)||0)*(value.endsWith('%')?size/100:1);
   const aligned=(now,size,low,high,align)=>{
