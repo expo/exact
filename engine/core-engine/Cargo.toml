@@ -112,6 +112,7 @@ exact-scene = { path = "../../scene" }
 libm = "=0.2.16"
 
 [dev-dependencies]
+exact-color = { path = "../../color" }
 exact-engine-cost = { path = "../cost" }
 flate2 = "1"
 exact-core-fetch = { path = "../core-fetch" }
