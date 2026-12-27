@@ -646,6 +646,7 @@ object PlainStubParityTest {
         "CompositionStubKt.class",
         "ContextPressStubKt.class",
         "DescriptionStubKt.class",
+        "DialPaintsStubKt.class",
         "DisclosureStubKt.class",
         "ElementActionsStubKt.class",
         "EventStreamsStubKt.class",

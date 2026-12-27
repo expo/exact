@@ -16,6 +16,8 @@ CompositionStubKt.class
 ContextPressStubKt.class
 DeliveryStubKt.class
 DescriptionStubKt.class
+DialPaintsKt.class
+DialPaintsStubKt.class
 DisclosureStubKt.class
 ElementActionsStubKt.class
 EventStreamsStubKt.class
