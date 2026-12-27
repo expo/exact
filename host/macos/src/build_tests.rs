@@ -137,6 +137,7 @@ fn video_controls_require_a_dedicated_development_host() {
 
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
+    let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
@@ -157,6 +158,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&words.replace(reading, ""), &config, true, false),
         (&no_action, &config, false, true),
         (words, &config, true, true),
+        (backdrop, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
     ] {
@@ -178,12 +180,16 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
         for (flag, enabled) in [
+            ("exact_apple_backdrop", source == backdrop),
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel || source == named),
         ] {
             assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
+        }
+        for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
+            assert_eq!(read("Links.swift").contains(code), source == backdrop);
         }
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
         let linked = read("Links.swift").contains("private func macBox(");
@@ -1449,9 +1455,10 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
 
 #[test]
 fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() {
-    let source = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
-    let plan = contract::compile(source).unwrap();
-    for canonical in [false, true] {
+    let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
+    let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
+    for (source, canonical) in [(text, false), (text, true), (&picture, true)] {
+        let plan = contract::compile(source).unwrap();
         let mut config = super::MacosAppConfig::defaults_for("Drawn");
         config.canonical = canonical;
         let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
@@ -1465,11 +1472,12 @@ fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() 
             "canonical-text",
             "exact_tier2_text",
             "exact_typography",
-            "exact_canvas_images",
             "exact_vectors",
         ] {
             assert_eq!(args.contains(flag), canonical, "{flag}: {args}");
         }
+        // Only an app that shows pictures has their rows, with either renderer.
+        assert_eq!(args.contains("exact_canvas_images"), source == picture);
         assert!(!(canonical && selected.worker_engine));
     }
 }

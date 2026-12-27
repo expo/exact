@@ -546,7 +546,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
-| `::backdrop` | Yes | Refused | Refused | Yes | The colour |
+| `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
@@ -567,20 +567,23 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor aria-label="Edit draft":
+      dialog id="editor" class=Editor aria-label="Edit draft" background-color="#ffffff":
         input aria-label="Draft"
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
 
-Android and Linux draw the backdrop of a dialog that `showModal()` or `command="show-modal"` opens:
+On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 
+- iOS draws the backdrop when the dialog has a visible background colour and no sheet detents or explicit grabber.
+- macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
+- On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
 - Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so.
-- An alert on Android and a popover on either host keep the system's look. `exact check` says so at the block.
-- Both read a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
+- Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
+- For a native backdrop, use a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
 
-iOS, macOS and Windows open a dialog over their own dimming, and `exact check` refuses the block there.
+Windows opens a dialog over its own dimming. `exact check windows` refuses this block.
 
 ## Style or press words in a paragraph
 
