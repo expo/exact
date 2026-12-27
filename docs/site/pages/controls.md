@@ -13,6 +13,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
+| Wheel (`select appearance="-exact-wheel"`) | Refused | Yes | Refused | Refused | Refused | Refused |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Stepper (`input type="range" appearance="-exact-stepper"`) | Refused | Yes | Yes | Refused | Refused | Refused |
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
@@ -27,7 +28,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 "Refused" means `exact check` refuses the control. Each host draws these controls where the table says "Yes":
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
-- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
+- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UIPickerView` (wheel), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
 - **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
@@ -417,6 +418,8 @@ component App:
       button "Show business plan" press=add
 ```
 
+On iOS, write `select bind=plan appearance="-exact-wheel" aria-label="Plan":` in the example above to keep the choices visible on a wheel. The wheel centers the option whose value matches `plan`, even when you insert an option above it. Turning the wheel or adjusting it with VoiceOver updates the same binding. Use one line per option and leave out group headings. Omit `appearance` for the menu or when targeting other platforms.
+
 On Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these two hosts, put a button for each choice in a column (`select.options`).
 
 ### Group options under headings
@@ -494,7 +497,7 @@ Give each option its own `value`. Labels can repeat. If the action leaves the st
 
 ### Open a long list of choices as a page
 
-On iOS, a `select` opens a menu. When the choices are too many for a menu, write `navigationPresentation="push"` on the `select`. Its row then opens the choices as a page of the navigation stack, with a checkmark on the current one:
+On iOS, a `select` opens a menu by default. When the choices are too many for a menu, write `navigationPresentation="push"` on the `select`. Its row then opens the choices as a page of the navigation stack, with a checkmark on the current one:
 
 ```contract
 routes nav:

@@ -276,8 +276,10 @@ extension AudioPlayer {
     )
     var events: [(kind: SceneNativeEvent, seconds: Double)] = []
     var (source, rate, position) = ("assets/chapter.wav", Float(1.25), Float(75))
+    var runs: [Double] = []
     report = {
       precondition($2 == source, "a report of \($2) for \(source)")
+      if $0 == .playing { runs.append($1) }
       if $0 != .waiting && $0 != .playing { events.append(($0, $1)) }
     }
     func set(_ flags: UInt32) {
@@ -308,9 +310,11 @@ extension AudioPlayer {
     seek(to: .nan)
     expect([], 60, "no number")
     precondition(player!.rate == 0, "a seek started the player")
+    precondition(runs.isEmpty, "a paused sound runs: \(runs)")
 
     set(0)
     let ticks = next(10).filter { $0.kind == .timeupdate }.map(\.seconds)
+    precondition(runs.count == 1 && about(runs[0], 60), "a start reports once: \(runs)")
     precondition(ticks.count >= 9 && ticks == ticks.sorted() && ticks[0] >= 60 && ticks[8] < 65)
     precondition(player!.rate == 1.25)
     rate = 1.5
@@ -319,6 +323,7 @@ extension AudioPlayer {
     position = 80
     set(0)
     precondition(next(4).contains { about($0.seconds, 80) } && player!.rate == 1.5)
+    precondition(runs.count > 1 && runs.dropFirst().allSatisfy { about($0, 80) }, "a move: \(runs)")
 
     player!.pause()
     expect([.timeupdate, .pause], player!.currentTime().seconds, "a system pause")
