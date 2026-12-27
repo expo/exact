@@ -900,7 +900,8 @@ component NotFound
         if (px(host, '--exact-detail-offset') !== detailOffset) throw Error('host detail offset mismatch');
         const max0 = Number(sepFor('folders').getAttribute('aria-valuemax'));
         const max1 = Number(sepFor('notes').getAttribute('aria-valuemax'));
-        if (max0 !== Math.min(600, 1000 - w1 - 240)) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{Math.min(600, 1000 - w1 - 240)}}`);
+        // The second list gives way to the first, down to its minimum.
+        if (max0 !== 1000 - 200 - 240) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{1000 - 200 - 240}}`);
         if (max1 !== Math.min(600, 1000 - w0 - 240)) throw Error(`sep1 aria-valuemax=${{max1}}, expected ${{Math.min(600, 1000 - w0 - 240)}}`);
 
         // 2. The last measurement excludes 40 px of padding from the host width.

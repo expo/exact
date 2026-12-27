@@ -280,6 +280,32 @@ fn each_visit_to_a_split_keeps_its_own_width() {
     assert_eq!(columns(&mut h), [320, 180, 524]);
 }
 
+/// The web's test of the same name expects these widths too.
+#[test]
+fn a_split_opens_beside_the_pages_already_in_its_column() {
+    let source = VISITS
+        .replace("width=320", "width=320 minPane=200 maxPane=600")
+        .replace(
+            r#"(e.name == "home" && e.id != 0 ? "180" : "none")"#,
+            "\"none\"",
+        )
+        + "      column navigationSplit=\"placeholder\":\n        text \"Nothing\"\n";
+    let mut h = Host::new(&contract::compile(&source).unwrap());
+    h.engine.open("/").unwrap();
+    h.engine.resize(Viewport {
+        width: 1024.,
+        height: 768.,
+        font: 16.,
+    });
+    let mut seen = vec![columns(&mut h)];
+    for target in ["detail-0", "home-1", "detail-2"] {
+        h.apply(&Op::Press(target));
+        seen.push(columns(&mut h));
+    }
+    let (two, three) = (vec![320, 704], vec![320, 320, 384]);
+    assert_eq!(seen, [two.clone(), two, three.clone(), three]);
+}
+
 #[test]
 fn a_second_list_keeps_its_column_when_the_first_one_hides() {
     let source = VISITS.replace(

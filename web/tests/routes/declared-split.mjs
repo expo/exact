@@ -332,6 +332,68 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(errors, []);
   });
 
+  // The panes that paint, from left to right, as [left, width].
+  const columns = page => page.locator('[data-exact-visit],[data-route-split-empty]').evaluateAll(panes => panes
+    .filter(pane => pane.getClientRects().length && getComputedStyle(pane).visibility === 'visible')
+    .map(pane => pane.getBoundingClientRect()).map(box => [box.left, box.width]).sort(([a], [b]) => a - b));
+
+  // The engine's test `a_split_opens_beside_the_pages_already_in_its_column` expects these widths too.
+  regressionTest('split-revisit', 1024, 'opens a split beside the pages already in its column', async (page, url, errors) => {
+    await page.goto(url.href);
+    const two = [[0, 320], [320, 704]], three = [[0, 320], [320, 320], [640, 384]];
+    for (const [press, expected] of [[null, two], ['Detail', two], ['Home', three], ['Detail', three]]) {
+      // Both lists stay on screen, so the last button in the document is the newest.
+      if (press) await page.getByRole('button', { name: press }).last().click();
+      await frames(page);
+      assert.deepEqual(await columns(page), expected, press);
+      assert.deepEqual(await page.getByRole('separator').evaluateAll(all => all.map(sep => parseFloat(sep.style.insetInlineStart))),
+        expected.slice(1).map(([left]) => left), 'each list has a separator at its edge');
+    }
+    assert.deepEqual(errors, []);
+  }, engines);
+
+  // The engine's test `dragging_the_outer_split_can_shrink_the_inner_split_to_its_minimum` expects these widths too.
+  regressionTest('split-dividers', 1000, 'grows the first list until the second has its minimum', async (page, url, errors) => {
+    const first = page.getByRole('separator').first(), second = page.getByRole('separator').nth(1);
+    const check = async (widths, cause) => {
+      await frames(page);
+      assert.deepEqual((await columns(page)).map(([, width]) => width), widths, cause);
+      const sizes = await page.getByRole('separator').evaluateAll(all => all.map(sep =>
+        ['aria-valuenow', 'aria-valuemax'].map(name => Number(sep.getAttribute(name)))));
+      assert.deepEqual(sizes, [[widths[0], 540], [widths[1], Math.min(420, 760 - widths[0])]], cause);
+    };
+    await page.goto(url.href);
+    for (const name of ['Detail', 'Home']) await page.getByRole('button', { name }).click();
+    await check([240, 300, 460], 'the declared widths');
+    await first.press('End');
+    await check([540, 220, 240], 'End');
+    await first.press('Enter');
+    await check([240, 300, 460], 'Enter');
+    const { x, y, width } = await first.boundingBox();
+    await page.mouse.move(x + width / 2, y + 200);
+    await page.mouse.down();
+    for (const [to, widths] of [[500, [500, 260, 240]], [900, [540, 220, 240]], [240, [240, 300, 460]]]) {
+      await page.mouse.move(to, y + 200);
+      await check(widths, `drag to ${to}`);
+    }
+    await page.mouse.up();
+    await second.press('End');
+    await check([240, 420, 340], 'the second list');
+    assert.deepEqual(errors, []);
+  }, engines);
+
+  regressionTest('split-empty-reader', 699, 'reads splitCollapsed from the empty pane', async (page, url, errors) => {
+    await page.goto(url.href);
+    const nothing = page.getByTestId('nothing');
+    for (const width of [699, 700, 699, 900]) {
+      await resizeAndPaint(page, width);
+      assert.equal(await nothing.isVisible(), width >= 700);
+      if (width >= 700) assert.equal(await nothing.textContent(), 'Nothing false');
+      else assert.equal(await page.getByRole('button', { name: 'Book list' }).isVisible(), true);
+    }
+    assert.deepEqual(errors, []);
+  });
+
   regressionTest('split-crowded', 900, 'fits declared columns that are wider than the window', async (page, url, errors) => {
     for (const path of ['/book?cold', '/book']) {
       await page.goto(new URL(path, url).href);
