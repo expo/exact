@@ -413,7 +413,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         if id == local::MAPS_PROVIDER {
             let config = crate::hybrid_verify::app_config(app)?;
             maps::style(&config, &root)?;
-            maps::points(plan, &config)?;
+            maps::points(plan, &config, &root)?;
             continue;
         }
         if !local::app_owned(id) {

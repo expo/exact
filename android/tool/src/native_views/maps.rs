@@ -47,7 +47,7 @@ pub(super) fn sources(
     app: &Path,
 ) -> Result<Vec<(&'static str, Cow<'static, str>)>> {
     let level = Level::of(plan);
-    points(plan, config)?;
+    points(plan, config, app)?;
     let mut style = format!(
         "package {KOTLIN_PACKAGE}\n\ninternal const val STYLE = {}\n",
         protocol::literal(&style(config, app)?)?
@@ -75,7 +75,11 @@ const CLOSED: &str = "internal class MapSurface(";
 const OPEN: &str = "internal open class MapMarkers(";
 
 /// The files of points that the map names. The app takes them with it only if `app.json` lists them.
-pub(super) fn points(plan: &exact_plan::Plan, config: &serde_json::Value) -> Result<()> {
+pub(super) fn points(
+    plan: &exact_plan::Plan,
+    config: &serde_json::Value,
+    app: &Path,
+) -> Result<()> {
     if !Level::of(plan).has_points() {
         return Ok(());
     }
@@ -94,10 +98,24 @@ pub(super) fn points(plan: &exact_plan::Plan, config: &serde_json::Value) -> Res
         .nodes
         .iter()
         .filter(|&node| strings(node, PropId::NativeViewModuleName).any(|name| Some(name) == tag));
-    for name in maps.flat_map(|node| strings(node, PropId::NativeViewProps)) {
+    let is_data = |name: &str| {
         let file = Path::new(name).extension().and_then(|ext| ext.to_str());
-        if name.starts_with("assets/") && matches!(file, Some("geojson" | "json")) {
+        name.starts_with("assets/") && matches!(file, Some("geojson" | "json"))
+    };
+    for node in maps {
+        for name in strings(node, PropId::NativeViewProps).filter(|name| is_data(name)) {
             packed(config, name)?;
+        }
+        let props = node.bindings.iter();
+        let props = props.filter(|&id| plan.binding(id).is_prop(PropId::NativeViewProps));
+        let paths = props.flat_map(|id| exact_core_link::record_texts(plan, id, "src"));
+        for (name, certain) in paths.filter(|(name, _)| is_data(name)) {
+            let exists = app.join(&name).is_file();
+            // A condition can rule the others out.
+            if certain || exists {
+                packed(config, &name)?;
+                reject_if!(!exists => "The app has no file {name:?}, which a map-points can name. Add it, or change the `src`.");
+            }
         }
     }
     Ok(())
