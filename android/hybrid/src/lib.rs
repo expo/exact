@@ -28,7 +28,7 @@ mod backdrop_blur;
 #[cfg(all(exact_native, exact_context_events))]
 mod context;
 mod core_engine;
-#[cfg(any(not(exact_core_product), exact_clock))]
+#[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
 pub mod deadlines;
 mod delta;
 #[cfg(all(exact_native, exact_dialogs))]
@@ -115,7 +115,7 @@ pub use sources::{
 
 #[cfg(not(exact_core_product))]
 pub use core_engine::check_colour_boot_admission;
-#[cfg(any(not(exact_core_product), exact_clock))]
+#[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
 pub use deadlines::{ScheduledDeadline, WakeOutcome};
 pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
@@ -290,7 +290,7 @@ pub struct Session {
     pub(crate) snapshot_selected_orders: Option<core::ops::Range<u32>>,
     #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
     pub(crate) snapshot_back_guarded: bool,
-    #[cfg(any(not(exact_core_product), exact_clock))]
+    #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
     pub(crate) deadline: deadlines::DeadlineState,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub(crate) wall_clock: exact_core_plan::host_facts::HostFacts,
@@ -552,7 +552,7 @@ impl Session {
         let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
         #[cfg(all(exact_native, exact_hrefs))]
         let snapshot_auth_epoch = engine.seen_auth_epoch();
-        #[cfg(any(not(exact_core_product), exact_clock))]
+        #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
         let deadline = {
             let mut d = deadlines::DeadlineState::default();
             let clock = std::rc::Rc::clone(&d.clock);
@@ -631,7 +631,7 @@ impl Session {
             snapshot_selected_orders: None,
             #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
             snapshot_back_guarded: false,
-            #[cfg(any(not(exact_core_product), exact_clock))]
+            #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
             deadline,
             #[cfg(any(exact_wall_clock, not(exact_core_product)))]
             wall_clock,
