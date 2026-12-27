@@ -19,7 +19,7 @@ pub(super) fn event_args(
             0
         }
         #[cfg(exact_geometry_observers)]
-        Resize | Intersect => remaining,
+        Resize | Intersect | Truncationchange => remaining,
         Input | Change | Selectionchange | Compositionstart | Compositionend | Dblclick | Hover => {
             remaining
         }

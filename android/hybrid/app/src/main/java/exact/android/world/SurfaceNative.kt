@@ -14,12 +14,3 @@ internal object SurfaceNative {
         nowMs: Long,
     ): Boolean
 }
-
-abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(context) {
-    /** Whether the picture of an app's own surface fills the window behind this canvas. */
-    var isOverSurface = false
-        set(value) {
-            field = value
-            invalidate()
-        }
-}
