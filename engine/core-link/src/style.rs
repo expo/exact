@@ -18,6 +18,9 @@ use exact_plan::{BindingsRow, Plan, Value};
 
 #[path = "box_values.rs"]
 mod box_values;
+#[cfg(exact_dials)]
+#[path = "style_dials.rs"]
+pub(crate) mod dials;
 #[path = "math.rs"]
 pub mod math;
 #[cfg(exact_theme_modes)]
@@ -137,6 +140,10 @@ pub(crate) fn parse_with_roles_and_themes(
     // The setter reads a metric's name in the process's column, whoever wrote the row.
     if value.as_str().and_then(metrics::sheet).is_some() {
         return None;
+    }
+    #[cfg(exact_dials)]
+    if let Some(ink) = dials::ink(plan, binding, value, allow_roles) {
+        return Some((ink, Vec::new()));
     }
     // Reject any fallback to the process scale. The column reader substitutes
     // lengths before the setter runs.
@@ -361,6 +368,10 @@ pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p s
 
 /// Whether a token's text is a colour of its own, which no tint around it decides.
 pub(crate) fn own_colour(css: &str) -> bool {
+    #[cfg(exact_dials)]
+    if exact_color::dial::follows(css) {
+        return true;
+    }
     exact_kernel_style::Color::parse(css).is_some()
         || matches!(
             ColorValue::parse_light_dark(css),
@@ -1177,7 +1188,11 @@ thread_local! {
 }
 
 /// The theme as `tuple` of the design's modes has it. The first is the default.
-fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::theme::Table {
+fn plan_theme_table(
+    plan: &Plan,
+    tuple: usize,
+    #[cfg_attr(not(exact_dials), allow(unused_variables))] read: theme_batch::Read,
+) -> exact_kernel_style::style::theme::Table {
     #[cfg(test)]
     THEME_BUILDS.set(THEME_BUILDS.get() + 1);
     use exact_kernel_style::style::theme::{self, Kind};
@@ -1188,7 +1203,8 @@ fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::the
         stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
     };
     let mut entries = Vec::new();
-    for row in &plan.theme {
+    #[cfg_attr(not(exact_dials), allow(unused_variables))]
+    for (index, row) in plan.theme.iter().enumerate() {
         let Some(kind) = Kind::of(row.kind) else {
             continue;
         };
@@ -1205,6 +1221,10 @@ fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::the
         let value = match kind {
             Kind::Type | Kind::Family => {
                 typeface::entry(kind, raw, stack).map_or(Cow::Borrowed(raw), Cow::Owned)
+            }
+            #[cfg(exact_dials)]
+            Kind::Color => {
+                dials::read(plan, index, raw, read).map_or(Cow::Borrowed(raw), Cow::Owned)
             }
             _ => Cow::Borrowed(raw),
         };
