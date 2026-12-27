@@ -117,7 +117,7 @@ impl Lowerer<'_> {
         // attribute of the same name replaces the style's (LLP 1017 P6).
         // @ref LLP 1084 D7 — a grouped list's sheet, under its classes.
         let (mut button_context, mut separated, mut acting, mut shadow_part) =
-            (None, false, None, None);
+            (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
         if attrs
             .iter()
@@ -253,7 +253,7 @@ impl Lowerer<'_> {
         }
         // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
         // native button row is the platform's control, under none.
-        let separated = separated && !native_button;
+        let separated = separated.filter(|_| !native_button);
         let sheet_len = sheet.len();
         let class_len = expanded.as_ref().map_or(0, Vec::len) + sheet_len;
         let expanded = match &mut expanded {
@@ -565,6 +565,7 @@ impl Lowerer<'_> {
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),
                         cx: Some(&self.cx),
+                        follow: grouped::Follow::Never,
                     },
                     &self.declaration_arms,
                 )?);
@@ -823,8 +824,8 @@ impl Lowerer<'_> {
                 IMPLIED,
             ));
         }
-        if separated {
-            let on = self.b.constant(&Value::Bool(true));
+        if let Some(row) = separated {
+            let on = self.b.constant(&Value::Bool(row));
             bindings.push(prop_row(
                 exact_kernel_style::PropId::GroupedRowSeparator,
                 on,
