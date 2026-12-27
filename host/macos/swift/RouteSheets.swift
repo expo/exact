@@ -143,15 +143,56 @@ final class AppRouteSheets {
     }
   }
 
+  // AppKit keeps the closing sheet in the input path until its completion runs.
+  @MainActor func holdFocus(_ host: SessionView, _ id: UInt32, selectAll: Bool) -> Bool {
+    guard let ending, let presenter = ending.presenter, host.views[id]?.window === presenter,
+      let node = host.snapshot?.node(id)
+    else { return false }
+    ending.request = (id, node.generation, selectAll)
+    ending.responder = presenter.firstResponder
+    return true
+  }
+
+  @MainActor func holdSelection(_ id: UInt32, _ apply: @escaping (SessionView, Bool) -> Void)
+    -> Bool
+  {
+    guard let ending, ending.request?.id == id else { return false }
+    ending.selections.append { host, focused in apply(host, focused == id) }
+    return true
+  }
+
   @MainActor func ended(_ sheet: MacRouteSheet, _ host: SessionView) {
     guard ending === sheet, windows.last === sheet, !host.retired else { return }
     let previous = host.pointerRoot
     windows.removeLast()
     host.movePointerTracking(from: previous)
     ending = nil
+    var focused: UInt32?
+    defer { for apply in sheet.selections { apply(host, focused) } }
+    let presenter = sheet.presenter
+    let current = presenter?.firstResponder
+    let moved =
+      current !== sheet.responder && current !== sheet.previous && current !== presenter
+      && current !== host
     settle(host)
-    if !transitioning, let presenter = sheet.presenter, macInputWindow(host) === presenter,
-      let previous = sheet.previous, previous.window === presenter,
+    guard !transitioning, let presenter, macInputWindow(host) === presenter, !moved else { return }
+    if let request = sheet.request,
+      host.snapshot?.node(request.id)?.generation == request.generation,
+      host.views[request.id]?.window === presenter
+    {
+      let accepted: Bool
+      if request.selectAll {
+        selectMacFieldText(host, request.id)
+        accepted = host.activeFocusedMacNodeId() == request.id
+      } else {
+        accepted = host.focusMacNodeById(request.id, notifyEngine: true)
+      }
+      if accepted {
+        focused = request.id
+        return
+      }
+    }
+    if let previous = sheet.previous, previous.window === presenter,
       !previous.isHiddenOrHasHiddenAncestor, presenter.firstResponder !== previous
     {
       presenter.makeFirstResponder(previous)
@@ -182,6 +223,9 @@ final class MacRouteSheet: NSWindow {
   fileprivate var measuring = false
   private(set) weak var presenter: NSWindow?
   fileprivate(set) weak var previous: NSView?
+  fileprivate weak var responder: NSResponder?
+  fileprivate var request: (id: UInt32, generation: UInt32, selectAll: Bool)?
+  fileprivate var selections: [(SessionView, UInt32?) -> Void] = []
   var route: UInt32? { pages.last?.node }
   private(set) var pushed = false
 

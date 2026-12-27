@@ -207,3 +207,16 @@ fn headings_and_descriptions() {
         );
     }
 }
+
+#[test]
+#[ignore = "sends keys to the editor in a route sheet and to its presenter on return"]
+fn sheet_return() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SheetReturn",
+            include_str!("sheet-return.contract"),
+            include_str!("SheetReturn.swift"),
+        );
+    }
+}

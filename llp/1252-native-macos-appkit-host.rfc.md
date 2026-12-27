@@ -985,8 +985,12 @@ can dispatch its toolbar actions. Route cancellation through Back. A
 nested dialog belongs to its presenting window. In background mode,
 position its overlay in the same content view. Wait for its native
 dismissal before closing or replacing the presenter, even if the same
-revision removed both from the scene. On return, restore the
-previous responder only if its window is exposed and still owns it.
+revision removed both from the scene. When an action dismisses a sheet
+and requests focus in its presenter, wait for dismissal before applying
+focus and the requested selection. Check the target's generation and
+eligibility again. Otherwise restore the previous responder if its
+window is exposed and still owns it. A later focus change takes precedence
+over either choice.
 
 When a live inspector changes windows, keep its text view with the
 page. For a single-line field, end the edit in the source window before
@@ -996,7 +1000,8 @@ selection (LLP 1263.001 D1). An ordinary sheet keeps its return target.
 A sheet has its own responder chain. Let the focused control handle
 the key first. Pass remaining keys from the foreground sheet to the
 session's key dispatcher. Ignore keys from a covered or closing sheet.
-A focused editor can handle Escape to blur. An unhandled Escape
+An enabled app menu command for Shift-Command-V takes precedence over
+the editor's plain paste. A focused editor can handle Escape to blur. An unhandled Escape
 cancels the topmost dialog or, if none is open, invokes Back.
 
 Keep a sheet's Tab cycle inside its pane. Use the same rank and
