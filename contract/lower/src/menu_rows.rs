@@ -347,6 +347,19 @@ pub(crate) fn interest(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>,
     Ok(first)
 }
 
+fn indicator_condition(expr: &Expr) -> Option<(&str, bool)> {
+    let (name, negated) = match expr {
+        Expr::Unary(contract_syntax::UnOp::Not, inner, _) => (inner.as_ref(), true),
+        other => (other, false),
+    };
+    match name {
+        Expr::Ident(name, _) => Some((name, negated)),
+        // Inlining a component can substitute a literal for its boolean prop.
+        Expr::Bool(value, _) => Some((if *value { "true" } else { "false" }, negated)),
+        _ => None,
+    }
+}
+
 pub(super) const INDICATOR: &str = "-exact-menu-indicator";
 
 impl crate::Lowerer<'_> {
@@ -364,10 +377,7 @@ impl crate::Lowerer<'_> {
             message: format!("`{INDICATOR}` {reason}"),
             span,
         };
-        if !matches!(
-            self.cx.named_host.or(self.cx.shortcut_platform),
-            None | Some("ios" | "macos")
-        ) {
+        if !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos")) {
             return Err(refuse("requires iOS or macOS. Omit it on this host."));
         }
         let menu = opens(attrs).is_some_and(|id| {
@@ -395,6 +405,11 @@ impl crate::Lowerer<'_> {
         {
             return Err(refuse("needs a native button whose popovertarget opens a popover with role=\"menu\". Omit the indicator on other buttons."));
         }
+        if literal(attrs, "flex-direction") == Some("column") {
+            return Err(refuse(
+                r#"needs a horizontal button. Remove flex-direction="column"."#,
+            ));
+        }
         let visible = |e: &Expr| match e {
             Expr::Str(s, _) if s == "visible" => Ok(true),
             Expr::Str(s, _) if matches!(s.as_str(), "automatic" | "hidden") => Ok(false),
@@ -406,6 +421,14 @@ impl crate::Lowerer<'_> {
             Expr::Ternary(cond, t, f, _) => (Some(cond.as_ref()), visible(t)?, visible(f)?),
             value => (None, visible(value)?, false),
         };
+        if let Some(cond) = condition {
+            if indicator_condition(cond).is_none() {
+                return Err(refuse("does not accept compound conditions. Derive a boolean and use its name or its negation."));
+            }
+            if yes != no && has(attrs, "-exact-sizing-titles") {
+                return Err(refuse("changes the button's symbol. Remove `-exact-sizing-titles` or use a fixed indicator."));
+            }
+        }
         if !yes && !no {
             return Ok(None);
         }
@@ -439,8 +462,15 @@ impl crate::Lowerer<'_> {
                 ..
             }] = face.as_mut_slice()
             {
-                if matches!((cond, branch), (Expr::Ident(x,_),Expr::Ident(y,_)) if x == y) {
-                    let shown = if yes { then } else { otherwise };
+                if let Some(((_, invert), (_, reversed))) = indicator_condition(cond)
+                    .zip(indicator_condition(branch))
+                    .filter(|((x, _), (y, _))| x == y)
+                {
+                    let shown = if yes ^ invert ^ reversed {
+                        then
+                    } else {
+                        otherwise
+                    };
                     check(shown)?;
                     shown.push(arrow);
                     return Ok(Some(face));

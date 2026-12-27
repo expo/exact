@@ -396,7 +396,9 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On iOS and macOS, set `-exact-menu-indicator="visible"` on a native page button that opens a `role="menu"` popover by its literal ID. A chevron follows the title and takes the button's one symbol slot. With `"hidden"` the chevron takes no space. Omit the attribute or use `"automatic"` for the platform default.
 
-To switch to an icon in a narrow row, use the same boolean for the indicator and the button's content. Give the button a name that works at either width.
+Keep the button horizontal. On iOS, `exact check` refuses a pull-down opener with its own `press` action. Put the action on the menu item instead.
+
+To switch to an icon in a narrow row, use the same boolean for the indicator and the button's content. You can negate the name with `!`. For a compound condition, derive a boolean first. Omit `-exact-sizing-titles` when the symbol changes. Give the button a name that works at either width.
 
 ```contract
 button aria-label="Group by" popovertarget="choices" -exact-menu-indicator=(compact ? "hidden" : "visible"):
