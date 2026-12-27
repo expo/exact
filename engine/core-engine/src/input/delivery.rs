@@ -112,6 +112,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         result: Result<Vec<SlotsId>, exact_core_plan::ActionError>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        let authored = self.authored_test();
         let session = self.session.as_mut().expect("mounted target");
         let changed = match result {
             Ok(changed) => changed,
@@ -121,6 +122,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 exact_core_plan::EventError::MissingHandler(EventKind::Message),
             )) => return Verdict::Accepted,
             Err(error) => {
+                // As on the web, an event that nobody listens to does nothing.
+                use exact_core_plan::{ActionError, EventError};
+                let unheard = matches!(error, ActionError::Event(EventError::MissingHandler(_)));
                 self.log.refused.push((
                     self.log.next_index(),
                     refusal::Reason::Action(ActionRefusal::new(
@@ -129,7 +133,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         false,
                     )),
                 ));
-                return Verdict::CommitRefused;
+                return match unheard && !authored {
+                    true => Verdict::Dropped,
+                    false => Verdict::CommitRefused,
+                };
             }
         };
         let offset_only =

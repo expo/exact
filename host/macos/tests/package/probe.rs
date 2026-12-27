@@ -1017,6 +1017,7 @@ component Second:
   view:
     column height="100%":
       Page(name="second")
+      button "Silent" testId="silent"
 
 component Page(name: string):
   state presses = 0
@@ -1040,7 +1041,9 @@ component Page(name: string):
     let cache = workspace_root().join("target/macos-probe-tabs");
     let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
     let adds: String = (0..6).map(|n| format!("press:add-{n};")).collect();
-    let steps = format!("press:tab-second;{adds}type:who:Ada;scroll:main:300;scroll-settle:main");
+    let steps = format!(
+        "press:tab-second;press:silent;{adds}type:who:Ada;scroll:main:300;scroll-settle:main"
+    );
     let hidden = [
         "press:only",
         "hover:only",
