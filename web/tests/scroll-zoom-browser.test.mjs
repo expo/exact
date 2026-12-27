@@ -136,6 +136,31 @@ test('Control with the wheel zooms about the pointer, up to the maximum', () => 
   expect(await frame(page)).toEqual(rest);
 }));
 
+test('zooming away from a clamped edge starts at the edge', () => open('live', async page => {
+  expect(await page.evaluate(() => {
+    wheel('box', 0, 0, -25);
+    wheel('box', 0, 0, -25);
+    // The zoom out asks for -0.44 pixels on both axes. The port stops at zero.
+    wheel('box', 2, 2, 25);
+    wheel('box', 2, 2, -25);
+    const box = document.querySelector('[data-testid=box]');
+    return [box.scrollLeft, box.scrollTop];
+  })).toEqual([1, 1]);
+}));
+
+test('a resize ends the fractional wheel movement', () => open('live', async page => {
+  expect(await page.evaluate(async () => {
+    const box = document.querySelector('[data-testid=box]');
+    box.firstElementChild.style.objectFit = 'fill';
+    wheel('box', 1, 0, -25);
+    box.style.height = '240px';
+    await window.settle();
+    // Each tick alone moves less than half a pixel horizontally.
+    wheel('box', 1, 0, -25);
+    return box.scrollLeft;
+  })).toBe(0);
+}));
+
 test('a pinch keeps the content under the fingers', () => open('live', async page => {
   const fingers = (name, ...points) => page.evaluate(args => window.fingers(...args), ['box', name, points]);
   await fingers('touchstart', [100, 100]);
