@@ -323,12 +323,16 @@ const named = virtual => `component App:
 `;
 for (const [name, virtual] of [['every-row', 'scroll-snap-type="y mandatory"'], ['window', '']])
   published(`an element of the app named windowLists hides no list (${name})`, `named-${name}`, named(virtual), '/',
-    async page => {
+    async (page, mode) => {
       expect(await page.locator('[data-k=window-rail]').count()).toBe(name === 'window' ? 1 : 0);
       await page.waitForFunction(() => document.querySelector('[data-testid=shown]').textContent === 'true');
       await press(page, 'Reveal');
       await press(page, 'Look');
       await page.waitForFunction(() => document.querySelector('[data-testid=read]').textContent === '1200 2400');
+      if (mode === 'development') expect(await page.evaluate(() => {
+        const host = document.body.sessionHost;
+        return host.revealRow(document.querySelector('#feed'), '30');
+      })).toEqual(name === 'window' ? true : expect.stringContaining('no virtualized list'));
     });
 
 test('a command in a mount without a shadow root finds the elements of that mount', async () => {
@@ -347,6 +351,10 @@ component App:
     scrollIntoView("tail", block="start")
   action enter:
     focus("tail")
+  action ask:
+    showModal("confirm")
+  action dismiss:
+    close("confirm")
   view:
     column:
       button "By" press=by
@@ -364,6 +372,9 @@ component App:
         column:
           view height=300
           button "End" id="tail"
+      button "Ask" press=ask
+      dialog id="confirm" testId="confirm" aria-label="Confirm":
+        button "Dismiss" press=dismiss
 `;
   for (const flags of [['--embed'], ['--embed', '--dev']]) {
     const {site} = publish('mounts', source, ...flags);
@@ -394,6 +405,11 @@ component App:
       await press(second, 'Enter');
       expect(await page.evaluate(() => document.querySelector('#b').contains(document.activeElement)
         && document.activeElement.textContent)).toBe('End');
+      const open = () => page.getByTestId('confirm').evaluateAll(all => all.map(dialog => dialog.open));
+      await press(second, 'Ask');
+      expect(await open()).toEqual([false, true]);
+      await press(second, 'Dismiss');
+      expect(await open()).toEqual([false, false]);
       const first = page.locator('#a');
       expect(await text(first, 'seen')).toBe('0,1,2');
       for (const id of ['feed', 'box']) expect(await first.getByTestId(id).evaluate(node => node.scrollTop), id).toBe(0);

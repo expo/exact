@@ -108,13 +108,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let entries = self.geometry_samples().filter(|_| DATA);
         let entries = entries.into_iter().flat_map(|samples| &samples.entries);
         entries.filter_map(|(index, entry)| {
-            let key = entry.reading.visible.as_ref()?.first()?;
-            let (list, _, kind) = visible_rows(&self.plan, &self.plan.resources[*index])?;
-            let fits = match kind {
+            // An unchanged answer leaves the old reading in place, so this asks the mounted rows.
+            let list = self.list(entry.rows.as_ref().and(entry.target)?)?;
+            let (id, _, kind) = visible_rows(&self.plan, &self.plan.resources[*index])?;
+            let fits = list.mounted_keys().all(|key| match kind {
                 "string" => key.as_str().is_some(),
                 _ => key.as_number().is_some(),
-            };
-            (!fits).then(|| visible_keys_mismatch(list, kind))
+            });
+            (!fits).then(|| visible_keys_mismatch(id, kind))
         })
     }
 

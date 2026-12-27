@@ -316,41 +316,86 @@ component App:
     );
     assert_eq!(app.shown(), "|");
     #[cfg(exact_android_diagnostics)]
-    eprintln!("before swap");
+    eprintln!("before input");
     for _ in 0..2 {
         assert_eq!(app.press("swap"), "w0,w1,w2|0,1,2");
         assert_eq!(app.press("swap"), "|");
     }
 }
 
-/// The host writes its development log to stderr off device. Capture just this session.
-#[cfg(all(exact_android_diagnostics, not(target_os = "android")))]
+/// A list that takes the id before its rows arrive shows no keys before or after.
 #[test]
-fn visible_keys_warnings_arrive_together_and_only_once() {
+fn a_computed_id_checks_the_rows_that_arrive_later() {
+    let mut app = App::source(
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  state name = "counts"
+  state words = range(0).map(n => `w${n}`)
+  resource counts = exactGeometry("counts", threshold=0.5) as shape Seen
+  derive shown = match counts.scroll { case some(p) => `${p.visibleKeys.length}`, case none => "none" }
+  action fill:
+    words = range(60).map(n => `w${n}`)
+  view:
+    main width=390 height="100%":
+      text shown testId="status" height=20
+      button "Fill" press=fill testId="fill" height=20
+      list id=name virtualized=true height=120 estimated-item-height=40:
+        for w in words key=w:
+          row height=40 width=200:
+            text w
+"#,
+    );
+    assert_eq!(app.shown(), "0");
+    #[cfg(exact_android_diagnostics)]
+    eprintln!("before input");
+    assert_eq!(app.press("fill"), "0");
+}
+
+/// The warnings that a test of this file logs before and after its first input. The host writes its
+/// development log to stderr off device, so the test runs in a process of its own.
+#[cfg(all(exact_android_diagnostics, not(target_os = "android")))]
+fn warnings(test: &str) -> [Vec<String>; 2] {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "visible_keys::computed_ids_check_both_key_types",
-            "--nocapture",
-        ])
+        .args(["--exact", &format!("visible_keys::{test}"), "--nocapture"])
         .output()
         .unwrap();
     let log = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{log}");
-    let (first, later) = log.split_once("before swap").unwrap();
-    let mut warnings: Vec<_> = first
-        .lines()
-        .filter(|line| line.starts_with("`visibleKeys`"))
-        .collect();
-    warnings.sort_unstable();
+    let (first, later) = log.split_once("before input").unwrap();
+    [first, later].map(|part| {
+        let lines = part
+            .lines()
+            .filter(|line| line.starts_with("`visibleKeys`"));
+        let mut lines: Vec<_> = lines.map(String::from).collect();
+        lines.sort_unstable();
+        lines
+    })
+}
+
+#[cfg(all(exact_android_diagnostics, not(target_os = "android")))]
+#[test]
+fn visible_keys_warnings_arrive_together_and_only_once() {
+    let [first, later] = warnings("computed_ids_check_both_key_types");
     assert_eq!(
-        warnings,
+        first,
         [
             exact_core_plan::visible_keys_mismatch("counts", "number"),
             exact_core_plan::visible_keys_mismatch("names", "string"),
         ]
     );
-    assert!(!later.contains("`visibleKeys`"), "{later}");
+    assert!(later.is_empty(), "{later:?}");
+}
+
+#[cfg(all(exact_android_diagnostics, not(target_os = "android")))]
+#[test]
+fn rows_that_arrive_later_are_warned_about() {
+    let [first, later] = warnings("a_computed_id_checks_the_rows_that_arrive_later");
+    assert!(first.is_empty(), "{first:?}");
+    assert_eq!(
+        later,
+        [exact_core_plan::visible_keys_mismatch("counts", "number")]
+    );
 }
 
 /// Drag as the canvas does: an offset inside the last interval is not reported.
