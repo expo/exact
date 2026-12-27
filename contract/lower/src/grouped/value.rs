@@ -174,11 +174,14 @@ pub(super) fn label(parts: &mut Vec<Node>, class: ClassRows<'_>, span: Span) {
         n("flex-grow", 1., span),
         n("min-width", 0., span),
     ];
-    // A clamped definition yields space to the whole label.
+    // The wrapping box measures the whole label against the value.
     let mut title = super::title::starts_line(&title);
     if let Node::Element { attrs: rows, .. } = &mut title {
         rows.retain(|a| {
-            if matches!(a.name.strip_prefix(MARK), Some("flex-shrink" | "max-width")) {
+            if matches!(
+                a.name.strip_prefix(MARK),
+                Some("flex-basis" | "flex-shrink" | "max-width")
+            ) {
                 attrs.push(a.clone());
                 false
             } else {
