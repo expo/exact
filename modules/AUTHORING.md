@@ -690,6 +690,7 @@ arguments:
 | `args` | A list of texts. The program gets each one as it is. |
 | `cwd` | The absolute path of the folder to run in. Without it, the program runs in the home folder. |
 | `env` | `"minimal"` or `"login"`. Without it, `"minimal"`. |
+| `input` | For `start` alone: a name of your choice for the program's standard input, so that the page can write to it. Without it, the input is empty. |
 
 `"minimal"` passes on `HOME`, `USER`, `LANG` and `TMPDIR`, with the system's own
 folders in `PATH`. A tool that the person installed under the home folder is
@@ -719,8 +720,49 @@ group of its own goes on.
 computed one fails when the call runs. Granting a program that runs others, such
 as `sh`, `env` or `node`, grants those too.
 
-The program has no terminal and an empty input. Other hosts refuse the module by
-name. On macOS, start the program from Swift in a module of your own, with
+To write to a program that runs, give `start` an `input` and send texts to that
+name. This page keeps the calculator `bc` open, with `"process.run bc"` in
+`grants`:
+
+```contract
+use start, writeInput, closeInput, ProcessLine from "local/process"
+
+component App:
+  state sum = "6 * 7"
+  mutation written as shape bool parallel
+  resource line = start(command="bc", args=[], input="sums") as shape ProcessLine
+  action type(text: string):
+    sum = text
+  action ask:
+    send written = writeInput(command="bc", input="sums", text=sum + "\n")
+  action finish:
+    closeInput(command="bc", input="sums")
+  view:
+    column:
+      input value=sum input=type aria-label="Sum"
+      button "Work out" press=ask
+      button "Finish" press=finish
+      if current(line):
+        text (line.stream == "exit" ? `Ended with ${line.text}` : line.text)
+      if failed(written):
+        text "bc did not take the sum"
+```
+
+`writeInput` passes the text on as it is, so end a line with `\n`. It answers
+`true` once the program's pipe has taken the whole text, and waits while the
+program does not read. `closeInput` ends the input, as Ctrl+D does in a terminal.
+Both take the `command` of the `start` that they belong to, because the grant is
+compared with every call. They take effect in the order in which the page sends
+them.
+
+`writeInput` fails if no `start` gave the program an input of that name, if the
+input has ended, or if the program has. Closing the resource frees a write that
+waits. So does cancelling the write, but the program can have a part of the text
+by then. Two programs that run at the same time need two names. A mutation with
+`parallel`, as above, lets each write finish when the page sends the next one.
+
+The program has no terminal, and some programs then hold their output back until
+they end. Other hosts refuse the module by name. On macOS, start the program from Swift in a module of your own, with
 [`Process`](https://developer.apple.com/documentation/foundation/process).
 
 ## Highlight the spoken text

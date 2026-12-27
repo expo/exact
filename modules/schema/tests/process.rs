@@ -83,7 +83,24 @@ mod api {
         pub env: Option<String>,
     }
 
-    pub type StartArgs = RunArgs;
+    pub struct StartArgs {
+        pub command: String,
+        pub args: Vec<String>,
+        pub cwd: Option<String>,
+        pub env: Option<String>,
+        pub input: Option<String>,
+    }
+
+    pub struct WriteInputArgs {
+        pub command: String,
+        pub input: String,
+        pub text: String,
+    }
+
+    pub struct CloseInputArgs {
+        pub command: String,
+        pub input: String,
+    }
 
     #[derive(Clone, Debug)]
     pub struct ProcessResult {
@@ -111,6 +128,12 @@ mod api {
         }
     }
 
+    impl From<bool> for Json {
+        fn from(_: bool) -> Self {
+            Json::Done
+        }
+    }
+
     impl From<()> for Json {
         fn from(_: ()) -> Self {
             Json::Done
@@ -119,6 +142,8 @@ mod api {
 
     pub trait Operations {
         fn run(&mut self, context: &Context, args: RunArgs) -> Result<ProcessResult, String>;
+        fn write_input(&mut self, context: &Context, args: WriteInputArgs) -> Result<bool, String>;
+        fn close_input(&mut self, context: &Context, args: CloseInputArgs) -> Result<(), String>;
         fn start(
             &mut self,
             context: &Context,
@@ -128,7 +153,7 @@ mod api {
     }
 }
 
-use api::{Context, Operations, RunArgs};
+use api::{CloseInputArgs, Context, Operations, RunArgs, StartArgs, WriteInputArgs};
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -181,6 +206,23 @@ fn run(provider: &mut Provider, args: RunArgs) -> Result<api::ProcessResult, Str
     Call::new(|context| provider.run(context, args)).result()
 }
 
+fn write(provider: &mut Provider, text: &str) -> Call {
+    let args = WriteInputArgs {
+        command: "sh".into(),
+        input: "lines".into(),
+        text: text.into(),
+    };
+    Call::new(|context| provider.write_input(context, args))
+}
+
+fn close(provider: &mut Provider) -> Call {
+    let args = CloseInputArgs {
+        command: "sh".into(),
+        input: "lines".into(),
+    };
+    Call::new(|context| provider.close_input(context, args))
+}
+
 /// Polls, because neither a process nor a file that a script writes tells this one.
 fn until(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + LIMIT;
@@ -224,11 +266,21 @@ impl Drop for Output {
 
 impl Page {
     fn open(provider: &mut Provider, args: RunArgs) -> Self {
+        Self::start(provider, args, None).unwrap()
+    }
+
+    fn start(provider: &mut Provider, args: RunArgs, input: Option<&str>) -> Result<Self, String> {
         let line = Arc::new(stream::Line::new(64, true));
         let sender = stream::Sender::new(Arc::new(Output(line.clone())));
+        let args = StartArgs {
+            command: args.command,
+            args: args.args,
+            cwd: args.cwd,
+            env: args.env,
+            input: input.map(str::to_owned),
+        };
         let call = Call::new(|context| provider.start(context, args, sender));
-        call.answer().unwrap();
-        Self(line)
+        call.answer().map(|_| Self(line))
     }
 
     fn line(&self) -> Option<Text> {
@@ -337,6 +389,95 @@ fn a_slow_command_lets_the_next_call_run() {
     let slow = slow.result().unwrap();
     let said = (slow.code, &*slow.stdout, &*slow.stderr);
     assert_eq!(said, (3., "out\n", "err\n"));
+}
+
+#[test]
+fn a_command_reads_what_the_page_writes_until_the_page_ends_it() {
+    let script = "echo ready; while read -r line; do echo \"got $line\"; done; echo over; exit 5";
+    let script = asks("sh", &["-c", script], None);
+    let mut provider = Provider::default();
+    let refusal = write(&mut provider, "early\n").answer().unwrap_err();
+    assert!(refusal.contains("has no input \"lines\""), "{refusal}");
+    let page = Page::start(&mut provider, script, Some("lines")).unwrap();
+    let said = |text: &str| assert_eq!(page.next(), ("stdout".into(), text.into()));
+    said("ready");
+    for (text, reply) in [("one\n", "got one"), ("two\n", "got two")] {
+        write(&mut provider, text).answer().unwrap();
+        said(reply);
+    }
+    // The name belongs to this command, which still runs.
+    let second = Page::start(&mut provider, asks("cat", &[], None), Some("lines"));
+    assert!(second.err().unwrap().contains("another command"));
+    let args = WriteInputArgs {
+        command: "cat".into(),
+        input: "lines".into(),
+        text: "three\n".into(),
+    };
+    let other = Call::new(|context| provider.write_input(context, args));
+    assert!(other.answer().unwrap_err().contains("`cat` has no input"));
+
+    close(&mut provider).answer().unwrap();
+    said("over");
+    assert_eq!(page.next(), ("exit".into(), "5".into()));
+    for late in [write(&mut provider, "late\n"), close(&mut provider)] {
+        assert!(late.answer().unwrap_err().contains("has ended"));
+    }
+    // Without a name, a command has an empty input.
+    let empty = Page::open(&mut provider, asks("cat", &[], None));
+    assert_eq!(empty.next(), ("exit".into(), "0".into()));
+}
+
+/// More than a pipe holds.
+const MUCH: usize = 1 << 20;
+
+#[test]
+fn writes_keep_their_order_when_the_command_reads_slowly() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    let script = "until [ -e \"$1\" ]; do sleep 0.05; done; tr -d a";
+    let args = asks("sh", &["-c", script, "sh", go.to_str().unwrap()], None);
+    let mut provider = Provider::default();
+    let page = Page::start(&mut provider, args, Some("lines")).unwrap();
+    let mut calls = vec![write(&mut provider, &"a".repeat(MUCH))];
+    calls.extend((0..20).map(|n| write(&mut provider, &format!("{n}\n"))));
+    calls.push(close(&mut provider));
+    assert!(calls.iter().all(|call| call.answer.try_recv().is_err()));
+    fs::write(go, "").unwrap();
+    for call in calls {
+        call.answer().unwrap();
+    }
+    let lines: Vec<_> = page.rest().into_iter().map(|line| line.2).collect();
+    let mut expected: Vec<_> = (0..20).map(|n| n.to_string()).collect();
+    expected.push("0".into());
+    assert_eq!(lines, expected);
+}
+
+#[test]
+fn a_blocked_write_ends_with_its_call_or_its_command() {
+    // The command reads nothing.
+    let sleeps = || asks("sh", &["-c", "echo $$; exec sleep 600"], None);
+    let mut provider = Provider::default();
+    let page = Page::start(&mut provider, sleeps(), Some("lines")).unwrap();
+    let id = page.next().1;
+    let much = "a".repeat(MUCH);
+    let blocked = write(&mut provider, &much);
+    let next = write(&mut provider, &much);
+    // The rest of the module goes on.
+    let quick = run(&mut provider, asks("echo", &["quick"], None)).unwrap();
+    assert_eq!(quick.code, 0.);
+    assert!(blocked.answer.try_recv().is_err());
+    blocked.cancelled.store(true, Ordering::Release);
+    assert!(blocked.answer().unwrap_err().contains("cancelled"));
+    assert!(runs(&id) && next.answer.try_recv().is_err());
+
+    page.0.close();
+    // The next command takes the name at once. Several tries show a name that is free too late.
+    for _ in 0..30 {
+        let page = Page::start(&mut provider, sleeps(), Some("lines")).unwrap();
+        page.0.close();
+    }
+    assert!(next.answer().unwrap_err().contains("has ended"));
+    until("the end of the first", || !runs(&id));
 }
 
 #[test]

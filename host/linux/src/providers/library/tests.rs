@@ -486,7 +486,7 @@ fn a_rust_provider_sends_streams_from_its_own_library() {
     assert!(ended(&endless));
 }
 
-/// The page of the guide, which `exact-cli` compares, runs the module of `exact module install process`.
+/// The pages of the guide, which `exact-cli` compares, run the module of `exact module install process`.
 #[cfg(all(target_os = "linux", feature = "services"))]
 #[test]
 #[ignore = "hourly: builds a module's library with Cargo"]
@@ -532,11 +532,14 @@ fn a_page_shows_each_line_of_a_command_while_it_runs() {
     for (name, text) in local::install::files("process").unwrap() {
         write(&app.join("modules/process"), &[(&name, &text)]);
     }
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&app.join("app.contract"), "linux").unwrap()
-    else {
-        panic!()
+    let compile = || {
+        let page = app.join("app.contract");
+        match contract::compile_path_ported_for_target(&page, "linux").unwrap() {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            _ => panic!(),
+        }
     };
+    let plan = compile();
     let (release, _) = local::linux_providers(app, &plan, b"process", |_| None).unwrap();
     let schema = &local::load(app, "local/process", Target::Linux).unwrap();
     let library = desktop::Library::select(schema, Target::Linux, "digest");
@@ -546,26 +549,29 @@ fn a_page_shows_each_line_of_a_command_while_it_runs() {
         .unwrap();
     let (path, number) = (app.join(library.file()), library.build);
     let bytes = serde_json::to_vec(schema).unwrap();
-    let package = Package::linked(&bytes, move || Box::new(Library::new(path, number, None)));
-    let grants = SessionGrants {
+    let package = || {
+        let path = path.clone();
+        let open = move || Box::new(Library::new(path, number, None)) as _;
+        Package::linked(&bytes, open).unwrap()
+    };
+    let grants = || SessionGrants {
         capabilities: release.linux_capabilities(&[schema]).unwrap(),
-        programs: release.programs,
+        programs: release.programs.clone(),
         ..Default::default()
     };
-    let calls = Services::start(
-        &plan,
-        vec![package.unwrap()],
-        grants,
-        Some(app),
-        Target::Linux,
-    );
-    let mut host = crate::Host::boot(plan, "/", calls.unwrap(), (), (480, 360)).unwrap();
     let (wake, ready) = mpsc::channel();
-    host.wake_with(Box::new(move || {
-        let _ = wake.send(());
-    }));
-    host.frame().unwrap();
-    let mut press = |host: &mut crate::Host<Services, ()>, name| {
+    let boot = |plan: Plan| {
+        let calls = Services::start(&plan, vec![package()], grants(), Some(app), Target::Linux);
+        let mut host = crate::Host::boot(plan, "/", calls.unwrap(), (), (480, 360)).unwrap();
+        let wake = wake.clone();
+        host.wake_with(Box::new(move || {
+            let _ = wake.send(());
+        }));
+        host.frame().unwrap();
+        host
+    };
+    let mut host = boot(plan);
+    let press = |host: &mut crate::Host<Services, ()>, name| {
         host.press(host.find(name).unwrap()).unwrap();
         host.frame().unwrap();
     };
@@ -597,4 +603,23 @@ fn a_page_shows_each_line_of_a_command_while_it_runs() {
 
     press(&mut host, "list");
     shows(&mut host, "listed", "git did not run");
+
+    let sums =
+        include_str!("../../../../../modules/schema/src/local/install/process/sums.contract");
+    let sums = sums
+        .replace(r#"command="bc""#, r#"command="sh""#)
+        .replace("args=[]", &format!("args=[{:?}]", app.join("sums")))
+        .replace("press=ask", "id=\"ask\" press=ask")
+        .replace("press=finish", "id=\"finish\" press=finish")
+        .replace("        text (line", "        text id=\"shown\" (line")
+        .replace("        text \"bc", "        text id=\"failed\" \"bc");
+    let script = "while read -r sum; do echo \"$sum = $(($sum))\"; done\nexit 3\n";
+    write(app, &[("app.contract", &sums), ("sums", script)]);
+    let mut host = boot(compile());
+    press(&mut host, "ask");
+    shows(&mut host, "shown", "6 * 7 = 42");
+    press(&mut host, "finish");
+    shows(&mut host, "shown", "Ended with 3");
+    press(&mut host, "ask");
+    shows(&mut host, "failed", "bc did not take the sum");
 }
