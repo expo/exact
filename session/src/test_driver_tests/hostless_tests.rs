@@ -654,6 +654,8 @@ fn a_drag_moves_each_axis_that_scrolls_and_stops_at_its_end() {
         column width=140 height=300 testId="roll"
       scroll overflow-x="auto" overflow-y="auto" direction="rtl" width=100 height=100 testId="left":
         column width=140 height=300 flex-shrink=0
+      row overflow="auto" direction="rtl" width=100 height=100 testId="row":
+        column width=140 height=50 flex-shrink=0
 "#;
     passes(
         source,
@@ -679,12 +681,17 @@ test "one axis":
     );
     let across = "test \"across\":\n  tap \"left\" drag 30 -30\n";
     assert!(unknown(source, across).contains("needs a host"));
+    let right = "test \"right to left\":\n  tap \"row\" drag 30 0\n";
+    assert!(unknown(source, right).contains("needs a host"));
 }
 
 #[test]
 fn a_list_in_a_row_scrolls_alone_and_shows_the_rows_around_its_viewport() {
     let source = r#"component App:
   derive lanes = ["a", "b", "c", "d", "e", "f"]
+  state opened = ""
+  action open(card: string):
+    opened = card
   view:
     column:
       list virtualized=true estimated-item-height=120 width=300 height=200 testId="lanes":
@@ -692,11 +699,17 @@ fn a_list_in_a_row_scrolls_alone_and_shows_the_rows_around_its_viewport() {
           column height=120 testId=`lane-${lane}`:
             list virtualized=true estimated-item-height=30 width=300 height=90 testId=`cards-${lane}`:
               for card in range(40) key=card:
-                text `Card ${card}` height=30 testId=`${lane}-${card}`
+                button `Card ${lane} ${card}` press=open(`${card}`) height=30 testId=`${lane}-${card}`
 "#;
+    let far = run_fixture(source, "test \"far\":\n  tap \"Card a 39\"\n");
+    let said = format!("{:?}", failures(&far));
+    assert!(said.contains("found no"), "{said}");
     passes(
         source,
-        r#"test "inner":
+        r#"test "a name":
+  tap "Card a 1"
+  expect state opened == "1"
+test "inner":
   expect tree has "a-2"
   expect tree missing "a-6"
   tap "cards-a" drag 0 -300
@@ -706,6 +719,108 @@ fn a_list_in_a_row_scrolls_alone_and_shows_the_rows_around_its_viewport() {
   expect tree missing "a-39"
   expect layout "lane-a" top == layout "lanes" top
   expect layout "b-0" top == layout "cards-b" top
+"#,
+    );
+}
+
+#[test]
+fn an_inner_list_that_acts_at_an_edge_or_keeps_a_place_needs_a_host() {
+    let mut admitted = vec![
+        "reachend=more",
+        "reachstart=more",
+        "scroll-start=\"end\"",
+        "scrollFollowEnd=true",
+    ];
+    admitted.retain(|attribute| {
+        let source = format!(
+            r#"component App:
+  derive ids = ["a"]
+  state pages = 1
+  action more:
+    pages = pages + 1
+  view:
+    column:
+      list virtualized=true height=200 estimated-item-height=20:
+        for id in ids key=id:
+          list virtualized=true height=100 estimated-item-height=20 {attribute}:
+            for other in ids key=other:
+              text other
+"#
+        );
+        let outcome = run_fixture(&source, "test \"x\":\n  expect state pages == 1\n");
+        let said = format!("{:?}", failures(&outcome));
+        !said.contains("A test cannot run `list` (app.contract:10).")
+    });
+    assert!(admitted.is_empty(), "{admitted:?}");
+}
+
+#[test]
+fn content_that_shrinks_keeps_each_axis_of_a_dragged_box_in_its_range() {
+    let source = r#"component App:
+  state wide = true
+  state tall = true
+  action narrow:
+    wide = false
+  action low:
+    tall = false
+  view:
+    column:
+      row overflow="auto" width=100 height=100 testId="row":
+        column width=(wide ? 140 : 80) height=(tall ? 300 : 80) flex-shrink=0 testId="page"
+      box overflow="auto" width=100 height=100 testId="box":
+        column width=(wide ? 140 : 80) height=(tall ? 300 : 80) testId="sheet"
+      scroll overflow="auto" width=100 height=100 testId="port":
+        column width=(wide ? 140 : 80) height=(tall ? 300 : 80) flex-shrink=0 testId="roll"
+      button "Narrow" press=narrow testId="narrow"
+      button "Low" press=low testId="low"
+"#;
+    for (outer, inner) in [("row", "page"), ("box", "sheet"), ("port", "roll")] {
+        for (press, left, top) in [("narrow", 0, 60), ("low", 30, 0)] {
+            let test = format!(
+                r#"test "{outer} {press}":
+  tap "{outer}" drag -30 -60
+  tap "{press}"
+  expect layout "{inner}" left == layout "{outer}" left - {left}
+  expect layout "{inner}" top == layout "{outer}" top - {top}
+"#
+            );
+            passes(source, &test);
+        }
+    }
+}
+
+#[test]
+fn an_action_and_a_scroll_step_see_a_box_where_a_drag_left_it() {
+    let source = r#"component App:
+  state said = ""
+  action read:
+    let at = frame("sheet")
+    let port = frame("box")
+    said = `${at.x - port.x},${at.y - port.y}`
+  view:
+    column:
+      box overflow="auto" width=100 height=100 testId="box" id="box":
+        column width=140 height=300 testId="sheet" id="sheet":
+          column height=250
+          text "Low" testId="low"
+      button "Read" press=read testId="read"
+"#;
+    passes(
+        source,
+        r#"test "frame":
+  tap "read"
+  expect state said == "0,0"
+  tap "box" drag -30 -60
+  tap "read"
+  expect state said == "-30,-60"
+test "scroll":
+  scroll "low"
+  expect layout "low" bottom == layout "box" bottom
+test "scroll after a drag":
+  tap "box" drag -30 -60
+  scroll "low"
+  expect layout "low" bottom == layout "box" bottom
+  expect layout "sheet" left == layout "box" left - 30
 "#,
     );
 }
@@ -854,10 +969,13 @@ fn aria_disabled_refuses_the_input_that_a_browser_test_refuses() {
     said = "press"
   action edit(value: string):
     said = value
+  action picked(files: Picked[]):
+    said = "picked"
   view:
     column aria-disabled=true:
       button "Under" press=press testId="under"
       input value=said input=edit aria-label="Draft" testId="draft"
+      input type="file" change=picked aria-label="Photo" testId="photo"
       column width=40 height=40 pointerdown=press testId="pad"
 "#;
     passes(
@@ -871,6 +989,12 @@ fn aria_disabled_refuses_the_input_that_a_browser_test_refuses() {
     );
     let pad = run_fixture(source, "test \"pad\":\n  tap \"pad\" drag 0 9\n");
     assert!(format!("{:?}", failures(&pad)).contains("is unavailable"));
+    let photo = run_fixture(source, "test \"photo\":\n  pick \"photo\" cancel\n");
+    let said = format!("{:?}", failures(&photo));
+    assert!(
+        said.contains("needs a visible, enabled file input"),
+        "{said}"
+    );
 }
 
 #[test]

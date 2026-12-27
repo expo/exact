@@ -401,6 +401,11 @@ impl NodeNumbers {
         let offsets = Arc::make_mut(self.scroll_offsets.get_or_insert_default());
         offsets.across.insert(id, offset);
     }
+    /// Whether this scroller has an offset along either axis.
+    #[cfg(not(exact_core_product))]
+    pub fn moved(&self, id: SlotId) -> bool {
+        self.scroll_offset(id) != 0. || self.crossed(id) != 0.
+    }
     /// The scrollers with an offset along either axis.
     #[cfg(not(exact_core_product))]
     pub fn scrolled(&self) -> alloc::collections::BTreeSet<SlotId> {

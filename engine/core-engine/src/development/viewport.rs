@@ -226,7 +226,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Any other box scrolls by its `overflow`, once its content is larger.
         if !session.core().is_scroller(id) {
             let port = session.core().scroll_port(id)?;
-            if port.horizontal_maximum.max(port.maximum) <= 0. {
+            // Layout places a row from the right edge of such a box, which its offsets do not count from.
+            let right = style.horizontal_scroll() && style.scrolls_left();
+            if right || port.horizontal_maximum.max(port.maximum) <= 0. {
                 return None;
             }
         }
@@ -492,7 +494,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 break;
             };
             parent = layout.parent;
-            if matches!(self.view.sites.site(core, id), Some((Kind::Scroll, _))) {
+            let scroller = matches!(self.view.sites.site(core, id), Some((Kind::Scroll, _)))
+                || reader
+                    .number(id)
+                    .is_some_and(|node| self.test_scrolls(node));
+            if scroller {
                 let port = layout.scroll_port(core.layout_extended(id));
                 let [pt, pr, pb, pl] = scroll_edges(core, id, false).map(|v| f64::from(v) / 64.);
                 let horizontal = core
@@ -519,9 +525,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 // The frame is local to the document. Only the actual clamped movement
                 // of this clip changes the rectangle its parent must reveal.
                 if horizontal {
-                    x -= pos.offset;
+                    (x, y) = (x - pos.offset, y - top);
                 } else {
-                    y -= pos.offset;
+                    (x, y) = (x - left, y - pos.offset);
                 }
             }
             x += f64::from(layout.rect.x) / 64.;

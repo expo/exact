@@ -18,7 +18,7 @@ pub(super) fn pointer_kind(phase: TouchPhase) -> EventKind {
 pub(super) struct Contact {
     start: [f64; 2],
     last: [f64; 2],
-    /// The elements that heard the touch and hear its lift, innermost first.
+    /// The elements that heard the touch and can take the drag, innermost first.
     pressed: Vec<Mount>,
     /// The element that took the drag. The elements around it hear no moves.
     dragged: Option<Mount>,
@@ -101,8 +101,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 continue;
             }
             let session = self.session.as_ref().unwrap();
-            let lifts = session.handler(target.0, EventKind::Pointerup).is_some();
-            if touch.phase == TouchPhase::Down && lifts {
+            let ends = [EventKind::Pointerup, EventKind::Pointercancel];
+            let mut ends = ends.iter();
+            let holds = ends.any(|&kind| session.handler(target.0, kind).is_some());
+            if touch.phase == TouchPhase::Down && holds {
                 contact.pressed.push(target);
             }
             let facts = session.pointer_facts(id, moved);
@@ -166,7 +168,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 contact.dragged.or_else(first).into_iter().collect()
             }
             TouchPhase::Up => {
-                let mut lifted = contact.pressed.clone();
+                let pressed = contact.pressed.iter().copied();
+                let mut lifted: Vec<_> = pressed
+                    .filter(|&at| hears(at, EventKind::Pointerup))
+                    .collect();
                 if contact.dragged.is_none() {
                     lifted.extend(
                         listeners(EventKind::Pointerup)

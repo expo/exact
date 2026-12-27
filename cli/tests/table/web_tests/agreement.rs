@@ -116,6 +116,8 @@ fn a_touch_reaches_the_handlers_around_its_target() {
       column width=200 height=80 pointerdown=tell("bar+") pointermove=tell("bar~") pointerup=tell("bar-") testId="bar":
         column width=100 height=40 pointerdown=tell("knob+") pointermove=tell("knob~") pointerup=tell("knob-") testId="knob"
         column width=100 height=40 pointermove=tell("near~") pointerup=tell("near-") testId="near"
+      column width=200 height=40 pointerdown=tell("bar+") pointermove=tell("bar~") pointerup=tell("bar-"):
+        column width=100 height=40 pointerdown=tell("held+") pointermove=tell("held~") pointercancel=tell("held!") testId="held"
       text said testId="said"
 "#;
     let suite = r#"test "around":
@@ -137,6 +139,12 @@ test "a drag of the box around":
 test "a drag of the inner box":
   tap "knob" drag 0 30
   expect state said == " knob+ bar+ page+ knob~ knob- bar- page-"
+test "a short move over two boxes that hear it":
+  tap "knob" drag 0 2
+  expect state said == " knob+ bar+ page+ knob~ knob- bar- page-"
+test "a drag of a box without a lift":
+  tap "held" drag 0 30
+  expect state said == " held+ bar+ page+ held~ bar- page-"
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
@@ -175,10 +183,14 @@ fn a_diagonal_drag_moves_each_axis_that_scrolls() {
     // A browser keeps the first points of a touch, lets the content glide on and can add the
     // width of a scrollbar to the range. The hostless tests of the session have the exact offsets.
     let app = r#"component App:
+  state wide = true
+  action narrow:
+    wide = false
   view:
     column:
       box overflow="auto" width=100 height=100 testId="both":
-        column width=140 height=300 testId="sheet"
+        column width=(wide ? 140 : 60) height=300 testId="sheet"
+      button "Narrow" press=narrow testId="narrow"
       box overflow-x="hidden" overflow-y="auto" width=100 height=100 testId="down":
         column width=300 height=300 testId="page"
 "#;
@@ -188,6 +200,11 @@ fn a_diagonal_drag_moves_each_axis_that_scrolls() {
   expect layout "sheet" left >= layout "both" left - 60
   expect layout "sheet" top <= layout "both" top - 20
   expect layout "sheet" top >= layout "both" top - 220
+test "content that shrinks":
+  tap "both" drag -90 -90
+  tap "narrow"
+  expect layout "sheet" left == layout "both" left
+  expect layout "sheet" top <= layout "both" top - 20
 test "down":
   tap "down" drag -90 -90
   expect layout "page" left == layout "down" left

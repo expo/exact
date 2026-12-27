@@ -59,6 +59,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             dev.scroll_requests = Some(requests);
             moved |= scrolled;
         }
+        moved |= Self::settle_drags(session, &mut self.view);
         if moved {
             self.view.forget_frames();
         }
@@ -234,6 +235,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         (requests, moved)
+    }
+
+    /// Keep each offset that a drag left inside its range on its own axis, as a platform does
+    /// when content shrinks. A scroller that is not laid out keeps its offsets.
+    fn settle_drags(session: &Session<DATA, SELECT>, view: &mut PublicationState<SELECT>) -> bool {
+        let core = session.core();
+        let mut moved = false;
+        for id in view.numbers.scrolled() {
+            let bounds = core.layout_extended(id).and_then(|e| e.scroll());
+            let laid = bounds.is_some() || !core.is_scroller(id);
+            let Some(style) = core.computed_style(id).filter(|_| laid) else {
+                continue;
+            };
+            if session.observed_window_position(id).is_some() {
+                continue;
+            }
+            let (x, y) = bounds.map_or((0., 0.), |bounds| bounds.travel());
+            let (along, across) = if style.horizontal_scroll() {
+                (x, y)
+            } else {
+                (y, x)
+            };
+            if view.numbers.scroll_offset(id) > along {
+                view.numbers.remember_offset(id, along);
+                moved = true;
+            }
+            if view.numbers.crossed(id) > across {
+                view.numbers.cross(id, across);
+                moved = true;
+            }
+        }
+        moved
     }
 
     /// How far each scrolled container's content has travelled across and down, by host

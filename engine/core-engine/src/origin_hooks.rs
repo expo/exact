@@ -162,7 +162,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(name) = name.as_ref().filter(|_| reads.langs) {
                 geometry.langs.push((name.clone(), lang(&reader, row.id)));
             }
-            let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
+            let scrolls = node.flags & exact_scene::flag::SCROLLS != 0;
+            // A test's drag also scrolls a box by its `overflow`.
+            #[cfg(exact_engine_development)]
+            let scrolls = scrolls || view.numbers.moved(row.id);
+            let travel = if scrolls {
                 Self::travel(session, &view.numbers, row.id)
             } else {
                 [0.; 2]
