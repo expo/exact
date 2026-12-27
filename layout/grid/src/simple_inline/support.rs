@@ -207,6 +207,40 @@ pub(super) fn grid_columns(s: &BoxStyle) -> &[GridTrackSize] {
     }
 }
 
+/// Whether the content of a column decides its width while a grid is asked for its own: a flexible
+/// column of a factor of 1 or more, or one that is as wide as its min-content.
+pub(super) fn follows_content(track: &crate::tracks::Track) -> bool {
+    use crate::tracks::{Breadth, ONE_FR};
+    !matches!(track.min, Breadth::MaxContent)
+        && (track.max == Breadth::MinContent || track.weight() >= ONE_FR)
+}
+
+/// The widths of the columns of a grid sized under a max-content constraint, added up. The widest
+/// share of a flexible one sizes all of them (CSS Grid 2 §12.7.1). `None` where rounding leaves a
+/// column less than its minimum, which need not be exact here.
+#[cold]
+pub(super) fn max_content_sum(cols: &[crate::tracks::Track]) -> Option<LayoutSum> {
+    use crate::{
+        sizing::Fraction,
+        tracks::{FrRemainder, ONE_FR},
+    };
+    let mut widest = Fraction::new(0, ONE_FR);
+    for col in cols.iter().filter(|col| col.weight() > 0) {
+        widest.include(Fraction::new(i64::from(col.limit().raw()), col.weight()));
+    }
+    let mut remainder = FrRemainder::default();
+    cols.iter().try_fold(LayoutSum::ZERO, |sum, col| {
+        let width = match col.weight() {
+            0 => col.limit(),
+            weight => {
+                let (space, all) = (widest.numerator, widest.denominator);
+                remainder.expand(space, all, weight, LayoutUnit::ZERO)
+            }
+        };
+        (width >= col.base).then(|| sum.add_unit(width))
+    })
+}
+
 pub(super) fn init_simple_cols(
     columns: &[GridTrackSize],
     basis_x: Option<LayoutUnit>,
@@ -240,6 +274,7 @@ pub(super) fn init_simple_cols(
                         && (matches!(tr.max, Breadth::Fixed(_))
                             || (allow_flex && matches!(tr.max, Breadth::Flex(_)))
                             || (!allow_flex && tr.max == Breadth::Auto)))
+                        || (!allow_flex && follows_content(&tr))
                         || (tr.min == Breadth::Auto
                             && (tr.max == Breadth::Auto
                                 || (allow_flex && matches!(tr.max, Breadth::Flex(_)))))
@@ -248,7 +283,7 @@ pub(super) fn init_simple_cols(
                     return None;
                 }
                 any_auto_min |= tr.min == Breadth::Auto && matches!(tr.max, Breadth::Flex(_));
-                any_auto |= tr.max == Breadth::Auto;
+                any_auto |= tr.max == Breadth::Auto || !allow_flex && follows_content(&tr);
                 tr
             }
         };
@@ -257,7 +292,7 @@ pub(super) fn init_simple_cols(
     Some((any_auto_min, any_auto))
 }
 
-/// For `enough`, see `item_widths`.
+/// For `enough`, see `item_widths`. `asked`: the grid is asked for its content width.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn accumulate_simple_col(
     ctx: &StepContext<'_>,
@@ -265,13 +300,16 @@ pub(super) fn accumulate_simple_col(
     cs: &BoxStyle,
     env: EnvRevision,
     enough: LayoutUnit,
+    asked: bool,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     cols: &mut [crate::tracks::Track],
 ) -> Option<Option<MinMaxSizes>> {
     use crate::tracks::Breadth;
     let calc = ctx.tree.calc_table();
-    let touches_auto = cols.iter().any(|col| col.max == Breadth::Auto);
+    let touches_auto = cols
+        .iter()
+        .any(|col| col.max == Breadth::Auto || asked && follows_content(col));
     let [col] = cols else {
         return (!touches_auto).then_some(None);
     };
@@ -282,6 +320,10 @@ pub(super) fn accumulate_simple_col(
     let own_minimum = own_minimum(cs, calc)?;
     let read = if touches_auto || own_minimum.is_none() {
         let enough = match enough {
+            _ if asked && col.max == Breadth::MinContent => LayoutUnit::MIN,
+            _ if asked && col.max != Breadth::Auto && matches!(col.min, Breadth::Fixed(_)) => {
+                LayoutUnit::MAX
+            }
             LayoutUnit::MIN | LayoutUnit::MAX => enough,
             _ => crate::unit(i64::from(enough.raw()) - i64::from(m.raw())),
         };
@@ -299,7 +341,11 @@ pub(super) fn accumulate_simple_col(
         col.base = min_contrib;
     }
     if touches_auto {
-        let max_contrib = sizes.max_content + m;
+        let max_contrib = m + if col.max == Breadth::MinContent {
+            sizes.min_content
+        } else {
+            sizes.max_content
+        };
         let lim = col.limit.unwrap_or(col.base).max(col.base);
         if max_contrib > lim {
             col.limit = Some(max_contrib);
@@ -415,6 +461,35 @@ fn exceeds_share(cols: &[crate::tracks::Track], spanned: &[crate::tracks::Track]
     spanned.any(|col| exceeds_fr_share(width(col), col.weight(), widths, weights))
 }
 
+/// The most that an item across `spanned` can take of the flexible columns of automatic minimum
+/// before a share of it is wider than its column, and before one is as wide. The shares are as
+/// the flex factors (CSS Grid 2 §12.5).
+#[cold]
+fn held_by_factors(spanned: &[crate::tracks::Track]) -> [i64; 2] {
+    use crate::tracks::{Breadth, Track, ONE_FR};
+    let shares = || {
+        let flexible =
+            |col: &&Track| col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_));
+        spanned.iter().filter(flexible)
+    };
+    let count = shares().count() as i128;
+    let sum: i128 = shares().map(|col| col.weight()).sum();
+    // Factors that sum to less than 1 leave the rest to all columns alike.
+    let weight = |col: &Track| match sum < ONE_FR {
+        true => col.weight() * count + ONE_FR - sum,
+        false => col.weight(),
+    };
+    let total: i128 = shares().map(weight).sum();
+    [0, 1].map(|less| {
+        let most = |col: &Track| {
+            let width = i128::from(col.base.raw()) - less;
+            (weight(col) > 0).then(|| (width * total).div_euclid(weight(col)))
+        };
+        let most = shares().filter_map(most).min().unwrap_or(0);
+        i64::try_from(most).unwrap_or(i64::MAX / 2)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_auto_min_col(
     ctx: &StepContext<'_>,
@@ -430,9 +505,12 @@ pub(crate) fn check_auto_min_col(
 ) -> Option<()> {
     use crate::tracks::Breadth;
     let (mut k_auto, mut min_auto_w, mut non_auto_sum) = (0i64, i64::MAX, 0i64);
+    let (mut weight, mut alike) = (0, true);
     for col in &cols[c0..c1] {
         let w = i64::from(col.base.raw());
         if col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_)) {
+            alike &= k_auto == 0 || col.weight() == weight;
+            weight = col.weight();
             k_auto += 1;
             min_auto_w = min_auto_w.min(w);
         } else if let Breadth::Fixed(minimum) = col.min {
@@ -444,10 +522,15 @@ pub(crate) fn check_auto_min_col(
     }
     if k_auto > 0 {
         let span_gaps = i64::from(col_gap.raw()) * (c1 - c0 - 1) as i64;
-        let mut allowed = min_auto_w * k_auto + non_auto_sum + span_gaps - slack;
+        // The columns hold their shares of this, each also if it were a unit narrower.
+        let held = match alike {
+            true => [min_auto_w * k_auto, (min_auto_w - 1) * k_auto],
+            false => held_by_factors(&cols[c0..c1]),
+        };
+        let [mut allowed, narrower] = held.map(|held| held + non_auto_sum + span_gaps - slack);
         let mut minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
-        if minimum > allowed - k_auto && exceeds_share(cols, &cols[c0..c1]) {
-            allowed -= k_auto;
+        if minimum > narrower && exceeds_share(cols, &cols[c0..c1]) {
+            allowed = narrower;
             minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
         }
         if minimum > allowed {

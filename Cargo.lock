@@ -2266,8 +2266,10 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-cost",
  "exact-kernel-style",
+ "exact-macos",
  "exact-plan",
  "exact-scene",
+ "libc",
  "serde_json",
 ]
 
@@ -2607,6 +2609,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "syn 2.0.119",
  "tempfile",
  "toml",
 ]
@@ -2924,6 +2927,7 @@ dependencies = [
  "exact-engine-api",
  "exact-fs",
  "exact-grants",
+ "exact-js-admit",
  "exact-js-api",
  "exact-js-ibex-compile",
  "exact-js-intl-catalogue",

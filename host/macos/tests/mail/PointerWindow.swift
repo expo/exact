@@ -547,6 +547,13 @@ extension ExactMacAppDelegate {
       titles("held")[8] == "Not yet"
     else { fatalError("stale tooltip \(both) \(pushed ?? -1) \(titles("held"))") }
 
+    let inboxPoint = midpoint(inbox)
+    send(.leftMouseDown, inboxPoint.x, y: inboxPoint.y)
+    window.resignKey()
+    window.becomeKey()
+    send(.leftMouseUp, inboxPoint.x, y: inboxPoint.y)
+    until("cancel without release or press") { text("edges") == "DHUDMUDMBK/2" }
+
     // The toolbar can take the hit between mouse down and mouse up.
     window.styleMask.insert(.fullSizeContentView)
     window.layoutIfNeeded()
@@ -555,14 +562,14 @@ extension ExactMacAppDelegate {
     host.updatePointerTarget(windowPoint: divider)
     guard host.currentCursor == .resizeLeftRight else { fatalError("missing exposed cursor") }
     send(.leftMouseDown, 70, y: y)
-    until("capture before toolbar") { text("edges") == "DHUDMUDMB/2" }
+    until("capture before toolbar") { text("edges") == "DHUDMUDMBKB/2" }
     window.toolbar = NSToolbar(identifier: "navigation")
     window.layoutIfNeeded()
     guard !window.contentLayoutRect.contains(divider),
       host.hitTest(host.superview!.convert(divider, from: nil)) === strip
     else { fatalError("toolbar did not cover the divider") }
     send(.leftMouseUp, 70, y: y)
-    until("release under toolbar") { text("edges").hasPrefix("DHUDMUDMBE") }
+    until("release under toolbar") { text("edges").hasPrefix("DHUDMUDMBKBE") }
     _ = host.performAccessiblePress(find("other")!)
     until("press after toolbar") { text("edges").hasSuffix("/3") }
     NSCursor.crosshair.push()
@@ -574,7 +581,7 @@ extension ExactMacAppDelegate {
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, eventNumber: 1, clickCount: 1, pressure: 0.5)!
     let captured = host.pointerInput.route(host, down)
-    guard !cursor, !captured, text("edges") == "DHUDMUDMBE/3" else {
+    guard !cursor, !captured, text("edges") == "DHUDMUDMBKBE/3" else {
       fatalError(
         "toolbar hit reached content, cursor=\(cursor) capture=\(captured) \(text("edges"))")
     }

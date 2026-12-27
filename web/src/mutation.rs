@@ -610,7 +610,7 @@ pub(crate) fn script(
         if transport.ranges {
             runtime.push_str(&crate::text_ranges::script(plan));
         }
-        crate::admission::auth::runtime(plan, census.web_auth.as_ref(), runtime)?
+        crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;
     let shaped = plan

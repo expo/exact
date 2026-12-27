@@ -59,6 +59,12 @@ component Still(start: string, loaded: action()):
             html.contains(&format!("for(const type of [{types}])")),
             "{element}"
         );
+        let time = ["timeupdate", "playing"].map(|event| types.contains(event));
+        assert_eq!(
+            html.contains("e._media={currentTime"),
+            time.contains(&true),
+            "{element}"
+        );
         assert_eq!(html.contains("_early"), commands, "{element}");
         assert_eq!(html.contains("_load"), commands || sources, "{element}");
         assert_eq!(
@@ -104,6 +110,11 @@ component Still(start: string, loaded: action()):
     video_events(
         "error=fail timeupdate=move durationchange=move",
         r#""durationchange", "error", "timeupdate""#,
+        false,
+    );
+    video_events(
+        "playing=move durationchange=move",
+        r#""durationchange", "playing""#,
         false,
     );
     let seeking = r#""seeking", "timeupdate""#;

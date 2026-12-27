@@ -45,12 +45,11 @@ impl Known<'_> {
 }
 
 /// Rewrite every call of a module name in `file`, and declare the records
-/// the calls build. Every refusal in one run. `provider` says that the target
-/// links a provider for a clipboard write that passes an option.
+/// the calls build. Authored tests have no native clipboard target.
 pub(crate) fn desugar(
     file: &mut File,
     scopes: &[Scope],
-    provider: bool,
+    clipboard_target: Option<&str>,
 ) -> Result<(), Vec<CompileError>> {
     if file.modules.is_empty() {
         return Ok(());
@@ -71,7 +70,12 @@ pub(crate) fn desugar(
             let passed = local::CLIPBOARD_OPTIONS
                 .into_iter()
                 .any(|option| local::passes(&m.substitute, option));
-            if !provider || !passed {
+            let provider = match clipboard_target {
+                Some("android") => local::passes(&m.substitute, local::clipboard::SENSITIVE),
+                Some("ios" | "macos") => passed,
+                _ => false,
+            };
+            if !provider {
                 // Keep the host command's one-field record. When the author supplied an option,
                 // type-check the full input before projecting its text, even on hosts that ignore it.
                 if passed {
@@ -209,7 +213,14 @@ fn stmts(
                     errors.push(event_kind(m, *span));
                     continue;
                 }
-                if m.kind == ModuleKind::Send && m.answers.is_none() {
+                // Recording starts need a press. A unit mutation lets the action
+                // observe a permission refusal without moving the call to TypeScript.
+                let recording = m.package == local::media::PACKAGE_ID
+                    && matches!(
+                        m.declared.as_str(),
+                        local::media::START | local::media::START_VIDEO
+                    );
+                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording {
                     errors.push(error(
                         "contract-module-answers",
                         format!(
@@ -1102,7 +1113,8 @@ fn member(name: &str, ty: &TypeExpr, value: &Expr) -> Option<CompileError> {
     })
 }
 
-/// A resource's or a mutation's `as shape` against what the module answers.
+/// A resource's or a mutation's `as shape` against what the module answers. Only a recording
+/// start gets here without an answer, and it reads as `unit`.
 fn check_answers(
     m: &ModuleDecl,
     args: &[Expr],
@@ -1111,9 +1123,9 @@ fn check_answers(
     span: Span,
     errors: &mut Vec<CompileError>,
 ) {
-    let Some(answers) = typed_answer(m, args).or_else(|| m.answers.clone()) else {
-        return;
-    };
+    let answers = typed_answer(m, args)
+        .or_else(|| m.answers.clone())
+        .unwrap_or_else(|| TypeExpr::Named("unit".into(), m.span));
     if !shape.is_some_and(|shape| same(shape, &answers)) {
         errors.push(error(
             "contract-module-answers",
@@ -1376,7 +1388,7 @@ mod tests {
                 call_stmt("alpha", "one"),
                 call_stmt("alpha", "two"),
             ];
-            let errors = desugar(&mut file, &[], false).unwrap_err();
+            let errors = desugar(&mut file, &[], None).unwrap_err();
             let declared: Vec<&str> = errors
                 .iter()
                 .filter(|e| e.id == "contract-module-declared")

@@ -1131,7 +1131,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
     let source = source.replace("/*own-hash*/", pick(embed, &own));
     let source = select_template(&source, "embed", embed);
-    let waits = options.data_module && (redirects || guarded);
+    let waits = options.data_module && crate::regions::holds_waits(plan, redirects);
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
     // A guard or an action can answer a link with another page than its address names.

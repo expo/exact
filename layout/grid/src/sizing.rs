@@ -34,20 +34,20 @@ enum FitPhase {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Fraction {
-    numerator: i64,
-    denominator: i128,
+pub(crate) struct Fraction {
+    pub numerator: i64,
+    pub denominator: i128,
 }
 
 impl Fraction {
-    fn new(numerator: i64, denominator: i128) -> Self {
+    pub fn new(numerator: i64, denominator: i128) -> Self {
         Self {
             numerator,
             denominator,
         }
     }
 
-    fn include(&mut self, other: Self) {
+    pub fn include(&mut self, other: Self) {
         if i128::from(other.numerator) * self.denominator
             > i128::from(self.numerator) * other.denominator
         {
