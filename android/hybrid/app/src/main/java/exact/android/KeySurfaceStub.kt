@@ -3,7 +3,6 @@
 package exact.android
 
 import android.view.KeyEvent
-import android.widget.EditText
 
 internal const val KEY_SURFACES = false
 internal const val KEY = 6
@@ -11,7 +10,7 @@ internal const val KEY = 6
 typealias KeyCanvas = StopCanvas
 internal typealias KeyHit = PointerHit
 internal typealias KeyOwner = ExitOwner
-internal typealias KeyEditText = EditText
+internal typealias KeyEditText = PillEditText
 
 internal val SceneNode.takesKeys get() = false
 internal val CanvasHitResult.keysId get() = 0

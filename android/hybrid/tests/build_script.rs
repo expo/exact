@@ -783,6 +783,7 @@ has_route_sheets=0
 has_native_views=0
 has_local_calls=0
 has_clipboard_html=0
+has_clipboard_png=0
 has_color_scheme=0
 has_accent_color=0
 has_head=0
@@ -804,6 +805,7 @@ esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
+has_line_room=0
 has_text_decoration=0
 has_text_language=0
 has_scroll_clip=0
@@ -1180,6 +1182,7 @@ printf '%s' "$rustflags""#
         "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-selection-events",
         "--has-text-groups",
         "--has-resize",
         "",
@@ -1200,6 +1203,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_selection_events ",
             "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""

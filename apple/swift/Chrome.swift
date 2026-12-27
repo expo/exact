@@ -896,9 +896,10 @@ extension SessionView {
   ) {
     // A pushed page can hide its bar without changing the result root's title style.
     let results = column ? searchDetailRoot(nav) : nil
-    let hidden =
+    let hidden = hidesBar(
+      nav,
       syncChromeBackBindings(for: entries)
-      && !(results != nil && nav.topViewController === results)
+        && !(results != nil && nav.topViewController === results))
     // Hide before clearing a large title so UIKit can expand it again on Back.
     let pending = deferHidden(hidden)
     if hidden && !pending { setBarHidden(nav, true) }
@@ -1024,6 +1025,7 @@ private func deferPendingModalBarHidden(_: some UIView, group: UInt32, hidden: B
 }
 private func refreshInspectorPaint(_: some UIView, _: UINavigationController, _: ExactSceneEntry?) {
 }
+private func hidesBar(_: some UINavigationController, _ hidden: Bool) -> Bool { hidden }
 private func searchDetailRoot(_: some UINavigationController) -> UIViewController? { nil }
 
 @MainActor

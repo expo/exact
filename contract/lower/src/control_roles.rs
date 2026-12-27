@@ -356,9 +356,21 @@ impl<'a> Rows<'a> {
     }
 
     pub(crate) fn of(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Rows<'a> {
+        let classes = attrs.iter().filter(|a| a.name == "class").map(|a| &a.value);
+        Rows {
+            own: attrs,
+            branches: Self::classes(classes, styles),
+        }
+    }
+
+    /// Class rows in cascade order for each choice, before the element's own attributes.
+    pub(crate) fn classes<'e>(
+        classes: impl Iterator<Item = &'e Expr>,
+        styles: &'a [StyleDecl],
+    ) -> Vec<Vec<&'a Attr>> {
         let mut branches: Vec<Vec<&'a Attr>> = vec![Vec::new()];
-        for a in attrs.iter().filter(|a| a.name == "class") {
-            let Ok(names) = contract_syntax::class::alternatives(&a.value) else {
+        for value in classes {
+            let Ok(names) = contract_syntax::class::alternatives(value) else {
                 continue;
             };
             let given = |name: &Option<&str>| -> Vec<&'a Attr> {
@@ -380,10 +392,7 @@ impl<'a> Rows<'a> {
                 branches.push(Vec::new());
             }
         }
-        Rows {
-            own: attrs,
-            branches,
-        }
+        branches
     }
 
     /// One `Rows` a branch.

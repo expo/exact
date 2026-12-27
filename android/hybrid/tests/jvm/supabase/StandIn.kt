@@ -25,6 +25,8 @@ class StandIn(private val host: String, private val key: String) : URLStreamHand
     var lifetime = 3600L
     /** Lose the reply to the next request after doing what it asks. */
     var loseReply = false
+    /** The photo that each signed address shows. */
+    val links = mutableMapOf<String, Photo>()
     private val access = mutableMapOf<String, Session>()
     private val refresh = mutableMapOf<String, Session>()
     private var issued = 0
@@ -40,6 +42,12 @@ class StandIn(private val host: String, private val key: String) : URLStreamHand
         val user = JSONObject().put("id", session.user).put("is_anonymous", true)
         return JSONObject().put("access_token", "access-$number").put("refresh_token", "refresh-$number")
             .put("expires_in", lifetime).put("user", user).toString()
+    }
+
+    /** What a plain request gets, such as that of an image. The bucket is private. */
+    private fun show(url: URL): ByteArray {
+        val token = url.query?.removePrefix("token=")
+        return (links["${url.path}?token=$token"] ?: throw Refused(400)).bytes
     }
 
     private fun ids(rows: List<Row>) = JSONArray().apply { rows.forEach { put(JSONObject().put("id", it.id)) } }
@@ -109,6 +117,13 @@ class StandIn(private val host: String, private val key: String) : URLStreamHand
                 photos[name] = Photo(call.getRequestProperty("Content-Type"), body)
                 JSONObject().put("Key", "photos/$name").toString()
             }
+            route.startsWith("POST /storage/v1/object/sign/photos/") -> {
+                val name = path.removePrefix("/storage/v1/object/sign/photos/")
+                expect(name.startsWith("$user/") && json().getLong("expiresIn") in 1..3600L)
+                val signed = "/object/sign/photos/$name?token=${UUID.randomUUID()}"
+                links["/storage/v1$signed"] = photos[name] ?: throw Refused(400)
+                JSONObject().put("signedURL", signed).toString()
+            }
             route == "DELETE /storage/v1/object/photos" -> {
                 val paths = (json().get("prefixes") as JSONArray).items.map { it as String }
                 val gone = paths.filter { it.startsWith("$user/") && photos.remove(it) != null }
@@ -134,7 +149,10 @@ class StandIn(private val host: String, private val key: String) : URLStreamHand
             opened
             check(doOutput == (requestMethod != "GET") || requestMethod == "DELETE") { "$requestMethod with body $doOutput" }
             if (doOutput) check(sent.size().toLong() == fixedContentLengthLong)
-            val outcome = try { 200 to answer(this, sent.toByteArray()) } catch (refused: Refused) { refused.status to "" }
+            val outcome = try {
+                200 to if (requestMethod == "GET" && "/object/" in url.path) show(url)
+                    else answer(this, sent.toByteArray()).encodeToByteArray()
+            } catch (refused: Refused) { refused.status to ByteArray(0) }
             if (loseReply) {
                 loseReply = false
                 throw IOException("Connection reset")
@@ -149,7 +167,7 @@ class StandIn(private val host: String, private val key: String) : URLStreamHand
         }
         override fun getOutputStream() = sent.also { check(doOutput && opened) }
         override fun getResponseCode() = reply.first
-        override fun getInputStream() = ByteArrayInputStream(reply.second.encodeToByteArray())
+        override fun getInputStream() = ByteArrayInputStream(reply.second)
         override fun getHeaderField(name: String): String? = null
         override fun connect() = Unit
         override fun disconnect() = Unit

@@ -23,9 +23,8 @@ pub(super) fn height_release_allowed<const DATA: bool, const SELECT: u32>(
     }
 }
 
-/// Whether a condition has the layout pan of this element off (LLP 1215.003 D1). `exact check`
-/// refuses the condition on every native host, so a product does not link this.
-#[cfg(all(exact_native, not(exact_core_product)))]
+/// Whether a condition has the layout pan of this element off (LLP 1215.003 D1).
+#[cfg(all(exact_native, exact_layout_pan))]
 pub(crate) fn pan_off(properties: &exact_core::scene_delta::Properties) -> bool {
     properties.carried().is_some_and(|set| {
         crate::carried::column_text(set.as_ref(), PropId::Dataset)
@@ -418,13 +417,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             reader.extended(id).and_then(|ext| ext.interactive) != Some(false)
                 && self.navigable(target, kind) == Some(id)
         });
-        #[cfg(not(exact_core_product))]
+        #[cfg(exact_layout_pan)]
         let off = matches!(kind, NativeEvent::Pan | NativeEvent::PanRelease)
             && slot.is_some_and(|id| {
                 let reader = session.reader();
                 reader.get(id).is_some_and(|row| pan_off(&row.properties))
             });
-        #[cfg(exact_core_product)]
+        #[cfg(not(exact_layout_pan))]
         let off = false;
         if off && kind == NativeEvent::Pan {
             return Verdict::Dropped;

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::fold::{Follow, RuntimeDial};
-use exact_color::dial::{Formula, Hue};
+use exact_color::dial::{Colour, Formula, Hue, Mix, MixSide};
 
 /// The run-time dial an item names, at any depth.
 pub(super) fn named(item: &Item, names: &mut dyn Names) -> Option<RuntimeDial> {
@@ -189,7 +189,52 @@ pub(super) fn oklch(
     }
     .oklch(args, text)?;
     match read {
-        Some(formula) => Ok(Folded::One(Half::Dial(Follow::new(formula, dial)))),
+        Some(formula) => Ok(Folded::One(Half::Dial(
+            Follow::new(Colour::One(formula), dial).into(),
+        ))),
         None => Err(names.runtime_use(index, false)),
     }
+}
+
+/// One scheme's `color-mix()` where a run-time dial changes one of `sides`.
+/// `shares` are the percentages, each given or taken from what is left.
+pub(super) fn mix(
+    how: Interpolation,
+    sides: &[Half],
+    shares: &[f64],
+    names: &dyn Names,
+) -> Result<Half, FoldError> {
+    let mut dials = sides.iter().filter_map(|side| match side {
+        Half::Dial(follow) => Some(follow.dial),
+        _ => None,
+    });
+    let dial = dials.next().expect("a side follows a dial");
+    let refused = || names.runtime_use(dial, true);
+    let side = |half: &Half| match half {
+        Half::Dial(follow) => match follow.formula {
+            Colour::One(formula) if follow.dial == dial => {
+                Some((MixSide::Dial(formula), follow.now))
+            }
+            _ => None,
+        },
+        fixed => MixSide::fixed(fixed.wide()).map(|kept| (MixSide::Fixed(kept), kept)),
+    };
+    let ([a, b], &[p, q]) = (sides, shares) else {
+        return Err(refused());
+    };
+    let (Some((first, a)), Some((second, b))) = (side(a), side(b)) else {
+        return Err(refused());
+    };
+    if p + q <= 0.0 {
+        return Err(refused());
+    }
+    let mix = Mix {
+        how,
+        sides: [first, second],
+        shares: [p, q],
+    };
+    let now = mix.of([a, b]);
+    finite_components(&now.c)?;
+    let formula = Colour::Mix(mix);
+    Ok(Half::Dial(Follow { formula, dial, now }.into()))
 }

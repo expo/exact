@@ -137,6 +137,7 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    resetPagePan(scroll)
     discardRevealTravel(scroll)
     #if SCROLL && VIEWPORT
       retireScrollInset(id, scroll, keepingDisplay: false)
@@ -459,6 +460,7 @@ private func boundListDragHook(_: some UIView, _: UIScrollView) {}
 private func revealListStartHook(_: some UIView, _: UIScrollView) -> Bool { true }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
+private func resetPagePan(_: some UIScrollView) {}
 private func resetAuthoredSwipe(_: some UIView, _: UIScrollView) {}
 private func reportSwipeWrite(_: some UIView, _: UInt32, _: UInt32, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}

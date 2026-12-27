@@ -365,7 +365,8 @@ for row in \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
-    has_clipboard_html:Sanitizer.kt \
+    has_clipboard_html:WriteHtml.kt \
+    has_clipboard_png:WritePng.kt \
     has_audio_level:PlaybackLevel.kt \
     has_native_views:nv_entry.kt
 do
@@ -452,7 +453,7 @@ fi
 delivery_assets
 exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
-[ "$has_clipboard_html" = 0 ] || exclude_libs=""
+[ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
@@ -488,8 +489,12 @@ rustflags="$rustflags$scene_cfg"
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
     has_images=1
+    has_markdown=1
+    rustflags="--cfg exact_inline_atoms $rustflags"
+fi
+if [ "$has_markdown" = 1 ]; then
     has_paragraphs=1
-    rustflags="--cfg exact_inline_atoms --cfg exact_markdown_labels $rustflags"
+    rustflags="--cfg exact_markdown_labels $rustflags"
 fi
 if [ "$has_video_poster" = 1 ]; then
     has_images=1
@@ -571,6 +576,7 @@ for option in \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
     "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
+    "$has_selection_events:--cfg exact_selection_events" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
@@ -686,9 +692,6 @@ if [ "$has_native_views$has_local_calls$has_event_streams" != 000 ]; then
 fi
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
-    if [ "$has_markdown" = "1" ]; then
-        rustflags="--cfg exact_markdown_runs $rustflags"
-    fi
     cargo_feature_flags="$cargo_feature_flags --features tier2-text"
 fi
 for option in \
@@ -696,6 +699,7 @@ for option in \
     "$has_ibc:ibex-carrier" \
     "$has_clipboard:clipboard-writer" \
     "$has_clipboard_html:clipboard-html" \
+    "$has_clipboard_png:clipboard-png" \
     "$has_status_bar:status-bar" \
     "$has_border_patterns:border-patterns" \
     "$has_shadows:box-shadows" \
@@ -738,6 +742,7 @@ for option in \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
+    "$has_clipboard_png:png:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_delivery:delivery:Java_exact_android_ExactDelivery_bindRelease;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
@@ -751,6 +756,7 @@ for option in \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
+    "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
     "$has_key_routes:keys:Java_exact_android_KeyNative_send;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
@@ -1028,13 +1034,16 @@ for f in "$host_dir"/*.kt; do
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
         HoverLookStub.kt) [ "$has_hover_look" = 0 ] || f="$host_dir/hover/HoverLook.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
+        LineRoomStub.kt) [ "$has_line_room" = 0 ] || f="$host_dir/text/LineRoom.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         DialPaintsStub.kt) [ "$has_dials" = 0 ] || f="$host_dir/text/DialPaints.kt" ;;
+        AtomsStub.kt) [ "$has_atoms$has_markdown" != 01 ] || f="$host_dir/atoms/MarkdownLabels.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
         TextGroupsStub.kt) [ "$has_text_groups" = 0 ] || f="$host_dir/text/TextGroups.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
+        SelectionEventsStub.kt) [ "$has_selection_events" = 0 ] || f="$host_dir/text/SelectionEvents.kt" ;;
         ShapedSelectionStub.kt) [ "$has_text_selection$has_tier2" != 11 ] || f="$host_dir/text/ShapedSelection.kt" ;;
         WheelScrollStub.kt)
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
@@ -1212,6 +1221,12 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_markdown" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/TextRuns.kt"
+fi
+if [ "$has_atoms" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/FieldAtoms.kt"
+fi
 case "$has_gradients$has_background_layers" in
     10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
     11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
@@ -1358,44 +1373,6 @@ fi
 printf '%s\0' "$@" > "$stage/kt-sources.list"
 
 . "$root/android/hybrid/host-products.sh"
-
-compile_host() {
-    if [ -n "$drawn" ]; then
-        xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
-    fi
-    host_cp="$android_jar:$kotlin_stdlib:$stage/classes"
-    if [ "$has_frame_tabs" = 1 ]; then
-        for lib in "$nv_stage"/src/*.jar; do
-            host_cp="$host_cp:$lib"
-        done
-    fi
-    compile_kotlin java -classpath "$host_cp" \
-        -d "$stage/classes" "$@"
-
-    if [ "$has_native_views$has_local_calls" != "00" ]; then
-        mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
-        for cls in \
-            ExactActivityResult ExactCallFailure ExactPermissionDenied ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
-            ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels; do
-            for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
-                if [ -f "$cf" ]; then
-                    cp "$cf" "$nv_stage/api/exact/android/"
-                fi
-            done
-        done
-        for km in "$stage"/classes/META-INF/*.kotlin_module; do
-            if [ -f "$km" ]; then
-                cp "$km" "$nv_stage/api/META-INF/"
-            fi
-        done
-        (cd "$nv_stage/api" && zip -q -r "$nv_stage/exact-native-api.jar" .)
-        if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
-            rm "$stage/classes/exact/android/ExactProtocolKt.class"
-        fi
-    fi
-    omit_compile_only
-    (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
-}
 
 if host_dex load; then
     echo "Reusing verified host DEX." >&3

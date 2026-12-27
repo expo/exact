@@ -40,6 +40,10 @@ impl SwiftHooks {
         self.field_length = self.field && config.field_length;
         self.padded_fields = self.field && enabled(selection::field_insets);
         self.spaced_fields = self.field && enabled(selection::spaced_field);
+        sources.swift(
+            self.field && self.colour_scopes && enabled(selection::caret_color),
+            "accent/CaretColour",
+        );
         let textarea = self.field && enabled(selection::textarea);
         self.field_decorations = config.uikit.field_decorations;
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
@@ -73,6 +77,32 @@ impl SwiftHooks {
     }
 }
 
+#[cfg(test)]
+fn field_sources(plan: &Plan, canvas: bool, reloadable: bool) -> (CoreArchivePlan, Vec<PathBuf>) {
+    let commands = super::super::sharing::select(plan, canvas, false, reloadable).unwrap();
+    let mut config = CoreArchivePlan::default();
+    let mut sources = Vec::new();
+    SwiftHooks {
+        field: commands.field,
+        colour_scopes: reloadable || selection::colour_scopes(plan),
+        ..Default::default()
+    }
+    .select_fields(
+        &mut config,
+        FieldScope {
+            plan,
+            app: "words",
+            reloadable,
+            canvas,
+            origin: false,
+            account: false,
+            simulator: false,
+        },
+        &mut sources,
+    );
+    (config, sources)
+}
+
 #[test]
 fn keyboard_accessory_links_only_for_the_opt_in_or_reload() {
     for (attribute, reloadable, expected) in [
@@ -85,31 +115,39 @@ fn keyboard_accessory_links_only_for_the_opt_in_or_reload() {
             "component App:\n  view:\n    textarea aria-label=\"Words\" {attribute}\n"
         ))
         .unwrap();
-        let mut config = CoreArchivePlan::default();
-        let mut sources = Vec::new();
-        SwiftHooks {
-            field: true,
-            ..Default::default()
-        }
-        .select_fields(
-            &mut config,
-            FieldScope {
-                plan: &plan,
-                app: "words",
-                reloadable,
-                canvas: false,
-                origin: false,
-                account: false,
-                simulator: false,
-            },
-            &mut sources,
-        );
+        let (config, sources) = field_sources(&plan, false, reloadable);
         assert_eq!(config.uikit.keyboard_accessory, expected);
         assert_eq!(
             sources
                 .iter()
                 .any(|p| p.ends_with("TextAreaAccessory.swift")),
             expected
+        );
+    }
+}
+
+#[test]
+fn caret_colour_links_only_with_a_field_and_a_caret_declaration() {
+    for (style, child, canvas, expected) in [
+        ("caret-color", r#"input aria-label="Query""#, false, true),
+        ("accent-color", r#"input aria-label="Query""#, false, false),
+        ("caret-color", r#"text "Caption""#, false, false),
+        (
+            "caret-color",
+            "canvas surface=rectangle(2) width=9 height=9",
+            true,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column {style}=\"#123456\":\n      {child}\n"
+        ))
+        .unwrap();
+        let (_, sources) = field_sources(&plan, canvas, false);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("CaretColour.swift")),
+            expected,
+            "{style} on the parent of {child}"
         );
     }
 }
