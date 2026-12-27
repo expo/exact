@@ -140,19 +140,6 @@ fn readers(plan: &str) -> Selection {
         return whole(code, true);
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        // Hello emits its links in the final crate, after its plan dependencies build.
-        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-            println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
-            if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(
-                    Archive {
-                        paged: true,
-                        ..Default::default()
-                    },
-                    false,
-                );
-            }
-        }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();

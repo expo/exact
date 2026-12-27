@@ -3,6 +3,8 @@ use exact_core_plan::WINDOWS;
 use exact_scene::Snapshot;
 #[cfg(exact_native)]
 use exact_scene::{NativeDecision, Observed};
+#[cfg(all(exact_native, exact_access_focus))]
+mod access_focus;
 mod delivery;
 pub(crate) mod fields;
 #[cfg(any(all(exact_native, exact_android_frames), feature = "document-reader"))]
@@ -1093,6 +1095,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::ScrollDragEnd => {
                 self.dispatch_scroll_drag_end(target, request, value, writes)
             }
+            #[cfg(exact_access_focus)]
+            NativeEvent::AccessibilityFocus => self.move_access_focus(target, value, writes),
             #[cfg(exact_snap_changes)]
             NativeEvent::ScrollSnapChange => {
                 self.dispatch_snap_change(target, request, value, writes)

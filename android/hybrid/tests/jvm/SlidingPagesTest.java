@@ -271,7 +271,7 @@ final class SlidingPagesTest {
                 same(!video, trial.canvas.getPredictiveBack$main().isActive(), "the page follows the finger");
             }
             // pointerdown and pointercancel in scene/tables/scene.json.
-            same(List.of(25, 68), trial.heard, way + " goes back during a hold");
+            same(List.of(25, 69), trial.heard, way + " goes back during a hold");
             cancelPredictiveBackImmediate(trial.canvas, true);
         }
     }

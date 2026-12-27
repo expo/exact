@@ -9,7 +9,7 @@ internal const val POINTER_EVENTS = true
 private const val POINTER_DOWN = 25
 private const val POINTER_MOVE = 26
 private const val POINTER_UP = 27
-private const val POINTER_CANCEL = 68
+private const val POINTER_CANCEL = 69
 
 open class PointerNode : ControlNode() {
     /** Whether the node has any pointer action, and whether it has one for the moves. */

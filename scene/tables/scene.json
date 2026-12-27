@@ -6665,8 +6665,12 @@
       67
     ],
     [
-      "pointer-cancel",
+      "accessibility-focus",
       68
+    ],
+    [
+      "pointer-cancel",
+      69
     ]
   ],
   "geometry_events": [
