@@ -749,7 +749,6 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
     sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
     sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
-    sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(manifest.join("../selection/BlockMove.swift"));
