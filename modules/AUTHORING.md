@@ -431,9 +431,10 @@ component App:
       text `Skipped ${capture.skipped}`
 ```
 
-The stream reports `choosing`, `running`, `paused` or `ended`. A still picture
-leaves the count alone. A new frame that replaces a waiting frame adds one
-to `skipped`. When capture ends, `reason` is `cancelled`, `window-closed`,
+The stream reports `choosing`, `running`, `paused` or `ended`. A waiting frame
+adds one to `skipped` if a newer frame replaces it, the window goes blank
+or capture is suspended. A still picture leaves the count alone.
+When capture ends, `reason` is `cancelled`, `window-closed`,
 `stopped`, `invalid-selection`, `failed` or `unsupported`. Another start while
 the picker or capture is open ends with `busy`.
 
