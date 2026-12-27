@@ -1112,6 +1112,7 @@ internal fun testFieldPlacement() = with(NestedField()) {
         check(port == inner.id && portX == 12f && portY == 4f)
         check(x == 72f && y == 44f)
         check(left == 8f && top == 12f && right == 88f && bottom == 48f)
+        requireNoAllocation("a field in two scrollers") { resolve(scene, field, 0, 2.5f) }
         check(resolve(scene, field, inner.id, 2.5f))
         check(x == -8f && y == 4f && left == 8f && top == 0f && right == 108f)
         outer.scrollY = 96f

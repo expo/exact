@@ -1271,9 +1271,8 @@ fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
         assert!(release(&mut rt, &mut eng, 112.0));
         assert_eq!(settle(&mut eng), authored(origin + 110.0));
         // The web registers a knee in percent again before each contact.
-        for id in rt.register_dsl(41, swipe).unwrap() {
-            rt.unregister(id, &mut eng);
-        }
+        rt.unregister_node(41, &mut eng);
+        rt.register_dsl(41, swipe).unwrap();
         hold(&mut rt, &mut eng, -90.0);
         assert!(!release(&mut rt, &mut eng, -102.0));
         assert_eq!(settle(&mut eng), authored(origin));

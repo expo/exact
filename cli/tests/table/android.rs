@@ -29,6 +29,8 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
         progress
       row rotate="90deg":
         input type="checkbox" aria-label="Kept"
+      text rotate="90deg":
+        strong "Bold"
 "#;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
     for key in ["style.rotate", "style.rotate_axis"] {
@@ -37,12 +39,13 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
     for key in ["value.style.rotate", "value.style.rotate_axis"] {
         assert_eq!(
             finding_sites(&out, key),
-            [10, 11, 12, 13, 14, 20, 26].map(|line| ("app.contract", line))
+            [10, 11, 12, 13, 14, 20, 26, 28].map(|line| ("app.contract", line))
         );
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
         assert!(
             hint.contains("z axis")
                 && hint.contains("text field")
+                && hint.contains("styled parts")
                 && hint.contains("choose")
                 && hint.contains("degrees"),
             "{hint}"

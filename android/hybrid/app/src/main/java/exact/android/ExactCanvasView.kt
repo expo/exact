@@ -1047,7 +1047,7 @@ class ExactCanvasView(
                 ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
                     (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))
             ) continue
-            val invCull = NODE_TRANSFORMS && cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
+            val invCull = cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
             drawNode(
                 canvas, child, canCache = canCache, cacheDepth = cacheDepth,
                 clipLeftDp = if (cullX && !invCull) clipLeftDp - (child.shownX + cdx) else Float.NEGATIVE_INFINITY,

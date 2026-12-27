@@ -319,8 +319,9 @@ test('a swipe drags from the authored place and returns to it', async () => {
         controller: {animate() {}},
       });
       mo.observe(1, [`${origin}px 0px`, 1, 0, 1, null]);
-      mo.gesture(el, `swipe(both, resistance=1, knee=${knee}, cancel-press=knee)`);
-      const drag = (to, press) => {
+      const swipe = more => mo.gesture(el, `swipe(both, resistance=1, knee=${knee}, cancel-press=knee${more})`);
+      swipe('');
+      const drag = (to, press, from = origin, rest = origin) => {
         const send = (type, x) => {
           const event = {type, clientX: 200 + x, clientY: 20, timeStamp: now += 200, pointerId: 1, isTrusted: true};
           for (const currentTarget of [defaultView, el]) currentTarget.dispatch({...event, currentTarget});
@@ -330,10 +331,10 @@ test('a swipe drags from the authored place and returns to it', async () => {
         el.$press = {pointer: 1};
         send('pointermove', 0);
         send('pointermove', to);
-        expect(parseFloat(el.style.translate)).toBe(origin + to);
+        expect(parseFloat(el.style.translate)).toBe(from + to);
         expect(el.$press === null).toBe(press);
         send('pointerup', to);
-        expect(parseFloat(el.style.translate)).toBe(origin);
+        expect(parseFloat(el.style.translate)).toBe(rest);
         now += 5000;
         mo.flush();
       };
@@ -343,6 +344,13 @@ test('a swipe drags from the authored place and returns to it', async () => {
       drag(100, true);
       drag(-100, true);
       expect(commits).toEqual(['right', 'left']);
+      // A card that `commit=` has left aside returns, also at another width or with another gesture.
+      for (const change of [() => el.offsetWidth += 40, () => swipe(', commit=120')]) {
+        swipe(', commit=110');
+        drag(100, true, origin, origin + 110);
+        change();
+        drag(-90, true, origin + 110);
+      }
       mo.close();
     }
   } finally {

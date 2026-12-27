@@ -444,8 +444,16 @@ impl GestureRuntime {
         }
     }
 
-    /// Cancels and removes every program registered on `node` (`E6`).
+    /// Cancels and removes every program registered on `node` (`E6`), and forgets where a swipe
+    /// left the element. For a node that goes.
     pub fn detach_node(&mut self, node: u64, engine: &mut Engine) -> Vec<GestureProgramEvent> {
+        self.swiped.remove(&node);
+        self.unregister_node(node, engine)
+    }
+
+    /// Cancels and removes every program registered on `node`. Its next swipe still returns to the
+    /// authored place, so a host can register other programs.
+    pub fn unregister_node(&mut self, node: u64, engine: &mut Engine) -> Vec<GestureProgramEvent> {
         let pids: Vec<ProgramId> = self
             .programs
             .iter()
@@ -461,7 +469,6 @@ impl GestureRuntime {
             self.unregister_into(pid, engine, &mut out);
         }
         let _ = self.arena.detach_node(node);
-        self.swiped.remove(&node);
         out
     }
 

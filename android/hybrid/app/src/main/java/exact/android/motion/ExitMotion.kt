@@ -32,6 +32,12 @@ private object ExitNative {
 }
 
 /**
+ * The box of a field that an element leaves over. The canvas draws the field itself in the scroller [port],
+ * after the rest of its content. With 0 the field is a view above the canvas.
+ */
+private class Crossed(val port: Int, val box: RectF)
+
+/**
  * The picture of an element, and where its box was in its parent, in dp. The box is rounded at [restX], [restY],
  * which hold the authored translation, or not at all.
  */
@@ -42,9 +48,9 @@ private class Leaving(
 ) {
     val began = AnimationUtils.currentAnimationTimeMillis()
 
-    /** Where the parent is on the canvas, and the boxes of the fields there that it leaves over. */
+    /** Where the parent is on the canvas, and the fields there that it leaves over. */
     var place: FieldPlacement? = null
-    var fields: List<RectF> = emptyList()
+    var fields: List<Crossed> = emptyList()
 }
 
 internal class ExitMotion {
@@ -153,18 +159,22 @@ internal class ExitMotion {
         val place = FieldPlacement(turns = true, open = true)
         if (holder != null && !place.resolve(scene, holder, root, density, canvas::gestureTransform)) return
         this.place = place
-        fields = scene.editableIds.filter { canvas.fieldHost?.bindings?.get(it) != null }.mapNotNull { id ->
+        fields = scene.editableIds.mapNotNull { id ->
+            val view = canvas.fieldHost?.bindings?.get(id)?.view ?: return@mapNotNull null
             val field = scene.nodeById(id)?.takeIf { scene.paintsBefore(it, parent) } ?: return@mapNotNull null
+            val port = if (view.drawInPort) view.port else 0
+            // What leaves the scroller itself, or a box outside it, is drawn after the field anyway.
+            if (port != 0 && (port == parent || holder == null || !scene.anyAbove(holder) { it.id == port })) return@mapNotNull null
             FieldPlacement(turns = true).run {
                 if (!resolve(scene, field, root, density, canvas::gestureTransform) || right <= left || bottom <= top) return@run null
-                around(left, top, right, bottom)
+                Crossed(port, around(left, top, right, bottom))
             }
         }
     }
 
-    /** Show over each field what leaves over it. The canvas shows the rest, below what the page draws later. */
+    /** Show over each field above the canvas what leaves over it. The canvas shows the rest, below what the page draws later. */
     fun paint(canvas: ExactCanvasView) {
-        val over = leaving.any { it.fields.isNotEmpty() && it.on === canvas }
+        val over = leaving.any { it.on === canvas && it.crosses(0) }
         val layer = layers[canvas]
         when {
             !over -> layers.remove(canvas)?.lower()
@@ -176,16 +186,32 @@ internal class ExitMotion {
         }
     }
 
-    private fun drawOverFields(view: ExactCanvasView, canvas: Canvas) {
+    /** Show over the fields that the canvas has just drawn in the scroller [port] what leaves over them. */
+    private fun drawOverPort(view: ExactCanvasView, canvas: Canvas, port: SceneNode) {
+        val density = view.primitives.density
+        val at = FieldPlacement()
+        if (!at.resolve(view.scene, port, view.renderRootOverride, density, view::gestureTransform) || at.alpha <= 0f) return
+        canvas.save()
+        // From the content of the scroller back to the page, where the boxes of the fields are.
+        canvas.translate((port.scrollX * density).roundToInt().toFloat(), (view.scene.shownScrollY(port) * density).roundToInt().toFloat())
+        canvas.scale(1f / at.scale, 1f / at.scaleY)
+        canvas.translate(-(at.x * density).roundToInt().toFloat(), -(at.y * density).roundToInt().toFloat())
+        view.primitives.grid.within(0f, 0f, whole = false) { drawOverFields(view, canvas, port.id, at.alpha) }
+        canvas.restore()
+    }
+
+    /** The canvas already has the opacity [shown] of the scroller [port]. */
+    private fun drawOverFields(view: ExactCanvasView, canvas: Canvas, port: Int = 0, shown: Float = 1f) {
         val scene = view.scene
         val density = view.primitives.density
         for (left in leaving) {
             val place = left.place ?: continue
-            if (left.fields.isEmpty() || left.on !== view) continue
+            if (left.on !== view || !left.crosses(port)) continue
+            val alpha = place.alpha / shown
             val holder = scene.nodeById(left.parent)
             val save = canvas.save()
-            canvas.clipPath(left.fields.outline { x, y -> x * density to y * density })
-            if (place.alpha < 1f) canvas.saveLayerAlpha(0f, 0f, view.width.toFloat(), view.height.toFloat(), (place.alpha * 255).roundToInt())
+            canvas.clipPath(left.fields.filter { it.port == port }.outline { x, y -> x * density to y * density })
+            if (alpha < 1f) canvas.saveLayerAlpha(0f, 0f, view.width.toFloat(), view.height.toFloat(), (alpha * 255).roundToInt())
             canvas.translate(place.x * density, place.y * density)
             canvas.rotate(place.turn, 0f, 0f)
             canvas.scale(place.scale, place.scaleY)
@@ -195,11 +221,12 @@ internal class ExitMotion {
             var (dx, dy) = 0f to 0f
             if (holder != null) {
                 val (width, height) = holder.shownWidth * density to view.gestureTransform(holder.id).heightOr(holder.shownHeight) * density
-                if (holder.clipEnabled || cuts(holder)) {
+                if ((holder.clipEnabled || cuts(holder)) && (holder.isRound || !holder.isScrollable)) {
                     view.primitives.clipChildren(canvas, holder, width, height, holder.isRound)
                 }
                 if (holder.isScrollable) {
-                    canvas.clipRect(0f, 0f, width, height)
+                    val (pastX, pastY) = holder.clipPastX * density to holder.clipPastY * density
+                    canvas.clipRect(-pastX, -pastY, width + pastX, height + pastY)
                     dx = -(holder.scrollX * density).roundToInt().toFloat()
                     dy = -(scene.shownScrollY(holder) * density).roundToInt().toFloat()
                 }
@@ -214,6 +241,9 @@ internal class ExitMotion {
             canvas.restoreToCount(save)
         }
     }
+
+    /** Whether it leaves over a field in this scroller, or over a field that is a view for 0. */
+    private fun Leaving.crosses(port: Int) = fields.any { it.port == port }
 
     private fun Leaving.drawAt(canvas: Canvas, x: Float, y: Float, density: Float) {
         canvas.translate(x - margin * density, y - margin * density)
@@ -230,6 +260,9 @@ internal class ExitMotion {
     /** Draw what has left [parent] over what is still in it. */
     fun draw(scene: SceneState, canvas: Canvas, parent: Int, primitives: CanvasPrimitives) {
         if (leaving.isEmpty() || scene.backdrops.stopped || !canvas.isHardwareAccelerated) return
+        if (!scene.backdrops.recording) leaving.firstOrNull { it.crosses(parent) }?.let { left ->
+            scene.nodeById(parent)?.let { drawOverPort(left.on, canvas, it) }
+        }
         for (left in leaving) {
             if (left.parent != parent) continue
             // It starts at the pixels where the canvas drew it.
@@ -275,16 +308,15 @@ internal class ExitMotion {
     private inline fun drop(crossinline goes: (Leaving) -> Boolean) {
         val gone = leaving.removeAll { left -> goes(left).also { if (it) ExitNative.end(left.handle) } }
         changed = changed || gone
-        if (!running && layers.isNotEmpty()) {
-            layers.values.forEach { it.lower() }
-            layers.clear()
+        if (gone) layers.entries.removeAll { (canvas, layer) ->
+            leaving.none { it.on === canvas }.also { if (it) layer.lower() }
         }
     }
 }
 
 /** The boxes as one path, with each corner where [at] puts it. */
-private inline fun List<RectF>.outline(at: (Float, Float) -> Pair<Float, Float>) = Path().also { path ->
-    for (box in this) {
+private inline fun List<Crossed>.outline(at: (Float, Float) -> Pair<Float, Float>) = Path().also { path ->
+    for (box in this.map { it.box }) {
         for ((i, corner) in listOf(box.left to box.top, box.right to box.top, box.right to box.bottom, box.left to box.bottom).withIndex()) {
             val (x, y) = at(corner.first, corner.second)
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)

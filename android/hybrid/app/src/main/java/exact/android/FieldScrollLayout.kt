@@ -62,7 +62,8 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
         bottom = if (open) Float.POSITIVE_INFINITY else field.height
         var node = field
         for (depth in 0 until scene.nodes.size) {
-            val sample = if (NODE_TRANSFORMS) transformFor(node.id) else null
+            // The scene can turn a box in an app that has none of these.
+            val sample = if (NODE_TRANSFORMS || turns) transformFor(node.id) else null
             alpha *= sample.drawnOpacity(node.opacity)
             if (node.isDialogRoot && node.id != root) return false
             if (sample != null) {
@@ -142,6 +143,18 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
     fun around(l: Float, t: Float, r: Float, b: Float): RectF = bounds(l, t, r, b, ::shown)
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
+        if (turn == 0f) {
+            // Every frame that moves a field comes here, so this makes no objects. A negative factor swaps the edges.
+            val x1 = (l - x) / scale
+            val x2 = (l + w - x) / scale
+            val y1 = (t - y) / scaleY
+            val y2 = (t + h - y) / scaleY
+            left = maxOf(left, minOf(x1, x2))
+            top = maxOf(top, minOf(y1, y2))
+            right = minOf(right, maxOf(x1, x2))
+            bottom = minOf(bottom, maxOf(y1, y2))
+            return
+        }
         val port = bounds(l, t, l + w, t + h, ::unshown)
         left = maxOf(left, port.left)
         top = maxOf(top, port.top)
