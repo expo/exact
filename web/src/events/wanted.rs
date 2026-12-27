@@ -142,6 +142,13 @@ pub(crate) fn optional_fields(plan: &Plan, record: &str) -> String {
         Some(match field {
             // The templates of the pointer payload write these.
             "isPrimary" | "characterRange" => return None,
+            "samples" => concat!(
+                ",cancelled||e.type==='contextmenu'?[]:",
+                "(s=> (s?.length?s:[e]).map(p=>[p.clientX-box.left-node.clientLeft,",
+                "p.clientY-box.top-node.clientTop,p.timeStamp]))",
+                "(e.type==='pointermove'&&e.getCoalescedEvents?.())"
+            )
+            .into(),
             "target" if record == "KeyboardEvent" => ",e.target.id??''".into(),
             // A label is an element of its own, which the author cannot name.
             "target" => format!(",{source}.target.closest?.('[id]')?.id??''"),

@@ -49,6 +49,8 @@ pub(super) struct Control {
     pub region: Option<Box<regions::Packet>>,
     pub port: Option<Port>,
     pub sticky: Option<scroll::Sticky>,
+    /// It stays in place while the window's own content scrolls.
+    pub pinned: bool,
     pub material: Option<u32>,
     pub background: Option<exact_scene::Paint>,
     pub row: Option<lines::Row>,

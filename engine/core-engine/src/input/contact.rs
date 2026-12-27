@@ -32,15 +32,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             0.
         };
+        let offset = Self::release_offset(&self.view, session, node, contact.at);
         let record = pointer_record(
             (["mouse", "touch", "pen"][contact.pointer as usize], 1.),
-            Self::release_offset(&self.view, session, node, contact.at),
+            offset,
             contact.at.client.map(f64::from),
             button,
             f64::from(u8::from(held)),
             contact.pressure.into(),
             contact.at.modifiers,
-            session.pointer_facts(id, contact.moved.map(f64::from), contact.at.modifiers),
+            session.pointer_facts(
+                id,
+                contact.moved.map(f64::from),
+                offset,
+                contact.at.modifiers,
+            ),
         );
         Some((id, kind, record))
     }

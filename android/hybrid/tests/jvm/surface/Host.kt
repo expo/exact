@@ -4,6 +4,11 @@ import android.app.Activity
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+class SurfaceGlyphs(fonts: ExactFontRegistry)
+class ExactFontRegistry
+class Primitives { val measurer = Measurer() }
+class Measurer { val fonts = ExactFontRegistry() }
+
 abstract class KeyCanvas(context: android.content.Context) : android.view.View(context) {
     var paint: (android.graphics.Canvas) -> Unit = {}
     override fun draw(canvas: android.graphics.Canvas) = paint(canvas)
@@ -11,6 +16,7 @@ abstract class KeyCanvas(context: android.content.Context) : android.view.View(c
 
 class ExactCanvasView : SurfaceCanvas(android.content.Context()) {
     val scene = Scene()
+    val primitives = Primitives()
 }
 
 class Scene {

@@ -188,7 +188,7 @@ fn open_text_menu(label: &Label, place: graphene::Point) {
     }
 }
 
-fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
+pub(in crate::desktop) fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
     let b = widget.compute_bounds(within)?;
     Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
 }

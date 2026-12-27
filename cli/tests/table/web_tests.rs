@@ -162,6 +162,8 @@ test "burst"
     emit "go" done with 1
 test "mouse"
   tap "go" drag 0 9 mouse into keyboard
+test "import"
+  pick "go" error
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
@@ -177,6 +179,7 @@ test "mouse"
         (15, "Move it to the launch lines"),
         (19, "web tests do not support `emit"),
         (21, "needs a finger"),
+        (23, "has no `error` action on the web"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {
