@@ -143,7 +143,7 @@ fn inspect(
     inspect_selected::<true, { u32::MAX }, false>(
         p.into(),
         lookup,
-        links.admission_host(),
+        Links::admission_host,
         scan,
         links,
         |_, _| {},

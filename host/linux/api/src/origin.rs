@@ -126,6 +126,12 @@ pub fn local_path(path: &str) -> bool {
         && !path.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
+/// A reminder can name a section of a page.
+#[cfg(feature = "providers")]
+pub fn reminder_path(path: &str) -> bool {
+    local_path(&path.replace('#', "-"))
+}
+
 fn web_address(value: &str) -> bool {
     value.len() <= 8192 && value.is_ascii() && !value.contains([' ', '\\']) && web_link(value)
 }

@@ -561,8 +561,8 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
     .map(picture);
     let report = optional(selected.video_reports, "  reportMacVideo(vid, host, id)\n");
     swift_sources!(swift; selected.video_reports => [&format!(
-        "enum MediaPlayback {{ static let videoTicks = {} }}\n",
-        selected.archive_plan.playback.video_ticks
+        "enum MediaPlayback {{ static let videoTicks = {}\n  static let videoSeeked = {} }}\n",
+        selected.archive_plan.playback.video_ticks, selected.archive_plan.playback.video_seeked
     )]);
     swift_sources!(swift; selected.video_controls => [
         &format!("@MainActor func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {{ view.presentPlaybackControls(shown{layer}) }}\n")
