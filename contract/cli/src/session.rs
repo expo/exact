@@ -38,6 +38,11 @@ pub struct CompileSession {
     target: Option<String>,
     /// What the last call selected, if it was a language check for a target.
     checked: Option<CheckedSelection>,
+    /// Whether an admission gives what its target refuses in the program without the arms of other
+    /// platforms, even if the target takes the whole program.
+    pub refuse_whole: bool,
+    /// Whether an admission since this was cleared took the whole program instead.
+    pub took_whole: bool,
     target_warnings: Vec<CompileError>,
     /// The program runs without a host.
     hostless: bool,
@@ -215,6 +220,8 @@ impl CompileSession {
             page_target: self.target.clone(),
             selected: None,
             checked: None,
+            refuse_whole: self.refuse_whole,
+            took_whole: false,
             target_warnings: Vec::new(),
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
@@ -222,6 +229,7 @@ impl CompileSession {
         let result = f(&mut cx);
         self.design_overlay = cx.design_overlay;
         self.checked = cx.checked;
+        self.took_whole |= cx.took_whole;
         self.target_warnings.append(&mut cx.target_warnings);
         result
     }

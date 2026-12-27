@@ -54,6 +54,8 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
+    /// A tap on a reminder can open a page.
+    pub(in crate::build) reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     /// Swift that makes the providers that work from the start of a window.
@@ -254,6 +256,7 @@ pub(crate) fn check_with_requests(
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
+        reminder_paths: local::routed_reminders(plan),
         ..Packages::default()
     };
     if !uses.is_empty() || !reachable_hatches.is_empty() {
@@ -747,6 +750,27 @@ impl Packages {
         self.push_start = push;
         if frequent {
             self.flags.insert("NSSupportsLiveActivitiesFrequentUpdates");
+        }
+    }
+
+    pub(in crate::build) fn link_notifications(
+        &self,
+        sandbox: bool,
+        registry: &mut String,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        let folder = root().join("modules/packages/notifications/swift");
+        if self.reminder_paths {
+            sources.push(folder.join("ReminderTap.swift"));
+            // `ModuleLaunch.swift` has the one launch method of the app delegate.
+            if !self.launches() {
+                sources.push(folder.join("ReminderLaunch.swift"));
+            }
+        }
+        if self.push_notifications() {
+            let environment = if sandbox { "sandbox" } else { "production" };
+            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
+            sources.push(folder.join("PushDelegate.swift"));
         }
     }
 
