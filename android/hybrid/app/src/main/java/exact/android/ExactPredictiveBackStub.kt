@@ -79,6 +79,7 @@ internal class PredictiveBackController {
     val isActive: Boolean = false
     val sliding get() = false
     val outgoingNodeId: Int = 0
+    val movingNodeId get() = 0
     val lastInvokedExpectedVisit: Long = ExactPredictiveBack.UNSET_VISIT
     val swipeEdge: Int = ExactPredictiveBack.EDGE_LEFT
     val commitExitProgress: Float = 0f
@@ -97,6 +98,7 @@ internal class PredictiveBackController {
     ): Boolean = false
 
     fun leavingPage(scene: SceneState, removed: IntArray, density: Float): SceneNode? = null
+    fun forgetLeavingPage() {}
 
     fun onPagesChanged(
         scene: SceneState,
@@ -193,9 +195,7 @@ internal class ExactPredictiveBackRenderer(
 
     fun discardExitSnapshot() {}
 
-    fun recordLeaving(
-        scene: SceneState, page: SceneNode, isDarkMode: Boolean, widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit,
-    ) {}
+    fun recordLeaving(widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit) {}
     fun settleLeaving(shows: Boolean) {}
 }
 

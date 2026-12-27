@@ -303,17 +303,68 @@ final class SlidingPagesTest {
         same(List.of(true, true, true), List.of(moves, seen.get(0) >= 80, seen.get(1) <= 320), why + " from and to " + seen);
     }
 
-    /** A page may have no background. What shows through it is not the page that comes. */
-    private static void keepsItsBackground() {
+    /** Both pages fade over what they stand on. Neither shows behind the other. */
+    private static void fadesOverTheOutlet() {
+        for (int color : new int[]{0, GREEN}) {
+            var trial = new SlidingPagesTest();
+            trial.scene.getNodes().get(1).setBgColor(BLUE);
+            trial.scene.getNodes().get(2).setBgColor(RED);
+            trial.page(3, GREEN);
+            trial.scene.getNodes().get(3).setBgColor(color);
+            trial.change(new int[0], 2, 3);
+            same(List.of(true, false), trial.behind(150), "opens");
+            trial.rests(GREEN, "open");
+            trial.close();
+            same(List.of(true, false), trial.behind(0), "closes");
+            same(List.of(true, false), trial.behind(60), "fades");
+            trial.rests(RED, "closed");
+        }
+    }
+
+    /** Whether the outlet shows, and whether the page beneath does. */
+    private List<Boolean> behind(int later) {
+        var draw = after(later);
+        return List.of(shows(draw, BLUE), shows(draw, RED));
+    }
+
+    /** The picture of a page has neither its turn nor its offset, and a page without a size has no picture. */
+    private static void goesAtOnceWhenItIsNotInPlace() {
+        for (float[] at : new float[][]{{8, 0}, {0, 45}}) {
+            var trial = new SlidingPagesTest();
+            trial.open();
+            trial.rests(GREEN, "open");
+            var turn = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+            turn.putInt(0x45585446).put((byte) 3).putInt(0).putInt(1).putInt(3);
+            turn.putFloat(at[0]).putFloat(0).putFloat(0).putFloat(0).putFloat(0).putFloat(at[1]).flip();
+            trial.scene.getTransforms$main().applyTail(turn, trial.scene);
+            trial.close();
+            same(false, trial.slides(), "moved by " + at[0] + " and turned by " + at[1]);
+            trial.rests(RED, "closed");
+        }
+        for (double width : new double[]{0, 5000}) {
+            var trial = new SlidingPagesTest();
+            trial.open();
+            trial.rests(GREEN, "open");
+            trial.scene.getNodes().get(3).setLayoutSample$main(new double[]{0, 0, width, 700});
+            trial.close();
+            same(false, trial.slides(), "shown " + width + " wide");
+        }
+    }
+
+    /** The host calls this instead of showing a change that it could not apply. */
+    private static void forgetsAPageWhoseChangeFailed() {
         var trial = new SlidingPagesTest();
-        trial.scene.getNodes().get(1).setBgColor(BLUE);
-        trial.scene.getNodes().get(2).setBgColor(RED);
         trial.open();
-        trial.rests(GREEN, "open without a background");
-        trial.close();
-        var picture = pictures(trial.after(0), "page-leaving").get(0);
-        var first = picture.recorded.ops.stream().filter(op -> op.op.equals("drawRect")).findFirst().orElseThrow();
-        same(List.of(BLUE, 400f, 700f), List.of(first.color, first.r, first.b), "what the page stood on");
+        trial.rests(GREEN, "open");
+        keepLeavingPage(trial.canvas, new int[]{3, 30});
+        cancelPredictiveBackImmediate(trial.canvas, false);
+        onPredictiveBackStarted(trial.canvas, 0, 0, false);
+        same(0, pictures(trial.after(0), "page-leaving").size(), "a swipe after a failed change");
+        cancelPredictiveBackImmediate(trial.canvas, true);
+        trial.scene.getNodes().remove(3);
+        trial.scene.getNodes().remove(30);
+        trial.change(new int[0], 2);
+        same(false, trial.slides(), "the scene that replaces a failed change");
     }
 
     /** Nothing draws while it cannot be seen. */
@@ -359,7 +410,9 @@ final class SlidingPagesTest {
         goesAtOnce();
         goesAtOnceWhenAsked();
         staysInItsOutlet();
-        keepsItsBackground();
+        fadesOverTheOutlet();
+        goesAtOnceWhenItIsNotInPlace();
+        forgetsAPageWhoseChangeFailed();
         drawsOnePageAtATime();
         leavesTheWayToASharedElement();
         SystemClock.setUptimeMillisForTest(1000);

@@ -66,10 +66,12 @@ internal class ExactPredictiveBackRenderer(
         val clipW = if (colClipWPx > 0f) colClipWPx else wPx
         val clipH = if (colClipWPx > 0f) hPx.coerceAtLeast(viewHeightPx) else hPx
         canvas.clipRect(0f, 0f, clipW, clipH)
-        // Fill only the incoming route's own bounds [0, 0, clipW, hPx] before parallax/scale so
-        // edges never expose raw window slivers and split columns never overpaint past hPx.
-        surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, node.id, isDarkMode)
-        canvas.drawRect(0f, 0f, clipW, hPx, surfacePaint)
+        if (!pbFrame.slides) {
+            // Fill only the incoming route's own bounds [0, 0, clipW, hPx] before parallax/scale so
+            // edges never expose raw window slivers and split columns never overpaint past hPx.
+            surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, node.id, isDarkMode)
+            canvas.drawRect(0f, 0f, clipW, hPx, surfacePaint)
+        }
         val innerSave = canvas.save()
         canvas.translate(pbFrame.incomingTxPx, 0f)
         if (pbFrame.incomingScale != 1f) {
@@ -186,7 +188,10 @@ internal class ExactPredictiveBackRenderer(
         pbFrame: ExactPredictiveBack.StackFrame,
         drawBody: (Canvas) -> Unit,
     ) {
-        fillCard(canvas, scene, node, isDarkMode, wPx, hPx)
+        if (!pbFrame.slides && ((node.bgColor ushr 24) != 0xFF || node.opacity < 0.999f)) {
+            surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, node.id, isDarkMode)
+            canvas.drawRect(0f, 0f, wPx, hPx, surfacePaint)
+        }
         drawBody(canvas)
         if (pbFrame.borderAlpha > 0.001f) {
             val alpha = (pbFrame.borderAlpha * 255f).roundToInt().coerceIn(0, 255)
@@ -201,13 +206,6 @@ internal class ExactPredictiveBackRenderer(
                 canvas.drawRect(clipRect, borderPaint)
             }
         }
-    }
-
-    /** Put what a page stands on under it, unless the page is opaque itself. */
-    private fun fillCard(canvas: Canvas, scene: SceneState, node: SceneNode, isDarkMode: Boolean, wPx: Float, hPx: Float) {
-        if ((node.bgColor ushr 24) == 0xFF && node.opacity >= 0.999f) return
-        surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, node.id, isDarkMode)
-        canvas.drawRect(0f, 0f, wPx, hPx, surfacePaint)
     }
 
     fun drawCommitExitOverlay(
@@ -266,14 +264,11 @@ internal class ExactPredictiveBackRenderer(
     }
 
     /** Keep how a page looks that the next change removes. */
-    fun recordLeaving(
-        scene: SceneState, page: SceneNode, isDarkMode: Boolean, widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit,
-    ) {
+    fun recordLeaving(widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit) {
         val picture = RenderNode("page-leaving")
         picture.setPosition(0, 0, ceil(widthPx).toInt(), ceil(heightPx).toInt())
         val canvas = picture.beginRecording(picture.width, picture.height)
         try {
-            fillCard(canvas, scene, page, isDarkMode, widthPx, heightPx)
             drawBody(canvas)
         } finally {
             picture.endRecording()

@@ -81,6 +81,7 @@ internal class PageSlide {
             incomingScale = 1f,
             outgoingAlpha = if (closing) oldAlpha else newAlpha,
             incomingAlpha = if (closing) newAlpha else oldAlpha,
+            slides = true,
         )
     }
 
@@ -98,7 +99,8 @@ private val SceneEntry.isPlain
     get() = !isPlaceholder && presentation == 0 && modalGroup == 0 && colW == 0f
 
 private fun SceneState.canSlide(page: SceneNode, density: Float): Boolean =
-    page.width > 0f && page.height > 0f && maxOf(page.width, page.height) * density <= MAX_EXIT_RENDER_NODE_PX && isDrawn(page)
+    page.shownWidth > 0f && page.shownHeight > 0f &&
+        maxOf(page.shownWidth, page.shownHeight) * density <= MAX_EXIT_RENDER_NODE_PX && isDrawn(page)
 
 /** Whether the canvas draws all of the page. A field, a video or another view of its own would stay in place. */
 internal fun SceneState.isDrawn(node: SceneNode): Boolean = when (node.kind) {

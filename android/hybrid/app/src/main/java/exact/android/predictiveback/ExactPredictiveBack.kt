@@ -94,6 +94,8 @@ internal object ExactPredictiveBack {
         val outgoingHeightPx: Float = Float.MAX_VALUE,
         val outgoingAlpha: Float = 1f,
         val incomingAlpha: Float = 1f,
+        /** The pages fade one after the other over their outlet, so neither needs a surface behind it. */
+        val slides: Boolean = false,
     )
 
     /** Clamp raw progress to `[0, 1]`, treating `NaN` or non-finite inputs as `0`. */
@@ -653,6 +655,10 @@ internal class PredictiveBackController : RouteZoom() {
     val outgoingNodeId: Int
         get() = if (isActive) target?.outgoingNodeId ?: 0 else 0
 
+    /** A page that moves or fades, so that what is behind it shows. */
+    val movingNodeId: Int
+        get() = if (sliding && outgoingNodeId == 0) target?.primaryIncomingNodeId ?: 0 else outgoingNodeId
+
     fun isIncomingNode(nodeId: Int): Boolean =
         isActive && (target?.containsIncoming(nodeId) == true)
 
@@ -742,6 +748,11 @@ internal class PredictiveBackController : RouteZoom() {
         // A finger moves the page already.
         val held = target != null && (phase == ExactPredictiveBack.Phase.SCRUBBING || phase == ExactPredictiveBack.Phase.COMMITTING)
         return if (held || swipeActive) null else slide.leave(scene, removed, density)
+    }
+
+    /** Let the page that `leavingPage` gave go at once. */
+    fun forgetLeavingPage() {
+        slide.takeLeaving()
     }
 
     /**
@@ -1180,6 +1191,7 @@ internal class PredictiveBackController : RouteZoom() {
             swipeExpectedVisit = ExactPredictiveBack.UNSET_VISIT
         }
         lastInvokedExpectedVisit = ExactPredictiveBack.UNSET_VISIT
+        forgetLeavingPage()
         resetPreviewOnly()
     }
 

@@ -64,7 +64,11 @@ internal fun ExactCanvasView.outgoingHasRenderConflict(pb: PredictiveBackControl
     ) {
         return true
     }
-    val gt = gestures.transformFor(outId)
+    return hasTransform(outId)
+}
+
+private fun ExactCanvasView.hasTransform(id: Int): Boolean {
+    val gt = gestures.transformFor(id)
     return gt != null && (gt.hasNonIdentity() || !gt.heightOverride.isNaN())
 }
 
@@ -175,10 +179,13 @@ private fun ExactCanvasView.movesPages() =
 /** A change is about to remove these nodes. Keep how the top page looks if it is one of them and slides away. */
 internal fun ExactCanvasView.keepLeavingPage(removed: IntArray) {
     if (!ExactPredictiveBack.ENABLED || removed.isEmpty() || !movesPages()) return
-    val page = predictiveBack?.leavingPage(scene, removed, density) ?: return
+    val pb = predictiveBack ?: return
+    val page = pb.leavingPage(scene, removed, density) ?: return
+    // The picture has neither the turn nor the offset of the page.
+    if (scene.transforms.hasTransform(page.id) || hasTransform(page.id)) return pb.forgetLeavingPage()
     val width = page.shownWidth * density
     val height = page.shownHeight * density
-    ensurePbRender().recordLeaving(scene, page, isDarkMode, width, height) {
+    ensurePbRender().recordLeaving(width, height) {
         drawNodeBody(it, page, width, height, childrenCanCache = true, suppressVideoPunch = true)
     }
 }
@@ -255,6 +262,8 @@ internal fun ExactCanvasView.cancelPredictiveBackImmediate(clearGestureFence: Bo
     if (!ExactPredictiveBack.ENABLED) return
     clearCommitSafetyTimer()
     pbRender?.stepRunnable?.let { removeCallbacks(it) }
+    // Also a page kept for a change that then failed.
+    pbRender?.settleLeaving(false)
     pbRender?.discardExitSnapshot()
     swallowingTouchForPredictiveBack = false
     val pb = predictiveBack ?: return
