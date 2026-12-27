@@ -21,7 +21,12 @@ pub(crate) const START: &str = concat!("<script>", include_str!("offline-start.j
 
 /// Whether a document's policy must allow a worker of its own origin.
 pub(crate) fn links_worker(files: &BTreeMap<String, Vec<u8>>) -> bool {
-    files.contains_key(WORKER) || files.contains_key(crate::modules::PUSH_WORKER)
+    let workers = [
+        WORKER,
+        crate::modules::PUSH_WORKER,
+        crate::admission::auth::WORKER,
+    ];
+    workers.iter().any(|worker| files.contains_key(*worker))
 }
 
 /// The files and folders of the app and its packages that a browser stores only once a page has

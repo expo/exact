@@ -124,20 +124,23 @@ fn a_declined_box_leaves_the_boxes_above_it_on_the_fast_path() {
     assert_eq!(columns(4), columns(16));
 }
 
-/// The fast path has no widths for a grid with a column in `fr`. Where the column takes its
-/// minimum from its item, the general solver gives the item's, in two steps for each grid.
+/// The fast path has no widths for a grid with an item over two columns in `fr`. Where these take
+/// their minimum from the item, the general solver gives the item's, in two steps for each grid.
 #[test]
 fn a_declined_box_leaves_the_grids_above_it_on_the_fast_path() {
     let zero = GridTrackSize::Length(LengthValue::Px(0.));
     let given = GridTrackSize::MinMax(Box::new((zero, GridTrackSize::Fr(1.))));
-    for (column, each) in [(given, 0), (GridTrackSize::Fr(1.), 2)] {
+    let automatic = GridTrackSize::Fr(1.);
+    for (column, over, each) in [(given, 1, 0), (automatic.clone(), 1, 0), (automatic, 2, 2)] {
         let mut grid = BoxStyle {
             display: Display::Grid,
             ..Default::default()
         };
-        grid.grid.columns = vec![column];
+        grid.grid.columns = vec![column; over as usize];
+        grid.grid_item.placement[0] = [GridLine::Span(over), GridLine::Auto];
         let steps = |depth| work(nest((1..=depth).map(|i| (grid.clone(), i == depth)))).1;
-        assert_eq!(steps(16) - steps(4), 12 * each, "{:?}", grid.grid.columns);
+        let columns = &grid.grid.columns;
+        assert_eq!(steps(16) - steps(4), 12 * each, "{columns:?}");
     }
 }
 

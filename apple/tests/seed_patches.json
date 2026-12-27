@@ -537,22 +537,22 @@
       "replace": "          {\n            let revisit = self.seeded(\"hidden-rewalks-mounted\")\n            var pending = self.seeded(\"hidden-visits-retained\") ? scene.all : changed\n            while let id = pending.popLast() {\n              self.worked(\"hidden-visit\", id)\n              if project(id) || revisit { pending.append(contentsOf: scene.children(id)) }\n            }\n"
     },
     {
-      "file": "App.swift",
+      "file": "../accessibility/NavigationAccessibility.swift",
       "seeds": [
         "back-reads-last"
       ],
       "infrastructure": false,
-      "find": "          return bars + page()\n        }\n",
-      "replace": "          return seeded(\"back-reads-last\") ? page() + bars : bars + page()\n        }\n"
+      "find": "      return bars + page()\n    }\n",
+      "replace": "      return seeded(\"back-reads-last\") ? page() + bars : bars + page()\n    }\n"
     },
     {
-      "file": "App.swift",
+      "file": "../accessibility/FlatAccessibility.swift",
       "seeds": [
         "drops-viewless-accessibility"
       ],
       "infrastructure": false,
-      "find": "          if let view = views[id] { return view }\n          guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n            return nil\n",
-      "replace": "          if let view = views[id] { return view }\n          guard !seeded(\"drops-viewless-accessibility\"), let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n            return nil\n"
+      "find": "      if let view = views[id] { return view }\n      guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n        return nil\n",
+      "replace": "      if let view = views[id] { return view }\n      guard !seeded(\"drops-viewless-accessibility\"), let node = snapshot.node(id), let (parent, frame) = placement(id) else {\n        return nil\n"
     },
     {
       "file": "Applier.swift",
@@ -749,24 +749,24 @@
       "replace": "          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }\n        }\n      #endif\n      #if BUTTON\n        if seeded(\"button-dims-inert\"), let c = view as? UIButton { c.isEnabled = enabled }\n        if seeded(\"button-keeps-enabled-face\"), let c = view as? UIButton { c.isEnabled = true }\n      #endif\n"
     },
     {
-      "file": "Applier.swift",
+      "file": "../scroll/ScrollExtents.swift",
       "seeds": [
         "keeps-scroll-extent",
         "stops-scroll-at-view"
       ],
       "infrastructure": false,
-      "find": "        var size = scroll.contentSize\n",
-      "replace": "        if seeded(\"keeps-scroll-extent\") || seeded(\"stops-scroll-at-view\") { continue }\n        var size = scroll.contentSize\n"
+      "find": "      var size = scroll.contentSize\n",
+      "replace": "      if seeded(\"keeps-scroll-extent\") || seeded(\"stops-scroll-at-view\") { continue }\n      var size = scroll.contentSize\n"
     },
     {
-      "file": "Applier.swift",
+      "file": "../scroll/ScrollExtents.swift",
       "seeds": [
         "keeps-scroll-extent",
         "stops-scroll-at-view"
       ],
       "infrastructure": false,
-      "find": "        var size = snapshot.scrollExtent(id, inset: scrollBorder(scroll))\n",
-      "replace": "        if seeded(\"keeps-scroll-extent\") { continue }\n        func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n          ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n            let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n            let inner =\n              n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n              ? .zero : extent(snapshot.children(n.node), f.origin)\n            return CGSize(\n              width: max(size.width, f.maxX, inner.width),\n              height: max(size.height, f.maxY, inner.height))\n          }\n        }\n        var size = seeded(\"stops-scroll-at-view\")\n          ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id, inset: scrollBorder(scroll))\n"
+      "find": "      var size = snapshot.scrollExtent(id, inset: scrollBorder(scroll))\n",
+      "replace": "      if seeded(\"keeps-scroll-extent\") { continue }\n      func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n        ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n          let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n          let inner =\n            n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n            ? .zero : extent(snapshot.children(n.node), f.origin)\n          return CGSize(\n            width: max(size.width, f.maxX, inner.width),\n            height: max(size.height, f.maxY, inner.height))\n        }\n      }\n      var size = seeded(\"stops-scroll-at-view\")\n        ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id, inset: scrollBorder(scroll))\n"
     },
     {
       "file": "ApplierMount.swift",
