@@ -217,6 +217,8 @@ fn seeded_closed_transparent_section_shows_nothing() {
     box width=400 height=300 background-color="#e0f0c0":
       box opacity=0 height=0 overflow="hidden":
         text "Closed section" color="#000000"
+      scroll opacity=0 height=0:
+        text "Closed list" color="#000000"
 "##,
     );
     let mut state = window();
@@ -263,6 +265,9 @@ fn seeded_form_that_dims_keeps_its_field_and_focus() {
     state.window.present();
     let entry = state.widgets[&field].widget.clone();
     entry.grab_focus();
+    let draft = entry.downcast_ref::<gtk4::Editable>().unwrap();
+    draft.set_position(-1);
+    draft.insert_text(" Lovelace", &mut 3);
     composition::wait_for_editor_frame(&state.window);
     let focus = || gtk4::prelude::GtkWindowExt::focus(&state.window.clone());
     let held = focus().expect("the field has the focus");
@@ -273,6 +278,7 @@ fn seeded_form_that_dims_keeps_its_field_and_focus() {
             state.widgets[&field].widget == entry,
             "the field was rebuilt"
         );
+        assert_eq!(draft.text(), "Ada Lovelace");
         assert_eq!(
             gtk4::prelude::GtkWindowExt::focus(&state.window),
             Some(held.clone())

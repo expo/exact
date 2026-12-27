@@ -34,22 +34,12 @@ pub(super) fn declared(uses: &exact_core_plan::Counts) -> bool {
     uses.keys().any(named)
 }
 
-impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-{
-    /// Whether the declaration of a mounted node can give it another opacity later.
-    pub fn opacity_varies(&self, node: u32) -> bool {
-        let site = self.mounted_node(node).and_then(|(session, slot)| {
-            let (_, site) = self.view.sites.site(session.core(), slot)?;
-            Some(site.declaration).filter(|&d| d != lists::VIEW)
-        });
-        site.is_some_and(|site| {
-            node_bindings(&self.plan, &self.plan.node(NodesId(site))).any(|b| {
-                b.is_style(StyleId::Opacity)
-                    && exact_core_plan::literal_value(&self.plan, &b).is_none()
-            })
+/// Whether a declaration can give its nodes another opacity later.
+pub(super) fn opacity_varies(plan: &Plan, declaration: u32) -> bool {
+    declaration != lists::VIEW
+        && node_bindings(plan, &plan.node(NodesId(declaration))).any(|b| {
+            b.is_style(StyleId::Opacity) && exact_core_plan::literal_value(plan, &b).is_none()
         })
-    }
 }
 
 /// `None` for a node that has no transform and declares no motion.

@@ -319,11 +319,12 @@ pub(super) fn project<const MOTION: bool>(
         }
         let hovered = paint::hover_paints(scene, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
-        // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it.
+        // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
+        // that has lost its last child can still hold that child's exit.
         let fades = !whole
             && matches!(kind, Kind::Box | Kind::Scroll)
-            && !item.children.is_empty()
-            && (meta.opacity < 1. || host.engine.opacity_varies(node));
+            && (MOTION || !item.children.is_empty())
+            && (meta.opacity < 1. || meta.opacity_varies);
         blends.set(fades);
         moving |= hovered || fades;
         if motion.is_some() || hovered || fades {
@@ -564,7 +565,7 @@ pub(super) fn project<const MOTION: bool>(
         };
         let spills = (MOTION || hovers || fades) && !clips;
         // A box that has lost its last child still holds that child's exit.
-        if rect.is_empty() && !((spills || fades) && group && kind == Kind::Box) {
+        if rect.is_empty() && !(group && (fades || spills && kind == Kind::Box)) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
