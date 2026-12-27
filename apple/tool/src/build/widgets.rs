@@ -46,6 +46,10 @@ fn intent(ctx: &SwiftLinkInputs<'_>) -> PathBuf {
     ctx.out.join("RecordingIntent.swift")
 }
 
+fn placed(ctx: &SwiftLinkInputs<'_>) -> PathBuf {
+    ctx.out.join("PlacedWidgets.swift")
+}
+
 fn collect(ctx: &SwiftLinkInputs<'_>, args: &mut Vec<String>, target: &str) {
     args.extend(strings(&[
         "-Xfrontend",
@@ -65,6 +69,12 @@ pub(super) fn link(
     sources: &mut Vec<PathBuf>,
     args: &mut Vec<String>,
 ) -> Result<()> {
+    if let Some(swift) = &ctx.own.placed_widgets {
+        fs::write(placed(ctx), swift)?;
+        fs::write(ctx.out.join("protocols.json"), own::INTENTS)?;
+        collect(ctx, args, "app");
+        sources.push(placed(ctx));
+    }
     let_or_return!(Some(control) = ctx.manifest.json.pointer("/controls/0") => Ok(()));
     let title = control["title"].as_str().unwrap();
     let kind = control["kind"].as_str().unwrap();
@@ -186,6 +196,11 @@ pub(super) fn package(
     app: &exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     return_if!(own::package(ctx, opts, app)? => Ok(()));
+    if ctx.own.placed_widgets.is_some() {
+        let system = (ctx.minimum_os, ctx.triple);
+        let (module, files) = (&opts.module_name, [placed(ctx)]);
+        extract(ctx, system, ctx.bundle, module, "app", &files)?;
+    }
     return_if!(ctx.manifest.json.get("controls").is_none() => declared::package(ctx, opts, app));
     metadata(ctx, ctx.bundle, &opts.module_name, "app")?;
     opts.live_activities = true;

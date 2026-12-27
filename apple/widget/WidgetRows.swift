@@ -1,5 +1,11 @@
-// The rows of the app that the Edit Widget sheet offers (LLP 1126.000 D14).
+// The choices of the Edit Widget sheet: the intent and the rows of the app (LLP 1126.000 D12, D14).
 import AppIntents
+
+@available(iOS 17.0, *)
+protocol WidgetChoices: WidgetConfigurationIntent {
+  /// Each parameter's name with the value that the person chose.
+  var choices: [(String, String?)] { get }
+}
 
 /// One row of the list that the app last saved for a kind of `intents.entities`.
 private struct SavedRow: Decodable {
@@ -15,6 +21,7 @@ private func saved(_ kind: String) -> [SavedRow] {
 }
 
 /// The build writes one type for each kind.
+@available(iOS 17.0, *)
 protocol WidgetRow: AppEntity where ID == String {
   static func kind() -> String
   /// The name of one row, which stands for a row that the list no longer has.
@@ -22,6 +29,7 @@ protocol WidgetRow: AppEntity where ID == String {
   init(id: String, title: String, detail: String?)
 }
 
+@available(iOS 17.0, *)
 extension WidgetRow {
   private init(_ row: SavedRow) {
     self.init(id: row.id, title: row.title, detail: row.description)
@@ -53,6 +61,7 @@ extension WidgetRow {
   }
 }
 
+@available(iOS 17.0, *)
 func rowTitle(_ title: String, _ detail: String?) -> DisplayRepresentation {
   DisplayRepresentation(title: "\(title)", subtitle: detail.map { "\($0)" })
 }

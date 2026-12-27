@@ -143,7 +143,12 @@ pub type Project = fn(&Plan, &ResourcesRow, &HostFacts) -> Option<Value>;
 pub fn is_host_resource(source: &str) -> bool {
     matches!(
         source,
-        "exactTime" | "exactDelivery" | "exactActivities" | "exactSurface" | "exactPage"
+        "exactTime"
+            | "exactDelivery"
+            | "exactActivities"
+            | "exactSurface"
+            | "exactPage"
+            | exact_plan::PLACED_WIDGETS
     )
 }
 
@@ -162,6 +167,12 @@ pub fn literal_target<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<&'a str>
     Some(plan.str(StrId(u32::from_le_bytes(code[1..5].try_into().ok()?))))
 }
 
+/// The key in [`HostFacts::surfaces`] of the placed widgets of a `kind`. No surface has a space in
+/// its name.
+pub fn placed_widgets(kind: &str) -> String {
+    ["widget ", kind].concat()
+}
+
 /// Project one host-owned resource row against `facts`.
 pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
     if row.each.len != 0 {
@@ -174,6 +185,12 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactSurface" => {
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))
+        }
+        exact_plan::PLACED_WIDGETS => {
+            let widgets = facts
+                .surfaces
+                .get(&placed_widgets(literal_target(plan, row)?));
+            project_surface(plan, row.ty, widgets.map(String::as_str))
         }
         _ => None,
     }
@@ -298,15 +315,18 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
 /// The answer of a host that keeps no activity. The host tells `linked` apart from it.
 const NO_ACTIVITIES: &str = r#"{"activities":[],"frequentPushesEnabled":false,"pushToStartActivities":[],"pushToStartToken":null}"#;
 
-/// Whether the JSON gives every field of `exactActivities()` that the plan declares.
-pub fn admits_activities(plan: &Plan, json: &str) -> bool {
+/// Whether the JSON gives every field of `exactActivities()` or `placedWidgets(…)` that the plan
+/// declares.
+pub fn admits_answer(plan: &Plan, source: &str, json: &str) -> bool {
     let facts = HostFacts {
         activities_json: Some(json.into()),
         ..HostFacts::default()
     };
-    (plan.resources.iter())
-        .filter(|row| plan.str(row.source) == "exactActivities")
-        .all(|row| project_activities(plan, row.ty, &facts).is_some())
+    let mut rows = (plan.resources.iter()).filter(|row| plan.str(row.source) == source);
+    rows.all(|row| match source {
+        exact_plan::PLACED_WIDGETS => project_surface(plan, row.ty, Some(json)).is_some(),
+        _ => project_activities(plan, row.ty, &facts).is_some(),
+    })
 }
 
 fn project_activities(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {

@@ -1,6 +1,7 @@
-//! The saving of the values that `refresh` names, linked into the app (LLP 1126.000 D8).
+//! What the app's widgets need in the app itself: the saving of their values, and the reading of
+//! what a person placed (LLP 1126.000 D8, D15).
 use super::{BuildAction, Own, Selected};
-use crate::build::widgets::declared;
+use crate::build::widgets::{choices, declared};
 use crate::{Failure, Result};
 use contract::snapshot::{row_lists, timelines};
 use std::path::{Path, PathBuf};
@@ -33,7 +34,7 @@ impl Selected {
 
     /// Link what the app sends its watch app and its widgets.
     pub(in crate::build) fn link_companions(
-        &self,
+        &mut self,
         app_dir: &Path,
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
@@ -43,10 +44,9 @@ impl Selected {
         self.link_watch_state(registry, sources);
         return_if!(!self.config.uikit.widget_values => Ok(()));
         let entries = declared::entries(app_dir, manifest)?;
-        let rows = timelines(&entries, plan)
-            .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
-        let offered = row_lists(manifest, plan)
-            .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
+        let refused = |errors: Vec<_>| Failure::check(contract::format_compile_errors(&errors));
+        let rows = timelines(&entries, plan).map_err(refused)?;
+        let offered = row_lists(manifest, plan).map_err(refused)?;
         let widgets = manifest.widgets()?;
         // The files in the App Group, with the widgets that read them and the names of the values.
         *registry += "let widgetValues: [(file: String, kinds: [String], names: String)] = [\n";
@@ -62,7 +62,20 @@ impl Selected {
             *registry += &format!("  (\"{}.rows\", {kinds:?}, {names:?}),\n", row.kind);
         }
         *registry += "]\n";
-        sources.push(crate::root().join("apple/widgets/Values.swift"));
+        let mut files = vec!["widgets/Values"];
+        let placed = contract::placed_widgets(manifest, plan).map_err(refused)?;
+        if !placed.is_empty() {
+            let kinds = manifest.entity_kinds(&widgets)?;
+            let read = widgets
+                .iter()
+                .filter(|widget| placed.contains(&widget.kind));
+            let read: Vec<_> = read.collect();
+            self.placed_widgets = Some(choices::placed(&read, &kinds));
+            files.extend(["widgets/Placed", "widget/WidgetRows"]);
+        }
+        for file in files {
+            sources.push(crate::root().join(format!("apple/{file}.swift")));
+        }
         Ok(())
     }
 }

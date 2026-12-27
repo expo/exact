@@ -51,6 +51,7 @@ fn the_names_of_the_choices_come_from_the_kind_and_the_parameter_alone() {
     other.reverse();
     assert_eq!(swift, other);
     let dash = "\
+@available(iOS 17.0, *)
 enum Choice_plan_2dcard_size: String, AppEnum {
   case va_20b = \"a b\"
   case va_5fb = \"a_b\"
@@ -60,12 +61,13 @@ enum Choice_plan_2dcard_size: String, AppEnum {
     .va_5fb: \"\\\"B\\\"\",
   ]
 }
+@available(iOS 17.0, *)
 struct Choices_plan_2dcard: WidgetConfigurationIntent, WidgetChoices {
   static let title: LocalizedStringResource = \"Card\"
   static let description = IntentDescription(\"Card\")
   @Parameter(title: \"Size\", default: .va_5fb) var choice_size: Choice_plan_2dcard_size?
   var choices: [(String, String?)] { [
-    (\"size\", choice_size?.rawValue),
+    (\"size\", (choice_size ?? .va_5fb).rawValue),
   ] }
 }
 ";

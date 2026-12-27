@@ -2,11 +2,6 @@
 import AppIntents
 import WidgetKit
 
-protocol WidgetChoices: WidgetConfigurationIntent {
-  /// Each parameter's name with the value that the person chose.
-  var choices: [(String, String?)] { get }
-}
-
 struct ChoicesProvider<Choices: WidgetChoices>: AppIntentTimelineProvider {
   let kind: String
 

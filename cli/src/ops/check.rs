@@ -469,6 +469,7 @@ fn widgets(
     let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
     let timelines = contract::snapshot::timelines(&entries, plan)?;
     contract::snapshot::row_lists(manifest, plan)?;
+    contract::placed_widgets(manifest, plan)?;
     let product = if collection {
         Some("a collection")
     } else {

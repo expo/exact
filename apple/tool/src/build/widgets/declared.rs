@@ -210,10 +210,7 @@ fn module(
     }
     let mut optional = Vec::new();
     if chooses(&widgets) {
-        optional.push("widget/WidgetChoices");
-    }
-    if !kinds.is_empty() {
-        optional.push("widget/WidgetRows");
+        optional.extend(["widget/WidgetChoices", "widget/WidgetRows"]);
     }
     if !activities.is_empty() {
         optional.extend(["activities/Attributes", "widget/ActivityView"]);

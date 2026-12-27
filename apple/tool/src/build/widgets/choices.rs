@@ -51,7 +51,8 @@ pub(super) fn entity(kind: &EntityKind, widgets: &[&Widget]) -> String {
     };
     let (kind, title) = (literal(&kind.kind), literal(&kind.title));
     format!(
-        "struct Row_{row}: WidgetRow {{\n\
+        "@available(iOS 17.0, *)\n\
+         struct Row_{row}: WidgetRow {{\n\
          \x20 static let typeDisplayRepresentation: TypeDisplayRepresentation = {title}\n\
          \x20 static let defaultQuery = Rows_{row}()\n\
          \x20 static func kind() -> String {{ {kind} }}\n\
@@ -60,6 +61,7 @@ pub(super) fn entity(kind: &EntityKind, widgets: &[&Widget]) -> String {
          \x20 let detail: String?\n\
          \x20 var displayRepresentation: DisplayRepresentation {{ rowTitle(title, detail) }}\n\
          }}\n\
+         @available(iOS 17.0, *)\n\
          struct Rows_{row}: EntityStringQuery {{\n{dependencies}\
          \x20 private var parent: String? {{ {parent} }}\n\
          \x20 func entities(for ids: [String]) async throws -> [Row_{row}] {{ Row_{row}.chosen(ids) }}\n\
@@ -69,6 +71,32 @@ pub(super) fn entity(kind: &EntityKind, widgets: &[&Widget]) -> String {
          \x20 func suggestedEntities() async throws -> [Row_{row}] {{ Row_{row}.offered(within: parent) }}\n\
          }}\n"
     )
+}
+
+/// What the app needs to read the choices of the placed `widgets` (LLP 1126.000 D15).
+pub(super) fn placed(widgets: &[&Widget], kinds: &[EntityKind]) -> String {
+    let mut swift = "import AppIntents\nimport WidgetKit\n".to_owned();
+    let offered = |kind: &&EntityKind| widgets.iter().any(|widget| widget.offers(&kind.kind));
+    for kind in kinds.iter().filter(offered) {
+        swift += &entity(kind, widgets);
+    }
+    let mut read = String::new();
+    for widget in widgets {
+        let configuration = widget.configuration.as_ref();
+        swift += &configuration.map_or_else(String::new, |rows| self::swift(widget, rows, kinds));
+        let _ = writeln!(
+            read,
+            "    ({}, {{ $0.widgetConfigurationIntent(of: {}.self)?.choices }}),",
+            literal(&widget.kind),
+            intent(widget)
+        );
+    }
+    swift
+        + &format!(
+            "typealias ReadChoices = @Sendable (WidgetInfo) -> [(String, String?)]?\n\
+             @available(iOS 17.0, *)\n\
+             func placedKinds() -> [(String, ReadChoices)] {{\n\x20 [\n{read}\x20 ]\n}}\n"
+        )
 }
 
 /// The intent of `widget`, with an `AppEnum` or an `AppEntity` for each parameter.
@@ -106,7 +134,8 @@ pub(super) fn swift(
         }
         let _ = write!(
             enums,
-            "enum Choice_{kind}_{field}: String, AppEnum {{\n{cases}\
+            "@available(iOS 17.0, *)\n\
+             enum Choice_{kind}_{field}: String, AppEnum {{\n{cases}\
              \x20 static let typeDisplayRepresentation: TypeDisplayRepresentation = {title}\n\
              \x20 static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [\n{titles}  ]\n\
              }}\n"
@@ -116,12 +145,16 @@ pub(super) fn swift(
             rows,
             "  @Parameter(title: {title}, default: .v{default}) var choice_{field}: Choice_{kind}_{field}?"
         );
-        let _ = writeln!(chosen, "    (\"{field}\", choice_{field}?.rawValue),");
+        let _ = writeln!(
+            chosen,
+            "    (\"{field}\", (choice_{field} ?? .v{default}).rawValue),"
+        );
     }
     let title = &configuration.title;
     let description = configuration.description.as_ref().unwrap_or(title);
     format!(
-        "{enums}struct {}: WidgetConfigurationIntent, WidgetChoices {{\n\
+        "{enums}@available(iOS 17.0, *)\n\
+         struct {}: WidgetConfigurationIntent, WidgetChoices {{\n\
          \x20 static let title: LocalizedStringResource = {}\n\
          \x20 static let description = IntentDescription({})\n{rows}\
          \x20 var choices: [(String, String?)] {{ [\n{chosen}  ] }}\n\
