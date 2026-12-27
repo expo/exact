@@ -10710,13 +10710,6 @@ Only the Mac host draws with the canonical renderer yet. Remove `renderer` from 
 web_routes.transition requires the web publisher. Remove it from this target's app.json.
 ```
 
-### `grant-device-missing`
-
-```text
-… needs `… …`'s purpose, and strings/….json has no "…": add `…`, the text the person is shown when asked (the build refuses the grant without it)
-… … unless the app grants `…`, and no file of the app's data module names it: add `…` to ……
-```
-
 ### `grant-missing`
 
 ```text
