@@ -1079,7 +1079,9 @@ component App:
     );
     manifest["config"] = json!({});
     app.manifest(&manifest);
-    check("web").unwrap();
+    for target in ["web", "android"] {
+        check(target).unwrap();
+    }
     assert!(check("ios")
         .unwrap_err()
         .iter()

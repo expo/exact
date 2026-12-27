@@ -412,7 +412,7 @@ fn push_event() -> ShapeDecl {
                 doc: String::new(),
             })
             .into(),
-        doc: "A visible push or a notification click in an open page.".into(),
+        doc: "A push that arrived while the page was open, or on the web a notification click.".into(),
     }
 }
 
@@ -466,7 +466,7 @@ pub fn schema() -> ModuleSchema {
         predicates: vec![],
         receipt_class: ReceiptClass::Unattended,
     };
-    let desktop = "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web.";
+    let desktop = "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on Android and the web.";
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -566,7 +566,7 @@ pub fn schema() -> ModuleSchema {
                 }],
                 contributions: vec![],
                 required_config_keys: vec![],
-                doc: "Receipts and clicks while a web page is open.".into(),
+                doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
         ],
         providers: vec![ProviderDecl {
@@ -577,13 +577,13 @@ pub fn schema() -> ModuleSchema {
                     Target::Ios,
                     "UNUserNotificationCenter",
                     vec!["local".into(), "dismiss".into(), "push".into(), "badge".into()],
-                    "Remove pushEvents() on iOS. Use it on the web.",
+                    "Remove pushEvents() on iOS. Use it on Android and the web.",
                 ),
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
-                    vec!["local".into(), "dismiss".into(), "push".into()],
-                    "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
+                    vec!["local".into(), "dismiss".into(), "push".into(), "events".into()],
+                    "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
                 ),
                 limited(
                     Target::Web,
@@ -796,7 +796,7 @@ pub fn schema() -> ModuleSchema {
                 item: TypeRef::Named { name: "PushEvent".into() },
                 contract: StreamContract::Lossless { capacity: 128 },
                 grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
-                doc: "Visible push receipts and clicks on the web.".into(),
+                doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
             StreamDecl {
                 name: "actions".into(),

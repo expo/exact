@@ -1,4 +1,4 @@
-//! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`.
+//! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`, or reads `pushEvents`.
 
 use super::{libraries::Libraries, library, maps, scanner, webkit, write, Result};
 use exact_module_schema::{local, Target};
@@ -12,7 +12,7 @@ const SETTINGS: &str = "google-services.json";
 /// The package that serves the push calls of an app.
 fn provider(plan: &exact_plan::Plan) -> Option<&str> {
     let mut calls = plan.modules.iter().filter_map(|row| {
-        let push = plan.str(row.request).starts_with("schema:push:");
+        let push = matches!(local::request_slice(plan.str(row.request)), Some("push" | "events"));
         push.then(|| plan.str(row.package))
     });
     calls.find(|id| local::provider_interface(id) == notifications::PACKAGE_ID)
@@ -103,8 +103,9 @@ pub(super) fn settings(root: &Path, package: &str) -> Result<String> {
     Ok(xml + "</resources>")
 }
 
-/// Write the provider, and the channels for the service that Android starts without the app's activity.
-pub(super) fn sources(dir: &Path, channels: &str) -> Result<()> {
+/// Write the provider, and what the service needs when Android starts it without the app's activity:
+/// the channels, and whether a page reads the messages.
+pub(super) fn sources(dir: &Path, channels: &str, events: bool) -> Result<()> {
     let list = Some(channels).filter(|c| !c.is_empty());
     let package = notifications::KOTLIN_PACKAGE;
     write(dir, "PushProvider.kt", notifications::ANDROID_PUSH_SOURCE)?;
@@ -112,7 +113,7 @@ pub(super) fn sources(dir: &Path, channels: &str) -> Result<()> {
         dir,
         "PushChannels.kt",
         format!(
-            "package {package}\n\ninternal val pushChannels: List<ReminderChannel> = {}\n",
+            "package {package}\n\ninternal const val PUSH_EVENTS = {events}\ninternal val pushChannels: List<ReminderChannel> = {}\n",
             list.unwrap_or("emptyList()")
         ),
     )

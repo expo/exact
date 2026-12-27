@@ -132,7 +132,7 @@ Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
-`@exact/local-network` and, on the web, the `pushEvents`
+`@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress` or
 `Viewfinder`, `exact check` reports
@@ -2080,10 +2080,41 @@ person stopped in Settings, until they open it.
 
 A message without `notification` can also show: put `title`, `body`,
 `channelId`, `tag` and `navigate` in `data`. Without a title and a body it
-shows nothing and does not run the app's code.
+shows nothing.
 
-The app gets no event for a message. Read the new data in the route that the
-tap opens, and when `page.visibilityState` becomes `"visible"`.
+An open app hears of each message through `pushEvents`, so it can read the new
+data at once:
+
+```contract
+use PushEvent, pushEvents from "@exact/notifications"
+
+type Alarm = { id: string, house: string }
+
+source openAlarms() -> Alarm[]:
+  url "https://api.example.com/alarms"
+
+component Alarms:
+  resource alarms = openAlarms() as shape Alarm[] else empty()
+  resource arrived = pushEvents() as shape PushEvent
+  task heard when current(arrived) key=arrived.data:
+    after(1, reload)
+  action reload:
+    refresh alarms
+  view:
+    scroll width="100%" height="100%":
+      column:
+        for alarm in alarms key=alarm.id:
+          text alarm.house
+```
+
+The event has the fields that [Web Push](#web-push) lists. `kind` is always
+`push`, `navigate` is a path, and `data` is the message's `data` as JSON text.
+The task runs when `data` changes, so give each message something of its own
+there, such as an id or the time. A message that shows nothing also gives an
+event. A tap gives none: it opens its route. Android shows a message with a
+`notification` by itself while the app is in the background and tells the app
+nothing, so also read the new data when `page.visibilityState` becomes
+`"visible"`.
 
 #### Web Push
 

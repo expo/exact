@@ -579,7 +579,7 @@ pub(crate) fn stage_or_check(
             };
             let mut channels = channels::stage(&root, dir, settings)?;
             if pushes {
-                push::sources(dir, &channels)?;
+                push::sources(dir, &channels, !schema.streams.is_empty())?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
             held.push_str(&format!("    private val reminders = exact.modules.exact_notifications.ReminderProvider({channels})\n"));
@@ -590,8 +590,10 @@ pub(crate) fn stage_or_check(
                 ("PushProvider", "push", true),
             ] {
                 let mut part = schema.clone();
-                part.slices.retain(|s| (s.name == "push") == push);
-                part.operations.retain(|op| (op.slice == "push") == push);
+                let serves = |slice: &str| matches!(slice, "push" | "events") == push;
+                part.slices.retain(|s| serves(&s.name));
+                part.operations.retain(|op| serves(&op.slice));
+                part.streams.retain(|stream| serves(&stream.slice));
                 let provider = Some((notifications::KOTLIN_PACKAGE, class));
                 if let Some(bindings) = bindings(&part, "exact.android.app", provider)? {
                     let file = class.replace("Provider", "Bindings.kt");
@@ -612,7 +614,7 @@ pub(crate) fn stage_or_check(
                 permissions.insert(permission);
             }
             let receiver = match targets[..] {
-                [_, _] => "(if (operation.endsWith(\"Push\")) push::invokeExact else reminders::invokeExact)".into(),
+                [_, _] => "(if (operation.endsWith(\"Local\")) reminders::invokeExact else push::invokeExact)".into(),
                 [one] => format!("{one}.invokeExact"),
                 _ => bail!("Missing reminder operations"),
             };
