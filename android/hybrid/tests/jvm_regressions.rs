@@ -296,6 +296,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures
         .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/ExitNative.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollClipTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ScrollZoomTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
@@ -448,7 +449,7 @@ object PlainStubParityTest {
         check(!MATERIAL_BACKDROPS)
         check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
-        check(!SCROLL_SNAP && !PULL_REFRESH && !TILE_REORDER)
+        check(!SCROLL_SNAP && !PULL_REFRESH && !TILE_REORDER && !SCROLL_ZOOM)
         check(!LIST_REVEALS && !FIELD_COMMANDS && !DISCLOSURES)
         check(!CANVAS_SCROLL)
         val measurer = TextMeasurer(1f)
@@ -672,6 +673,7 @@ object PlainStubParityTest {
         "ScrollClipStubKt.class",
         "ScrollDragsStubKt.class",
         "ScrollSnapStubKt.class",
+        "ScrollZoomStubKt.class",
         "SelectMenuStubKt.class",
         "SettingsStubKt.class",
         "ShapedSelectionStubKt.class",
@@ -1102,6 +1104,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/LayoutPanStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PullRefreshStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ScrollZoomStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/AtomsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldDecorationsStubKt.class")).unwrap();

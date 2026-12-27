@@ -1,5 +1,6 @@
 //! Swift compiler invocation assembly, linker flags, and executable verification
 //! helpers extracted from `build.rs`.
+use super::reader::Reader;
 use super::*;
 use exact_core_plan::{handles, BindingKey, Mounts};
 use exact_plan::{NodesRow, Plan};
@@ -343,9 +344,8 @@ impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
         dialogs
             || self.native_views
-            || self.playback.audio_reports
-            || self.playback.video_reports
-            || self.playback.picture
+            || self.reader.is_some()
+            || self.playback.reports()
             || self.context_events
     }
 
@@ -365,14 +365,20 @@ impl swift_hooks::SwiftHooks {
             || self.viewport
             || self.gestures
             || self.video
+            || self.reader.is_some()
             || self.select_control
-            || self.slider
+            || self.input_controls()
+            || self.scroll_edge
+    }
+
+    /// Whether the app has a control that takes a value, other than a field or a `select`.
+    pub(super) fn input_controls(&self) -> bool {
+        self.slider
             || self.stepper
             || self.color_well
             || self.switch_control
             || self.file_picker
             || self.date_picker.any()
-            || self.scroll_edge
     }
 
     pub(super) fn needs_native_hints(&self, plan: &Plan) -> bool {
@@ -423,6 +429,7 @@ pub(super) fn select_opt_in_hosts(
         canvas,
         tier2_text: own.is_tier2(),
         video,
+        reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
@@ -450,6 +457,9 @@ pub(super) fn select_opt_in_hosts(
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
+    if let Some(reader) = &hooks.reader {
+        reader.attach(own.config.document_commands, sources);
+    }
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.radio_segments, "controls/RepeatTap");
@@ -585,6 +595,7 @@ pub(super) fn host_defines(
         (hooks.clock, "CLOCK"),
         (hooks.heading, "HEADING"),
         (hooks.button, "BUTTON"),
+        (hooks.reader.is_some(), "DOCUMENT_READER"),
         (hooks.select_control, "SELECT_CONTROL"),
         (hooks.field, "FIELD"),
         (flags.field_policy, "FIELD_POLICY"),

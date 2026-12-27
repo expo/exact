@@ -1320,7 +1320,7 @@ pub(super) fn child_layout_space(
     if let Some(cb) = stretched_cross.or_else(|| it.cross_known.get()) {
         child_space.fixed[b] = Some((cb, Definite(true)));
         child_space.available[b] = Available::Definite(cb);
-    } else if let Some(v) = m.c_inner[b] {
+    } else if let Some(v) = m.c_inner[b].filter(|_| b == 0 || m.c_definite[1]) {
         child_space.ignore_own_size[b] = b == 0;
         child_space.available[b] = Available::Definite(unit(i64::from(v.raw()) - it.margin_sum(b)));
     } else if b == 0 {
