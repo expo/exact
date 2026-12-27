@@ -1482,8 +1482,9 @@ fn boxed<const HARDWARE: bool>(
         }
         finish::<HARDWARE>(frame, batch, native);
     }
-    frame.fill(area, corners, clip, rgba);
-    if widths != [0; 4] {
+    if widths == [0; 4] {
+        frame.fill(area, corners, clip, rgba);
+    } else {
         let colours = [
             paint.top_light,
             paint.right_light,
@@ -1491,7 +1492,8 @@ fn boxed<const HARDWARE: bool>(
             paint.left_light,
         ]
         .map(|colour| faded(colour, alpha));
-        frame.border(area, corners, grid.widths(rect, widths), colours, clip);
+        let widths = grid.widths(rect, widths);
+        frame.bordered(area, corners, rgba, widths, colours, clip);
     }
 }
 

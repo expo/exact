@@ -18,7 +18,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
-        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on macOS and the web"),
+        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on iOS, macOS and the web"),
         PropId::TextReservation => Some(r#"a list of strings, as in ["Hide", "Reveal character"]"#),
         PropId::DropReject => Some("a list of local item ids excluded by dropAccept"),
         PropId::NavigationDetent => Some("auto alone on an iOS popover for the system sheet heights, or space-separated large, medium, finite positive point heights, or percentages of the sheet's maximum height above 0% and at most 100%; fit-content alone or as fit-content large; otherwise ascending, point heights and percentages (or medium) not mixed, large last"),
@@ -172,9 +172,9 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: "gesture",
-        accepts: r#"a literal string of clauses separated by `;`, such as `gesture="tap(taps=2)"`: `swipe(...)`, `detents(...)`, `height-drag(...)`, `photo-transform(...)`, `tap(...)`, `long-press(...)` and `pan`, joined by `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` or `require-failure(i, j)`"#,
+        accepts: r#"a literal string of clauses separated by `;`, such as `gesture="tap(taps=2)"`: `swipe(...)`, `detents(...)`, `height-drag(...)`, `photo-transform(...)`, `tap(...)`, `long-press(...)`, `pan` and `pinch(...)`, joined by `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` or `require-failure(i, j)`"#,
         only: "an element of the view",
-        note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs only `swipe(...)`. More: https://exact.expo.dev/docs/learn/motion#gestures",
+        note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, `longpress`, and `pinch` and `pinchrelease` for `pinch(...)`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs only `swipe(...)`. More: https://exact.expo.dev/docs/learn/motion#gestures",
     },
     CompileAttr {
         name: "label",
@@ -242,6 +242,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "`list virtualized=true` with one direct `for`",
     ),
     ("reachend", "`list virtualized=true` with one direct `for`"),
+    ("truncationchange", "`text` or `p`"),
     ("scrollsnapchange", "a `scroll` or `list` with `scroll-snap-type`"),
     ("text-transform", "any tag but `input` and `textarea`"),
     (

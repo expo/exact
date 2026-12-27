@@ -644,7 +644,7 @@ An element with a `contextmenu` action can lie inside another one. Only the acti
 
 Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent. Selectable text without a `contextmenu` action and a `contextPopover` of its own keeps the system text menu on macOS, even inside a row that has them.
 
-On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. The text menu does not open, even without a bound menu. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app that uses Rust queries, live activities or a game cannot use either.
+On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app with live activities or a game cannot use either. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
@@ -1527,7 +1527,7 @@ component App:
             Count(value=open)
 ```
 
-- `Count` works on the web and on Android. `exact check` refuses it on iOS, macOS, Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
+- `Count` works on the web, Android, iOS and macOS. `exact check` refuses it on Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
 - `Count` can stand in an `if` or a `match` whose other arm is empty or has a `Count` too.
 - Zero takes no space and is not spoken.
 - In a narrow list the title is cut with an ellipsis and the number keeps every digit.
@@ -1553,7 +1553,7 @@ component App:
       section:
         link href="/notes":
           text "Notes"
-          if page.platform == "web" || page.platform == "android":
+          if page.platform != "linux" && page.platform != "windows":
             Count(value=unread)
           else:
             if unread > 0:
@@ -1695,11 +1695,13 @@ component App:
       text "Report.pdf"
 ```
 
-- On Linux, `files` takes paths below `app:/data/` in an app whose `app.ts` uses `exact:http`. Its `grants` need an `fs.read` line that covers them, such as `fs.read app:/data/mail`. Write each path exactly, without `..`, `%` or `\`. One drag carries at most 20 of these files and 512 MiB.
-- On iOS, macOS and Linux, `files` takes JPEG and PNG pictures below `assets/`.
-- `exact check` refuses any other path that it can read in the source, and `exact check android` refuses `files`.
-- The other app always gets a copy. The app's own file stays as it is.
-- If a file is missing on Linux when the drag starts, nothing is dragged. The log of the app names the path.
+- On macOS, iOS and Linux, `files` takes paths below `app:/data/`. Add a line such as `fs.read app:/data/mail` to the `grants` export of `app.ts`. On Linux the app must use `exact:http`.
+- On macOS and iOS you can also drag files below `app:/tmp/` without a grant. A `dropAccept="x-exact/file"` target in the same app can take copies from `app:/data/` and `app:/tmp/`.
+- Write each path exactly, without `..`, `%` or `\`. A computed path works too. One drag carries at most 20 app files. All files in the drag, including bundled pictures, share a 512 MiB limit.
+- All three hosts also take JPEG and PNG pictures below `assets/`. On macOS these go to other apps as file promises. A file target in the same Mac app cannot take a drag that includes one.
+- `exact check` refuses other paths it can read in the source. Android refuses `files`.
+- Give each app file its export name, including the extension. The recipient gets a copy. Omit `effectAllowed` or set it to `"copy"`.
+- If a file is missing or unreadable when the drag starts, nothing is dragged. The app logs the path.
 
 On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools).
 
@@ -1759,7 +1761,9 @@ component App:
 
 Use `files`, `*/*` or `x-exact/file` to take any regular file. To import into a row, pass its key to the action with `drop=receive(deck.id)` and declare `action receive(id: string, e: DragEvent)`. Scrolling during the copy keeps the original row as long as it stays mounted and accepts the drop. The [file input](contract-grammar.md#records-and-lists) and the drop target can share the same `error` action.
 
-[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. On iOS, use `dropAccept="x-exact/file"` and `drop=receive` on a view to take regular files from Files. Native tab bar items cannot receive files. Omit the Mac example’s `error` binding.
+[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. In a standalone iOS app without Canvas or an origin collection, use the same filter on a view to take files from Files. Omit the Mac example’s `error` binding. Native iOS tab bar items take only local drags.
+
+On both Apple hosts, `dropAccept="files"` takes any regular file. To take pictures and CSV files, write `dropAccept="image/*, .csv"`. During a drag, iOS checks the suggested names and types the source offers. A file with no name can still light up a target that accepts an extension. If any delivered file fails the filter, the target hears `dragleave` and receives no files.
 
 Text files such as `.txt`, `.csv`, `.json` and `.md` count too. Exact accepts a local file URL or a file representation. For text, the source must offer an attachment, allow opening in place or suggest a filename with an extension. A link or an inline selection of text or HTML does not count.
 

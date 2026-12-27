@@ -248,11 +248,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         reached: bool,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // A drag, press, hover, scroll or composition ends on its original mount even under a modal.
+        // A drag, press, pinch, hover, scroll or composition ends on its original mount even under a modal.
         let finish = match kind {
             E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
                 native_kind(kind)
             }
+            #[cfg(any(not(exact_core_product), exact_pinch))]
+            E::PinchRelease => native_kind(kind),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Waiting
@@ -971,7 +973,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.dispatch_selection(target, event_kind, request, value, writes)
             }
             #[cfg(exact_geometry_observers)]
-            NativeEvent::Resize | NativeEvent::Intersect => {
+            NativeEvent::Resize | NativeEvent::Intersect | NativeEvent::Truncation => {
                 self.observe(target, event_kind, request, value, writes)
             }
             #[cfg(exact_atom_press)]
