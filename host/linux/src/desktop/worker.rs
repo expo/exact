@@ -106,6 +106,10 @@ pub(super) struct Inner {
 }
 
 pub(super) struct Modal {
+    pub target: Target,
+    pub dark: bool,
+    pub opacity: f32,
+    pub motion: Option<Box<motion::Motion>>,
     pub veil: Option<u32>,
     pub material: Option<u32>,
     pub radius: f32,
@@ -980,7 +984,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
                 #[cfg(feature = "context-menus")]
-                Action::Context(t, _) if live(*t) => {}
+                Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)

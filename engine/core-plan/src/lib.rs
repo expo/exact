@@ -1025,8 +1025,12 @@ impl Links {
             // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
             // native presenter still has to implement each capability.
             if authored
-                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
-                    || support::drawing_value(key))
+                && (matches!(
+                    key,
+                    "handlers.event.resize"
+                        | "handlers.event.truncationchange"
+                        | "value.style.user_select"
+                ) || support::drawing_value(key))
             {
                 return Some(Lower::Metadata);
             }

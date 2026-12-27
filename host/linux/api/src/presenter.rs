@@ -38,6 +38,16 @@ pub const CLOCK: &str = "+clock";
 
 pub const CLOCK_REPAIR: &str = "This presenter was built without translations, `exactTime()` and countdowns. Install it again with the `wall-clock` Cargo feature.";
 
+/// Ends the protocol of a presenter that links context menus.
+pub const CONTEXT: &str = "+context";
+
+pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
+
+/// Whether context menus are an optional part of the app's presenter.
+pub fn context_part(app: &App, plan: &Plan) -> bool {
+    app.provider(plan).queries() && context_menus(plan)
+}
+
 /// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
 /// clock has a presenter of its own.
 pub fn clock(app: &App, plan: &Plan) -> bool {
@@ -353,8 +363,24 @@ impl Provider {
         )
     }
 
-    /// Whether this presenter opens context menus, and puts status items in a panel.
+    /// Whether this presenter answers the resources of an app with its Rust crate.
+    pub(super) fn queries(self) -> bool {
+        match self {
+            #[cfg(feature = "queries")]
+            Self::Queries => true,
+            #[cfg(feature = "query-clock")]
+            Self::TimedQueries => true,
+            _ => false,
+        }
+    }
+
     pub(super) fn context_menus(self) -> bool {
+        self.queries() || self.status_items()
+    }
+
+    /// Whether this presenter puts status items in a panel. Each such presenter also opens
+    /// context menus.
+    pub(super) fn status_items(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,

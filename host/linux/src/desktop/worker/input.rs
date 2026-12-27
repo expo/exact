@@ -167,9 +167,14 @@ pub(in crate::desktop) enum Action {
         Option<exact_engine_api::MouseRelease>,
     ),
     Dismiss(u64, u64, usize),
-    /// Ask for the context menu of a control, from this place in the window.
+    /// Ask for the context menu of a control, from this place in the window. The answer
+    /// says whether the text there can open the menu that GTK gives it.
     #[cfg(feature = "context-menus")]
-    Context(Target, [i32; 4]),
+    Context(
+        Target,
+        [i32; 4],
+        Option<futures_channel::oneshot::Sender<bool>>,
+    ),
     /// Show the hint of a button, or none.
     Hint(Option<Target>),
     #[cfg(feature = "commands")]
