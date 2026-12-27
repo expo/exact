@@ -222,9 +222,12 @@ struct Body {
     labels: usize,
     stack: Vec<Entry>,
     locals: Vec<Local>,
-    /// For each instruction, the first item written for it and after it, and whether the value on
-    /// top of the stack is known there.
-    places: Vec<(usize, bool)>,
+    /// For each instruction, the first item written for it and after it.
+    places: Vec<usize>,
+    /// Where each noted call ends, and its start.
+    ends: BTreeSet<(usize, usize)>,
+    /// The calls that came to a known value, by their end and start.
+    known: BTreeSet<(usize, usize)>,
     /// The locals in force where each noted call begins. `None` for a call in an excluded side.
     starts: BTreeMap<usize, Option<Vec<Local>>>,
     /// The conditions decided so far.
@@ -265,7 +268,9 @@ impl Body {
             labels: 0,
             stack: Vec::new(),
             locals: Vec::new(),
-            places: vec![(0, true); ops.len()],
+            places: vec![0; ops.len()],
+            ends: BTreeSet::new(),
+            known: BTreeSet::new(),
             starts: BTreeMap::new(),
             decided: Vec::new(),
             shared,
@@ -275,8 +280,9 @@ impl Body {
             ops,
         };
         for note in notes {
-            let at = body.at(note.start.into())?;
-            body.starts.insert(at, None);
+            let (start, end) = (body.at(note.start.into())?, body.at(note.end.into())?);
+            body.starts.insert(start, None);
+            body.ends.insert((end, start));
         }
         body.run(cx, 0..last, 0)?;
         body.arrive(last);
@@ -297,7 +303,8 @@ impl Body {
             .map(|param| usize::from(param.1))
             .filter(|&id| locals.get(id).is_some_and(|local| local.value.is_some()))
             .collect();
-        let decides = self.places[range.end].1 || self.decided.iter().any(|at| range.contains(at));
+        let known = self.known.contains(&(range.end, range.start));
+        let decides = known || self.decided.iter().any(|at| range.contains(at));
         (!decides && !params.is_empty()).then_some(Shared { range, params })
     }
 
@@ -310,8 +317,8 @@ impl Body {
         while let Some((_, id, value)) = self.hidden.pop_if(|(end, ..)| *end <= at) {
             self.locals[id].value = Some(value);
         }
-        let known = matches!(self.stack.last(), Some(Entry::Known(..)));
-        self.places[at] = (self.items.len(), known);
+        self.end_calls(at, 0);
+        self.places[at] = self.items.len();
         if let Some(locals) = self.starts.get_mut(&at) {
             *locals = Some(self.locals.clone());
         }
@@ -320,6 +327,17 @@ impl Body {
                 if let Some(value) = self.locals[id].value.take() {
                     self.hidden.push((call.range.end, id, value));
                 }
+            }
+        }
+    }
+
+    /// End the calls at `at` that began at `from` or later. A call can end with a side of a choice,
+    /// where its value is still known, and the call around both ends at the same instruction.
+    fn end_calls(&mut self, at: usize, from: usize) {
+        let known = matches!(self.stack.last(), Some(Entry::Known(..)));
+        for call in self.ends.extract_if((at, from)..(at + 1, 0), |_| true) {
+            if known {
+                self.known.insert(call);
             }
         }
     }
@@ -415,6 +433,7 @@ impl Body {
         );
         self.locals = saved.1;
         self.run(cx, other..end, base)?;
+        self.end_calls(end, other);
         self.push(Item::Label(done));
         let level = [stack.len(), self.stack.len()] == [base + 1; 2] && locals == self.locals.len();
         level.then_some(())?;
@@ -440,6 +459,7 @@ impl Body {
         self.bind(None, None);
         self.bind(None, None);
         self.run(cx, at + 1..end, base)?;
+        self.end_calls(end, at + 1);
         self.push(Item::Label(label));
         let level = [self.stack.len(), self.locals.len()] == [base + 1, locals + 2];
         level.then_some(())?;
@@ -635,7 +655,8 @@ impl Body {
     /// Where a call's body now stands. A call that came to a known value has none.
     fn note(&self, note: &Expansion, offsets: &[u32]) -> Option<Expansion> {
         let (start, end) = (self.at(note.start.into())?, self.at(note.end.into())?);
-        let ((from, _), (to, known)) = (self.places[start], self.places[end]);
+        let (from, to) = (self.places[start], self.places[end]);
+        let known = self.known.contains(&(end, start));
         let locals = self.starts.get(&start)?.as_ref()?;
         let kept =
             |local: &Local| (!self.bounds[local.bound].gone).then(|| self.index(local.bound));

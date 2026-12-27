@@ -9,6 +9,18 @@ fn settled(source: &str) -> (Plan, Plan) {
     (plan, after)
 }
 
+/// As a publication settles `source`, with the notes of its calls.
+fn noted(source: &str) -> (Plan, Plan, contract_lower::Expansions) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let mut census = crate::census::Census::default();
+    let (compiled, _) = crate::compile_publication_warned(&path, &mut census, None).unwrap();
+    let (plan, map) = compiled;
+    let (after, notes) = settle(plan.clone(), map.expansions()).unwrap();
+    (plan, after, notes)
+}
+
 /// A use decides what its known arguments decide, wherever the component reads them.
 #[test]
 fn known_arguments_publish_like_their_values_written_out() {
@@ -244,13 +256,7 @@ component App:
     column:
 {uses}"#
     );
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("app.contract");
-    std::fs::write(&path, &source).unwrap();
-    let mut census = crate::census::Census::default();
-    let (compiled, _) = crate::compile_publication_warned(&path, &mut census, None).unwrap();
-    let (plan, map) = compiled;
-    let (after, notes) = settle(plan.clone(), map.expansions()).unwrap();
+    let (plan, after, notes) = noted(&source);
     assert!(compare(&plan, &after, &source) > 20);
     let mut count = 0;
     for code in expressions(&after) {
@@ -433,4 +439,35 @@ fn a_plan_that_keeps_every_side_is_not_checked_twice() {
         assert_eq!(decides(&plan), checked, "{text}");
         assert!(settle(plan.clone(), &Default::default()).is_ok());
     }
+}
+
+/// A call that ends one side of a live choice, or the body of a callback, becomes its value.
+#[test]
+fn a_known_call_at_the_end_of_a_live_side_becomes_its_value() {
+    let source = r#"fn tone(name: string) -> string = `${name} by it`
+fn share(n: number) -> string = `${1 / n} of it`
+fn each(s: string, name: string) -> string =
+  (name == "loud" ? "!" : "?") + [s, "z"].map(x => tone(name)).join(",")
+fn wrap(s: string, name: string) -> string =
+  (name == "loud" ? "!" : "?") + (s == "x" ? s : tone(name))
+component App:
+  state s = "x"
+  view:
+    column:
+      text (s == "x" ? tone("quiet") : s)
+      text (s == "x" ? s : tone("loud"))
+      text (s == "x" ? "a" : s == "y" ? "b" : tone("quiet"))
+      text each(s, "loud")
+      text wrap(s, "quiet") + wrap(s, "loud")
+      text (s == "x" ? s : share(0))
+"#;
+    let (plan, after, _) = noted(source);
+    assert_eq!(compare(&plan, &after, source), 5);
+    let code: Vec<_> = (after.bindings.iter())
+        .flat_map(|row| instructions(after.code(row.expr)).map(Result::unwrap))
+        .collect();
+    let count = |op| code.iter().filter(|i| i.op == op).count();
+    let left = [Opcode::Eq, Opcode::Concat, Opcode::Div].map(count);
+    // `tone` has left its `Concat`s in none of the calls. The one that would refuse stays.
+    assert_eq!(left, [7, 5, 1]);
 }
