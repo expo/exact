@@ -374,12 +374,13 @@ impl Presentation {
 
     /// A gesture on the Android canvas moves with its own spring unless it has a timing. Record a
     /// `transition` that is always `none` as the disabled timings that a bound `none` selects.
-    fn keep_none(&mut self, plan: &Plan, node: &NodesRow, parse: Option<StyleLink>) {
+    fn keep_none(&mut self, plan: &Plan, node: &NodesRow) {
         const MOVES: u32 = 1 | 4 | 128;
         let none = |b: BindingsRow| {
-            let mut only = Presentation::default();
-            parse.is_some_and(|parse| only.css(plan, &b, parse, true).is_some())
-                && only.transitions == 0
+            crate::binding_closed_values(plan, &b, |value| {
+                (transition_text(&value)?.eq_ignore_ascii_case("none")).then_some(())
+            })
+            .is_some()
         };
         let last = node_bindings(plan, node).filter(|b| b.is_style(StyleId::Transition));
         if last.last().is_some_and(none) {
@@ -898,7 +899,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.transitions |= 16;
         }
         if canvas && may_have_gesture(plan, &node) {
-            row.keep_none(plan, &node, parse);
+            row.keep_none(plan, &node);
         }
         let hears = |event| {
             node.handlers
@@ -943,7 +944,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     if canvas {
         for id in photos {
             let row = rows.entry(id.0).or_default();
-            row.keep_none(plan, &plan.node(id), parse);
+            row.keep_none(plan, &plan.node(id));
         }
     }
     rows.into_iter().collect()

@@ -36,6 +36,9 @@ final class SlidingPagesTest {
     /** How far the pages stand from the edge of their outlet. */
     private int inset;
 
+    /** The element that the third page grows out of, or 0. */
+    private int source = 0;
+
     private SlidingPagesTest() {
         this(0, 400, 0);
     }
@@ -83,6 +86,13 @@ final class SlidingPagesTest {
         card.setBgColor(color);
     }
 
+    /** Give an element a layout transition of so many seconds. */
+    private void timed(int id, float seconds) {
+        var buf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(1).putFloat(seconds).putFloat(0).putFloat(0).putFloat(0).putFloat(0).flip();
+        scene.getLayoutMotion$main().read(scene.getNodes().get(id), buf, true);
+    }
+
     /** The name that a shared element has. Another element with the same name flies out of it. */
     private void name(int id, String name) {
         var buf = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
@@ -112,6 +122,7 @@ final class SlidingPagesTest {
             int back = pages.length == 1 ? 0 : i == pages.length - 1 ? 8 : i == pages.length - 2 ? 16 : 0;
             buf.put((byte) 0).put((byte) 0).put((byte) (1 | back)).put((byte) 0);
         }
+        if (source != 0) buf.putInt(0x5A535243).putInt(1).putInt(3).putInt(source);
         if (still) buf.putInt(0x45584D54);
         scene.applyDelta(Arrays.copyOf(buf.array(), buf.position()));
         canvas.onSceneUpdated();
@@ -644,6 +655,79 @@ final class SlidingPagesTest {
         cancelPredictiveBackImmediate(trial.canvas, true);
     }
 
+    /** An element whose layout transition takes no time stands in its new place, and its page slides as without it. */
+    private static void standsWhereItArrives() {
+        LayoutNative.part = 0;
+        var trial = new SlidingPagesTest();
+        trial.scene.getShared$main().setView(trial.canvas);
+        trial.picture(2, 500, 100, 80);
+        trial.timed(21, 0);
+        trial.change(new int[0], 2);
+        trial.page(3, YELLOW);
+        trial.scene.getNodes().get(30).setY(300);
+        trial.picture(3, 0, 400, 200);
+        trial.timed(31, 0);
+        trial.change(new int[0], 2, 3);
+        same(List.of(false, true), List.of(trial.flies(), trial.slides()), "opens");
+        trial.frame(60, true, false, "the red page has its own");
+        same(List.of(), trial.air(), "above the pages");
+        trial.restsWithPicture(true, "open");
+        onPredictiveBackStarted(trial.canvas, 0, 0, false);
+        onPredictiveBackProgressed(trial.canvas, 0.5f, 0, 0);
+        var page = pictures(trial.after(0), "pb-exit").get(0);
+        same(List.of(1L, 1f), List.of(copies(page.recorded, GREEN), page.alpha), "stays on its page under a finger");
+        cancelPredictiveBackImmediate(trial.canvas, true);
+        trial.closePicture();
+        same(List.of(false, true), List.of(trial.flies(), trial.slides()), "closes");
+    }
+
+    /** An element that has the same place on both pages does not keep a page from growing out of its source. */
+    private static void growsAroundAnElementInPlace() {
+        for (boolean moves : new boolean[]{false, true}) {
+            LayoutNative.part = 0;
+            var trial = new SlidingPagesTest();
+            trial.scene.getShared$main().setView(trial.canvas);
+            trial.picture(2, 500, 100, 80);
+            trial.change(new int[0], 2);
+            trial.page(3, YELLOW);
+            trial.picture(3, moves ? 0 : 500, 100, 80);
+            trial.source = 20;
+            trial.change(new int[0], 2, 3);
+            same(List.of(moves, moves, !moves), List.of(trial.flies(), trial.slides(),
+                trial.canvas.getPredictiveBack$main().getZooming()), moves ? "slides" : "grows");
+        }
+    }
+
+    /** A label with a layout transition keeps its size under a finger too. Only its leading edge travels. */
+    private static void keepsALabelsSize() {
+        for (int rtl : new int[]{0, FLAG_LAYOUT_RTL}) {
+            LayoutNative.part = 1;
+            var trial = new SlidingPagesTest();
+            trial.scene.getShared$main().setView(trial.canvas);
+            trial.picture(2, 500, 100, 80);
+            trial.change(new int[0], 2);
+            trial.openPicture();
+            for (int id : new int[]{21, 31}) {
+                trial.scene.getNodes().get(id).setKind(KIND_TEXT);
+                trial.scene.getNodes().get(id).setFlags(rtl);
+                trial.timed(id, 0.3f);
+            }
+            trial.change(new int[0], 2, 3);
+            trial.after(400);
+            onPredictiveBackStarted(trial.canvas, 0, 0, false);
+            onPredictiveBackProgressed(trial.canvas, 0.5f, 0, 0);
+            trial.after(0);
+            // Its middle goes from 100 to 540 and is 7/8 of the way.
+            same(List.of(List.of(385f, 400f, 200f)), trial.air(), "under the finger");
+            LayoutNative.part = 0;
+            long token = onPredictiveBackInvoked(trial.canvas);
+            trial.closePicture();
+            onPredictiveBackCommitSettled(trial.canvas, token, false);
+            // The other label takes over with its middle there.
+            same(List.of(List.of(445f, 100f, 80f)), trial.air(), "goes on from there");
+        }
+    }
+
     /** An element also flies when it changes while the page is on its way. */
     private static void fliesOnTheWay() {
         LayoutNative.part = 0;
@@ -967,6 +1051,9 @@ final class SlidingPagesTest {
         takesAFlightOver();
         staysOnItsPage();
         fliesOnTheWay();
+        standsWhereItArrives();
+        growsAroundAnElementInPlace();
+        keepsALabelsSize();
         LayoutNative.part = 0;
         SystemClock.setUptimeMillisForTest(1000);
     }

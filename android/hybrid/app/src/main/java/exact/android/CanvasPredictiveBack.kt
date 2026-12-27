@@ -310,7 +310,7 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
         pb.suppressVisualPreviewKeepSwipe()
     }
     val still = hasOpenDialog || MOTION_TRANSACTION && scene.still || !movesPages()
-    val grows = !(SHARED_ELEMENTS && scene.shared.flying)
+    val grows = !(SHARED_ELEMENTS && scene.shared.moves(scene))
     if (pb.onPagesChanged(scene, still, density, width.toFloat(), height.toFloat(), SystemClock.uptimeMillis(), grows)) {
         clearCommitSafetyTimer()
         val old = scene.nodes[pb.coveredNodeId]

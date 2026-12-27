@@ -84,6 +84,9 @@ internal class SharedElements {
 
     val flying get() = flights.isNotEmpty()
 
+    /** Whether an element is on its way to another place. A flight can also start and end in the same place. */
+    fun moves(scene: SceneState) = flying && flights.keys.any { scene.nodeById(it)?.animatingLayout == true }
+
     fun read(scene: SceneState, node: SceneNode, buf: ByteBuffer) {
         if (buf.get(buf.position()).toInt() != 0x26) {
             names.remove(node.id)
@@ -121,6 +124,7 @@ internal class SharedElements {
             for ((name, holder) in now) {
                 val old = before[name] ?: continue
                 if (holder == null || holder.id == old.id && holder.generation == old.generation) continue
+                if (scene.layoutMotion.staysStill(holder.id)) continue
                 starts.add(holder.id to (leaving[name] ?: look(scene, old.id) ?: continue))
                 left.add(old.id)
                 tears = tears || old.id !in pairs
@@ -163,7 +167,8 @@ internal class SharedElements {
         val scene = canvas.scene
         val top = scene.nodes[pb.followed]
         val above = top?.id ?: 0
-        paging = pb.isActive
+        // A page that grows takes its elements along.
+        paging = pb.isActive && !pb.zooming
         part = pb.easedProgress
         if (above != page || renewed && above != 0) {
             val started = above != page
@@ -204,7 +209,7 @@ internal class SharedElements {
         }
         val out = HashMap<Int, Int>()
         for ((name, id) in upper) {
-            val to = lower[name] ?: continue
+            val to = lower[name]?.takeUnless(scene.layoutMotion::staysStill) ?: continue
             if (listOf(id, to).all { at -> scene.nodeById(at)?.let { scene.isCanvasOnly(it) && look(scene, at) != null } == true }) out[id] = to
         }
         return out
@@ -222,7 +227,7 @@ internal class SharedElements {
     private fun fly(scene: SceneState, node: SceneNode, from: Look) {
         val to = look(scene, node.id) ?: return
         if (!scene.isCanvasOnly(node)) return
-        val start = if (node.kind == KIND_TEXT && scene.layoutMotion.hasTransition(node.id)) node.leadingAt(from) else from
+        val start = if (node.keepsSize(scene)) node.leadingAt(from) else from
         val flight = Flight(node.shownX + start.x - to.x, node.shownY + start.y - to.y, start)
         flights[node.id] = flight
         if (layer == null) layer = view?.let { raise(scene, it) }
@@ -314,7 +319,8 @@ internal class SharedElements {
         val own = flights[node.id]?.takeIf { node.animatingLayout }?.look(node, x, y)
             ?: Look(x, y, node.shownWidth, node.shownHeight, node.radii(), node.bgColor)
         val to = pairs[node.id]?.let(scene::nodeById) ?: return own
-        return own.toward(shown(scene, to), part)
+        val end = shown(scene, to)
+        return own.toward(if (to.keepsSize(scene)) node.leadingAt(end) else end, part)
     }
 }
 
@@ -360,6 +366,9 @@ private fun raise(scene: SceneState, canvasView: ExactCanvasView): FlightLayer? 
 }
 
 private fun SceneNode.radii() = radii(FloatArray(8))
+
+/** Letters that are scaled between two sizes blur, so a label with a layout transition only moves. */
+private fun SceneNode.keepsSize(scene: SceneState) = kind == KIND_TEXT && scene.layoutMotion.hasTransition(id)
 
 /** The element as it is laid out, with the middle of its leading edge where the other one had it. */
 private fun SceneNode.leadingAt(other: Look): Look {
