@@ -585,10 +585,11 @@ icon of its own.
 
 ### Tool metadata on iOS
 
-Each `intents.tools` key names a Contract `tool`. Its entry requires a nonempty `title`. The optional `doors` list selects descriptors for `apple`, `android` or `web`. A `destroys` tool can select only `apple`.
+Each `intents.tools` key names a Contract `tool`. Its entry requires a nonempty `title`. The optional `doors` list selects descriptors for `apple`, `android` or `web`. A `destroys` tool selects `apple` by default. It can add `web` when its entry has `confirm`, and cannot select `android`.
 
 - Under `parameters`, use the action's parameter names. Each accepts `title` and `description`. A string can name an `entity` declared in `intents.entities`. A number can specify `"type": "integer"`.
 - The only Apple settings are `apple.phrases` (a list of strings, each containing `${applicationName}`) and `apple.authentication` (`required`, `local` or `always`).
+- `confirm` is what a web page asks the person before a `destroys` tool runs. It takes a `message` and an optional `cancel`, the label of the button that refuses.
 
 The Apple descriptor records the tool's inputs, result schema and confirmation requirement. It does not register a shortcut. Use `description` to explain an input and the Contract `fails when` clause to report failure. No manifest key sets a custom Siri prompt for a missing value or offers to open the app on failure.
 
