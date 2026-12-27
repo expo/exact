@@ -530,3 +530,28 @@ fn seeded_the_app_approves_why_a_service_has_a_special_use() {
         assert!(error.contains(&problem), "{error}");
     }
 }
+
+#[test]
+fn seeded_a_library_can_write_the_merge_that_is_the_default() {
+    let window = |rest: &str| format!(r#"<uses-library android:name="sdk.window" {rest}/>"#);
+    let optional = window(r#"android:required="false""#);
+    let merged = |app: &str, second: &str| {
+        let first = window(r#"android:required="false" tools:node="merge" tools:ignore="All""#);
+        approved(app, &[("one", &first), ("two", second)])
+    };
+    let xml = merged(&optional, &optional).unwrap();
+    assert_eq!(xml.matches("sdk.window").count(), 1, "{xml}");
+    assert!(xml.contains(r#"android:name="sdk.window" android:required="false""#));
+    assert!(!xml.contains("tools:"), "{xml}");
+    // The app cannot require what its libraries leave optional.
+    let error = merged(&window(""), &optional).unwrap_err();
+    assert!(error.contains("Approve application/uses-library sdk.window from one, two"));
+    for directive in [r#"node="remove""#, r#"node="replace""#, r#"replace="android:required""#, r#"later="1""#] {
+        let second = window(&format!(r#"android:required="false" tools:{directive}"#));
+        let error = merged(&optional, &second).unwrap_err();
+        let entry = format!("two: unsupported Android contribution application/uses-library sdk.window. Its tools:{directive} is not supported.");
+        assert!(error.contains(&entry), "{error}");
+    }
+    let mode = r#"<meta-data android:name="sdk.mode" android:value="1" tools:node="merge"/>"#;
+    approved(mode, &[("sdk", mode)]).unwrap();
+}
