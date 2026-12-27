@@ -16,14 +16,14 @@ use crate::test_driver::{
 use crate::test_faults::{
     browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
 };
-use contract_syntax::{Span, Step, TapForm, TestDecl};
+use contract_syntax::{Span, Step, StreamEvent, TapForm, TestDecl};
 use exact_diag::Severity;
 use exact_engine_api::{CallFailure, CapabilityInfo, FailureKind, Reply, Ticket, Work};
 use exact_js_value::Shape;
 pub use exact_plan::Plan;
 use exact_session_host::Host;
 use std::cell::LazyCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod checks;
 mod gestures;
@@ -54,6 +54,8 @@ enum Action<'a> {
 
 pub trait Browser: Host {
     fn plan(&self) -> Result<&Plan, String>;
+    /// The resources of the page that read a stream declared in `event_streams`.
+    fn streams(&self) -> &[String];
     /// The storage key of a persisted state, whether it belongs to the window, and its text.
     fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem>;
     fn configure(&mut self, launch: &Value) -> Result<(), Unset>;
@@ -84,8 +86,8 @@ pub struct PageRequest {
     pub work: Work<CapabilityInfo>,
     /// The app still waits for the reply.
     pub live: bool,
-    /// Asks for a stream of events, which `answer fetch` cannot give.
-    pub stream: bool,
+    /// The index of the resource that asks for a stream of events. `answer fetch` cannot give one.
+    pub stream: Option<usize>,
     /// A package call that `app.ts` makes, which no deferral holds.
     pub imported: bool,
     /// A `fetch` in the page that the app has no record of, and whether a function of `app.ts` was
@@ -202,7 +204,8 @@ fn preflight<'a>(
                 open = (*span, Action::Open(location));
                 continue;
             }
-            Step::AnswerFetch { .. }
+            Step::AnswerEvents { .. }
+            | Step::AnswerFetch { .. }
             | Step::FailFetch { .. }
             | Step::PassFetch { .. }
             | Step::AnswerCall { .. }
@@ -328,6 +331,7 @@ struct Requests {
     held: Vec<Answered>,
     replies: DeferredReplies<Answered>,
     sends: DeferredSends<Answered>,
+    streams: Streams,
     watch: Unarranged,
     /// A `burst` sends its inputs before any reply lands.
     burst: bool,
@@ -344,6 +348,7 @@ impl Requests {
             held: Vec::new(),
             replies: Default::default(),
             sends: Default::default(),
+            streams: Default::default(),
             watch: Default::default(),
             burst: false,
         }
@@ -395,8 +400,14 @@ impl Requests {
                 self.pass(browser, journal, (work, reply))?;
                 continue;
             }
-            if request.stream || !request.live {
+            if request.stream.is_some() || !request.live {
                 table.observe_fetch(&work);
+                let held = table.before_data;
+                drop(table);
+                if let Some(index) = request.stream.filter(|_| request.live) {
+                    self.streams
+                        .open(browser, work.capability.ticket, index, held)?;
+                }
                 continue;
             }
             let release = match call {
@@ -479,6 +490,7 @@ impl Requests {
         for held in std::mem::take(&mut self.held).into_iter().filter(live) {
             self.pass(browser, journal, held)?;
         }
+        self.streams.release(browser)?;
         self.serve(browser, journal, true)
     }
 
@@ -577,6 +589,7 @@ impl Requests {
         table.before_data = false;
         self.watch.reload(table.hits.len());
         self.held.clear();
+        self.streams.held.clear();
         self.replies = Default::default();
         self.sends = Default::default();
     }
@@ -600,6 +613,79 @@ impl Requests {
         found.append(&mut result.failures);
         result.failures = found;
         result.hits = std::mem::take(&mut table.hits);
+    }
+}
+
+/// The events that `answer events` gives each stream of the page.
+#[derive(Default)]
+struct Streams {
+    /// By resource, as the page takes them: a time, `value`, `close` or `error`, and the text.
+    rules: BTreeMap<String, Vec<(u32, &'static str, String)>>,
+    /// The resources whose connection a rule breaks.
+    broken: BTreeSet<String>,
+    /// The streams that opened during `before data`, which holds their events.
+    held: Vec<Value>,
+}
+
+impl Streams {
+    fn arm(
+        &mut self,
+        browser: &dyn Browser,
+        name: &str,
+        events: &[(u32, StreamEvent)],
+    ) -> Result<(), Problem> {
+        if !browser.streams().iter().any(|stream| stream == name) {
+            let plan = browser.plan().map_err(Problem::Incomplete)?;
+            let mut resources = plan.resources.iter();
+            let source = resources.find(|r| plan.str(r.name) == name);
+            let module = source.and_then(|r| plan.module_named(plan.str(r.source)));
+            return Err(match module.is_some_and(|m| m.live) {
+                true => Problem::Incomplete(format!("A browser test runs the module that {name:?} reads, so `answer events` cannot replace its stream. Run this case with `exact test` without a host.")),
+                false => Problem::Failed(format!("No stream resource named {name:?}. Use a resource declared in event_streams.")),
+            });
+        }
+        if let Some((_, StreamEvent::Error)) = events.last() {
+            self.broken.insert(name.into());
+        }
+        let events = events.iter().map(|(at, event)| match event {
+            StreamEvent::Value(json) => (*at, "value", json.clone()),
+            StreamEvent::Close => (*at, "close", String::new()),
+            StreamEvent::Error => (*at, "error", String::new()),
+        });
+        self.rules.insert(name.into(), events.collect());
+        Ok(())
+    }
+
+    /// Open the stream that the resource asked for, unless no step gives it events.
+    fn open(
+        &mut self,
+        browser: &mut dyn Browser,
+        ticket: Ticket,
+        index: usize,
+        held: bool,
+    ) -> Result<(), Problem> {
+        let plan = browser.plan().map_err(Problem::Incomplete)?;
+        let name = plan.resources.get(index).map(|row| plan.str(row.name));
+        if let Some(events) = name.and_then(|name| self.rules.get(name)) {
+            (self.held).push(json!({"play_stream":{"ticket":ticket,"events":events}}));
+        }
+        match held {
+            true => Ok(()),
+            false => self.release(browser),
+        }
+    }
+
+    fn release(&mut self, browser: &mut dyn Browser) -> Result<(), Problem> {
+        for stream in std::mem::take(&mut self.held) {
+            (browser.ask(&stream)).map_err(|e| Problem::browser("stream", e))?;
+        }
+        Ok(())
+    }
+
+    /// Whether the test itself broke the stream of this resource.
+    fn broke(&self, name: &str, message: &str) -> bool {
+        self.broken.contains(name)
+            && ["Stream interrupted", "WebSocket closed: 1006"].contains(&message)
     }
 }
 
@@ -993,6 +1079,9 @@ impl<'a> Action<'a> {
             Ok(result)
         };
         match self {
+            Self::Reply(Step::AnswerEvents {
+                resource, events, ..
+            }) => requests.streams.arm(browser, resource, events)?,
             Self::Reply(step) => {
                 requests.faults.lock().arm(step);
             }

@@ -49,7 +49,8 @@ async function startEvents(entry,spec){
     headers.set('Accept',/*ndjson{*/spec.media/*}else{*/'text/event-stream'/*}ndjson*/);/*reconnect{*/
     entry.dropped=true;/*}else{*//*}reconnect*/
     const response=await fetch(request.url,{method:'GET',headers,signal:controller.signal,
-      cache:'no-store',credentials:'omit',redirect:'error'/*development{*/,eventStream:true/*}else{*//*}development*/});
+      cache:'no-store',credentials:'omit',redirect:'error'/*development{*/,// `exact test web` answers the stream of this resource.
+      eventStream:resources[resource].family??resource/*}else{*//*}development*/});
     clearTimeout(timeout);
     if(!current())return;
     controller.signal.throwIfAborted();/*reconnect{*/
@@ -59,7 +60,7 @@ async function startEvents(entry,spec){
       throw Error(/*ndjson{*/'Expected HTTP 200 '+spec.media/*}else{*/'Expected HTTP 200 text/event-stream'/*}ndjson*/);
     }
     reader=response.body.getReader();/*reconnect{*/
-    entry.opened=performance.now();/*}else{*//*}reconnect*/
+    entry.opened=/*development{*/globalThis.exactClock?.now()??/*}else{*//*}development*/performance.now();/*}else{*//*}reconnect*/
     if(spec.open)publish(spec.open);
     const line=new Uint8Array(65536),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
     let data=[],size=0,total=0,skipLF=false,first=true,events=0,bytes=0;
@@ -122,7 +123,7 @@ async function startEvents(entry,spec){
     controller.abort();
     reader?.releaseLock();/*reconnect{*/
     if(spec.reconnect&&entry.dropped&&current()){
-      if(reopen(entry,spec,performance.now()-entry.opened))return;
+      if(reopen(entry,spec,(/*development{*/globalThis.exactClock?.now()??/*}else{*//*}development*/performance.now())-entry.opened))return;
       failure=['error','Stream turn refused',''];
     }/*}else{*//*}reconnect*/
     const ended=current();

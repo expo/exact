@@ -264,3 +264,130 @@ export const tell = async (): Promise<Said> => {
     let lines: Vec<_> = errors.iter().map(|(line, _)| *line).collect();
     assert_eq!(lines, [7], "{errors:#?}");
 }
+
+const SENDER: &str = r#"component App:
+  mutation done as shape string
+  action go(way: string):
+    send done = act(way)
+  view:
+    column:
+      text (failed(done) ? "lost" : pending(done) ? "asking" : match done { case some(text) => text, case none => "" }) testId="done"
+      for way in ["upload", "endless", "xhr", "late", "drop", "sync", "beacon"] key=way:
+        button way press=go(way) testId=way
+"#;
+
+#[test]
+#[ignore = "launches a browser"]
+fn steps_answer_a_streamed_body_an_xhr_and_a_beacon() {
+    let module = r#"
+export const grants = 'net.fetch https://api.test';
+const streamed = (chunks: Uint8Array[], end = true) => new ReadableStream({
+  async pull(sink) {
+    await new Promise(requestAnimationFrame);
+    const chunk = chunks.shift();
+    if (chunk) sink.enqueue(chunk);
+    else if (end) sink.close();
+  } });
+const post = (body: ReadableStream, signal?: AbortSignal) =>
+  fetch('https://api.test/up', { method: 'POST', body, signal, duplex: 'half' } as RequestInit);
+const ask = (use: (xhr: XMLHttpRequest) => void, wait = true) => new Promise<string>(resolve => {
+  const xhr = new XMLHttpRequest(), seen: string[] = [];
+  xhr.onreadystatechange = () => { if (xhr.readyState !== 1) seen.push(String(xhr.readyState)); };
+  for (const name of ['load', 'error', 'timeout', 'abort', 'loadend'])
+    xhr.addEventListener(name, () => {
+      seen.push(name);
+      if (name === 'loadend')
+        resolve([seen.join(' '), xhr.status, xhr.getResponseHeader('X-Kept'), xhr.responseText].join('|'));
+    });
+  xhr.open('PUT', 'https://api.test/xhr', wait);
+  xhr.setRequestHeader('X-Client', 'exact');
+  use(xhr);
+});
+export const act = async (way: string): Promise<string> => {
+  if (way === 'upload') {
+    const bytes = new TextEncoder().encode('{"word":"Kürbis"}');
+    // The second chunk starts inside a character.
+    return (await post(streamed([bytes.slice(0, 11), bytes.slice(11)]))).text();
+  }
+  if (way === 'endless') {
+    const stop = new AbortController();
+    const reply = post(streamed([new Uint8Array(1)], false), stop.signal).catch(error => error.name as string);
+    for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+    stop.abort();
+    return String(await reply);
+  }
+  if (way === 'xhr') return ask(xhr => xhr.send('{"n":1}'));
+  if (way === 'late') return ask(xhr => { xhr.timeout = 200; xhr.send('{"n":1}'); });
+  if (way === 'drop') return ask(xhr => { xhr.send('{"n":1}'); xhr.abort(); });
+  if (way === 'sync') return ask(xhr => xhr.send('{"n":1}'), false);
+  const big = navigator.sendBeacon('https://api.test/log', new Uint8Array(65537));
+  return big + ' ' + navigator.sendBeacon('https://api.test/log', '{"left":true}');
+};
+"#;
+    let suite = r#"test "a body in two chunks":
+  answer fetch "https://api.test/up" method POST with 200 "stored"
+  tap "upload"
+  expect text "done" == "stored"
+  expect request POST "https://api.test/up" {"word":"Kürbis"}
+  tap "upload"
+  expect request POST "https://api.test/up" {"word":"rbis"} // wrong
+test "a body that the app gives up":
+  tap "endless"
+  expect text "done" == "AbortError"
+  expect no requests
+test "an XHR":
+  answer fetch "https://api.test/xhr" method PUT with 201 header "X-Kept" "yes" "kept"
+  tap "xhr"
+  expect text "done" == "2 3 4 load loadend|201|yes|kept"
+  expect request PUT "https://api.test/xhr" {"n":1}
+  expect fetch "https://api.test/xhr" has header "x-client"
+  expect fetch "https://api.test/xhr" times == 2 // wrong
+test "an XHR that fails":
+  fail fetch "https://api.test/xhr" times 1
+  tap "xhr"
+  expect text "done" == "4 error loadend|0||"
+  fail fetch "https://api.test/xhr" as timeout times 1
+  tap "xhr"
+  expect text "done" == "4 timeout loadend|0||"
+  expect text "done" == "x" // wrong
+test "the time limit of an XHR":
+  answer fetch "https://api.test/xhr" with 200 "kept"
+  defer fetch "https://api.test/xhr"
+  tap "late"
+  clock +199
+  expect text "done" == "asking"
+  clock +1
+  expect text "done" == "4 timeout loadend|0||"
+  tap "drop"
+  expect text "done" == "4 abort loadend|0||"
+  tap "late"
+  clock +199
+  release fetch "https://api.test/xhr"
+  expect text "done" == "2 3 4 load loadend|200||kept"
+  clock +1
+  expect text "done" == "x" // wrong
+test "a synchronous XHR":
+  tap "sync"
+  expect text "done" == "lost"
+  expect no requests
+  expect no failures // wrong
+test "a beacon":
+  answer fetch "https://api.test/log" method POST with 204
+  tap "beacon"
+  expect text "done" == "false true"
+  expect request POST "https://api.test/log" {"left":true}
+  expect fetch "https://api.test/log" times == 2 // wrong
+test "a beacon that nothing answers":
+  tap "beacon" // wrong
+  expect text "done" == "false true"
+"#;
+    let errors = errors(MANIFEST, SENDER, module, READ, suite);
+    let lines: Vec<_> = errors.iter().map(|(line, _)| *line).collect();
+    let wrong: Vec<_> = wrong_lines(suite).into_iter().map(|w| w.1).collect();
+    assert_eq!(lines, wrong, "{errors:#?}");
+    let (_, unmatched) = errors.last().unwrap();
+    assert!(
+        unmatched.contains("No reply for POST https://api.test/log"),
+        "{unmatched}"
+    );
+}
