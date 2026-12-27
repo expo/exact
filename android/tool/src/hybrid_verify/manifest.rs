@@ -43,22 +43,6 @@ pub(crate) fn rtl_tree(tree: &str) -> Result<String> {
         .collect())
 }
 
-/// List the app on a TV's home screen, with its banner, and require no touchscreen
-/// (<https://developer.android.com/training/tv/get-started/create>).
-pub(crate) fn with_television(manifest: &str) -> String {
-    const LAUNCHER: &str = r#"<category android:name="android.intent.category.LAUNCHER" />"#;
-    let leanback = LAUNCHER.replace("LAUNCHER", "LEANBACK_LAUNCHER");
-    manifest
-        .replacen(
-            "<application",
-            r#"<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <uses-feature android:name="android.software.leanback" android:required="false" />
-    <application android:banner="@drawable/exact_tv_banner""#,
-            1,
-        )
-        .replacen(LAUNCHER, &format!("{LAUNCHER}{leanback}"), 1)
-}
-
 /// Require the TV declarations of an app that opts in and remove them. Refuse the launcher entry
 /// or banner of one that does not. `None` is an APK checked without its app's folder.
 pub(crate) fn television_tree(tree: &str, declared: Option<bool>) -> Result<String> {

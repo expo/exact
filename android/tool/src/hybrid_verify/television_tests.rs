@@ -1,5 +1,5 @@
 use crate::hybrid_verify::{
-    hybrid_manifest, hybrid_settings, stage_icon, television_tree, with_television,
+    hybrid_manifest, hybrid_settings, package::with_television, stage_icon, television_tree,
 };
 use std::fs;
 

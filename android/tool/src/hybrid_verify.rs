@@ -30,8 +30,8 @@ use exact_module_schema::{local, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, with_television,
-    PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, PLAYBACK_PERMISSIONS,
+    WINDOW_EXTENSIONS,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
