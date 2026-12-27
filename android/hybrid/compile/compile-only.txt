@@ -18,6 +18,7 @@ DeliveryStubKt.class
 DialPaintsKt.class
 DialPaintsStubKt.class
 DisclosureStubKt.class
+DisplayCornerStubKt.class
 ElementActionsStubKt.class
 EventStreamsStubKt.class
 ExactAudioHostStubKt.class
