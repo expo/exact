@@ -76,6 +76,7 @@ pub use surface::{
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
+pub(crate) use world::manifest_range;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::build_target_world_archive_with_options;
 pub(crate) mod button_metrics;

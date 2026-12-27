@@ -28,6 +28,7 @@ pub(super) struct Configuration {
     pub(super) app_secrets: bool,
     pub(super) button_hints: bool,
     pub(super) access_options: bool,
+    pub(super) access_focus: bool,
     pub(super) press_detail: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
@@ -92,7 +93,9 @@ impl Configuration {
         let hover = crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
         let press_detail = resident || plan.reads_mouse_record();
+        let access_focus = crate::selection::accessibility_focus(plan);
         let field_events = press_detail
+            || access_focus
             || field_change
             || field_submit
             || field_keys
@@ -135,6 +138,7 @@ impl Configuration {
             app_secrets: false,
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
+            access_focus,
         }
     }
 
@@ -154,6 +158,7 @@ impl Configuration {
             self.markdown = true;
             self.button_hints = true;
             self.access_options = true;
+            self.access_focus = true;
             self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))

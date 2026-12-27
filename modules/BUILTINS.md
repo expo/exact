@@ -172,7 +172,7 @@ component App:
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
-| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS or macOS app that can float a video, `false` elsewhere |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
@@ -701,8 +701,8 @@ component App:
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch`,
 `playbackVisibilityThreshold`, `startTime` and `endTime` on `video`.
-`exact check` refuses them for iOS, macOS and Android, except that iOS and
-macOS accept `disablepictureinpicture`.
+`exact check` refuses them for iOS, macOS and Android, except that all three
+accept `disablepictureinpicture`.
 
 `startTime` and `endTime` play one part of a file on the web. A character
 can keep all its moves in one file and go from one to the next:

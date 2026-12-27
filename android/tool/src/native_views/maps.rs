@@ -3,7 +3,7 @@
 use super::{libraries::Libraries, protocol, Result};
 use exact_core_plan::BindingKey;
 use exact_module_schema::local::maps::Level;
-use exact_module_schema::{local, ModuleSchema};
+use exact_module_schema::{local, ModuleSchema, Target};
 use exact_schema::PropId;
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::BTreeMap, path::Path};
@@ -37,7 +37,7 @@ pub(super) fn used(plan: &exact_plan::Plan) -> bool {
 }
 
 fn linked(level: Level) -> &'static [(&'static str, &'static str)] {
-    &SOURCES[..=level as usize]
+    &SOURCES[..level.native_source_count(Target::Android)]
 }
 
 /// The Kotlin files of the map that the plan places, for the style that `app.json` names.
@@ -58,7 +58,7 @@ pub(super) fn sources(
     let mut files = vec![("MapStyle.kt", style.into())];
     for &(name, text) in linked(level) {
         // The view with points extends the one with markers, which is final in an app without points.
-        let extended = level == Level::Points && name == "MapLayers.kt";
+        let extended = level.has_points() && name == "MapLayers.kt";
         files.push((
             name,
             if extended {
@@ -76,7 +76,7 @@ const OPEN: &str = "internal open class MapMarkers(";
 
 /// The files of points that the map names. The app takes them with it only if `app.json` lists them.
 pub(super) fn points(plan: &exact_plan::Plan, config: &serde_json::Value) -> Result<()> {
-    if Level::of(plan) != Level::Points {
+    if !Level::of(plan).has_points() {
         return Ok(());
     }
     let mut views = plan.views.iter();
