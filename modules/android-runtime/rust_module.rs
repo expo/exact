@@ -2,7 +2,7 @@
 //! compiles this file into the provider's own crate, whose lock belongs to the app, so it uses
 //! only `std`.
 #![allow(unexpected_cfgs)] // `exact_streams`, as in `module.rs`.
-use super::module::{Context, Fields, Json, Module, Service};
+use super::module::{base64, Context, Fields, Json, Module, Service};
 use std::{
     any::Any,
     ffi::{c_void, OsString},
@@ -11,7 +11,10 @@ use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     ptr::null_mut,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
 /// Java's functions are in a table, each at the index that the JNI specification gives it.
@@ -23,6 +26,10 @@ const NEW_BYTE_ARRAY: usize = 176;
 const GET_BYTE_ARRAY_REGION: usize = 200;
 const SET_BYTE_ARRAY_REGION: usize = 208;
 const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
+
+/// Precedes the arrays that cross beside a value, which has `@` and an index in the place of each.
+/// No value starts with it. Without arrays, bytes are base64.
+const ARRAYS: u8 = 0xfe;
 
 struct Provider<P> {
     module: Module<P>,
@@ -59,14 +66,22 @@ pub unsafe fn invoke<P: Service + Default>(
     let context = Context::new(&provider.data_dir, unsafe { flag(env, cancelled) });
     #[cfg(exact_streams)]
     let (context, arguments) = unsafe { provider.lines.start(context, &arguments) };
-    let fields = Reader(&arguments).fields(names(&operation));
+    let mut reader = Reader(&arguments, None);
+    let fields = reader
+        .arrays()
+        .and_then(|()| reader.fields(names(&operation)));
+    // The reply carries its bytes as the arguments do.
+    let mut beside = reader.1.is_some().then(Vec::new);
     let result = provider.module.call(&context, &operation, fields);
     if let Some(panic) = provider.module.panic.take() {
         log(&operation, &*panic);
     }
     let mut reply = Vec::new();
-    match result.ok().and_then(|value| write(&value, &mut reply)) {
-        Some(()) => unsafe { array(env, &reply) },
+    let written = result
+        .ok()
+        .and_then(|value| write(&value, &mut reply, &mut beside));
+    match written {
+        Some(()) => unsafe { array(env, &frame(beside, reply)) },
         None => null_mut(),
     }
 }
@@ -144,11 +159,46 @@ pub(super) unsafe fn array(env: Env, bytes: &[u8]) -> Object {
     }
 }
 
-/// Reads the plan's encoding of the arguments: a list that is empty or holds one record.
-struct Reader<'a>(&'a [u8]);
+fn frame(arrays: Option<Vec<Arc<Vec<u8>>>>, value: Vec<u8>) -> Vec<u8> {
+    let Some(arrays) = arrays else {
+        return value;
+    };
+    let size = arrays.iter().map(|bytes| 4 + bytes.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(5 + size + value.len());
+    out.push(ARRAYS);
+    out.extend((arrays.len() as u32).to_le_bytes());
+    for bytes in arrays {
+        out.extend((bytes.len() as u32).to_le_bytes());
+        out.extend(bytes.iter());
+    }
+    out.extend(value);
+    out
+}
+
+/// Reads the plan's encoding of the arguments: a list that is empty or holds one record, and any
+/// arrays before it.
+struct Reader<'a>(&'a [u8], Option<Vec<Arc<Vec<u8>>>>);
 
 impl Reader<'_> {
-    fn fields(mut self, names: &[&str]) -> Option<Fields> {
+    fn arrays(&mut self) -> Option<()> {
+        let Some(rest) = self.0.strip_prefix(&[ARRAYS]) else {
+            return Some(());
+        };
+        self.0 = rest;
+        let count = self.length()?;
+        let arrays = (0..count).map(|_| self.sized().map(|bytes| bytes.to_vec().into()));
+        self.1 = Some(arrays.collect::<Option<_>>()?);
+        Some(())
+    }
+
+    fn sized(&mut self) -> Option<&[u8]> {
+        let length = self.length()?;
+        let (taken, rest) = self.0.split_at_checked(length)?;
+        self.0 = rest;
+        Some(taken)
+    }
+
+    fn fields(&mut self, names: &[&str]) -> Option<Fields> {
         let mut fields = Fields::new();
         self.count(6, usize::from(!names.is_empty()))?;
         if !names.is_empty() {
@@ -175,23 +225,34 @@ impl Reader<'_> {
         (self.take()? == [tag] && self.length()? == count).then_some(())
     }
 
+    fn array(&self, place: &str) -> Option<Arc<Vec<u8>>> {
+        let index: usize = place.strip_prefix('@')?.parse().ok()?;
+        self.1.as_ref()?.get(index).cloned()
+    }
+
     fn scalar(&mut self) -> Option<Json> {
         Some(match self.take()? {
             [0] => Json::Number(f64::from_le_bytes(self.take()?)),
             [1] => Json::Bool(self.take()? != [0]),
             [2] => {
-                let length = self.length()?;
-                let (text, rest) = self.0.split_at_checked(length)?;
-                self.0 = rest;
-                Json::String(String::from_utf8(text.to_vec()).ok()?)
+                let text = String::from_utf8(self.sized()?.to_vec()).ok()?;
+                match self.array(&text) {
+                    Some(bytes) => Json::Bytes(bytes, text),
+                    None => Json::String(text),
+                }
             }
             _ => return None,
         })
     }
 }
 
-/// Writes the plan's encoding of a value. An infinite number and NaN have none.
-pub(super) fn write(value: &Json, out: &mut Vec<u8>) -> Option<()> {
+/// Writes the plan's encoding of a value, and its bytes to `beside` if that takes them. An infinite
+/// number and NaN have no encoding.
+pub(super) fn write(
+    value: &Json,
+    out: &mut Vec<u8>,
+    beside: &mut Option<Vec<Arc<Vec<u8>>>>,
+) -> Option<()> {
     let count = |out: &mut Vec<u8>, tag: u8, count: usize| {
         out.push(tag);
         out.extend((count as u32).to_le_bytes());
@@ -207,22 +268,33 @@ pub(super) fn write(value: &Json, out: &mut Vec<u8>) -> Option<()> {
             count(out, 2, value.len());
             out.extend(value.as_bytes());
         }
+        Json::Bytes(bytes, _) => {
+            let text = match beside {
+                Some(arrays) => {
+                    arrays.push(bytes.clone());
+                    format!("@{}", arrays.len() - 1)
+                }
+                None => base64(bytes),
+            };
+            count(out, 2, text.len());
+            out.extend(text.as_bytes());
+        }
         Json::Null => out.push(3),
         Json::Option(None) => out.push(4),
         Json::Option(Some(value)) => {
             out.push(5);
-            write(value, out)?;
+            write(value, out, beside)?;
         }
         Json::List(items) => {
             count(out, 6, items.len());
             for item in items {
-                write(item, out)?;
+                write(item, out, beside)?;
             }
         }
         Json::Object(fields) => {
             count(out, 7, fields.len());
             for value in fields.values() {
-                write(value, out)?;
+                write(value, out, beside)?;
             }
         }
     }

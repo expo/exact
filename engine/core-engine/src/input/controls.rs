@@ -51,14 +51,17 @@ pub(crate) fn control_args(
     node_kind: Option<Kind>,
     value: &str,
     properties: impl FnOnce() -> Option<Properties>,
-) -> Option<(Value, Value)> {
-    Some(match node_kind {
+) -> Result<(Value, Value), Verdict> {
+    Ok(match node_kind {
         Some(Kind::Checkbox | Kind::Switch) => {
             let value = value.trim();
             let checked = value == "1"
                 || value.eq_ignore_ascii_case("true")
                 || value.eq_ignore_ascii_case("on");
-            (Value::Bool(checked), toggle_event(&properties()?, checked))
+            (
+                Value::Bool(checked),
+                toggle_event(&properties().ok_or(Verdict::CommitRefused)?, checked),
+            )
         }
         #[cfg(any(
             not(exact_core_product),
@@ -67,17 +70,29 @@ pub(crate) fn control_args(
         ))]
         Some(Kind::File) => {
             // The open picker holds the count. The input can turn single before the files arrive.
-            let files = picked_files(value, true)?;
+            let files = picked_files(value, true).ok_or(Verdict::CommitRefused)?;
             (files, control_event(&Value::str(""), false))
         }
         Some(Kind::Range | Kind::Stepper) => {
-            let parsed = value.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
-            let sanitized = properties()
-                .map(|row| {
-                    let (min, max, step) = crate::carried::range_bounds_from_props(&row);
-                    crate::carried::sanitize_range_value(min, max, step, parsed)
-                })
-                .unwrap_or(parsed);
+            let parsed = value
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or(Verdict::CommitRefused)?;
+            let sanitized = if let Some(row) = properties() {
+                let (min, max, step) = crate::carried::range_bounds_from_props(&row);
+                let value = crate::carried::sanitize_range_value(min, max, step, parsed);
+                #[cfg(all(exact_native, exact_slider_limits))]
+                let value = match crate::carried::slider_limits(&row) {
+                    Some((low, high)) if low > high => return Err(Verdict::Dropped),
+                    Some((low, high)) => value.clamp(low, high),
+                    None => value,
+                };
+                value
+            } else {
+                parsed
+            };
             let sanitized = if sanitized == 0.0 { 0.0 } else { sanitized };
             let text = Value::str(&format!("{sanitized}"));
             (Value::Number(sanitized), control_event(&text, false))
@@ -819,7 +834,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let mut events = self.control_events(id, kinds.contains(&EventKind::Change));
         events.0 &= kinds.contains(&EventKind::Input);
-        let Some((payload, record)) = self.control_value(id, &value) else {
+        let Ok((payload, record)) = self.control_value(id, &value) else {
             return Verdict::Dropped;
         };
         if events == (false, false) {
@@ -999,7 +1014,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Some(text) => ["true", "false", "on", "off", "1", "0"]
                         .iter()
                         .any(|word| text.trim().eq_ignore_ascii_case(word))
-                        .then(|| parse(text))
+                        .then(|| parse(text).ok())
                         .flatten(),
                     None => {
                         let next = SELECT & exact_core_plan::CARRIED == 0
@@ -1028,11 +1043,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .enabled_option(id, text, None)
                     .map(|chosen| (chosen, text));
                 (
-                    option.and_then(|_| parse(text)),
+                    option.and_then(|_| parse(text).ok()),
                     "a `select` takes the value of an enabled `option`",
                 )
             }
-            Kind::Range | Kind::Stepper => (parse(text?), "a range takes a finite number"),
+            Kind::Range | Kind::Stepper => match parse(text?) { Err(Verdict::Dropped) => return Some(Verdict::Dropped), args => (args.ok(), "a range takes a finite number"), },
             _ => return None,
         };
         let Some((payload, record)) = args else {

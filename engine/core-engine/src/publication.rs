@@ -689,7 +689,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             && row.layout.is_some_and(|l| {
                 // `with style` gives a button a direction that does not count as written.
                 (kind == Kind::Button || l.text.directed())
-                    && l.direction == exact_core_plan::Direction::Rtl
+                    && l.direction() == exact_core_plan::Direction::Rtl
             });
         #[cfg(all(exact_native, exact_list_selection))]
         let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
@@ -706,7 +706,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             || (leading_edge
                 && row
                     .layout
-                    .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
+                    .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl));
         // A scroller whose content continues to the left starts at its right end.
         let rtl = rtl
             || kind == Kind::Scroll
@@ -888,6 +888,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
                     fc.flags |= (u32::from(cancel) << 6) | (u32::from(switch_press) << 7);
+                    #[cfg(exact_slider_limits)]
+                    if kind == Kind::Range {
+                        if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
+                            side(
+                                sides,
+                                exact_scene::SliderLimits::new(node, low as f32, high as f32),
+                            );
+                        }
+                    }
                     side(sides, fc);
                 }
             }

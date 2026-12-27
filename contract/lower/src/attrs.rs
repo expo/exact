@@ -938,6 +938,11 @@ impl Lowerer<'_> {
                         sites.max_zoom.get_or_insert(a.span);
                     }
                 }
+                if matches!(prop, PropId::EnabledMin | PropId::EnabledMax) {
+                    if let Some(sites) = &mut self.sites {
+                        sites.slider_limits.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::NeutralValue {
                     if let Some(sites) = &mut self.sites {
                         sites.neutral_value.get_or_insert(a.span);

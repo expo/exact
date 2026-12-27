@@ -85,7 +85,7 @@ fn both_displays_publish_busy_state_tab_order_and_menu_action_independently() {
                 .unwrap();
             assert_eq!(owner.aria_busy, key == "b");
             assert_eq!(owner.live.as_deref(), Some("polite"));
-            assert_eq!(owner.negative_tab_index, key != "t");
+            assert_eq!(owner.negative_tab_index(), key != "t");
             let opener = next
                 .nodes
                 .values()

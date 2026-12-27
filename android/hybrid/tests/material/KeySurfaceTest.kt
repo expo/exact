@@ -120,6 +120,7 @@ class KeySurfaceTest {
     }
 
     @After fun close() {
+        KeyboardWindow.insets = null
         images.shutdown()
         controller.pause().stop().destroy()
     }
@@ -288,6 +289,29 @@ class KeySurfaceTest {
         controller.windowFocusChanged(true)
         idle()
         assertTrue(input.isSoftInputVisible)
+    }
+
+    @Test @Config(shadows = [KeyboardWindow::class]) fun theKeyboardComesBackWithTheWindowThatHadItOpen() {
+        fun leave(keyboard: Int, meanwhile: () -> Unit = {}): Boolean {
+            canvas.focusKeys(2)
+            idle()
+            KeyboardWindow.show(keyboard)
+            controller.windowFocusChanged(false)
+            // The window of a sheet closes the keyboard.
+            activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(canvas.windowToken, 0)
+            KeyboardWindow.show(0)
+            meanwhile()
+            controller.windowFocusChanged(true)
+            idle()
+            return input.isSoftInputVisible
+        }
+        assertTrue(leave(keyboard = 200))
+        keyboard().commitText("a", 1)
+        expect("the canvas still has the keys", soft(2, "a"))
+        assertFalse("the person closed it before", leave(keyboard = 0))
+        assertFalse("a box took the keys", leave(keyboard = 200) { canvas.focusKeys(3) })
+        assertFalse("nothing has the keys", leave(keyboard = 200) { canvas.commandKeys(2, blur = true) })
+        assertFalse("the mode changed", leave(keyboard = 200) { update { screen.flags = KEYS } })
     }
 
     @Test fun aScreenReaderGivesTheKeysWithADoubleTap() {
