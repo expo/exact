@@ -36,6 +36,7 @@ impl SwiftHooks {
         } = scope;
         let enabled = |test: fn(&Plan) -> bool| reloadable || test(plan);
         config.field_length = (!origin || account) && enabled(selection::field_length);
+        config.field_graphemes = config.field_length && enabled(selection::field_graphemes);
         self.field_length = self.field && config.field_length;
         self.padded_fields = self.field && enabled(selection::field_insets);
         self.spaced_fields = self.field && enabled(selection::spaced_field);

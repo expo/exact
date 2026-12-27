@@ -204,6 +204,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.uikit.vector_clips, "exact_vector_clips"),
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
+            (plan.field_graphemes, "exact_field_graphemes"),
             (plan.uikit.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.atom_press, "exact_atom_press"),
@@ -267,6 +268,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_date_input"),
         (true, "exact_color_input"),
         (true, "exact_field_length"),
+        (true, "exact_field_graphemes"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
         (true, "exact_popover_anchor"),
@@ -283,6 +285,7 @@ pub(super) fn ios_dynamic_recipe(
         ),
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
+        (true, "exact_copy_image"),
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
@@ -454,6 +457,7 @@ pub struct CoreArchivePlan {
     pub paste_html: bool,
     pub composition: bool,
     pub field_length: bool,
+    pub field_graphemes: bool,
     pub popover_side: bool,
     pub text_popover: bool,
     pub popover_anchor: bool,
@@ -490,6 +494,7 @@ pub struct CoreArchivePlan {
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
+    pub copy_image: bool,
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub wakelock: bool,
@@ -718,6 +723,7 @@ fn host_cfgs(
         ),
         (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
+        (plan.copy_image, "exact_copy_image"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),
         (plan.text_ranges, "exact_text_ranges"),

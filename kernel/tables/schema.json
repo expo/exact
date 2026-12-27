@@ -7222,6 +7222,7 @@
     ["grouped-symbol-tint", "style", "AccentColor", "-exact-label", "AccentColor", "AccentColor"],
     ["grouped-checkmark-tint", "style", "AccentColor", "-exact-label", "AccentColor", "AccentColor"],
     ["grouped-destructive-color", "style", "-exact-system-red", "-exact-label", "-exact-system-red", "-exact-system-red"],
+    ["swipe-delete-color", "style", "white", "white", "light-dark(#ffffff, #601410)", "white", "light-dark(#ffffff, #601410)"],
     ["grouped-action-color", "style", "AccentColor", "-exact-label", "AccentColor", "AccentColor"],
     ["grouped-list-bottom", "style length", 20, 0, 0, 0],
     ["grouped-section-width", "style length", "unset", "100%", "unset", "100%"],

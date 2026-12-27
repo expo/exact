@@ -173,6 +173,10 @@ row_hooks! {
     menu_pointer: bool = false,
     character: bool = false,
     primary: bool = false,
+    /// The other fields of a pointer event that only an app that reads them has.
+    pointer_fields: String = String::new(),
+    /// A pointer action reads `isPrimary`.
+    every_pointer: bool = false,
     /// An element that is no field hears `paste`.
     paste_outside: bool = false,
     paste_html: bool = false,

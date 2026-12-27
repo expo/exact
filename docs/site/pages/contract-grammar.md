@@ -2221,6 +2221,42 @@ The fields of each record, in order, with each field's Contract type.
 | `FrameCapture` | `path: string`, `width: number`, `height: number`, `error: string`, `message: string` |
 | `FrameUserPrompt` | `type: string`, `message: string`, `defaultValue: string` |
 
+Three records have more fields. An app that reads none of them sends no more than before.
+
+| Field | On | Meaning | Hosts |
+| --- | --- | --- | --- |
+| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has none. | Web, Android, Linux |
+| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. | `MouseEvent`: web, Android, Linux. `PointerEvent`: web |
+| `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. Only the nearest `press` action runs, so for a press it is true only if other code in the web page prevented the click. | Web, Android, Linux |
+| `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, Android, Linux |
+| `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. | Web |
+| `movementX: number`, `movementY: number` | `PointerEvent` | The distance from the last event of the pointer, in CSS pixels. | Web |
+
+`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, Android and Linux, and on `PointerEvent` on the web. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
+
+`exact check` refuses a field on a host that does not send it, and names what works there. Not every element sends keys. On Android, the focused element must be a `canvas` or `view` with both `tabindex` and `keydown`, and an ordinary Linux window sends no `keydown`. [Keyboard](interactions.md#keyboard) describes each host.
+
+On the web, Escape closes this popup unless an action inside it used the key:
+
+```contract
+component Picker:
+  state open = true
+  state where = ""
+  action keys(key: string, e: KeyboardEvent):
+    where = e.target
+    if key == "Escape" && !e.defaultPrevented:
+      open = false
+  action clear(key: string, e: KeyboardEvent):
+    if key == "Escape":
+      preventDefault()
+  view:
+    column keydown=keys:
+      if open:
+        input id="search" keydown=clear aria-label="Search"
+        input id="city" aria-label="City"
+      text where
+```
+
 ## Host commands
 
 A host command is a statement in an action that asks the host to do something, such as move focus or open a page.
