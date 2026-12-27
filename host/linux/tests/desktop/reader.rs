@@ -1,3 +1,4 @@
+use exact_core_plan::vocab::NodeType;
 use exact_linux_api::{decode, describe, encode};
 use std::fs;
 
@@ -147,4 +148,48 @@ component App:
     collection(r#"text "End""#).unwrap();
     let message = collection(r#"iframe "/note.html" sandbox="""#).unwrap_err();
     assert!(message.contains("has no `iframe`"), "{message}");
+}
+
+#[test]
+fn seeded_a_package_holds_a_document_only_for_the_frame_that_names_it() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let app = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    fs::write(root.join("app.json"), app).unwrap();
+    fs::write(root.join("note.html"), "<p>Draft</p>").unwrap();
+    fs::write(root.join("deck.html"), "<p>Deck</p>").unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      text "Above"
+      iframe "/note.html" sandbox=""
+      iframe "/deck.html" sandbox=""
+      iframe "data:text/html,Hi" sandbox=""
+      iframe "https://example.invalid/" sandbox="" height=200
+"#,
+    )
+    .unwrap();
+    let mut app = describe(root, &plan, false).unwrap();
+    let packed = app.images.documents.clone();
+    let [note, deck]: [u32; 2] = Vec::from_iter(packed.keys().copied()).try_into().unwrap();
+    let nodes = (1..).zip(plan.nodes.iter());
+    let frames = nodes.filter(|(_, n)| n.node_type == NodeType::WebView as u8);
+    let frames: Vec<u32> = frames.map(|(site, _)| site).collect();
+    assert_eq!((frames.len(), &frames[..2]), (4, &[note, deck][..]));
+    let mut read = |documents| {
+        app.images.documents = documents;
+        let read = decode(&encode(&app, &plan).unwrap());
+        read.map(|(app, _)| app.images.documents)
+    };
+    assert_eq!(read(packed.clone()), Ok(packed.clone()));
+    // Another element, a source with its own text, a web page and no element at all.
+    for wrong in [1, frames[2], frames[3], 0, 9999] {
+        let mut moved = packed.clone();
+        let html = moved.remove(&note).unwrap();
+        moved.insert(wrong, html.clone());
+        assert_eq!(read(moved.clone()), Err("missing Linux document".into()));
+        moved.insert(note, html);
+        assert_eq!(read(moved), Err("unexpected Linux document".into()));
+    }
 }
