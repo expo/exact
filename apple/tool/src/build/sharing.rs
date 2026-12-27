@@ -56,9 +56,13 @@ pub(super) fn select(
         "setSelectionRange with then= needs an `input` or a `textarea` in the app",
     ));
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
-    reject_if!(limited && crate::selection::scroll_drag_start(plan) => (
+    reject_if!(limited && crate::selection::scroll_drag_end(plan) => (
+        "handlers.event.scrolldragend",
+        "scrolldragend requires a standalone UIKit app. Use scrollend when movement stops.",
+    ));
+    reject_if!(limited && exact_core_plan::scroll_drags(plan) => (
         "handlers.event.scrolldragstart",
-        "scrolldragstart requires the captured UIKit session",
+        "scrolldragstart requires a standalone UIKit app. Use scroll to follow movement.",
     ));
     macro_rules! captured_only {
         ($name:literal) => {

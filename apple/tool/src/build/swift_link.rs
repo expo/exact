@@ -103,7 +103,22 @@ impl swift_hooks::SwiftHooks {
             self.owner.scroll_drag_start => [r#"@MainActor func scrollDragStartHook(_ view: SessionView, _ id: UInt32) {
   guard let snapshot = view.snapshot, let row: ExactSceneScrollExtent = snapshot.row(id, .scrollextent),
     row.drag_start != 0, let target = snapshot.nativeTarget(id) else { return }
-  view.nativeInput(target, .scrolldragstart)
+"#,
+                if self.owner.scroll_drag_end {
+                    "  (view.views[id] as? DragScroll)?.drag = ScrollDrag(node: id, generation: target.target.generation)\n"
+                } else {
+                    ""
+                },
+                r#"  view.nativeInput(target, .scrolldragstart)
+}
+"#];
+            self.owner.scroll_drag_end && !self.snap => [r#"extension SessionView {
+  @objc func scrollViewWillEndDragging(
+    _ scroll: UIScrollView, withVelocity velocity: CGPoint,
+    targetContentOffset target: UnsafeMutablePointer<CGPoint>
+  ) {
+    projectScrollDrag(self, scroll, velocity, target.pointee)
+  }
 }
 "#];
             self.scroll && self.scrolls_left => [include_str!("../../../swift/LeftwardScrolls.swift")]

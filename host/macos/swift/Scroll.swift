@@ -839,8 +839,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     guard host?.views[nodeId] === self else { return }
     if !endsByTimer { movedGeneration = nil }
     if host?.scrollReports.pending[nodeId]?.completed == true {
+      let owner = incarnation
       host?.flushMacScrollReports(finishedOnly: true)
-      guard host?.views[nodeId] === self else { return }
+      guard incarnation == owner, host?.views[nodeId] === self else { return }
     }
     settleTimer?.invalidate()
     settleTimer = nil
@@ -854,8 +855,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if notification != nil {
       if macosHasSnap && snapAxis != 0 { snapSwipe = MacSnapSwipe(self) }
       lineWheel?.stop()
+      if endsByTimer { handleDidLiveScroll(nil) }
+      startMacScrollDrag(self, event)
     }
-    if endsByTimer, notification != nil { handleDidLiveScroll(nil) }
   }
 
   /// AppKit animates a page for about 0.2 seconds. A stalled frame must not end it.
@@ -1393,3 +1395,5 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     applyRoundedClip(radius: 0, border: NSEdgeInsets())
   }
 }
+
+@inline(__always) private func startMacScrollDrag(_: some NSScrollView, _: NSEvent?) {}

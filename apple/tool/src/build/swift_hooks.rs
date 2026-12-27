@@ -768,6 +768,11 @@ impl SwiftHooks {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
+        if self.owner.scroll_drag_end {
+            let _ = writeln!(out, "typealias DragScrollBase = {scroll}");
+            out.push_str(include_str!("../../../scroll/DragScroll.swift"));
+            scroll = "DragScroll";
+        }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
         if self.row_recycle && (self.owner.scroll_completion || universal) {
             scroll = "CompletionScroll";

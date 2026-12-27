@@ -469,6 +469,7 @@ pub(crate) struct OwnerPolicy {
     pub scroll_geometry: bool,
     pub scroll_indicators: bool,
     pub scroll_drag_start: bool,
+    pub scroll_drag_end: bool,
     pub sibling_scrolls: bool,
     pub scroll_changes: bool,
     pub scroll_completion: bool,
@@ -586,7 +587,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
         scroll_geometry: selection::geometry_scroll(plan),
         scroll_indicators: selection::scroll_indicators(plan),
-        scroll_drag_start: selection::scroll_drag_start(plan),
+        scroll_drag_start: exact_core_plan::scroll_drags(plan),
+        scroll_drag_end: selection::scroll_drag_end(plan),
         sibling_scrolls: super::sibling_scrolls(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend)

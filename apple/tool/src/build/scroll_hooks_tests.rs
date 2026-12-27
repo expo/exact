@@ -148,7 +148,7 @@ component App:
 }
 
 #[test]
-fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
+fn scroll_drag_listeners_select_the_delegate_and_shown_input() {
     let source = r#"component App:
   state moving = false
   action grab:
@@ -157,7 +157,11 @@ fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
     scroll height=120 scrolldragstart=grab:
       text (moving ? "Moving" : "Today")
 "#;
-    for (binding, listens) in [("scrolldragstart=grab", true), ("", false)] {
+    for (binding, listens, releases) in [
+        ("scrolldragstart=grab", true, false),
+        ("scrolldragend=grab", true, true),
+        ("", false, false),
+    ] {
         let plan = contract::compile(&source.replace("scrolldragstart=grab", binding)).unwrap();
         crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
         let reports = crate::selection::reports(&plan);
@@ -186,10 +190,12 @@ fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
         }
         .emit(&mut links);
         assert_eq!(links.contains(".scrolldragstart"), listens);
+        assert_eq!(links.contains(".scrolldragend"), releases);
+        assert_eq!(links.contains("func scrollViewWillEndDragging("), releases);
         assert!(!links.contains("typealias PlatformScroll = CompletionScroll"));
         assert_eq!(
             exact_core_link::emit_appkit(&plan, false, false, true, true).is_err(),
-            listens
+            releases
         );
     }
     let column = contract::compile(&source.replace("scroll height", "column height")).unwrap();

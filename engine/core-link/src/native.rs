@@ -1,7 +1,7 @@
 use super::{link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
-use exact_plan::{BindingsId, BindingsRow, EventKind::Scrolldragstart, NodesId, Plan};
+use exact_plan::{BindingsId, BindingsRow, NodesId, Plan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -1086,9 +1086,9 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         COMPOSITION_START_REPAIR
     } else if !scene
         && host != Some(AdmissionHost::AndroidCanvas)
-        && p.handlers.iter().any(|h| h.event == Scrolldragstart)
+        && exact_core_plan::scroll_drags(p)
     {
-        "scrolldragstart requires the native UIKit scroll delegate"
+        "Scroll drag events require a native scroll delegate"
     } else if !scene
         && host != Some(AdmissionHost::AndroidCanvas)
         && exact_core_plan::uses_text_selection(p)
