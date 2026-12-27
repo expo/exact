@@ -165,7 +165,7 @@ pub fn generate(workspace: &Path, app: &Path, out: &Path) -> Result<bool> {
         std::fs::write(out.join("Cargo.toml"), manifest)?;
         std::fs::write(out.join("src/lib.rs"), source)?;
         let lock = lock.iter().find(|path| path.is_file());
-        lock.map_or(Ok(0), |lock| std::fs::copy(lock, out.join("Cargo.lock")))
+        lock.map_or(Ok(()), |lock| shared::refresh_lock(lock, out))
     };
     write().map_err(|e| format!("write {}: {e}", out.display()))?;
     Ok(true)
@@ -221,7 +221,7 @@ pub fn bake(
     let calls = contract::saved_surface_calls(plan)?;
     let root = valid_workspace(workspace)?;
     let resolved = resolve(&root, app, &rows)?;
-    let lock = table.join("Cargo.lock");
+    let lock = table.join(shared::APP_LOCK);
     let lock = lock.is_file().then_some(lock.as_path());
     let bundles = shared::bake(
         &root,

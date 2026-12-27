@@ -83,6 +83,8 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
     }
     let mut options = Options::collection(&app.id, commands, &plan, dev);
     options.hint_delays = app.hint_delays;
+    #[cfg(feature = "event-streams")]
+    options.streams.clone_from(&app.streams);
     let callback = arg.filter(|_| !dev);
     let system = installed(&app.id) == path;
     if !system && callback.is_some() {

@@ -55,6 +55,7 @@ impl Drop for Notify {
 pub(super) struct Startup<'a> {
     channels: &'a worker::Channels,
     pub size: (u32, u32),
+    pub seen: appearance::Seen,
     grace: Option<Duration>,
     prompt: u64,
 }
@@ -64,6 +65,7 @@ impl<'a> Startup<'a> {
         Self {
             channels,
             size,
+            seen: channels.seen,
             grace: Some(Duration::from_millis(150)),
             prompt: 0,
         }
@@ -141,6 +143,17 @@ impl<'a> Startup<'a> {
         }
     }
 
+    pub fn open(&self, engine: &mut Collecting, wall: &WallPoll) -> Result<bool, String> {
+        let launch = wall.posix_launch(engine.engine().plan().locale.is_some(), |key| {
+            std::env::var(key).ok()
+        });
+        engine.resize(viewport(self.size));
+        self.seen.facts().tell(engine);
+        launching_with(launch, || engine.open(self.channels.entry.url()))
+            .map_err(|e| format!("could not open the collection: {e:?}"))?;
+        clock(engine, wall.origin)
+    }
+
     fn receive(&mut self, deadline: Option<Instant>) -> Result<Option<Action>, String> {
         let events = &self.channels.events;
         let action = match deadline {
@@ -152,11 +165,12 @@ impl<'a> Startup<'a> {
             },
             None => events.recv().unwrap_or(Action::End),
         };
-        self.resize(&action)?;
+        self.hear(&action)?;
         Ok(Some(action))
     }
 
-    fn resize(&mut self, action: &Action) -> Result<(), String> {
+    fn hear(&mut self, action: &Action) -> Result<(), String> {
+        self.seen.hear(action);
         if let Action::Size(w, h) = *action {
             self.size = worker::dimensions(w, h)?;
         }
@@ -220,7 +234,7 @@ impl<'a> Startup<'a> {
             if matches!(action, Action::End) {
                 return Ok(false);
             }
-            self.resize(&action)?;
+            self.hear(&action)?;
         }
         Ok(true)
     }

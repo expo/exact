@@ -30,6 +30,9 @@ pub struct Context {
     data_dir: Option<Arc<Path>>,
     cancelled: Arc<AtomicBool>,
     output: Option<Arc<Output>>,
+    /// The session and the key of a call that can answer later.
+    owner: Option<(Arc<Mutex<Session>>, u64)>,
+    answers_later: AtomicBool,
 }
 
 impl Context {
@@ -42,6 +45,28 @@ impl Context {
 
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Answer this call with what `work` returns on a thread of its own. Return what this gives at
+    /// once, and the module's next call runs. `work` gets a function that says whether the call was
+    /// cancelled.
+    pub fn later<T: Into<Json>>(
+        &self,
+        work: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let reply = self
+            .reply()
+            .ok_or("this call has no later answer to give")?;
+        later::answer(Box::new(reply), work)
+    }
+
+    /// The answer that the call then owes. None if it opens a stream or owes one already.
+    fn reply(&self) -> Option<Later> {
+        let (session, key) = self.owner.as_ref().filter(|_| self.output.is_none())?;
+        if self.answers_later.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        Some(Later::new(session.clone(), *key, self.cancelled.clone()))
     }
 
     /// The generated adapter passes it to the function that opens a stream.
@@ -82,6 +107,7 @@ impl Package {
 mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
+mod later;
 mod library;
 #[cfg(feature = "nearby")]
 mod nearby;
@@ -94,6 +120,7 @@ mod script;
 mod stream;
 #[cfg(test)]
 pub(crate) mod tests;
+use later::Later;
 pub(crate) use stream::Line;
 use stream::Output;
 pub use stream::Sender;
@@ -213,6 +240,8 @@ impl Session {
                 data_dir: export.data_dir.clone(),
                 cancelled: Arc::default(),
                 output: None,
+                owner: None,
+                answers_later: AtomicBool::new(false),
             },
             operation: export.operation.clone(),
             arguments,
@@ -285,7 +314,7 @@ impl Worker {
                 .spawn(move || {
                     let mut factory = Some(open);
                     let mut service = None;
-                    for job in rx {
+                    for mut job in rx {
                         // Calls to one package run in order. The preceding reply or
                         // cancellation grants the next queued request its lease.
                         let leased = !job.queued
@@ -304,6 +333,7 @@ impl Worker {
                         } else if job.superseded {
                             Ok(Json::Null)
                         } else {
+                            job.context.owner = Some((shared.clone(), job.key));
                             catch_unwind(AssertUnwindSafe(|| {
                                 let instance =
                                     service.get_or_insert_with(|| factory.take().unwrap()());
@@ -314,6 +344,9 @@ impl Worker {
                                 Err("provider panicked".into())
                             })
                         };
+                        if *job.context.answers_later.get_mut() {
+                            continue;
+                        }
                         // A stream that has begun answers when its last sender is dropped.
                         if reply.is_err() || job.context.output.is_none() {
                             complete(&shared, job.key, reply);

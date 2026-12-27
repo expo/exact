@@ -351,16 +351,12 @@ private fun SceneState.subtreeCovers(
     ) {
         var insideRounded = true
         if (EXACT_NATIVE_VIEWS_ENABLED && !strictOpaqueUnrounded) {
-            val maxR = minOf(n.shownWidth, effH) * 0.5f
-            val rTL = n.radiusTL.coerceIn(0f, maxR)
-            val rTR = n.radiusTR.coerceIn(0f, maxR)
-            val rBR = n.radiusBR.coerceIn(0f, maxR)
-            val rBL = n.radiusBL.coerceIn(0f, maxR)
-            if (maxOf(rTL, rTR, rBR, rBL) > 0.5f) {
+            val radii = n.fittedRadii(n.shownWidth, effH)
+            if (radii != null) {
                 for (idx in 0 until 8 step 2) {
                     val lx = scratchPts[idx].coerceIn(0f, n.shownWidth)
                     val ly = scratchPts[idx + 1].coerceIn(0f, effH)
-                    if (pointOutsideClosedRoundedCorners(lx, ly, n.shownWidth, effH, rTL, rTR, rBR, rBL)) {
+                    if (pointOutsideClosedRoundedCorners(lx, ly, n.shownWidth, effH, radii)) {
                         insideRounded = false
                         break
                     }

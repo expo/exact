@@ -1,12 +1,20 @@
 package exact.android
 
 import android.app.Activity
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Rect
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.widget.PopupMenu
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 internal const val SELECT_MENUS = true
 
@@ -93,6 +101,35 @@ private inline fun SceneState.closed(menu: OpenMenu, canvas: ExactCanvasView, an
     if (openMenu === menu) openMenu = null
 }
 
+/**
+ * [title] in the disabled look of [colours]. From Android 16 on, the platform's themes give the titles of
+ * menu and list rows one colour for every state, so that only the radio button would look disabled.
+ */
+internal fun Context.disabledTitle(title: CharSequence, colours: ColorStateList): CharSequence {
+    val usual = colours.defaultColor
+    // An empty state set is a disabled view.
+    var ink = colours.getColorForState(intArrayOf(), usual)
+    if (ink == usual) {
+        val alpha = TypedValue()
+        theme.resolveAttribute(android.R.attr.disabledAlpha, alpha, true)
+        ink = (usual and 0xffffff) or ((Color.alpha(usual) * alpha.float).roundToInt() shl 24)
+    }
+    return SpannableString(title).apply {
+        setSpan(ForegroundColorSpan(ink), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+}
+
+/** What a popup menu shows for [choice]. A heading is no choice and keeps its look. */
+private fun Context.menuTitle(choice: Choice): CharSequence {
+    if (choice.enabled || choice.isHeading) return choice.title
+    val style = TypedValue()
+    theme.resolveAttribute(android.R.attr.textAppearanceLargePopupMenu, style, true)
+    val row = obtainStyledAttributes(style.resourceId, intArrayOf(android.R.attr.textColor))
+    val colours = row.getColorStateList(0)
+    row.recycle()
+    return if (colours == null) choice.title else disabledTitle(choice.title, colours)
+}
+
 /** Whether [id] is a select, whose press this handled. */
 internal fun SceneState.showMenu(
     activity: Activity,
@@ -117,19 +154,20 @@ internal fun SceneState.showMenu(
     val direction = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
     anchor.layoutDirection = direction
     val theme = if (dark) android.R.style.Theme_DeviceDefault else android.R.style.Theme_DeviceDefault_Light
+    val themed = ContextThemeWrapper(activity, theme)
     if (OPTION_LINES && hasLines(choices)) {
         menu.dismiss = showRows(
-            ContextThemeWrapper(activity, theme), anchor, choices, direction,
+            themed, anchor, choices, direction,
             { index -> choose(menu, choices, index, commit) }, { closed(menu, canvas, anchor) },
         )
         return true
     }
-    val popup = PopupMenu(ContextThemeWrapper(activity, theme), anchor, Gravity.START)
+    val popup = PopupMenu(themed, anchor, Gravity.START)
     if (OPTION_GROUPS) {
-        popup.menu.addSections(choices)
+        popup.menu.addSections(choices, themed::menuTitle)
     } else {
         choices.options.forEachIndexed { index, choice ->
-            popup.menu.add(0, index, index, choice.title).isEnabled = choice.enabled
+            popup.menu.add(0, index, index, themed.menuTitle(choice)).isEnabled = choice.enabled
         }
         popup.menu.setGroupCheckable(0, true, true)
         if (choices.selected >= 0) popup.menu.getItem(choices.selected).isChecked = true

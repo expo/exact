@@ -320,7 +320,9 @@ fn caret_color(
 ///   for each option.
 /// - Tag 12 carries whether a time has a date, its minimum and maximum (i64::MIN if absent) in
 ///   minutes since midnight or 1970-01-01T00:00, and its step in minutes, with 0 for no step.
-/// - Tag 10 carries a slider's value, minimum, maximum and step, with 0 for no step.
+/// - Tag 10 carries a slider's value, minimum, maximum and step, with 0 for no step, then a
+///   byte with a bit for each styled part and, for a set bit, its word in the order of
+///   `SliderParts`: a colour as ARGB or a size.
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
 /// - Bit 20 adds a caret ARGB word before margins and insets.
 /// - Tag 3 adds the field's nonzero `FieldInsets` row after the colour words.
@@ -333,6 +335,8 @@ pub fn encode_field_hints(
     node: u32,
     dark: bool,
     seed_drop: bool,
+    #[cfg(all(exact_native, exact_android_slider))]
+    parts: impl FnOnce() -> exact_core_plan::slider_parts::SliderParts,
     #[cfg(exact_dynamic_colours)] _host_dark: bool,
     #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
 ) {
@@ -362,6 +366,20 @@ pub fn encode_field_hints(
             buf.push(10);
             for value in [row.value, row.min, row.max, row.step] {
                 buf.extend_from_slice(&value.to_le_bytes());
+            }
+            let parts = parts();
+            let colour = |rgba: Option<u32>| rgba.map(crate::delta::rgba_to_argb);
+            let words = [
+                colour(parts.track),
+                colour(parts.fill),
+                colour(parts.thumb),
+                parts.track_height.map(f32::to_bits),
+                parts.thumb_width.map(f32::to_bits),
+            ];
+            let set = |(i, word): (usize, &Option<u32>)| u8::from(word.is_some()) << i;
+            buf.push(words.iter().enumerate().map(set).sum());
+            for word in words.into_iter().flatten() {
+                buf.extend_from_slice(&word.to_le_bytes());
             }
             return;
         }
