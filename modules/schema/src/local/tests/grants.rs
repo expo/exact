@@ -42,19 +42,34 @@ fn seeded_ios_location_rejects_unpaired_or_unused_grants() {
 }
 
 #[test]
-fn seeded_ios_location_recording_is_ios_only() {
+fn seeded_location_recording_takes_one_grant_on_ios_and_android() {
     let app = App::new();
     provider_release(&app, BOTH, &location_manifest()).unwrap();
     for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
         app.file(&format!("modules/scanner/{path}"), "");
     }
-    for target in [Target::Macos, Target::Android, Target::Web] {
+    let android = || release_for(&app.0, Target::Android, "map", &["local/scanner"]);
+    android().unwrap();
+    for (only, missing) in [(RECORDING, "geolocation"), ("geolocation", RECORDING)] {
+        let mut doc = location_manifest();
+        doc["grants"] = serde_json::json!([only]);
+        app.file("app.json", &doc.to_string());
+        let error = android().unwrap_err();
+        assert!(error.contains(&format!("Add {missing} ")), "{error}");
+    }
+    for target in [Target::Macos, Target::Web] {
         let error = load(&app.0, "local/scanner", target).unwrap_err();
         assert!(
-            error.contains(RECORDING) && error.contains("iOS"),
+            error.contains(RECORDING) && error.contains("iOS or Android"),
             "{error}"
         );
     }
+    app.file(
+        "modules/scanner/module.contract",
+        &format!("module:\n  requires {RECORDING}\n  present start() -> bool\n"),
+    );
+    let error = load(&app.0, "local/scanner", Target::Android).unwrap_err();
+    assert!(error.contains("requires geolocation "), "{error}");
 }
 
 #[test]

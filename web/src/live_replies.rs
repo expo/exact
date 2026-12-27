@@ -439,6 +439,16 @@ fn sections(plan: &Plan, script: &str) -> String {
 /// The script that tells whether the value of a resource is current.
 pub(crate) fn current(plan: &Plan) -> String {
     let source = include_str!("current.js");
+    // A module's stream has a current value only while its open call has answered.
+    let reads = &crate::resource::sources::failures(plan).current;
+    let calls: Vec<_> = (reads.iter())
+        .filter(|id| {
+            let source = plan.str(plan.resources[**id].source);
+            plan.module_named(source).is_some_and(|row| row.live)
+        })
+        .collect();
+    let source = &select_template(source, "calls", !calls.is_empty())
+        .replace("/*calls*/[]", &format!("{calls:?}"));
     let source = select_template(source, "shared", shares_answers(plan));
     select_template(&source, "stream", reads_current(plan))
 }

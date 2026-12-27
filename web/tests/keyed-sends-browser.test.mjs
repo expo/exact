@@ -281,13 +281,13 @@ component App:
     send saved = keep("a") key="a"
   action look:
     open = true
-    log = \`look \${pending(saved, "a")}\`
+    log = \`look \${pending(saved)} \${pending(saved, "a")}\`
   view:
     column:
       text account.state
       button "Save" press=save
       button "Look" press=look
-      text \`\${pending(saved, "a")} \${log}\` testId="status"
+      text \`\${pending(saved)} \${pending(saved, "a")} \${log}\` testId="status"
       for i in range(open || pending(account) || account.state == "signed-in" ? 1 : -1) key=i:
         text \`Item \${i}\`
 `, [[], ['--dev']], async (page, {click, show}) => {
@@ -299,15 +299,19 @@ component App:
     await page.goto('https://app.test/');
     await show('signed-in');
     await click('Save');
-    await shows('status', 'true');
+    await shows('status', 'true true');
     // Another tab starts to sign out. Until it reports back, this one has no login.
     await page.evaluate(name => new BroadcastChannel(name).postMessage({tab:'other', sure:false}),
       'exact-auth:com.exact.notebook:http://127.0.0.1:8787');
     await fenced;
     await click('Look');
-    await shows('status', 'false look false');
+    await shows('status', 'false false look false false');
     await click('Save');
-    await shows('status', 'false look false');
+    await shows('status', 'false false look false false');
+    // The browser drops the answer of a cancelled request, so hand the page a late one too.
+    await sent[0].fulfill({json:'late', headers}).catch(() => {});
+    await click('Look');
+    await shows('status', 'false false look false false');
     expect(sent.length).toBe(1);
   }, cookie), 60000);
 
