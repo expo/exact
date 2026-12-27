@@ -170,6 +170,16 @@ fn a_canvas_needs_its_type_in_app_json_and_only_a_surface_raises_errors() {
 
 /// Checks a package whose `assets/event-streams` holds `rows`, compressed as `aapt2` leaves it.
 fn check_streams(rows: Option<&str>, classes: &[&str], calls: &[&str]) -> Result<(), String> {
+    check_streams_of(None, rows, classes, calls)
+}
+
+/// The same for an app whose `app.json` gives the rows `declared`.
+fn check_streams_of(
+    declared: Option<&str>,
+    rows: Option<&str>,
+    classes: &[&str],
+    calls: &[&str],
+) -> Result<(), String> {
     let mut deflated = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::best());
     let mut crc = flate2::Crc::new();
     deflated
@@ -188,7 +198,7 @@ fn check_streams(rows: Option<&str>, classes: &[&str], calls: &[&str]) -> Result
     let symbols: String = (calls.iter())
         .map(|name| format!("0000000000001000 T Java_exact_android_StreamNative_{name}\n"))
         .collect();
-    jni::streams(entry.as_ref(), &dex, &symbols)
+    jni::streams(entry.as_ref(), declared, &dex, &symbols)
 }
 
 const STREAM_CALLS: [&str; 3] = ["declare", "take", "input"];
@@ -207,6 +217,28 @@ fn a_package_holds_the_reader_and_the_rows_of_streams_or_neither() {
     for absent in STREAM_CALLS {
         let kept: Vec<_> = STREAM_CALLS.into_iter().filter(|n| *n != absent).collect();
         assert!(why(rows, reader, &kept).starts_with("add JNI export"));
+    }
+}
+
+#[test]
+fn a_package_holds_the_rows_that_its_app_json_declares() {
+    let rows = "event record - - 60000 0 1";
+    let reader = &["StreamNative"];
+    let empty = check_streams(Some(""), reader, &STREAM_CALLS).unwrap_err();
+    assert!(empty.contains("assets/event-streams is empty"), "{empty}");
+    let check = |declared, packed: Option<&str>| match packed {
+        Some(_) => check_streams_of(Some(declared), packed, reader, &STREAM_CALLS),
+        None => check_streams_of(Some(declared), None, &[], &[]),
+    };
+    check(rows, Some(rows)).unwrap();
+    check("", None).unwrap();
+    for (declared, packed) in [
+        (rows, None),
+        ("", Some(rows)),
+        ("event record - - 9000 0 1", Some(rows)),
+    ] {
+        let why = check(declared, packed).unwrap_err();
+        assert!(why.contains("disagrees with app.json"), "{why}");
     }
 }
 

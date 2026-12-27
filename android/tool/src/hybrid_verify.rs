@@ -1256,7 +1256,15 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
-    jni::streams(stream_rows.as_ref(), &dex_classes, &android_dynsym)?;
+    let streams = (expected.manifest.as_ref())
+        .map(|manifest| manifest.android_streams(&decoded_plan, true))
+        .transpose()?;
+    jni::streams(
+        stream_rows.as_ref(),
+        streams.as_deref(),
+        &dex_classes,
+        &android_dynsym,
+    )?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {

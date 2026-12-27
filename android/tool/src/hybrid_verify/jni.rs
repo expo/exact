@@ -66,9 +66,11 @@ pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> 
 }
 
 /// The reader of `event_streams` is in an app that carries `rows` for it, and in no other. Its
-/// WebSocket client is in an app with a row that ends in `socket`, and in no other.
+/// WebSocket client is in an app with a row that ends in `socket`, and in no other. `declared` has
+/// the rows of `app.json`, when the check knows the app's folder.
 pub(crate) fn streams(
     rows: Option<&crate::verify::Entry>,
+    declared: Option<&str>,
     dex: &HashSet<String>,
     symbols: &str,
 ) -> Result<()> {
@@ -76,7 +78,10 @@ pub(crate) fn streams(
     let mut text = Vec::new();
     if let Some(rows) = rows {
         rows.extract(&mut text)?;
+        reject_if!(text.is_empty() => "{} is empty", rows.name);
     }
+    reject_if!(declared.is_some_and(|rows| rows.as_bytes() != text) =>
+        "assets/event-streams disagrees with app.json. Rebuild the APK.");
     let sockets = (text.split(|&byte| byte == b'\n')).any(|row| row.ends_with(b" socket"));
     for (name, required) in [("StreamNative", required), ("SocketStream", sockets)] {
         let class = format!("exact.android.{name}");

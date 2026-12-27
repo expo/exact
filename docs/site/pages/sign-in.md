@@ -458,7 +458,8 @@ have a provider session.
 
 A [declared stream](../../@main/web/DATA.md#follow-a-declared-stream) can follow
 the signed-in account. Pass `account.subject` to its source and start its gate
-with the state of the account:
+with the state of the account. Read both from one `exactAccount()` that has no
+`when`:
 
 ```contract
 type Account = { subject: string, state: string }

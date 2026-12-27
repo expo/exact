@@ -1183,9 +1183,10 @@ fn check_report(
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
-            if let Err(message) = streams {
+            if let Err(refusal) = streams {
                 let key = Some("event_streams".into());
-                refuse(message, key, None, Default::default());
+                let site = refusal.resource.map(AdmissionSite::Resource);
+                refuse(refusal.message, key, None, site.into_iter().collect());
             }
             if pack {
                 let mut unsupported = |feature: &str| {

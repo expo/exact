@@ -45,6 +45,9 @@ internal class SocketStream(
 
     @Volatile private var tcp = Socket()
 
+    /** What the client reads and writes: [tcp], or TLS over it. Closing it closes both. */
+    private var socket: Socket? = null
+
     @Volatile private var writer: Thread? = null
 
     /** The close frame is the last one. The first end of a connection chooses its code. */
@@ -60,10 +63,14 @@ internal class SocketStream(
     }
 
     override fun close() {
-        if (writer == null) return tcp.close()
+        // This ends a connect, a handshake and an upgrade.
+        if (writer == null) {
+            runCatching { tcp.close() }
+            return
+        }
         end(1000)
-        // The reader then waits a moment for the close frame to leave.
-        runCatching { tcp.shutdownInput() }
+        // The writer closes the socket after that frame, unless the server does not take it.
+        host.later({ runCatching { tcp.close() } }, GOODBYE)
     }
 
     /** Half of the idle time without a sign of life asks the server for one. */
@@ -103,8 +110,11 @@ internal class SocketStream(
         }
         end(end!!.code)
         report(end.kind, data = end.message!!.toByteArray())
+        val writer = writer
         writer?.join(GOODBYE)
-        runCatching { tcp.close() }
+        // A TLS socket can wait for a blocked write before it closes.
+        if (writer?.isAlive == true) runCatching { tcp.close() }
+        runCatching { (socket ?: tcp).close() }
     }
 
     private fun follow(url: URI): Nothing {
@@ -114,12 +124,17 @@ internal class SocketStream(
             throw IOException("Cleartext WebSocket traffic to $name is not permitted")
         }
         val port = if (url.port >= 0) url.port else if (secure) 443 else 80
-        // The owner's deadline ends all of this by closing the socket.
+        // The owner's deadline also ends all of this by closing the socket.
         connect(name, port)
         tcp.tcpNoDelay = true
-        val socket = if (secure) secured(name, port) else tcp
+        val socket = if (secure) layered(name, port) else tcp
+        this.socket = socket
+        socket.soTimeout = idle
+        (socket as? SSLSocket)?.startHandshake()
         val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
         upgrade(url, socket, input)
+        // From here on, only the owner's timer limits a silence.
+        socket.soTimeout = 0
         writer = thread(isDaemon = true, name = "ExactSocketSend") { write(socket) }
         // The owner can have stopped the connection before it had a writer.
         if (cancelled) throw EOFException()
@@ -140,7 +155,8 @@ internal class SocketStream(
             // A stop closes only the socket that it finds.
             if (cancelled) throw EOFException()
             try {
-                return tcp.connect(InetSocketAddress(address, port), idle / addresses.size)
+                // A limit of 0 would be none.
+                return tcp.connect(InetSocketAddress(address, port), maxOf(1, idle / addresses.size))
             } catch (error: IOException) {
                 tcp.close()
                 if (at == addresses.lastIndex) throw error
@@ -149,11 +165,10 @@ internal class SocketStream(
     }
 
     /** The system decides which certificates it trusts, as for HTTPS. A plain socket checks no name by itself. */
-    private fun secured(name: String, port: Int): Socket {
+    private fun layered(name: String, port: Int): Socket {
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val socket = factory.createSocket(tcp, name, port, true) as SSLSocket
         socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
-        socket.startHandshake()
         return socket
     }
 
@@ -178,7 +193,7 @@ internal class SocketStream(
             head.append(input.readUnsignedByte().toChar())
         }
         val lines = head.trimEnd().split("\r\n")
-        if (!lines[0].startsWith("HTTP/1.1 101")) {
+        if (lines[0].split(' ').take(2) != listOf("HTTP/1.1", "101")) {
             throw IOException("The server answered `${lines[0]}` in place of a WebSocket")
         }
         val fields = lines.map { it.substringBefore(':') to it.substringAfter(':', "").trim() }
@@ -257,13 +272,16 @@ internal class SocketStream(
     private fun write(socket: Socket) {
         val output = socket.getOutputStream()
         var kind = PING
+        // A part of a frame can have left when a write fails, so nothing can follow it.
+        var whole = true
         while (kind != CLOSE) {
             val frame = frames.take()
             kind = frame.kind
-            val left = runCatching { output.write(masked(frame)) }.isSuccess
+            whole = whole && runCatching { output.write(masked(frame)) }.isSuccess
             // The reader hears how a broken connection ends, after the messages before it.
-            if (kind == TEXT) report(SENT, if (left) 1 else 0)
+            if (kind == TEXT) report(SENT, if (whole) 1 else 0)
         }
+        runCatching { socket.close() }
     }
 
     /** A whole message in one frame, under a mask of its own (section 5.3). */

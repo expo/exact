@@ -126,6 +126,48 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
             "next(left)",
         ),
         (
+            "endless",
+            "each address of a host has a limit of its own",
+            "maxOf(1, idle / addresses.size)",
+            "idle / addresses.size",
+        ),
+        (
+            "unlimited",
+            "a server that stalls before the opening ends the wait, and a quiet one after it does not",
+            "        socket.soTimeout = idle\n",
+            "",
+        ),
+        (
+            "impatient",
+            "a server that stalls before the opening ends the wait, and a quiet one after it does not",
+            "        socket.soTimeout = 0\n",
+            "",
+        ),
+        (
+            "garbled",
+            "nothing follows a frame that left in part",
+            "whole = whole && ",
+            "whole = ",
+        ),
+        (
+            "rude",
+            "a stopped TLS socket sends its close frame and then ends TLS",
+            "        runCatching { socket.close() }\n",
+            "        runCatching { tcp.close() }\n",
+        ),
+        (
+            "stuck",
+            "a stop ends a write that the server does not take",
+            "        host.later({ runCatching { tcp.close() } }, GOODBYE)\n",
+            "",
+        ),
+        (
+            "prefixed",
+            "a server that proves nothing or takes no subprotocol is no WebSocket",
+            "lines[0].split(' ').take(2) != listOf(\"HTTP/1.1\", \"101\")",
+            "!lines[0].startsWith(\"HTTP/1.1 101\")",
+        ),
+        (
             "exposed",
             "a cleartext socket needs the permission of the app",
             "!secure && !Net",
@@ -197,6 +239,8 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
     });
     let stdout = run_checked(
         jdk.command("java")
+            // A TLS end without its closing alert fails the read of the server.
+            .arg("-Dcom.sun.net.ssl.requireCloseNotify=true")
             .args(stores.as_flattened())
             .arg("-cp")
             .arg(std::env::join_paths([&jar, &stdlib, &android_jar]).unwrap())

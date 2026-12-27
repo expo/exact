@@ -75,4 +75,27 @@ component App:
         let why = "bind the stream `event` to the signed-in account";
         assert!(findings.contains(why), "{to}: {findings}");
     }
+    // The subject and the state of one account come from one resource that always reads it.
+    let account = "  resource account = exactAccount() as shape Account\n";
+    let second = "  resource other = exactAccount() as shape Account\n";
+    let gated = "exactAccount() when live as shape Account else empty(subject=\"\", state=\"\")";
+    let of_other = r#"when other.state == "signed-in" as"#;
+    let both = BOUND.replace(account, &format!("{account}{second}"));
+    assert_eq!(check(&both, AUTH).0, 0, "{}", check(&both, AUTH).1);
+    for apart in [
+        both.replace(gate, of_other),
+        both.replace(subject, "prices(other.subject, \"1\")"),
+        BOUND.replace("exactAccount() as shape Account", gated),
+    ] {
+        let (code, findings) = check(&apart, AUTH);
+        assert_eq!(code, 1, "{apart}: {findings}");
+        let why = "from one `exactAccount()` without `when`";
+        assert!(findings.contains(why), "{findings}");
+        // It points at the stream.
+        let line = apart
+            .lines()
+            .position(|line| line.contains("resource event"));
+        let place = format!("line: {}", line.unwrap() + 1);
+        assert!(findings.contains(&place), "{place}: {findings}");
+    }
 }

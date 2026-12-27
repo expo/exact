@@ -46,11 +46,14 @@ internal class Host(pkg: String) {
 
     /** Whether the engine takes each read at once. */
     @Volatile var reads = true
+
+    /** Whether the timers of the owner run. Without them only the socket limits a wait. */
+    var wakes = true
     var retryOnIdle: ByteArray? = null
 
     private val streams: Any = type.constructors.single().newInstance(
         owner,
-        { task: Runnable, ms: Long -> waiting.put(task, timers.schedule(task, ms, TimeUnit.MILLISECONDS)); true },
+        { task: Runnable, ms: Long -> if (wakes) waiting.put(task, timers.schedule(task, ms, TimeUnit.MILLISECONDS)); true },
         { task: Runnable -> waiting.remove(task)?.cancel(false); Unit },
         { address: String -> address },
         { id: Long, kind: Int, status: Int, data: ByteArray ->

@@ -1,6 +1,8 @@
 package exact.android
 
 import java.io.DataInputStream
+import java.io.FilterOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -22,6 +24,10 @@ private const val PONG = 0x8a
 internal object Dial {
     @Volatile var before = {}
     @Volatile var dialed = false
+    @Volatile var limit = -1
+
+    /** The next write to the second address ends after half of its bytes. */
+    @Volatile var breaks = false
     @Volatile var closed = CountDownLatch(1)
 
     fun addresses(name: String): Array<InetAddress> =
@@ -35,7 +41,17 @@ internal object Dial {
         return object : Socket() {
             override fun connect(endpoint: SocketAddress?, timeout: Int) {
                 dialed = true
+                limit = timeout
                 super.connect(endpoint, timeout)
+            }
+
+            override fun getOutputStream() = object : FilterOutputStream(super.getOutputStream()) {
+                override fun write(bytes: ByteArray) {
+                    if (!breaks) return out.write(bytes)
+                    breaks = false
+                    out.write(bytes, 0, bytes.size / 2)
+                    throw IOException("The write broke")
+                }
             }
 
             override fun close() {
@@ -47,7 +63,7 @@ internal object Dial {
 }
 
 /** The server's end of a WebSocket. */
-private class Peer(val socket: Socket, accept: String? = null, more: String = "") {
+private class Peer(val socket: Socket, accept: String? = null, more: String = "", status: String = "101 Switching Protocols") {
     private val input = DataInputStream(socket.getInputStream())
     val head = socket.head()
 
@@ -56,7 +72,7 @@ private class Peer(val socket: Socket, accept: String? = null, more: String = ""
         check(Base64.getDecoder().decode(key).size == 16)
         val digest = MessageDigest.getInstance("SHA-1").digest("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".toByteArray())
         val proof = accept ?: Base64.getEncoder().encodeToString(digest)
-        socket.say("HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $proof\r\n$more\r\n")
+        socket.say("HTTP/1.1 $status\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $proof\r\n$more\r\n")
     }
 
     fun put(kind: Int, body: ByteArray) {
@@ -84,6 +100,11 @@ private class Peer(val socket: Socket, accept: String? = null, more: String = ""
 
     fun closes(code: Int) = take(CLOSE).let { check(ByteBuffer.wrap(it).short.toInt() == code) { "closed with ${it.toList()}" } }
 }
+
+/** A TLS client says that it ends. Without that, the read fails as a cut connection. */
+private fun Socket.saysEnd() = getInputStream().read().let { check(it == -1) { "got $it, not the end" } }
+
+private fun writers() = Thread.getAllStackTraces().keys.filter { it.name == "ExactSocketSend" }
 
 private fun ServerSocket.address(host: String = "127.0.0.1", scheme: String = "ws") = "$scheme://$host:$localPort/room?of=1"
 
@@ -189,6 +210,14 @@ internal val socketCases = mapOf<String, (Host) -> Unit>(
                 }
             }
             host.expect(FAILED)
+            for ((status, takes) in listOf("1010 Other" to false, "101" to true)) {
+                host.start(server.address(), 60_000)
+                server.accept().use {
+                    Peer(it, status = status)
+                    if (takes) host.expect(OPEN, 101) else check("1010" in host.expect(FAILED))
+                }
+            }
+            host.expect(FAILED)
             host.start(server.address(), 60_000)
             server.accept().use {
                 it.head()
@@ -230,6 +259,113 @@ internal val socketCases = mapOf<String, (Host) -> Unit>(
             Dial.before = {}
         }
         check(!Dial.dialed) { "it dialed after its end" }
+        host.silent()
+    },
+    "each address of a host has a limit of its own" to { host ->
+        host.wakes = false
+        Dial.limit = -1
+        serving { server ->
+            host.start(server.address("pair.test"), 1)
+            host.next()
+            check(Dial.limit > 0) { "the limit was ${Dial.limit} ms" }
+        }
+    },
+    "a server that stalls before the opening ends the wait, and a quiet one after it does not" to { host ->
+        host.wakes = false
+        for (scheme in listOf("ws", "wss")) {
+            ServerSocket(0).use { server ->
+                server.soTimeout = 3_000
+                host.start(server.address("localhost", scheme), 300)
+                server.accept().use { host.expect(IDLE) }
+            }
+        }
+        secure { server ->
+            host.start(server.address("localhost", "wss"), 300)
+            server.accept().use {
+                it.head()
+                host.expect(IDLE)
+            }
+            host.start(server.address("localhost", "wss"), 300)
+            server.accept().use {
+                val peer = Peer(it)
+                host.expect(OPEN, 101)
+                host.next(900).let { input -> check(input == null) { "got $input from an open socket" } }
+                peer.put(TEXT, "still here")
+                check(host.expect(MESSAGE) == "still here")
+                host.stop()
+            }
+        }
+    },
+    "nothing follows a frame that left in part" to { host ->
+        serving { server ->
+            host.start(server.address("pair.test"), 60_000)
+            server.accept().use {
+                it.soTimeout = 3_000
+                val peer = Peer(it)
+                host.expect(OPEN, 101)
+                host.send("whole")
+                host.expect(SENT, 1)
+                check(String(peer.take(TEXT)) == "whole")
+                Dial.breaks = true
+                for (text in listOf("broken", "next", "last")) host.send(text)
+                repeat(3) { host.expect(SENT, 0) }
+                peer.put(TEXT, "heard")
+                check(host.expect(MESSAGE) == "heard")
+                host.stop()
+                // A frame of six bytes has six more before them.
+                val rest = it.getInputStream().readBytes()
+                check(rest.size == 6) { "${rest.size} bytes came after the last whole frame" }
+            }
+        }
+    },
+    "a stopped TLS socket sends its close frame and then ends TLS" to { host ->
+        secure { server ->
+            for (busy in listOf(false, true)) {
+                host.start(server.address("localhost", "wss"), 60_000)
+                server.accept().use {
+                    it.soTimeout = 3_000
+                    val peer = Peer(it)
+                    host.expect(OPEN, 101)
+                    if (busy) {
+                        host.send("first")
+                        host.expect(SENT, 1)
+                        check(String(peer.take(TEXT)) == "first")
+                    }
+                    host.stop()
+                    peer.closes(1000)
+                    it.saysEnd()
+                }
+                host.start(server.address("localhost", "wss"), 60_000)
+                server.accept().use {
+                    it.soTimeout = 3_000
+                    val peer = Peer(it)
+                    host.expect(OPEN, 101)
+                    peer.put(CLOSE, byteArrayOf(3, 0xe8.toByte()))
+                    host.expect(CLOSED)
+                    peer.closes(1000)
+                    it.saysEnd()
+                }
+            }
+        }
+        host.silent()
+    },
+    "a stop ends a write that the server does not take" to { host ->
+        fun stall(server: ServerSocket, address: String) {
+            val others = writers().toSet()
+            host.start(address, 60_000)
+            server.accept().use {
+                Peer(it)
+                host.expect(OPEN, 101)
+                val writer = (writers() - others).single()
+                repeat(400) { host.send("x".repeat(65_536)) }
+                while (host.next(500) != null) Unit
+                host.stop()
+                writer.join(3_000)
+                check(!writer.isAlive) { "the write still waits" }
+            }
+        }
+        serving { stall(it, it.address()) }
+        secure { stall(it, it.address("localhost", "wss")) }
         host.silent()
     },
     "a socket that waits to open sets no timer for a ping" to { host ->
