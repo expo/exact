@@ -98,6 +98,20 @@ pub struct Backdrop {
     pub alert: bool,
     /// The dialog can also open as a popover.
     pub popover: bool,
+    /// UIKit can place a painted panel over the document.
+    pub painted_panel: bool,
+}
+
+// UIKit selects a panel if either scheme has visible paint. A computed
+// colour can select a panel even when its value is unknown at check time.
+fn panel_background(value: &Expr) -> bool {
+    crate::shorthands::literals(value).is_none_or(|choices| {
+        choices.into_iter().any(|(text, _)| {
+            exact_kernel_style::StyleValue::Text(text.into())
+                .color_value(StyleId::BackgroundColor)
+                .is_ok_and(|c| c.resolve(false).a() != 0 || c.resolve(true).a() != 0)
+        })
+    })
 }
 
 impl Backdrop {
@@ -118,6 +132,10 @@ impl Backdrop {
             alert: last("role")
                 .is_some_and(|a| matches!(&a.value, Expr::Str(role, _) if role == "alertdialog")),
             popover: last("popover").is_some(),
+            painted_panel: last("background-color").is_some_and(|a| panel_background(&a.value))
+                && last("navigationDetent").is_none()
+                && last("navigationGrabber")
+                    .is_none_or(|a| matches!(&a.value, Expr::Str(s, _) if s == "auto")),
         })
     }
 }

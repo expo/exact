@@ -13,6 +13,8 @@ struct Frame {
 @group(0) @binding(1) var texels: texture_2d<f32>;
 const NO_MASK = 0xffffffffu;
 const PICTURE = 0xfffffffeu;
+// What was drawn before into a texture as large as the target, at the same pixels.
+const DRAWN = 0xfffffffdu;
 
 struct Quad {
     // Edges are left, top, right, bottom; corners start at the top-left, clockwise.
@@ -23,8 +25,8 @@ struct Quad {
     @location(4) hole_x: vec4f,
     @location(5) hole_y: vec4f,
     @location(6) colour: vec4f,
-    // A glyph's texel for the first pixel, x in the low half and y in the high; or NO_MASK or
-    // PICTURE.
+    // A glyph's texel for the first pixel, x in the low half and y in the high; or NO_MASK,
+    // PICTURE or DRAWN.
     @location(7) mask: u32,
     @location(8) group: u32,
 }
@@ -141,6 +143,12 @@ fn fs_main(in: Fragment) -> @location(0) vec4f {
     let inside = all(centre - 0.5 >= in.inner.xy) && all(centre + 0.5 <= in.inner.zw);
     // Most pixels of most screens. What follows gives them the same.
     if inside && in.mask == PICTURE { return textureLoad(texels, first, 0); }
+    if in.mask == DRAWN {
+        // Its clips have cut it already.
+        let drawn = vec4<u32>(textureLoad(texels, vec2<u32>(centre), 0) * 255.0 + 0.5);
+        let opacity = u32(in.colour.a * 255.0 + 0.5);
+        return vec4f((drawn * opacity + 127u) / 255u) / 255.0;
+    }
     // Premultiplied, in steps of 1/255.
     var ink = vec4<u32>(vec3<u32>(in.colour.rgb * 255.0 + 0.5), 255u);
     var part: f32;

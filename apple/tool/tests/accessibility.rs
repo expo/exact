@@ -628,6 +628,34 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
 }
 
 #[test]
+#[ignore = "taps the displayed words of shaped paragraphs through XCTest"]
+fn a_shaped_paragraph_keeps_the_controls_among_its_words() -> Result<()> {
+    // One balanced text gives every paragraph of the app the shaped renderer.
+    let source = include_str!("accessibility/inline.contract").replace(
+        "    column padding=32 gap=16:\n",
+        "    column padding=32 gap=16:\n      text \"Balanced\" text-wrap=\"balance\"\n",
+    );
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let fixture = out.path().join("app.contract");
+    fs::write(&fixture, source).map_err(|error| error.to_string())?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "inline-shaped", &fixture)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("inline-shaped-{}", std::process::id()))?;
+    let observe = include_str!("accessibility/InlineSnapshot.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    let result = inline_observer::install(&device.id, &product.bundle)
+        .and_then(|()| inline_observer::observe(&device.id, out.path(), &observe, "Inline"));
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
 #[ignore = "opens a disclosure in UIKit and through XCTest's taps on a simulator"]
 fn a_disclosure_speaks_its_state_and_gives_up_the_keyboard() -> Result<()> {
     let product = build::build_app_core_from(

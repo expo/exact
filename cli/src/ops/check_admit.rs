@@ -238,6 +238,23 @@ fn authored_styles(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<BTree
     styles.map(|id| id.map(name)).collect()
 }
 
+/// Names the attributes for which Android refuses an audio.
+fn audio_repair(plan: &Plan) -> Option<String> {
+    use exact_core_plan::native_tables::{audio_takes, is_audio};
+    use exact_core_plan::BindingKey;
+    use exact_schema::PropId;
+    let audios = plan.nodes.iter().filter(|node| is_audio(plan, node));
+    let bindings = audios.flat_map(|node| node.bindings.iter());
+    let names = bindings.map(|id| plan.binding(id)).filter_map(|b| {
+        let timed = [PropId::CurrentTime, PropId::StartTime, PropId::EndTime];
+        let refused = timed.iter().any(|&id| b.is_prop(id)) || !audio_takes(plan, &b);
+        let name = PropId::from_wire(b.id).filter(|_| refused)?.name();
+        Some(format!("`{name}`"))
+    });
+    let names = Vec::from_iter(names.collect::<BTreeSet<_>>()).join(", ");
+    (!names.is_empty()).then(|| format!("Remove {names} from the audio. Android has no such player setting. To move the sound, use `fastSeek`."))
+}
+
 fn omit_call(host: &str) -> String {
     format!("To keep the call on the other hosts, put it under `if page.platform != \"{host}\":`, with `resource page = exactPage() as shape Page` in the component and `type Page = {{ platform: string }}` in the file.")
 }
@@ -280,7 +297,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host. The web and Android paint them in a `textarea` and an `input`, and a standalone iOS app in a `textarea`.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS, macOS or the web.",
-        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit `currentTime`.",
+        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit the event handlers that this check refuses.",
         "timers.wait.1" => "No host runs `wait=frame` yet. Remove it, and the timer runs at its deadline. To act on the next frame, use `every(frame, action)` in a task with `when`, and let the action end that condition.",
         "timers.wait.2" => "Only macOS runs `wait=update`. Remove it, and the timer runs at its deadline.",
         "timers.wait.3" | "timers.wait.4" => "No host runs `wait=scrollend` or `wait=idle` yet. Remove `wait=` and `max=`, and the timer runs at its deadline.",
@@ -578,7 +595,10 @@ pub(super) fn push_admission_missing(
             {
                 Some(repair)
             } else {
-                guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from))
+                let audio = (host, key.as_str()) == ("android", "node.Audio");
+                let audio = audio.then(|| audio_repair(ctx.plan)).flatten();
+                (audio.or_else(|| guidance_for(key, count, sites)))
+                    .or_else(|| binding_repair(key).map(String::from))
             };
             let hint = match key.starts_with("command.") && host != "preview" {
                 true => Some([hint, Some(omit_call(host))].into_iter().flatten().collect::<Vec<_>>().join(" ")),

@@ -288,7 +288,6 @@ pub(crate) fn unmoved_audio(plan: &Plan, node: &NodesRow) -> bool {
 
 /// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
-    use crate::vocab::PropId::*;
     let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
     (portable || cfg!(exact_audio))
         && node
@@ -297,16 +296,20 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
             .map(|id| plan.handler(id).event)
             // The host checks support for each event separately from the audio element.
             .all(|event| event == EventKind::Error || player_event(event) || buffer_event(event))
-        && node_bindings(plan, node).all(|b| {
-            b.kind != BindingKind::Prop
-                || match crate::vocab::PropId::from_wire(b.id) {
-                    Some(
-                        SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | CurrentTime | StartTime | EndTime | Id | TestId
-                        | AccessibilityLabel | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
-                    ) => true,
-                    Some(Controls) => !requests_playback_controls(plan, &b),
-                    _ => false,
-                }
-        })
+        && node_bindings(plan, node).all(|b| audio_takes(plan, &b))
+}
+
+/// Whether a player takes this binding. `preload` is a hint that HTML lets a player ignore.
+pub fn audio_takes(plan: &Plan, b: &BindingsRow) -> bool {
+    use crate::vocab::PropId::*;
+    b.kind != BindingKind::Prop
+        || match crate::vocab::PropId::from_wire(b.id) {
+            Some(
+                SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume | PlaybackRate
+                | CurrentTime | StartTime | EndTime | Id | TestId | AccessibilityLabel | MediaTitle
+                | MediaArtist | MediaAlbum | MediaArtwork | Preload,
+            ) => true,
+            Some(Controls) => !requests_playback_controls(plan, b),
+            _ => false,
+        }
 }

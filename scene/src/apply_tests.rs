@@ -18,6 +18,8 @@ pub(super) fn assert_snapshot_eq(
         covered: a_covered,
         authored_inert: a_authored_inert,
         modals: a_modals,
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+            modal_panels: a_panels,
         #[cfg(any(not(target_os = "ios"), exact_native))]
             entry_index: a_entry_index,
         copied_side_rows: a_copied,
@@ -32,6 +34,8 @@ pub(super) fn assert_snapshot_eq(
         covered: e_covered,
         authored_inert: e_authored_inert,
         modals: e_modals,
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+            modal_panels: e_panels,
         #[cfg(any(not(target_os = "ios"), exact_native))]
             entry_index: e_entry_index,
         copied_side_rows: e_copied,
@@ -44,6 +48,8 @@ pub(super) fn assert_snapshot_eq(
     assert_eq!(a_sides, e_sides, "{context}: sides differ");
     assert_eq!(a_covered, e_covered, "{context}: covered differs");
     assert_eq!(a_authored_inert, e_authored_inert, "{context}: authored_inert differs");
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    assert_eq!(a_panels, e_panels, "{context}: modal panels differ");
     if check_counter || *a_authored_inert != 0 {
         assert_eq!(a_modals, e_modals, "{context}: modals differ");
     }

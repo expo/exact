@@ -8,6 +8,7 @@ cargo build -p exact-android --lib --target-dir target
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact links::open_url_and_haptics_across_jni
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact orientation::orientation_requests_reach_the_window
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact kept_secrets::kept_secrets_seal_with_a_device_key_and_refuse_each_seed
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact speech_ranges_belong_to_the_current_utterance
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact audio_mixes_before_replacement_and_retires_pending_starts
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact midi_notes_keep_their_time_across_split_and_running_messages
