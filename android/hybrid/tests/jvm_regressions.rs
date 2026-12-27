@@ -1027,6 +1027,16 @@ object PlainStubParityTest {
             .arg("exact.android.ImageSizesTest"),
         "java ImageSizesTest (images without handlers)",
     );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([&gesture_classes, &image_classes, &android_jar, &stdlib])
+                    .unwrap(),
+            )
+            .arg("exact.android.CanvasHandoffTest$TurnedBox"),
+        "java turned box without gestures",
+    );
     for classes in [&stub_classes, &image_classes] {
         for file in ["ImageEventsStubKt.class", "LayoutPanStubKt.class"] {
             assert!(compile_only.lines().any(|name| name == file), "{file}");

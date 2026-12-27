@@ -1,6 +1,6 @@
 //! Native gesture registration and style observation (LLP 1215.002).
 
-use super::program::SwipeHaptic;
+use super::program::{GestureProgramEvent, SwipeHaptic};
 use super::{GestureDsl, GestureError, GestureRuntime, ProgramId};
 use crate::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -31,6 +31,22 @@ pub fn observe_style(
 }
 
 impl GestureRuntime {
+    /// A change of gesture keeps the live node's pose. Recycling it clears both the
+    /// authored origin and any offset where the last gesture left it.
+    pub fn unregister_host(
+        &mut self,
+        engine: &mut Engine,
+        node: u64,
+        replacing: bool,
+    ) -> Vec<GestureProgramEvent> {
+        if replacing {
+            return self.unregister_node(node, engine);
+        }
+        let events = self.detach_node(node, engine);
+        engine.remove(node);
+        events
+    }
+
     /// Seed the pose and install the platform spring. The host can inspect the declaration
     /// that produced these programs without parsing the gesture a second time.
     pub fn register_host(
