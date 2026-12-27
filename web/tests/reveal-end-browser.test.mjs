@@ -167,6 +167,31 @@ ${['row', 'mark', 'inside', 'open', 'closed'].map(name => `      button "${name}
           box height=900 flex-shrink=0
 `;
 
+// The card's only state is its mutation, which belongs to the card because its view reads it.
+const cards = use => `source publish(text: string) -> string:
+  url "https://feed.example/publish"
+  method "POST"
+  body json
+component App:
+  state shown = ["a", "b"]
+  action hide:
+    shown = ["b"]
+  view:
+    column:
+      button "Hide" press=hide testId="hide"
+${use}
+component Card(name: string):
+  mutation saved as shape string
+  action ended(outcome: string):
+    send saved = publish(outcome)
+  action go:
+    scrollIntoView(name, then=ended)
+  view:
+    column id=name:
+      button "Go" press=go testId=\`go-\${name}\`
+      text (match saved { case some(said) => said, case none => "" })
+`;
+
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-reveal-end-'));
 beforeAll(() => {
   writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"dev.exact.test.reveal-end","name":"RevealEnd"},"host":{"web":{}}}');
@@ -303,6 +328,26 @@ test('the action of a component that is gone does not run', async () => {
   await answers(page, 'card arrived, ');
   await page.close();
 });
+
+for (const [card, use] of [
+  ['one card', '      if shown.length == 2:\n        Card(name="a")'],
+  ['a card of a loop', '      for name in shown key=name:\n        Card(name=name)'],
+]) {
+  test(`${card} that is gone sends nothing`, async () => {
+    const page = await open(cards(use));
+    const sent = [];
+    await page.route('https://feed.example/publish', route => {
+      if (route.request().method() === 'POST') sent.push(route.request().postDataJSON().text);
+      return route.fulfill({json: 'saved', headers: {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'}});
+    });
+    await press(page, 'go-a');
+    await until(() => sent.length, 'the first answer');
+    await press(page, 'go-a', 'hide');
+    await page.waitForTimeout(400);
+    expect(sent).toEqual(['unchanged']);
+    await page.close();
+  });
+}
 
 test('no answer reaches a page that is closed', async () => {
   const page = await open(pages);

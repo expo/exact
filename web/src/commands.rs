@@ -520,12 +520,23 @@ fn result_action(plan: &Plan, action: ActionsId, held: &[String], run: &str) -> 
     format!("(({bound})=>{after})({})", held.join(","))
 }
 
-/// The slots of components and rows that the script of an action reads or writes.
-fn own_slots(run: &str) -> std::collections::BTreeSet<u32> {
+/// The slots of components and rows that the script of an action uses, with those of their mutations.
+fn own_slots(plan: &Plan, run: &str) -> std::collections::BTreeSet<usize> {
+    let used = |call| {
+        run.split(call)
+            .skip(1)
+            .filter_map(|rest| rest.split(',').next()?.parse::<usize>().ok())
+    };
+    let slots = crate::resource::slots(plan);
+    let sent = ["mutationInstance(", "send("].into_iter().flat_map(used);
+    let sent = sent.filter_map(|id| slots.binary_search(&plan.mutations.get(id)?.slot.0).ok());
+    // The script names a mutation of a component that is used once like one of the app. It still leaves with its component.
+    let owned =
+        |&i: &usize| (slots.get(i)).is_some_and(|id| plan.conditional_mutations().contains_key(id));
     ["routeLocal(", "routeWrite("]
-        .iter()
-        .flat_map(|call| run.split(call).skip(1))
-        .filter_map(|rest| rest.split_once(",k")?.0.parse().ok())
+        .into_iter()
+        .flat_map(used)
+        .chain(sent.chain(used("write(")).filter(owned))
         .collect()
 }
 
@@ -542,7 +553,7 @@ pub(crate) fn lower_result(
         if !name.starts_with(exact_plan::REVEAL_THEN) {
             return Ok(format!("selectionThen({after});"));
         }
-        let own = own_slots(run);
+        let own = own_slots(plan, run);
         if own.is_empty() {
             return Ok(format!("revealThen({after});"));
         }
