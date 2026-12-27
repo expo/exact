@@ -283,6 +283,14 @@ internal fun SceneState.isWithin(id: Int, ancestor: Int): Boolean {
     return parent != 0 && parent == ancestor
 }
 
+/** Only a canvas with video needs to track which pictures its stretched rows drew. */
+internal class VideoPaint(
+    val inRow: (SceneNode, Canvas, Float, Float) -> Unit,
+    val endFrame: () -> Unit,
+    /** A null canvas asks whether this video has its own mask. */
+    val stacked: ((SceneNode, Canvas?, Float, Float) -> Boolean)?,
+)
+
 internal class ScrollEdges(context: Context) {
     val top = EdgeEffect(context)
     val bottom = EdgeEffect(context)
@@ -290,7 +298,7 @@ internal class ScrollEdges(context: Context) {
     val right = EdgeEffect(context)
     val active get() = !top.isFinished || !bottom.isFinished || !left.isFinished || !right.isFinished
 
-    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as a video. */
+    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as an iframe. */
     var behind: List<(Int) -> Boolean> = emptyList()
 
     /**

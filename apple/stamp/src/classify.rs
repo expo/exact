@@ -934,6 +934,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
@@ -944,6 +945,7 @@ fn classify_plan(
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
+        ("reader_unlinked", unlinked_reader(plan)),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);
