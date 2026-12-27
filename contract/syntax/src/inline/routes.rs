@@ -44,7 +44,7 @@ pub fn declared_router(file: &File) -> Option<&RoutesDecl> {
 pub fn is_stack_list(list: &Expr, slot: &str) -> bool {
     match list {
         Expr::Call(f, args, _) => {
-            let router = |name: &str| name.strip_suffix('@').unwrap_or(name) == slot;
+            let router = |name: &str| name == slot || name == super::page_router(slot);
             f == "stack" && matches!(args.as_slice(), [Expr::Ident(name, _)] if router(name))
         }
         Expr::Member(_, field, _) => field == "stack",

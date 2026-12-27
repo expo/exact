@@ -195,7 +195,9 @@ fn outer_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<Stri
         .filter(|name| !file.shadows_data(c, name))
         .map(|name| (name, format!("{name}@")));
     let router = ctx.hidden_router.as_ref().filter(|name| !c.declares(name));
-    data.chain(router.map(|name| (name, page_router(name))))
+    // File data with the router's name keeps that name for its own reads.
+    let router = router.map(|name| (name, page_router(name)));
+    (router.into_iter().chain(data))
         .map(|(name, outer)| (name.to_string(), Expr::Ident(outer, span)))
         .collect()
 }

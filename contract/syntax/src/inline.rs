@@ -522,9 +522,9 @@ enum Root<'a> {
 }
 
 /// The name of the page's router in a shared body that gives `router` another meaning. No
-/// component can declare it.
+/// component can declare it, and file data moved into another scope is named `{router}@`.
 pub fn page_router(router: &str) -> String {
-    format!("{router}@")
+    format!("{router}@page")
 }
 
 /// One expansion, which also inlines the retained calls at `unshared`. Returns the calls

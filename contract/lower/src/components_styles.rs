@@ -46,7 +46,7 @@ fn free_names(value: &Expr) -> BTreeSet<String> {
 fn carried(value: &Expr, subst: &BTreeMap<String, Expr>) -> Expr {
     let names = free_names(value).into_iter().filter_map(|name| {
         let lost = || Expr::Ident(format!("{LOST}{name}"), value.span());
-        let known = name.starts_with('@') || name.ends_with('@');
+        let known = name.starts_with('@') || name.ends_with('@') || name.ends_with("@page");
         let to = subst.get(&name).cloned();
         Some((name.clone(), to.or_else(|| (!known).then(lost))?))
     });
