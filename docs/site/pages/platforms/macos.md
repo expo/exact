@@ -268,7 +268,7 @@ Separate the steps with `;`.
 
 | Step | What it does |
 | --- | --- |
-| `press:<testId>` | Presses a mounted, enabled button or link once. |
+| `press:<testId>` | Presses a mounted, enabled button, link, checkbox or switch once. |
 | `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
 | `wait:<milliseconds>` | Waits for that long. |
 | `wait-for:<testId>:<milliseconds>` | Waits until the element is mounted, for 1 to 60000 milliseconds at most. |
@@ -278,7 +278,7 @@ Separate the steps with `;`.
 | `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
 | `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
 | `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window, without modifiers. For a chord, write `shortcut:Meta+Z` in place of `key:cmd+z`. |
-| `tab` | Moves the focus to the next control. |
+| `tab`, `tab:back` | Moves the focus to the next control or the previous one, as Tab and Shift-Tab do, also in an open sheet. |
 | `back` | Goes back a page, as the toolbar’s Back button and ⌘[ do. |
 | `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
 | `drag:<testId>:<dx>,<dy>` | Presses the middle of the element, moves by that many points, right and down for positive numbers, and lets go. The pointer on the screen stays where it is. A slider follows the drag from its middle. The step is missed if the page is the same afterwards. It does not drag a link or a file, select text or open a menu. |

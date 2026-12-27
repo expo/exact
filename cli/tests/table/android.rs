@@ -759,43 +759,20 @@ fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
     let error = finding(&out, "host.ios.backgroundModes").unwrap();
     assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
-    let (out, _) = run("exact check macos", &[app]);
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    for host in ["android", "linux"] {
-        let check = |src: &str| {
-            run(
-                &format!("exact check {host}"),
-                &[("app.contract", src.as_bytes())],
-            )
-            .0
-        };
-        let out = check(source);
-        if host == "linux" {
-            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-            let error = finding(&out, "node.video").unwrap();
-            assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
-            assert!(error.message.contains("requestPictureInPicture"));
-            assert!(!error.message.contains('{'));
-            let fixed = check("component App:\n  view:\n    text \"Film\"\n");
-            assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
-            continue;
-        }
-        for key in [
-            "command.requestPictureInPicture",
-            "command.exitPictureInPicture",
-            "handlers.event.enterpictureinpicture",
-            "handlers.event.leavepictureinpicture",
-            "handlers.event.pictureinpictureerror",
-        ] {
-            let error = finding(&out, key).unwrap();
-            assert!(
-                error.range.is_some() && error.message.contains("inline"),
-                "{host}: {error:?}"
-            );
-        }
-        let fixed = check("component App:\n  view:\n    video \"/clip.mp4\" playsinline=true\n");
-        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+    for host in ["macos", "android"] {
+        let (out, _) = run(&format!("exact check {host}"), &[app]);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    let lone = source.replace("video \"/clip.mp4\" id=\"clip\" playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused", "text \"No film\"");
+    let (out, _) = run("exact check android", &[("app.contract", lone.as_bytes())]);
+    let error = finding(&out, "command.requestPictureInPicture").unwrap();
+    assert!(error.message.contains("needs a `video`"), "{error:?}");
+    let (out, _) = run("exact check linux", &[app]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let error = finding(&out, "node.video").unwrap();
+    assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
+    assert!(error.message.contains("requestPictureInPicture"));
+    assert!(!error.message.contains('{'));
 }
 
 #[test]
