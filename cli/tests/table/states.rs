@@ -37,9 +37,9 @@ fn hover_and_focus_looks_pass_the_check_of_every_host() {
     }
 }
 
-/// The guide's example. Linux refuses its press look.
+/// The guide's example.
 #[test]
-fn a_press_look_passes_the_check_of_the_web_and_the_apple_and_android_hosts() {
+fn a_press_look_passes_the_check_of_every_host() {
     let app = br##"style Tool:
   padding=8  border-radius=8  background-color="light-dark(#f1f3f5, #1c1f24)"
   :hover:
@@ -58,7 +58,7 @@ component App:
       text "Cut"
 "##;
     let files: Files = &[("app.contract", app), ("app.json", MANIFEST)];
-    for host in ["ios", "macos", "android", "web"] {
+    for host in ["ios", "macos", "android", "linux", "web"] {
         let (out, _) = run(&format!("exact check {host} --strict"), files);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
