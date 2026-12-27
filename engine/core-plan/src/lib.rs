@@ -1165,8 +1165,9 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
+                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragend"))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
@@ -1342,6 +1343,10 @@ impl Links {
         admission.require_supported()
     }
 }
+#[cfg(exact_fixed_boxes)]
+mod fixed;
+#[cfg(exact_fixed_boxes)]
+pub use tags::contains_fixed;
 pub mod lists;
 mod rows;
 mod support;
@@ -1353,7 +1358,7 @@ use rows::Sources;
 #[cfg(not(exact_core_no_std))]
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
-pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
+pub use translate::{fixed_position, href, mount_order, uses_fixed, valid_href_scheme};
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;

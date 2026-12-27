@@ -3150,11 +3150,16 @@ pans, `image` elements, UIKit glass or custom fonts. An older host pack can
 lack these features. The refusal then asks you to update the pack.
 Listing a module in `packages` alone does not link it.
 
-Run `exact build ios --plan --json` for a device or add `--sdk simulator`
-for the Simulator. If both `stampable` and `module_link` are false, check
-`native_reasons` for blockers. For a feature that `exact build ios`
-cannot link, [build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
-with `exact-apple-tool`.
+Run `exact build ios --sdk device --unsigned --plan --json` for a device or
+`exact build ios --sdk simulator --plan --json` for the Simulator. If both
+`stampable` and `module_link` are false, `native_reasons` lists what the
+prebuilt host lacks. Run `exact check ios` to check the app itself.
+
+If the app passes that check but neither prebuilt host can run it, use a CLI
+built from an Exact checkout on a Mac with Xcode. Repeat the build command
+without `--plan --json` to
+[link the whole app from source](https://exact.expo.dev/docs/platforms/ios#build-the-app).
+Leave out `--host-pack` and `--profile app-drop`. Sign the device app separately.
 
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
@@ -3468,8 +3473,9 @@ If a widget draws text, add the distance from its top to the baseline of its
 first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
 Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
 macOS. A row with `align-items="baseline"` then lines that text up with the text
-beside the widget. [The recipe](../contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
-shows how to measure it.
+beside the widget. The
+[native views recipe](https://github.com/expo/exact/blob/main/contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+shows how to measure the baseline.
 
 - The baseline must lie between 0 and the height. Otherwise the call throws an
   `IllegalArgumentException` on Android, and iOS and macOS ignore the report
@@ -4300,10 +4306,11 @@ keeps some rows ready outside the screen. They answer only if the rectangle
 reaches them. If the system asks for the selection and a rectangle at once, a
 selected row in the rectangle is in the answer twice, once from each view.
 
-On iOS, `bind` on a list needs a standalone app, so
-[build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
-to try this in Simulator. Siri also needs your entity type in the app's App
-Intents metadata, which Exact does not extract from a module yet.
+On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
+`exact dev ios` with a CLI installed from a clone of Exact. It
+[links the whole app](https://exact.expo.dev/docs/platforms/ios#link-the-whole-app-from-a-checkout).
+Siri also needs your entity type in the app's App Intents metadata, which Exact
+does not extract from a module yet.
 
 ### Show a hosted page on iOS
 

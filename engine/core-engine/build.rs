@@ -103,6 +103,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
+    product::fixed_boxes();
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
@@ -140,8 +141,10 @@ fn main() {
     {
         println!("cargo:rustc-cfg=exact_markdown_runs");
     }
+    let uikit = enabled("NATIVE") && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios");
     if !product || enabled("CORE_DYNAMIC") {
-        if env::var_os("EXACT_ORIGIN_CODE").is_none() {
+        // UIKit selects the reader in the app archive or the reloadable host.
+        if !uikit && env::var_os("EXACT_ORIGIN_CODE").is_none() {
             println!("cargo:rustc-cfg=exact_layout_pan");
         }
         println!("cargo:rustc-cfg=exact_invokers");
@@ -151,7 +154,6 @@ fn main() {
     }
     // Origin cannot receive copies of pasted or dropped files.
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
-    let uikit = enabled("NATIVE") && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios");
     println!("cargo:rustc-check-cfg=cfg(exact_route_flights)");
     if (uikit && enabled("SHARED_ELEMENTS"))
         || (!product && !enabled("ANDROID_CANVAS") && !enabled("HOST_APPKIT"))
