@@ -347,6 +347,14 @@ fn link_product<const EMIT: bool>(
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }
+    // Rows that no timer moves change once for each event, which a whole render can afford.
+    let paced = !p.timers.is_empty();
+    if any || paced && exact_core_plan::lists::refreshes_rows(p) {
+        out.push_str(exact_plan::code_links::LIST_REFRESH);
+    }
+    if any || paced && exact_core_plan::computes_translate(p) {
+        out.push_str(exact_plan::code_links::MOVED_ROWS);
+    }
     if any || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
