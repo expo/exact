@@ -639,10 +639,7 @@ fn check_report(
                 cwd: &request.cwd,
                 host,
             };
-            if let Some(finding) = admit::untold_languages(&ctx, app) {
-                target_findings.push(finding);
-                return None;
-            }
+            target_findings.extend(admit::untold_languages(&ctx, app));
         }
         // Scroll view selection also checks the app's bundle resources.
         if host == "macos"

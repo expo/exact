@@ -393,21 +393,22 @@ fn region_repairs_distinguish_leaf_parents_from_paragraph_runs() {
 
 /// A collection's session hears the person's languages on Linux, and on a Mac unless it signs in.
 #[test]
-fn a_translated_collection_is_refused_where_it_cannot_follow_the_person() {
+fn a_translated_collection_is_warned_where_it_cannot_follow_the_person() {
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
     std::fs::create_dir(app.path().join("strings")).unwrap();
     let said = |host: &str| {
         let args = ["check".to_string(), host.to_string()];
-        let findings = crate::run(&args, app.path()).findings;
-        let findings = findings.into_iter().map(|f| {
+        let out = crate::run(&args, app.path());
+        assert_eq!(out.result["ok"], true, "{host}: {:?}", out.findings);
+        let findings = out.findings.into_iter().map(|f| {
             let file = f.range.map(|range| range.file).unwrap_or_default();
             format!("{file}: {}", f.message)
         });
         findings.collect::<Vec<_>>().join("\n")
     };
-    // Each sample with the hosts that open it, and whether they refuse the second table.
+    // Each sample with the hosts that open it, and whether they warn about the second table.
     for (sample, hosts) in [
         ("fixtures/local", &[("macos", false), ("linux", false)][..]),
         (
@@ -425,9 +426,9 @@ fn a_translated_collection_is_refused_where_it_cannot_follow_the_person() {
         write("app.contract", &title(""));
         write("strings/en.json", r#"{"title":"Notes"}"#);
         write("strings/de.json", r#"{"title":"Notizen"}"#);
-        for (host, refused) in hosts {
+        for (host, warned) in hosts {
             let findings = said(host);
-            if *refused {
+            if *warned {
                 assert!(findings.starts_with("strings/"), "{sample}: {findings}");
                 assert!(findings.contains("`setLocale` works there"), "{findings}");
             } else {
