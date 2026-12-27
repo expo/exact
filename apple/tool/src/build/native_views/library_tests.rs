@@ -157,6 +157,10 @@ fn a_panic_fails_its_call_and_every_later_one() {
 
 /// An app with one Rust module, `local/<name>`, whose operations read a label and a page.
 fn library(app: &Path, name: &str, provider: &str) -> Library {
+    library_with_streams(app, name, provider, false)
+}
+
+fn library_with_streams(app: &Path, name: &str, provider: &str, streams: bool) -> Library {
     let dir = app.join("modules").join(name);
     // The generated code must not need the two names that these records take.
     let declaration = "type Default = { id: string, note: string? }
@@ -176,6 +180,10 @@ module:
         app.join("rust-toolchain.toml"),
     )
     .unwrap();
+    let mut declaration = declaration.to_owned();
+    if streams {
+        declaration.push_str("  stream samples(mode: string): number lossless(2)\n  stream newest: number latest-value\n  stream recent: number loss-tolerant(2)\n");
+    }
     fs::write(dir.join("module.contract"), declaration).unwrap();
     fs::write(dir.join("rust/lib.rs"), provider).unwrap();
     let schema = local::interface(app, &format!("local/{name}")).unwrap();
@@ -190,15 +198,15 @@ fn an_unsupported_declaration_points_to_a_swift_provider_of_the_host() {
     let module = app.path().join("modules/meter");
     fs::write(
         module.join("module.contract"),
-        "module:\n  stream readings: string latest-value\n",
+        "module:\n  value readings: string\n",
     )
     .unwrap();
     let schema = local::interface(app.path(), "local/meter").unwrap();
     for (host, folder) in [(Target::Ios, "ios/"), (Target::Macos, "macos/")] {
         let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new()) else {
-            panic!("a Rust provider accepted a stream");
+            panic!("a Rust provider accepted a published value");
         };
-        for part in ["streams", "local/meter", "Swift", folder] {
+        for part in ["published values", "local/meter", "Swift", folder] {
             assert!(error.contains(part), "{error}");
         }
     }
@@ -238,6 +246,48 @@ impl Operations for Provider {
 "#;
 
 #[cfg(target_os = "macos")]
+fn streaming_provider() -> String {
+    PROVIDER.replace("impl Operations for Provider {", r#"
+use super::api::{Sender, SamplesArgs, NewestArgs, RecentArgs};
+impl Operations for Provider {
+    fn samples(&mut self, _: &Context, args: SamplesArgs, sender: Sender<f64>) -> Result<(), String> {
+        match args.mode.as_str() {
+            "empty" => return Ok(()),
+            "fail" => return Err("offline".into()),
+            "panic" => {
+                std::thread::spawn(move || {
+                    sender.send(7.).unwrap();
+                    panic!("sender stopped");
+                });
+            }
+            "burst" => for i in 1..=10 { sender.send(i as f64)?; },
+            _ => {
+                let (closed, hook) = std::sync::mpsc::channel();
+                sender.on_close(move || closed.send(()).unwrap());
+                std::thread::spawn(move || {
+                    while sender.send(1.).is_ok() {}
+                    hook.recv().unwrap();
+                    assert!(sender.closed());
+                    std::fs::write(args.mode, "closed").unwrap();
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn newest(&mut self, _: &Context, _: NewestArgs, sender: Sender<f64>) -> Result<(), String> {
+        for i in 1..=10 { sender.send(i as f64)?; }
+        Ok(())
+    }
+
+    fn recent(&mut self, _: &Context, _: RecentArgs, sender: Sender<f64>) -> Result<(), String> {
+        for i in 1..=10 { sender.send(i as f64)?; }
+        Ok(())
+    }
+"#)
+}
+
+#[cfg(target_os = "macos")]
 const HOST: &str = r#"
 #include "calls.h"
 #include <dispatch/dispatch.h>
@@ -261,7 +311,17 @@ static void call(void (*call)(Worker *, uint64_t, const uint8_t *, size_t, const
 int main(void) {
   Worker *first = exact_module_LocalFirst_open(NULL, 0);
   Worker *second = exact_module_LocalSecond_open(NULL, 0);
+  struct exact_reader *recent = exact_module_LocalFirst_start(first, 2, (void *)"recent", 6, (void *)"{}", 2, 2, false);
+  struct exact_reader *newest = exact_module_LocalFirst_start(first, 3, (void *)"newest", 6, (void *)"{}", 2, 1, false);
+  // The read runs after both bursts, before the first value is taken.
   call(exact_module_LocalFirst_call, first, "read", "{\"label\":\"a\"}");
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  for (int i = 0; i < 3; ++i) {
+    exact_module_LocalFirst_next(i < 2 ? recent : newest, done, reply);
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  }
+  exact_module_LocalFirst_free(recent);
+  exact_module_LocalFirst_free(newest);
   call(exact_module_LocalSecond_call, second, "read", "{\"label\":\"b\"}");
   call(exact_module_LocalSecond_call, second, "read", "{\"label\":\"panic\"}");
   call(exact_module_LocalFirst_call, first, "page", "{\"title\":\"c\"}");
@@ -345,17 +405,22 @@ rustflags = [\"-Cpanic=abort\"]
     let mut header = String::new();
     let mut args = vec!["clang".to_owned(), "-O1".into(), "-lc++".into()];
     for (name, module) in [("first", "LocalFirst"), ("second", "LocalSecond")] {
-        let mut source = PROVIDER.replace("NAME", name);
+        let mut source = if name == "first" {
+            streaming_provider()
+        } else {
+            PROVIDER.to_owned()
+        }
+        .replace("NAME", name);
         if name == "first" {
             source = source.replace(
                 "assert_ne!",
                 "labels::check(&args.label);\n        assert_ne!",
             );
         }
-        let library = library(app, name, &source);
+        let library = library_with_streams(app, name, &source, name == "first");
         let (archive, libraries) = library.archive(module, app, target, "13.0").unwrap();
         let object = app.join(name).with_extension("o");
-        isolate(&archive, target, "13.0", module, &object).unwrap();
+        isolate(&archive, target, "13.0", module, &object, name == "first").unwrap();
         // The app's own Rust core brings a third standard library.
         let core = ["-u", UNWINDER, "-exported_symbol", UNWINDER];
         world::prelink(&archive, target, Some("13.0"), &core, &app.join("core.o")).unwrap();
@@ -366,10 +431,15 @@ rustflags = [\"-Cpanic=abort\"]
         let mut expected = ["call", "cancel", "close", "open"]
             .map(|call| format!("_exact_module_{module}_{call}"))
             .to_vec();
+        if name == "first" {
+            expected.extend(
+                ["start", "next", "stop", "free"].map(|n| format!("_exact_module_{module}_{n}")),
+            );
+        }
         expected.push(UNWINDER.into());
         expected.sort();
         assert_eq!(exports.unwrap().lines().collect::<Vec<_>>(), expected);
-        header.push_str(&HEADER.replace("ModuleName", module));
+        header.push_str(&library.header(module));
         args.push(object.display().to_string());
         args.extend(libraries.split_whitespace().map(str::to_owned));
     }
@@ -406,6 +476,9 @@ int objc(void) {
     assert_eq!(
         crate::run(&path("host"), &[]).unwrap().trim_end(),
         r#"0 "first: a from a file"
+0 9
+0 10
+0 10
 0 "second: b from a file"
 1 provider panicked
 0 {"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"c"}
@@ -494,15 +567,17 @@ extension ExactSDKHost: ModuleServiceLifetime {}
 
 @main @MainActor struct Host {
   static func main() async throws {
+    alarm(60)
     let calls = Calls()
     let owner = NSObject()
-    let host = AppModuleHost.owned(by: owner)
-    @MainActor func invoke(_ id: UInt64, _ method: String, _ args: [String: String]) async throws -> Data {
+    var host = AppModuleHost.owned(by: owner)
+    @MainActor func invoke(_ id: UInt64, _ method: String, _ args: [String: String],
+      _ publish: @MainActor (Data) -> Bool = { _ in true }) async throws -> Data {
       calls.begun += 1
       let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
         origin: .app, userActivation: false, foreground: true)
       let input = try JSONEncoder().encode(args)
-      return try await invokeAppModule(host, "local/module-class." + method, context, input)
+      return try await invokeAppModule(host, "local/module-class." + method, context, input, publish)
     }
     @MainActor func call(_ id: UInt64, _ label: String) async throws -> String {
       let result = try await invoke(id, "read", ["label": label])
@@ -538,6 +613,24 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     }
     let answer = try await call(103, "next")
     precondition(answer == "NAME: next")
+    var values = [String]()
+    let last = try await invoke(110, "samples", ["mode": "burst"]) {
+      values.append(String(decoding: $0, as: UTF8.self))
+      return true
+    }
+    precondition(values == (1...10).map(String.init) && last == Data("10".utf8))
+    let newest = try await invoke(111, "newest", [:])
+    precondition(newest == last)
+    let recent = try await invoke(112, "recent", [:])
+    precondition(recent == last)
+    let final = try await invoke(113, "samples", ["mode": "panic"])
+    precondition(final == Data("7".utf8))
+    for (mode, error) in [("empty", "empty stream"), ("fail", "offline")] {
+      do {
+        _ = try await invoke(114, "samples", ["mode": mode])
+        fatalError("missing stream refusal")
+      } catch ModuleCallError.declaredRefusal(let reason) { precondition(reason == error) }
+    }
     for (id, label, reason) in [(104, "panic", "provider panicked"), (105, "later", "provider retired")] {
       do {
         _ = try await call(UInt64(id), label)
@@ -551,6 +644,25 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     precondition(instance != nil)
     AppModuleHost.detach(from: owner)
     precondition(instance == nil)
+    host = AppModuleHost.owned(by: owner)
+    for id: UInt64 in 120...121 {
+      let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+      var received = false
+      let subscription = Task {
+        try await invoke(id, "samples", ["mode": path.path]) { _ in
+          received = true
+          return true
+        }
+      }
+      while !received { await Task.yield() }
+      let reply = try await call(122, "open")
+      precondition(reply == "NAME: open")
+      if id == 120 { subscription.cancel() }
+      else { AppModuleHost.detach(from: owner) }
+      _ = await subscription.result
+      while !FileManager.default.fileExists(atPath: path.path) { try await Task.sleep(for: .milliseconds(50)) }
+      try FileManager.default.removeItem(at: path)
+    }
     print("retired")
   }
 }
@@ -583,7 +695,7 @@ fn a_rust_provider_answers_on_a_mac() {
 /// A program without windows that calls the module of `app` through its generated Swift.
 #[cfg(target_os = "macos")]
 fn swift_host(app: &Path, host: Target) -> PathBuf {
-    library(app, "module-class", PROVIDER);
+    library_with_streams(app, "module-class", &streaming_provider(), true);
     let entry = app.join("app.contract");
     fs::write(
         &entry,
@@ -937,7 +1049,15 @@ static OPEN: extern \"C\" fn() = open;
     let target = "aarch64-apple-darwin";
     let (archive, libraries) = library.archive("LocalNotes", app, target, "13.0").unwrap();
     let path = |name: &str| app.join(name).display().to_string();
-    isolate(&archive, target, "13.0", "LocalNotes", &app.join("notes.o")).unwrap();
+    isolate(
+        &archive,
+        target,
+        "13.0",
+        "LocalNotes",
+        &app.join("notes.o"),
+        false,
+    )
+    .unwrap();
     let mut args = strings(&["clang", "-Wl,-dead_strip", "-o", &path("host")]);
     args.extend([path("host.c"), path("notes.o")]);
     args.extend(libraries.split_whitespace().map(str::to_owned));

@@ -1952,8 +1952,8 @@ size. Keep a larger file under `context.data_dir()` and pass its name. On iOS an
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 
-A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android,
-Linux and Windows. On iOS and macOS, streams need Swift. Views, published values and
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
+Android, Linux and Windows. Views, published values and
 `present` operations need a provider in the host’s own folder on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
@@ -2039,9 +2039,10 @@ version of the library or raise the app minimum and rebuild.
 
 ### Send a stream from Rust
 
-On Android, Linux and Windows, a provider in `rust/` can keep one connection
-open and send what arrives to the page. On iOS and macOS, write the stream in
-Swift. The check names a stream that a host refuses.
+On iOS, macOS, Android, Linux and Windows, a provider in `rust/` can keep one
+connection open and send what arrives to the page. Each subscription gets its
+own sender. When a screen leaves, use that sender’s `on_close` hook to cancel
+the subscription while other screens keep using the connection.
 
 Declare the stream in `modules/room/module.contract`, with what happens when
 messages arrive faster than the page takes them:
@@ -2055,7 +2056,7 @@ module:
 
 | Policy | When the page has not taken the values before |
 |---|---|
-| `lossless(32)` | `send` waits while 32 values wait. On Android one more can be on its way to the page. |
+| `lossless(32)` | `send` waits while 32 values wait. On iOS, macOS and Android one more can be on its way to the page. |
 | `loss-tolerant(32)` | The oldest of 32 waiting values gives way. |
 | `latest-value` | Only the newest value waits. The page takes one for each frame at most. |
 
