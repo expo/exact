@@ -64,3 +64,19 @@ fn the_scan_reads_patterns_only() {
     assert_eq!(default(StyleId::PaddingTop), Some("0"));
     assert_eq!(default(StyleId::FlexDirection), Some("row"));
 }
+
+#[test]
+fn progress_offers_countdown_after_either_endpoint() {
+    let offers = |attrs: &[Attr]| attributes("progress", attrs).any(|name| name == "format");
+    assert!(!offers(&[]));
+    for name in ["start", "end"] {
+        let span = Span::default();
+        let endpoint = Attr {
+            name: name.into(),
+            span,
+            written: true,
+            value: Expr::Number(1., span),
+        };
+        assert!(offers(&[endpoint]), "missing format after {name}");
+    }
+}

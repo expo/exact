@@ -3,14 +3,22 @@ use super::*;
 
 fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
     let mut links = String::new();
-    SwiftHooks {
+    let hooks = SwiftHooks {
         hrefs: crate::selection::hrefs(plan),
         drag_links: crate::selection::drag_links(plan),
         local_drops: crate::selection::local_drops(plan),
+        file_drops: crate::selection::file_drops(plan),
         appearance: true,
         ..Default::default()
+    };
+    if drop {
+        assert!(hooks.reads_input_rows() && hooks.needs_native_hints(plan));
     }
-    .emit(&mut links);
+    if hooks.file_drops {
+        assert!(hooks.needs_shown_input(false));
+        assert!(hooks.select_appearance(plan, false, &mut Vec::new()));
+    }
+    hooks.emit(&mut links);
     assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
     assert_eq!(links.contains("UIDropInteractionDelegate"), drop);
     assert_eq!(links.contains("struct DropPath"), drop);
@@ -65,6 +73,18 @@ fn local_drop_requires_a_destination_and_a_source() {
     .unwrap();
     assert!(!crate::selection::local_drops(&without_offer));
     check_drag_hooks(&without_offer, false, false);
+    let shelf = contract::compile(
+        r#"component App:
+  state count = 0
+  action receive(e: DragEvent):
+    count = e.files.length
+  view:
+    column dropAccept="x-exact/file" drop=receive:
+      text `Count ${count}`
+"#,
+    )
+    .unwrap();
+    check_drag_hooks(&shelf, false, true);
     for (extra, expected) in [
         ("", false),
         (r#", type="x-exact/landmark", data="42""#, true),

@@ -179,6 +179,39 @@ component App:
         view class=Move testId="inside" width=(wide ? 300 : 100) height=40 background-color="#ccddee"
       view class=Move testId="raised" width=(wide ? 300 : 100) height=60 background-color="#334455" box-shadow=(wide ? "0px 4px 12px 0px #000000" : "none") transition="box-shadow 200ms linear"
 `;
+// Rows that come and go under a box that has no motion of its own.
+const rows = `component App:
+  state rows = ["a", "b"]
+  state wide = false
+  action drop:
+    rows = rows.slice(1)
+  action add:
+    rows = rows.concat(["c"])
+  action widen:
+    wide = !wide
+  view:
+    column width=600:
+      button "Drop" testId="drop" press=drop
+      button "Add" testId="add" press=add
+      button "Widen" testId="widen" press=widen
+      column testId="rows":
+        for row in rows key=row:
+          box testId=row width=(wide ? 300 : 100) height=20 background-color="#334455" -exact-layout-transition="400ms linear"
+`;
+// CSS alone hides the column in a narrow window, so no script writes to the page when the window grows.
+const narrow = `style Aside:
+  @media (max-width: 700px):
+    display="none"
+component App:
+  state wide = false
+  action widen:
+    wide = !wide
+  view:
+    column width=600:
+      button "Widen" testId="widen" press=widen
+      column class=Aside:
+        box testId="late" width=(wide ? 300 : 100) height=20 background-color="#334455" -exact-layout-transition="400ms linear"
+`;
 // Restore shows its changes at once. Reset and Slide play the transitions of the same elements.
 const still = `component App:
   state picked = false
@@ -250,7 +283,7 @@ beforeAll(() => {
   const cli = webPublisher(process.env.EXACT_BIN);
   for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list], ['extras', extras],
     ['scalar', scalar], ['routed', routed, '--embed', '--history', 'memory'], ['fragment', fragment, '--fragment', 'host'], ['sidebar', sidebar],
-    ['light', sidebar, '--embed'], ['shell', shell], ['port', port],
+    ['light', sidebar, '--embed'], ['shell', shell], ['port', port], ['rows', rows], ['narrow', narrow],
     ['still', still], ['still-embed', still, '--embed'], ['leaving', leaving, '--embed', '--history', 'memory']]) {
     writeFileSync(resolve(dir, 'app.contract'), source);
     const built = Bun.spawnSync([cli, '--static-web', 'build', dir, '--out', resolve(dir, site), ...flags], {cwd: root});
@@ -287,6 +320,17 @@ async function open(browser, site = 'app/', options = {}) {
       const animation = animate.apply(this, args);
       if (!window.running) animation.pause();
       return animation;
+    };
+    // Each call that is still in force, so a box observed twice is here twice.
+    const {observe, unobserve} = ResizeObserver.prototype;
+    window.watched = [];
+    ResizeObserver.prototype.observe = function(node, ...rest) {
+      watched.push(node);
+      observe.call(this, node, ...rest);
+    };
+    ResizeObserver.prototype.unobserve = function(node) {
+      watched = watched.filter(other => other !== node);
+      unobserve.call(this, node);
     };
   });
   page.on('pageerror', error => { throw error; });
@@ -408,6 +452,45 @@ for (const engine of engines) {
     await press(page, 'leave');
     expect(await page.getByTestId('name').count()).toBe(0);
     expect(await page.getByTestId('port').evaluate(port => port.scrollTop)).toBe(220);
+    await page.close();
+  });
+
+  test(`${engine}: only the boxes that can move, and their parents, are watched for a new size`, async () => {
+    const page = await open(await suiteBrowser(engine), 'rows/');
+    const watched = () => page.evaluate(() => watched.map(node => node.dataset.testid).sort());
+    const shown = async (id, ms) => {
+      await at(page, ms);
+      return (await plate(page, id))?.box[1];
+    };
+    expect(await watched()).toEqual(['a', 'b', 'rows']);
+    await press(page, 'widen');
+    expect(await shown('b', 100)).toBe(150);
+    // The box that stays moves on, and up to the place of the one that left.
+    await press(page, 'drop');
+    expect(await watched()).toEqual(['b', 'rows']);
+    expect((await plate(page, 'b')).box[1]).toBe(150);
+    await at(page, 400);
+    await press(page, 'drop');
+    expect(await watched()).toEqual([]);
+    await press(page, 'add');
+    expect(await watched()).toEqual(['c', 'rows']);
+    await press(page, 'widen');
+    expect(await shown('c', 200)).toBe(200);
+    await page.close();
+  });
+
+  test(`${engine}: a box that a wider window shows moves from the place it got`, async () => {
+    const page = await open(await suiteBrowser(engine), 'narrow/', {viewport: {width: 600, height: 600}});
+    const late = page.getByTestId('late');
+    expect(await late.isVisible()).toBe(false);
+    await page.setViewportSize({width: 900, height: 600});
+    await late.waitFor();
+    // The observer reports the size within the frame that shows it.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(await count(page)).toBe(0);
+    await press(page, 'widen');
+    await at(page, 100);
+    expect((await plate(page, 'late'))?.box[1]).toBe(150);
     await page.close();
   });
 

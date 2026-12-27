@@ -150,7 +150,7 @@ const IMAGE_FAILED: &str = "\
 pub(super) fn refresh_assets(
     bundle: &Path,
     app_dir: &Path,
-    map: &contract::SourceMap,
+    (plan, map): (&exact_plan::Plan, &contract::SourceMap),
     copy: bool,
 ) -> Result<()> {
     let assets = bundle.join("assets");
@@ -161,6 +161,7 @@ pub(super) fn refresh_assets(
     }
     if copy && app_dir.join("assets").is_dir() {
         copy_assets(&app_dir.join("assets"), &assets)?;
+        contract::Manifest::read(app_dir)?.omit_assets(app_dir, "ios", bundle, plan)?;
         exact_apple_stamp::stamp::bake_svg_images(bundle, map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
@@ -245,7 +246,9 @@ fn image_api_from(source: &str, admission: bool, modal_panels: bool) -> Result<(
 /// Whether app.json names assets, or widgets and Live Activities that can draw them.
 pub(super) fn declared(manifest: &contract::Manifest) -> bool {
     let declares = |key: &str| manifest.json[key].get(0).is_some();
-    manifest.json.get("assets").is_some() || declares("widgets") || declares("live_activities")
+    let own = &manifest.json["host"]["ios"]["assets"];
+    let listed = manifest.json.get("assets").is_some() || own.is_array();
+    listed || declares("widgets") || declares("live_activities")
 }
 
 pub(super) fn copy_assets(from: &Path, to: &Path) -> Result<()> {

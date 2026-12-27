@@ -53,7 +53,7 @@ impl Loader {
                 axes = paired.collect();
             }
             // Exercise the same collection and name lookup as layout before accepting the file.
-            let checked = instance(&self.factory, &file, DWRITE_FONT_SIMULATIONS_NONE, &[])?;
+            let checked = instance(&self.factory, &file, &[])?;
             checked.font.CreateFontFace()?;
             Ok(File { file, axes })
         }
@@ -200,18 +200,19 @@ impl Set {
             value
         });
         let axes: Vec<_> = axes.collect();
-        // Inherited styles can ask for a face the family did not declare.
-        let mut simulations = DWRITE_FONT_SIMULATIONS_NONE;
+        let mut font = instance(&self.factory, &face.file.file, &axes)?;
+        // In a collection of one, a face marked bold or oblique can still draw regular
+        // glyphs. Ask the layout to simulate only the styles the face cannot supply.
         if weight >= 600 && drawn < 600 {
-            simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+            font.weight = DWRITE_FONT_WEIGHT_BOLD;
         }
         let tilted = axes
             .iter()
             .any(|v| v.axisTag == DWRITE_FONT_AXIS_TAG_SLANT && v.value != 0.);
         if italic && !face.italic && !has_italic && !tilted {
-            simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
+            font.slant = DWRITE_FONT_STYLE_OBLIQUE;
         }
-        instance(&self.factory, &face.file.file, simulations, &axes)
+        Ok(font)
     }
 
     /// A family of the system, or none if this computer lacks it.
@@ -244,11 +245,11 @@ impl Set {
 fn instance(
     factory: &IDWriteFactory6,
     file: &IDWriteFontFile,
-    simulations: DWRITE_FONT_SIMULATIONS,
     axes: &[DWRITE_FONT_AXIS_VALUE],
 ) -> Result<Font> {
     unsafe {
-        let instance = factory.CreateFontFaceReference(file, 0, simulations, axes)?;
+        let instance =
+            factory.CreateFontFaceReference(file, 0, DWRITE_FONT_SIMULATIONS_NONE, axes)?;
         let fonts = factory.cast::<IDWriteFactory3>()?;
         let builder = fonts.CreateFontSetBuilder()?;
         builder.AddFontFaceReference2(&instance)?;

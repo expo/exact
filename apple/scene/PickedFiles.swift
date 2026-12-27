@@ -60,31 +60,55 @@ struct PickedFiles: Sendable {
   static func copy(_ urls: [URL], to directory: URL) throws -> Self {
     guard !urls.isEmpty else { throw CocoaError(.fileReadUnknown) }
     let manager = FileManager.default
-    let key = directory.lastPathComponent
     try manager.createDirectory(at: directory, withIntermediateDirectories: true)
     do {
-      var paths: [(path: String, suffix: String)] = []
-      var fields: [String] = []
-      for (index, url) in urls.enumerated() {
-        let attributes = try url.resourceValues(forKeys: [
-          .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey,
-        ])
-        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
-          throw CocoaError(.fileReadUnsupportedScheme)
-        }
-        let destination = directory.appendingPathComponent(String(index))
-        try manager.copyItem(at: url, to: destination)
-        let stored = try destination.resourceValues(forKeys: [.fileSizeKey])
-        guard let size = stored.fileSize else { throw CocoaError(.fileReadUnknown) }
-        let mime = attributes.contentType?.preferredMIMEType ?? "application/octet-stream"
-        let path = "app:/tmp/picked/\(key)/\(index)"
-        paths.append((path, url.pathExtension))
-        fields += [path, url.lastPathComponent, mime, String(size)]
+      let parts = try urls.enumerated().map { index, url in
+        try Part(url, at: index, in: directory)
       }
-      return Self(directory: directory, paths: paths, payload: fields.joined(separator: "\0"))
+      return Self(directory: directory, parts: parts)
     } catch {
       try? manager.removeItem(at: directory)
       throw error
     }
+  }
+
+  struct Part: Sendable {
+    let path: String
+    let suffix: String
+    let fields: [String]
+
+    // Picked.size crosses the engine boundary as an exact integer in a Double.
+    static func checkedSize(_ size: Int?) throws -> Int {
+      guard let size, (0..<(1 << 53)).contains(size) else { throw CocoaError(.fileReadUnknown) }
+      return size
+    }
+
+    init(_ url: URL, at index: Int, in directory: URL) throws {
+      let manager = FileManager.default
+      let name = url.lastPathComponent
+      let attributes = try url.resourceValues(forKeys: [
+        .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey, .fileSizeKey,
+      ])
+      guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+        !name.isEmpty, !name.contains("/")
+      else {
+        throw CocoaError(.fileReadUnsupportedScheme)
+      }
+      _ = try Self.checkedSize(attributes.fileSize)
+      let destination = directory.appendingPathComponent(String(index))
+      try manager.copyItem(at: url, to: destination)
+      let stored = try destination.resourceValues(forKeys: [.fileSizeKey])
+      let size = try Self.checkedSize(stored.fileSize)
+      let mime = attributes.contentType?.preferredMIMEType ?? "application/octet-stream"
+      path = "app:/tmp/picked/\(directory.lastPathComponent)/\(index)"
+      suffix = url.pathExtension
+      fields = [path, name, mime, String(size)]
+    }
+  }
+
+  init(directory: URL, parts: [Part]) {
+    self.directory = directory
+    paths = parts.map { ($0.path, $0.suffix) }
+    payload = parts.flatMap(\.fields).joined(separator: "\0")
   }
 }

@@ -592,3 +592,11 @@ fn exact_reads_the_checkout_it_was_built_in_from_inside_another() {
         "{said}"
     );
 }
+
+#[test]
+fn an_output_folder_with_the_name_of_an_app_file_is_refused() {
+    for (host, file) in [("ios", "x/app.ipa"), ("android", "x/app.apk")] {
+        let (_, message) = refused(&["build", host, "--out", file, "--json"]);
+        assert!(message.contains("Write `--out x/app`"), "{message}");
+    }
+}

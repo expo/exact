@@ -191,7 +191,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             let live = self.test_live(ticket);
             if live && !self.subscribe(ticket, &mut table) {
-                served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
+                served |= table.deliver(Release::Fetch(&work), ticket, |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
             } else {

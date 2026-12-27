@@ -73,7 +73,7 @@ fn link_modules<'a>(
     if app.join("modules/web").is_dir() {
         bundle_app_web_dir(app, &mut published)?;
     }
-    for name in contract::Manifest::read(app)?.assets(app)? {
+    for name in contract::Manifest::read(app)?.assets(app, "web")? {
         let bytes = fs::read(app.join(&name)).map_err(|e| format!("Cannot read {name}: {e}"))?;
         if published
             .insert(format!("{APP_FILES}{name}"), bytes)

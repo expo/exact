@@ -103,9 +103,10 @@ pub struct Gradient {
     pub stops: [Vec<(f32, u32)>; 2],
 }
 
-/// A shadow that a box casts outside itself.
+/// A shadow that a box casts outside itself, or that its edges cast inside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadow {
+    pub inset: bool,
     pub offset: [f32; 2],
     pub blur: f32,
     pub spread: f32,
@@ -287,8 +288,8 @@ impl Accum {
 
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
-/// [`Drawing::unread`] of a box with a shadow that [`Shadow`] does not hold: one inside the box, or
-/// that of its text or its content.
+/// [`Drawing::unread`] of a box with a shadow that [`Shadow`] does not hold: that of its text or its
+/// content.
 pub const SHADOW: &str = "a shadow";
 
 fn unread(s: &Snapshot, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
@@ -345,15 +346,16 @@ fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
 fn shadows(s: &Snapshot, node: u32) -> Option<Vec<Shadow>> {
     let (_, wire) = s.row::<exact_scene::BoxShadow>(node)?;
     let layers = exact_scene::shadow::decode_base64_wire(wire).ok()?;
-    let outside = |layer: &exact_scene::shadow::ShadowLayer| {
-        (!layer.inset && !layer.drop && !layer.glyph).then_some(Shadow {
+    let own = |layer: &exact_scene::shadow::ShadowLayer| {
+        (!layer.drop && !layer.glyph).then_some(Shadow {
+            inset: layer.inset,
             offset: [layer.offset_x, layer.offset_y],
             blur: layer.blur,
             spread: layer.spread,
             colours: [layer.light_rgba, layer.dark_rgba],
         })
     };
-    layers.iter().map(outside).collect()
+    layers.iter().map(own).collect()
 }
 
 #[cfg(exact_native)]
@@ -707,8 +709,8 @@ fn count_display(s: &Snapshot, node: u32) -> usize {
 
 /// Read the applied records at scroll offset zero; live offsets await observations.
 pub fn read(s: &Snapshot) -> Result<Read, String> {
-    // Without colour roles in the scene, every colour is literal.
-    #[cfg(not(exact_no_scene_colours))]
+    // Without colour roles in the scene, every colour is literal. A phone's has none.
+    #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
     s.require_literal_colours("painted")?;
     let mut acc = Accum::default();
     acc.display

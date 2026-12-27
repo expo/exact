@@ -93,7 +93,7 @@ extension SessionView {
     let now = CACurrentMediaTime()
     let bits = feedReorder(UInt64(c.target.node), phase, point, now)
     guard held === c else { return true }
-    if c.dragged || phase == 2 { (c.owner as? SceneControlView)?.setPressed(false) }
+    if c.dragged || phase == 2 { (c.button?.owner as? SceneControlView)?.setPressed(false) }
     if phase == 2 {
       held = nil
       self.source = nil
