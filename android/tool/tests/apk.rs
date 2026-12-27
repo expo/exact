@@ -714,16 +714,30 @@ fn hourly_refuses_another_plan_in_hellos_session() {
     let hello = stage("hello", &hello);
     // Settings for a named target stay out of the build scripts.
     let command = ["test", "--locked", "--target", "host-tuple"];
-    let output = std::process::Command::new(env!("CARGO"))
-        .current_dir(&workspace)
-        .env("EXACT_ANDROID_PLAN", hello)
-        .env("CARGO_ENCODED_RUSTFLAGS", build::FIXED_TEXT.join("\u{1f}"))
-        .env("EXACT_ORIGIN_CODE", "paged")
-        .args(command)
-        .args(["-p", "exact-android-hello", "--test", "fixed_text"])
-        .args(["--", "--nocapture"])
-        .output()
-        .unwrap();
+    let build = |plan: &Path, code: Option<&str>| {
+        let mut cargo = std::process::Command::new(env!("CARGO"));
+        cargo
+            .current_dir(&workspace)
+            .env("EXACT_ANDROID_PLAN", plan)
+            .env("CARGO_ENCODED_RUSTFLAGS", build::FIXED_TEXT.join("\u{1f}"))
+            .env_remove("EXACT_ORIGIN_CODE")
+            .envs(code.map(|code| ("EXACT_ORIGIN_CODE", code)))
+            .args(command)
+            .args(["-p", "exact-android-hello", "--test", "fixed_text"])
+            .args(["--", "--nocapture"]);
+        cargo.output().unwrap()
+    };
+    // With other parts the engine would link, and refuse the plan at launch.
+    for (name, given, needed, body) in [
+        ("defaults", None, "paged+defaults", "  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n\ntype Row = { pin: bool = false }\n"),
+        ("shared", Some("paged"), "paged+shared", "  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n"),
+    ] {
+        let refused = build(&stage(name, &app(body)), given);
+        let error = String::from_utf8_lossy(&refused.stderr);
+        let fix = format!("Set EXACT_ORIGIN_CODE to `{needed}`");
+        assert!(!refused.status.success() && error.contains(&fix), "{error}");
+    }
+    let output = build(&hello, Some("paged"));
     let shown = String::from_utf8_lossy(&output.stdout);
     println!("{shown}{}", String::from_utf8_lossy(&output.stderr));
     // Without its settings the file holds no test.
