@@ -190,6 +190,7 @@ pub(super) fn bridges(
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
+        ("VideoPartStubKt", false, &[]),
         ("PictureNative", picture, &["unavailable"]),
         ("VideoPictureStubKt", false, &[]),
         ("VideoPosterStubKt", false, &[]),

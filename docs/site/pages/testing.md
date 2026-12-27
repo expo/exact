@@ -182,9 +182,12 @@ test "Look up a label":
   expect no failures
 ```
 
-These steps answer one-shot calls in ordinary apps. The reply must fit
-the declared type. Use `null` for a command with no result. To fail a
-call once, use `fail call "normalize" as unavailable times 1`.
+These steps answer one-shot calls that Contract or `app.ts` makes. In an
+app with a [collection](data.md#keep-records-in-a-collection), run the test
+without `--target` or with `--target web`: no other platform can call a
+package there. The reply must fit the declared type. Use `null` for a
+command with no result. To fail a call once, use
+`fail call "normalize" as unavailable times 1`.
 To test an app that branches on a failure’s `code`, use
 `fail call "pay" as error "card_declined" times 1` with 1 to 64 printable
 ASCII characters and no spaces in the code (`reason` stays empty).
@@ -870,7 +873,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `prefer pointer coarse` | Open the page as on a touch screen, which also matches `hover: none`. `tap` still sends a mouse click. The default is `fine`. |
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
-| `before data` | Hold the responses and the results of calls so you can check the loading screen, as in a hostless test. A request that `fail fetch` fails isn’t held. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
+| `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
 | `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` makes itself](#answer-the-requests-of-appts-in-a-browser). |
 | `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |
 | `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. `as error "busy"` gives a module call the code `busy`. Without a code it has `refused`, as in the published page. |
@@ -1012,6 +1015,8 @@ A false or unknown claim makes the command exit with status 1. Otherwise the ver
 The walk does not run native modules, neither your own nor the `@exact/` packages. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim. In both cases `protocol-coverage` is `not proven` and names each module the app uses that has no model for the walk. A module imported only for its types is not one of them. An app cannot supply such a model. Separate runs fail each call. Show that failure with `if failed(reply)`, where `reply` is the mutation, or `requests` can stay `unknown`: an `on failed` handler is not enough. An operation that answers nothing needs no such view. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
 
 Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
+
+The walk also does not run a command that needs a host, such as `saveFile` or `share`. It runs the rest of the action and adds a `host-commands` claim that is `not proven` and names each command. An app that uses another construct the walk cannot run gets `verify.incomplete` and no walk.
 
 The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`.
 

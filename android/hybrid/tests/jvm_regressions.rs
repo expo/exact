@@ -836,6 +836,8 @@ object PlainStubParityTest {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("TextureHolder.class").exists());
+    assert!(!android.join("TextureHolderKt.class").exists());
     assert!(!android.join("CompositionNative.class").exists());
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
@@ -1231,6 +1233,8 @@ object PlainStubParityTest {
     );
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
+    stub_video_kt
+        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoPositions.kt"));
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
     stub_video_kt.push(java.join("media/PlaybackServiceStub.kt"));

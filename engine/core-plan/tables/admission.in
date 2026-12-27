@@ -379,6 +379,7 @@ admission! {
         ("handlers.event.keyup", Metadata),
         ("handlers.event.resize", Metadata),
         ("handlers.event.intersect", Metadata),
+        ("handlers.event.truncationchange", Metadata),
         ("handlers.event.scroll", Metadata),
         ("handlers.event.scrollend", Metadata),
         ("handlers.event.refresh", Metadata),

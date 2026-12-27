@@ -99,12 +99,15 @@ fn run_presenter(
         .nth(1)
         .is_some_and(|arg| arg == "--verify")
     {
-        return Ok(());
+        return entry::check_surfaces(&app);
     }
     entry.admit(plan.plan())?;
     if dev && !app.dev {
         return Err("wrong Linux host or launch mode".into());
     }
+    let Some(entry) = entry.first(plan.plan(), dev)? else {
+        return Ok(());
+    };
     let catalogue = vector::decode(&app)?;
     let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
     #[cfg(feature = "wayland-desktop")]
@@ -113,6 +116,10 @@ fn run_presenter(
     }
     options.entry = entry;
     options.hint_delays = app.hint_delays;
+    #[cfg(feature = "surfaces")]
+    {
+        options.surfaces = surface::App::new(&app);
+    }
     #[cfg(any(feature = "script", feature = "notifications"))]
     let calls = connect(&mut app);
     window(app.name.clone(), options, move |font, channels| {
@@ -326,6 +333,9 @@ pub(super) struct Display {
     pub(super) asks: std::collections::VecDeque<tray::Ask>,
     pub(super) fill: Option<bool>,
     pub(super) closes: bool,
+    /// The texts of `postMessage` from the turns up to the scene's revision.
+    #[cfg(feature = "surfaces")]
+    messages: Vec<exact_core_engine::SurfaceMessage>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -368,6 +378,10 @@ impl Backend for Device {
     }
     fn take_close(&mut self) -> bool {
         std::mem::take(&mut self.view.closes)
+    }
+    #[cfg(feature = "surfaces")]
+    fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
+        std::mem::take(&mut self.view.messages)
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
@@ -699,6 +713,10 @@ impl Display {
                 }
                 self.dirty |= crate::host::Media::follow(&mut self.media, engine.engine())?;
             }
+            // A frame in flight can hold back the revision that shows a new canvas. Its messages
+            // stay in the engine until then.
+            #[cfg(feature = "surfaces")]
+            self.messages.extend(engine.take_surface_messages());
             let open = self.menus.hint.is_some();
             #[cfg(feature = "context-menus")]
             let open = open || !self.menus.stack.is_empty();
@@ -873,7 +891,7 @@ impl Display {
                 return Ok(());
             }
             #[cfg(feature = "tray")]
-            Action::Status(node, generation) => {
+            Action::Status(_, node, generation) => {
                 let mut rows = self.placed.iter().flat_map(|placed| placed.icons());
                 if !rows.any(|row| row.takes(node, generation)) {
                     return Ok(());
@@ -885,6 +903,8 @@ impl Display {
                 reminders::open(engine, &url);
                 return Ok(());
             }
+            #[cfg(feature = "surfaces")]
+            Action::Drawn(event) => return event.apply(engine),
             Action::Back(_) => {
                 let core = engine.engine();
                 let modal = self.companion.open_modals.last();

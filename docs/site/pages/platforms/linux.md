@@ -124,6 +124,10 @@ The icon is the button's first `image` or `svg`. A symbol such as `star-fill`, `
 
 While a panel shows the icon, closing the window hides it and `hideWindow()` works. KDE Plasma, Cinnamon and Xfce show such icons, and Ubuntu's GNOME does too. GNOME on other systems needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). On a desktop that shows no icon, closing the window ends the app, `hideWindow()` leaves the window open and prints the reason in the terminal, and the rest of the app works. If the panel stops while the window is hidden, the window comes back. Keep the menu's actions in the page as well, because some people never see the icon.
 
+A person who opens the app again gets the window that is already open, also when it is hidden. The new process then ends. If the app is already running, a launch with `--url` is refused. This holds for each built executable by itself, and not in `exact dev linux`.
+
+To show that something waits, call [`setAppBadge`](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). The panel then marks the icon with the number until you call `clearAppBadge()`.
+
 The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, signed updates, server regions or a game cannot have a status item on Linux.
 
 An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
@@ -165,13 +169,19 @@ component App:
 - A document of the app needs `sandbox=""`, or `sandbox="allow-scripts"` with a `message` action. Without a `height`, the `iframe` is as tall as its document. The document loads nothing from the web. All HTML files together can have 4 MB.
 - A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. `close` runs once, when the document calls `window.close()` or its process ends, and no message follows it. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
-- `load` runs once each time the page has loaded.
-- A page of the web stays on its own site, which is the first one that answers. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page saves no file and reads no file of the computer.
+- `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
+- A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page saves no file and reads no file of the computer.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
 
-The check refuses `navigate` and the other events that report where a page goes. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
+An app can move a page of the web and follow where it goes, as the page of a browser tab:
+
+- `navigate("status", address)` goes to any `http://` or `https://` address, or to `about:blank`. The page then stays on the site that answers. If the address fails, or is of another kind, the page and its history stay as they are.
+- `traverseHistory("status", -1)` goes back a page and `1` goes forward, if there is one. `stopLoading("status")` stops a page that is on its way. A new `src` starts with an empty history.
+- `currententrychange`, `navigatesuccess`, `navigateerror` and `navigate` tell the app where the page is, its title, whether it can go back or forward, why it failed and which link the person follows. [Frames and canvases](../contract-grammar.md#frames-and-canvases) has an example. The page cannot tell that the app listens. The app gets each address whole, with what its query carries.
+
+The check refuses these commands and events in an app whose `iframe` elements show only its own documents. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
 
 An app with an `iframe` needs presenters with the `reader` feature. Install the core presenters again with it:
 
@@ -226,6 +236,8 @@ let frame = frames.frame();
 The CPU draws the picture. A program that composites on a GPU uploads it to a texture of its own. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.
 
 Frames show boxes, text, images, buttons, boxes that scroll up and down, and dialogs, and animate `opacity`, `translate`, `scale`, `rotate` and `background-color`. A ticker moves smoothly between pixels. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: surroundings, presses, scrolling, keys, routes, actions, images and data.
+
+The round corners of a box blend into your picture. When someone presses a link to another site, `frames.take_links()` gives your program its address to open. A link to one of the app's routes goes there in the frame.
 
 ## Show large photos
 
@@ -295,6 +307,6 @@ To carry state across live updates, map each transferable root `state` name to a
 
 An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
-Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)`. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
+Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)` and `setMode(axis, value)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 
 Run `exact check linux` on any computer. On Linux x86-64 with GTK 4, inspect the plan with `exact build linux --release --plan --json`, then run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.

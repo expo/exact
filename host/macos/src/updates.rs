@@ -132,3 +132,42 @@ extension ExactMacAppDelegate {
 "#;
     }
 }
+
+#[test]
+fn workspace_count_requires_the_linked_cell_for_updates() {
+    let mut config = crate::MacosAppConfig::defaults_for("notes");
+    config.workspace = Some(
+        serde_json::from_value(serde_json::json!({
+            "panes": ["a","b"], "dividers": ["d"], "rows": "r",
+            "documentField": "f", "documentTitle": "t"
+        }))
+        .unwrap(),
+    );
+    for (tail, required) in [
+        ("Count(value=128)", true),
+        (r#"time datetime=120000 format="relative""#, false),
+        (r#"text "128" font-variant-numeric="tabular-nums""#, false),
+        ("", false),
+    ] {
+        let source = format!(
+            r#"use Count from "exact:content"
+component App:
+  view:
+    list listStyle="inset-grouped" testId="r":
+      section:
+        link href="/notes":
+          text "Notes"
+          {tail}
+"#
+        );
+        let plan =
+            contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
+        let selected = crate::select::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.workspace_counts, required, "{tail}");
+        let features = host_features(&selected, &plan);
+        assert_eq!(
+            features.iter().any(|name| name == "workspace_counts"),
+            required
+        );
+    }
+}

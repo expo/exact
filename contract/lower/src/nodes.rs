@@ -483,6 +483,13 @@ impl Lowerer<'_> {
                             span: a.span,
                         });
             }
+            if let Some(a) = expanded.iter().find(|a| a.name == "truncationchange") {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: "`truncationchange` on an inline `text` run: the whole paragraph is cut, not a run of it. Put it on the paragraph".into(),
+                    span: a.span,
+                });
+            }
         }
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
         // Inside an `svg`, `svg` is a viewport and `text` is SVG text
@@ -878,12 +885,17 @@ impl Lowerer<'_> {
                 IMPLIED,
             ));
         }
-        if let Some(row) = separated {
+        // Only Count writes a grouped edge. The sheet implies both the row and its title.
+        let count = self.cx.native_scene
+            && !self.cx.android_target
+            && !self.cx.web_target
+            && grouped::count::text(n);
+        if let Some(row) = separated.or(count.then_some(false)) {
             let on = self.b.constant(&Value::Bool(row));
             bindings.push(prop_row(
                 exact_kernel_style::PropId::GroupedRowSeparator,
                 on,
-                IMPLIED,
+                count,
             ));
         }
         // @ref LLP 1115.000 D6 — the author's own disabled look: no default dim.

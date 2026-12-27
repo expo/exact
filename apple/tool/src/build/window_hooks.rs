@@ -849,6 +849,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.menu_interactions || (hooks.hrefs && hooks.drag_links) => [include_str!("../../../swift/LinkPreview.swift")];
+        hooks.file_drops => [include_str!("../../../motion/FileDropFilter.swift")];
         drag || hooks.file_drops => [include_str!("../../../motion/LocalTransfer.swift")];
         drag => [
             include_str!("../../../swift/LinkOffer.swift"),
@@ -939,12 +940,15 @@ func lendPixels(_ view: UIView, from source: UIView) {
     }
     let needs_credit = live
         || (hooks.gestures && policy.reorder_credit)
-        || ((hooks.snap || hooks.field) && insets.scroll_credit)
+        || ((hooks.snap || hooks.field || hooks.view_timelines) && insets.scroll_credit)
         || (policy.element_scroll && (insets.padding || insets.scroll_credit));
     let viewport = hooks.scroll && hooks.viewport;
     let credit = needs_credit && viewport;
-    let credit_reader =
-        hooks.gestures || policy.element_scroll || hooks.snap || (hooks.field && hooks.scroll);
+    let credit_reader = hooks.gestures
+        || policy.element_scroll
+        || hooks.snap
+        || hooks.view_timelines
+        || (hooks.field && hooks.scroll);
     swift_sources! { out;
         credit => [r#"struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
 @MainActor func reorderCredit(_ view: SessionView, _ id: UInt32) -> UIEdgeInsets {
@@ -1161,6 +1165,9 @@ impl super::SwiftHooks {
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
             sources.swift(self.sidebar_lists(), "panes/SidebarList");
+            self.sidebar_counts = self.sidebar_lists()
+                && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
+            sources.swift(self.sidebar_counts, "panes/SidebarCount");
         }
     }
 
@@ -1194,6 +1201,16 @@ public func exactUIKitGroupedInsets(
             } else {
                 "@inline(__always) func groupedSymbol(_ snapshot: Snapshot, _ child: ExactSceneNode) -> Bool { false }\n"
             });
+            if self.sidebar_lists() && !self.sidebar_counts {
+                out.push_str(
+                    r#"struct SidebarCount {
+  static func link(_: Snapshot, _ row: UInt32) -> UInt32 { row }
+  static func reset(_: UIView?) {}
+  func select(_: SessionView, _: Snapshot, _: UInt32?) {}
+}
+"#,
+                );
+            }
             if !self.sidebar_lists() {
                 out.push_str("struct SidebarLists {}\n");
             } else if !self.images {

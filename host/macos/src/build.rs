@@ -227,6 +227,16 @@ fn write_host_headers(
         let mut workspace = include_str!("../swift/Workspace.swift").to_owned();
         exact_apple_tool::swift_sources!(workspace; plan.mac_table => [include_str!("../swift/WorkspaceColumns.swift")]
             else include_str!("../swift/WorkspaceList.swift"));
+        if !plan.mac_table {
+            exact_apple_tool::swift_sources!(workspace; selected.workspace_counts => [include_str!("../swift/WorkspaceCount.swift")]
+                else r#"extension MacDataTable {
+  struct Accessory: Equatable {
+    mutating func take(_: UInt32, _: String, _: Snapshot) -> Bool { false }
+    func detail(_ parts: [String], _ title: String) -> String { MacDataTable.details(parts, title) }
+  }
+}
+"#);
+        }
         exact_apple_tool::swift_sources!(workspace; selected.workspace_activation => [include_str!("../swift/WorkspaceActivation.swift")]
             else "extension MacDataTable { func installActivation() {} }\n");
         exact_apple_tool::swift_sources!(workspace; plan.mac_type_select => [include_str!("../swift/WorkspaceTypeSelect.swift")]);
@@ -654,7 +664,7 @@ fn build_compiled(
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let standalone = !use_pack && origin.is_none();
     let (manifest, streams) = admit_manifest(app_dir, plan, standalone, options.release)?;
-    let ibc = crate::calls::compile_mapped(
+    let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
         plan,
         app_dir,
         Some(&compiled.map),
@@ -667,6 +677,12 @@ fn build_compiled(
         && options.release
         && app_dir.join("delivery.json").is_file();
     let mut selected = compiled.select(&mut config, options.release);
+    let live = queries.is_some();
+    if live {
+        reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));
+        selected.archive_plan.ibex_carrier = false;
+        selected.archive_plan.queries = queries;
+    }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
@@ -759,11 +775,14 @@ fn build_compiled(
         && ordinary_core
         && manifest.data_actor().is_empty()
         && selected.archive_plan.event_streams.is_empty();
-    let reuse_host =
-        local_dev && !config.store && launch_sources.is_empty() && packages.can_reuse_host();
+    let reuse_host = local_dev
+        && !live
+        && !config.store
+        && launch_sources.is_empty()
+        && packages.can_reuse_host();
     // An edit to the plan leaves the archive and Swift of such a host as they are.
     let mut own = selected.clone();
-    let dynamic = local_dev && !use_pack && selected.widen(&config);
+    let dynamic = local_dev && !live && !use_pack && selected.widen(&config);
     let share = local_dev
         && !use_pack
         && packages.shares_compiler_work()
@@ -846,7 +865,7 @@ fn build_compiled(
     if selected.webview {
         crate::reader::bundle(&documents, &resources_dir)?;
     }
-    let mut swift_sources = host_sources(&selected, work_dir, ibex || config.store);
+    let mut swift_sources = host_sources(&selected, work_dir, ibex || config.store || live);
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
@@ -1115,6 +1134,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "clipboard/ClipboardCommands.swift",
         "../modules/apple-runtime/ExactModules.swift",
         "../modules/packages/clipboard/swift/ExactClipboard.swift",
+        "../modules/packages/clipboard/swift/Sanitizer.swift",
     ] {
         let path = apple.join(source);
         let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -1201,7 +1221,8 @@ pub fn build_dev_generation_observing(
         &config,
         false,
         false,
-    )?;
+    )?
+    .ibc;
 
     fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
     let ws = root();

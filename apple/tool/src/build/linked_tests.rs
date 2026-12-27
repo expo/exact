@@ -267,6 +267,7 @@ fn an_app_whose_link_reads_further_is_linked_each_time() {
     });
     let further = |name: &str| Further {
         canvas: name == "canvas",
+        queries: name == "query",
         served: name == "collection",
         share: false,
         delivery: name == "delivery.json",
@@ -283,6 +284,7 @@ fn an_app_whose_link_reads_further_is_linked_each_time() {
             "share",
         ),
         (part(further("canvas"), &core, empty()), "canvas"),
+        (part(further("query"), &core, empty()), "query"),
         (part(further("collection"), &core, empty()), "collection"),
         (
             part(further("delivery.json"), &core, empty()),
