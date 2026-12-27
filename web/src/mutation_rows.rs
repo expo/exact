@@ -170,6 +170,8 @@ pub(super) fn hooks(
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.choices = events::chooses_several(plan);
     row_hooks.field_press = events::presses_field(plan);
+    row_hooks.tables = events::selects_tables(plan);
+    row_hooks.ranges = crate::text_ranges::commits(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.bound_dialog = contract::binds_dialog(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));

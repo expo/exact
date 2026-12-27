@@ -1420,6 +1420,7 @@ impl Session {
             &self.snapshot,
             &self.test_ids,
             &mut self.dialogs,
+            self.dark,
         );
         #[cfg(exact_motion_transaction)]
         if std::mem::take(&mut self.still) {

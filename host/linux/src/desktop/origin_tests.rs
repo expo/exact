@@ -169,6 +169,7 @@ fn launch(
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
@@ -692,6 +693,41 @@ fn seeded_collection_pickers_validate_ranges_and_consume_each_selection_once() {
         },
     );
     assert_eq!(saved, ["01:30", "2028-02-29"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_pickers_write_only_the_choices_on_a_step() {
+    let choices = [
+        ("Off the quarter", "09:15"),
+        ("On the quarter", "09:20"),
+        ("Tuesday", "2026-12-08"),
+        ("Monday", "2026-12-14"),
+        ("Named color", "red"),
+        ("Color", "#cc3366"),
+    ];
+    let time = r#"type="time" value="09:05" min="09:05" step="900""#;
+    let date = r#"type="date" value="2026-12-07" min="2026-12-07" step="7""#;
+    let color = r##"type="color" value="#336699""##;
+    let inputs = choices.iter().zip([time, time, date, date, color, color]);
+    let inputs: Vec<_> = inputs
+        .map(|((name, _), kind)| format!(r#"input {kind} change=remember aria-label="{name}""#))
+        .collect();
+    let saved = saved_by_controls(
+        r#"  action remember(v: string):
+    write notes.add(Note(title=v, updatedAt=1))"#,
+        &inputs.join("\n        "),
+        |list, input| {
+            for (name, value) in choices {
+                let control = list.controls.iter().find(|c| c.name == name).unwrap();
+                let picker = control.picker.clone().unwrap();
+                input
+                    .send(Action::Pick(control.target, picker, value.into()))
+                    .unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, ["#cc3366", "09:20", "2026-12-14"]);
 }
 
 #[cfg(feature = "commands")]
@@ -1414,6 +1450,7 @@ impl Shown {
         let (app, envelope) = compiled(root, CHANGING_MENUS);
         let font = text::Font {
             row: 20.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };

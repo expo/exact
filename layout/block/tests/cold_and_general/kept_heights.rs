@@ -102,3 +102,41 @@ fn an_item_that_reads_the_height_it_is_given_is_laid_out_again() {
         assert_eq!(boxes(&layout(&root)), general);
     }
 }
+
+/// A box with a ratio that its content makes higher gives a percentage inside it the height from
+/// the ratio, until the item around it has a height (CSS Flexbox 1 §9.4, step 11). Firefox does
+/// this too. Chromium keeps the first height.
+#[test]
+fn a_box_higher_than_its_ratio_is_laid_out_again_in_an_item_that_has_its_height() {
+    let box_of = |width: f32, height| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), height];
+        node(s, vec![])
+    };
+    let page = |inner: BoxStyle| {
+        let mut item = style(Display::Block);
+        (item.size[0], item.min_size[0]) = (px(100.), px(0.));
+        item.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        let half = box_of(100., LengthValue::Percent(0.5));
+        let item = node(item, vec![half, box_of(100., px(60.))]);
+        node(flex(FlexDirection::Column), vec![node(inner, vec![item])])
+    };
+    let expect = |inner, half: f32| {
+        assert_boxes(
+            page(inner),
+            &[
+                [0., 0., 320., 85.],
+                [0., 0., 320., 85.],
+                [0., 0., 100., 85.],
+                [0., 0., 100., half],
+                [0., half, 100., 60.],
+            ],
+        );
+    };
+    expect(flex(FlexDirection::Row), 42.5);
+    // A row that wraps does not stretch the item to its own height, and neither does a block.
+    let mut wrapping = flex(FlexDirection::Row);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    expect(wrapping, 25.);
+    expect(style(Display::Block), 25.);
+}

@@ -68,7 +68,9 @@ impl Hooks {
             format!("{last}for(const [n,p] of pending){{{observed}{picked}{input}{change}}}")
         });
         let targets = if self.textarea { self.textarea_targets() } else { "input,select" };
-        let held_values = format!("if(adoption){{controlRestored=new Map(Array.from(r.querySelectorAll('{targets}'),n=>[n,controlRead(n)]));return;}}const snapshots=controlRestored;controlRestored=undefined;");
+        // The recorder delivers what a person did before the start.
+        let untouched = pick(self.picks, ".filter(([n])=>!r._picks?.held.has(n))");
+        let held_values = format!("if(adoption){{controlRestored=new Map(Array.from(r.querySelectorAll('{targets}'),n=>[n,controlRead(n)]){untouched});return;}}const snapshots=controlRestored;controlRestored=undefined;");
         let open = if early && self.ordinary {
             "let controlRestored;function controlSnapshot(e){".into()
         } else if early {
