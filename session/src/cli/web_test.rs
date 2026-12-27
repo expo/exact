@@ -44,7 +44,7 @@ enum Action<'a> {
     Check(&'a Step),
     Input(Record, String),
     /// Input that the page's helper sends to the browser in several events.
-    Gesture(gestures::Gesture),
+    Gesture(gestures::Gesture<'a>),
     /// Whether the inputs that follow share one wait for replies, or have sent it all.
     Burst(bool),
     Text(&'a str, &'a str),
@@ -149,7 +149,7 @@ struct Row {
 type Error = (Span, String);
 
 /// The action of a step that sends input. `None` for any other step.
-fn input<'a>(step: &Step, root: &Path) -> Option<Result<Action<'a>, String>> {
+fn input<'a>(step: &'a Step, root: &Path) -> Option<Result<Action<'a>, String>> {
     let (record, name) = match step {
         Step::Tap {
             target,
@@ -342,6 +342,8 @@ struct Requests {
     watch: Unarranged,
     /// A `burst` sends its inputs before any reply lands.
     burst: bool,
+    /// The checks of a drag that failed while the pointer was down.
+    missed: Vec<Error>,
 }
 
 impl Requests {
@@ -358,6 +360,7 @@ impl Requests {
             streams: Default::default(),
             watch: Default::default(),
             burst: false,
+            missed: Vec::new(),
         }
     }
 
@@ -991,6 +994,7 @@ pub(super) fn run(
                     true => requests.release(browser, &mut journal),
                     false => Ok(()),
                 });
+            result.failures.append(&mut requests.missed);
             if let Err(problem) = done {
                 let mismatch = matches!(problem, Problem::Failed(_));
                 problem.record(span, result);
@@ -1163,7 +1167,9 @@ impl<'a> Action<'a> {
                 }
                 _ => return Err(Incomplete(format!("missing browser receipt for {name}"))),
             },
-            Self::Gesture(gesture) => gesture.execute(browser, journal, requests, inputs)?,
+            Self::Gesture(gesture) => {
+                gesture.execute(browser, journal, requests, inputs, remembered)?
+            }
             Self::Burst(open) => requests.burst = open,
             Self::Tree(id, expected) => {
                 let Hosted::Has(present) = send(Record::Has(id.into()), "expect tree")? else {

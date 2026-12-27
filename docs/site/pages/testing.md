@@ -938,7 +938,7 @@ The app’s HTTP requests stay in the page until the test answers them. After th
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
-Every other step makes the whole case `unknown`. This includes `pinch`, `mediasession`, `midi`, `emit`, also in a `burst`, a drag with `into keyboard` or `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes `mediasession`, `midi`, `emit`, also in a `burst`, a drag that reads `tree`, `layout`, `state`, `logs` or `screenshot` in `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
 After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
 
@@ -984,12 +984,23 @@ test "Attach a file" on web:
   pick "attach" "note.txt"
   tap "inbox" drop file "note.txt"
   expect text "files" == "2"
+
+test "The card follows the finger" on web:
+  tap "card" drag 40 0 during "expect state left == 40" then -40 0
+  expect state left == 0
+
+test "Two fingers enlarge the photo" on web:
+  tap "photo" pinch 2
+  expect layout "photo" width >= 590
 ```
 
 - **A step hits what a person would hit.** If another element covers the point, or the element has `pointer-events: none`, the step fails and names the element that takes the pointer. An element outside the viewport also fails.
 - **The pointer stays where a step leaves it.** After `hover`, compare a [screenshot](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) to check the `:hover` style.
 - **A key goes to the element with the focus.** Press the element first, or name the page’s `main` when nothing has the focus. A key held with `for` or `down` doesn’t repeat.
 - **A drag uses one finger unless you add `mouse`.** Its times pass in the browser and on the page’s clock. A finger’s drag scrolls the page unless the element sets `touch-action`.
+- **`during` checks a drag before the pointer lifts.** Write up to 32 checks in quotes after a move: `expect state`, `expect tree` or `expect text`. `clock +500` moves the page’s clock there.
+- **A pinch uses two fingers.** They spread or close inside the visible part of the element. The element needs room for both.
+- **`into keyboard` needs the focus in a text field.** The finger can then end below the page. The test’s browser shows no keyboard, so the page keeps its size.
 - **Paths of files start at the test file’s directory** and can’t leave it.
 
 ## Walk the app with exact verify
