@@ -12,12 +12,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// `source` is what the player had loaded. An earlier event in the queue can replace it.
     /// A floating window outlives a change of the source, so its events carry an error's name.
-    /// `seconds` holds the bits of a time or a length.
+    /// `number` holds the bits of a time, a length or a speed.
     pub(super) fn dispatch_media(
         &mut self,
         target: Target,
         event: EventKind,
-        seconds: u64,
+        number: u64,
         source: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
@@ -44,12 +44,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let payload = match event {
             EventKind::Error => Some(Value::str("error")),
             EventKind::Pictureinpictureerror => Some(Value::str(source)),
-            EventKind::Timeupdate | EventKind::Durationchange => {
-                let seconds = f64::from_bits(seconds);
-                if !seconds.is_finite() || seconds < 0. {
+            EventKind::Timeupdate | EventKind::Durationchange | EventKind::Ratechange => {
+                let number = f64::from_bits(number);
+                if !number.is_finite() || number < 0. {
                     return Verdict::AppRefused;
                 }
-                Some(Value::Number(seconds))
+                Some(Value::Number(number))
             }
             _ => None,
         };

@@ -46,6 +46,8 @@ pub struct TestSettings {
     pub plan: Box<exact_plan::Plan>,
     /// The `auth.web` of the published manifest.
     pub(crate) auth: Option<contract::WebAuth>,
+    /// The resources that `event_streams` of the published manifest names.
+    pub streams: Vec<String>,
     pub(crate) app_id: String,
     pub(crate) settings: Option<Settings>,
 }

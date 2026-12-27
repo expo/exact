@@ -59,7 +59,9 @@ fn read<T: DeserializeOwned>(browser: &mut dyn Browser, question: Json) -> Resul
 
 /// Take the failures and the refused turns since the last such check.
 pub(super) fn observe(browser: &mut dyn Browser, requests: &mut Requests) -> Result<(), Problem> {
-    let (failures, refusals): (Vec<TestFailure>, Vec<String>) = read(browser, json!("failures"))?;
+    let (mut failures, refusals): (Vec<TestFailure>, Vec<String>) =
+        read(browser, json!("failures"))?;
+    failures.retain(|f| f.send || !requests.streams.broke(&f.target, &f.message));
     let mut table = requests.faults.lock();
     // The app has no record of which function made a request, so the last reply to any function
     // explains the error of a call without a reply of its own.

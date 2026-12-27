@@ -434,6 +434,22 @@ fn a_numeric_slot_takes_the_units_its_row_accepts() {
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains(&format!("+'{unit};'")), "missing {unit}");
     }
+    for value in ["${size}cqw", "clamp(28px, ${size}cqw, 96px)"] {
+        let (_temp, request) = fixture(&format!(
+            r#"component App:
+  state size = 15
+  action grow:
+    size = size + 1
+  view:
+    column:
+      button "Grow" press=grow
+      text "東京駅" font-size=`{value}`
+"#
+        ));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("cqw"), "{value}");
+    }
     for value in ["${size}qu", "${size}vb", "${size}cqw", "${size}${size}em"] {
         let (_temp, request) = width(value);
         refused(&request, "width needs a number or a numeric slot");
