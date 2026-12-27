@@ -139,7 +139,7 @@ fn record_matches(
 ) -> bool {
     if rec.fragment != pf
         || rec.shape != p.shape
-        || !rec.tracks.iter().copied().eq(track_areas(&p.tracks))
+        || !rec.tracks.iter().copied().eq(track_records(&p.tracks))
         // The record says that the items stay inside the box, which has to be as wide.
         || arena.with(pf, |f| f.size.width) > p.grid_inner + p.geom.edges[0]
     {
@@ -439,7 +439,7 @@ impl LanesRun {
                 fragment: id,
                 space: ctx.arena.with(id, |f| f.key.0),
                 shape: p.shape.clone(),
-                tracks: track_areas(&p.tracks).collect(),
+                tracks: track_records(&p.tracks).collect(),
                 checkpoints: self.checkpoints,
                 overflow_contained: self.contained,
                 tail: self.state.checkpoint(self.items.len()),
