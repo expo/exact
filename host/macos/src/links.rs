@@ -1238,6 +1238,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
             selected.status_items,
             "if let host { refreshMacStatusImage(host, id) }",
         );
+        let alert_icon = optional(
+            selected.alert_icon,
+            "if let host { refreshMacAlertIcon(host, id) }",
+        );
         let (pending, sync, capture) = if events.any() {
             ("MacImageResults.pending(host) || ", "MacImageResults.syncSource(host, id: id, generation: gen, kind: row?.kind ?? 0, source: source)", ", weak imgView")
         } else {
@@ -1310,6 +1314,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
   ) {{ [weak host{capture}] size in
     {outcome}
     {status_image}
+    {alert_icon}
     guard let host, let size, size.width > 0, size.height > 0 else {{ return }}
     let record = ExactSceneNaturalImageSize(
       session: sessionId, revision: revision, node: id, generation: gen,

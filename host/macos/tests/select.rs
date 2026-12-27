@@ -922,6 +922,32 @@ fn only_a_critical_alert_links_the_reader_of_its_severity() {
 }
 
 #[test]
+fn only_a_picture_in_an_alert_links_the_icon_of_alerts() {
+    let config = MacosAppConfig::defaults_for("Decks");
+    let page = r#"component App:
+  view:
+    column:
+      image "symbol:delete" alt=""
+      button "Delete" commandfor="ask" command="show-modal"
+      dialog id="ask" role="alertdialog" aria-label="Delete?":
+        text "This can't be undone."
+        button "Cancel" commandfor="ask" command="close"
+"#;
+    let text = "        text \"This";
+    let picture = format!("        image \"symbol:delete\" alt=\"\"\n{text}");
+    for (page, icon) in [
+        (page.to_owned(), false),
+        (page.replace(text, &picture), true),
+    ] {
+        let plan = contract::compile(&page).unwrap();
+        for release in [false, true] {
+            let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(swift.contains("alert.icon = "), icon);
+        }
+    }
+}
+
+#[test]
 fn only_a_window_region_links_the_drag_of_its_window() {
     let config = MacosAppConfig::defaults_for("Player");
     for (word, drags) in [("", false), (r#"app-region="drag""#, true)] {
