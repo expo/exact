@@ -523,7 +523,7 @@ const ORDERED_HOOKS: &[(&str, &str)] = &[
         ),
     ),
     (
-        "if(node)next.set(row.key,node);const fresh=!node;old.delete(row.key);",
+        "if(node)next.set(row.key,node);const fresh=!node;fresh||old.delete(row.key);",
         "const fresh=!node;if(!ordered&&node){old.delete(row.key);next.set(row.key,node);}",
     ),
     ("}next.set(row.key,node);", "next.set(row.key,node);}"),

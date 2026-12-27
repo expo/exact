@@ -174,7 +174,7 @@ pub(crate) fn wire_cold_patch(
         "function patch(parent,rows){{if(parent._rows===rows)return;parent._rows=rows;{claim}"
     );
     let is_graph = out.contains(&graph_preamble);
-    let keyed = "node=old.get(row.key);fresh=!node;old.delete(row.key);";
+    let keyed = "node=old.get(row.key);fresh=!node;fresh||old.delete(row.key);";
     let (direct, lookup, ordered) = if is_graph && routed_buttons && fixed_buttons == Some(true) {
         // Snapshot all matches before changing a button. A handler can
         // move the next sibling, and a mismatch needs ordinary retirement.
@@ -212,7 +212,7 @@ pub(crate) fn wire_cold_patch(
         .then(|| format!("if(node&&node._row===row){{{placement}continue;}}"))
         .unwrap_or_default();
     let loop_head_from = format!(
-        "for(const row of rows){{let node=old.get(row.key);const fresh=!node;old.delete(row.key);{identity_check}if(!node){{node=document.createElement(row.tag);node.dataset.k=row.key;}}if(!node._door){{"
+        "for(const row of rows){{let node=old.get(row.key);const fresh=!node;fresh||old.delete(row.key);{identity_check}if(!node){{node=document.createElement(row.tag);node.dataset.k=row.key;}}if(!node._door){{"
     );
     // A retained scroller can have no input handlers. Mount it on adoption or
     // creation and record its enclosing frame before skipping passive rows.

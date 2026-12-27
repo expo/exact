@@ -55,7 +55,7 @@ const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
 /// the cursor never stands on one, and the elements after it need no move. A key maps to 0
 /// until an element claims it, so of two elements with one key the second leaves.
 /// `RowHooks::remove` completes the statement.
-pub(crate) const CLAIM_ROWS: &str = "const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else ";
+pub(crate) const CLAIM_ROWS: &str = "const old=new Map;for(const row of rows)old.set(row.key,0);for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else ";
 /// The test in `CLAIM_ROWS`, for a condition that leaves an element alone.
 pub(crate) const CLAIM: &str = "if(old.get(node.dataset.k)===0)";
 /// Gives a patcher another way to claim its old elements. The new one gets the statement that

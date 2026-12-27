@@ -77,8 +77,8 @@ const forms = {
         text "b" testId="row"
       text "c" testId="row"
       text "d" testId="row"
-`, has:'function patch(parent,rows){const old=new Map(rows'},
-  repeated:{source:list('button name press=pick(name) testId="row"', {actions:pick}), has:'if(parent._rows===rows)return;parent._rows=rows;const old=new Map(rows'},
+`, has:'function patch(parent,rows){const old=new Map;for'},
+  repeated:{source:list('button name press=pick(name) testId="row"', {actions:pick}), has:'if(parent._rows===rows)return;parent._rows=rows;const old=new Map;for'},
   large:{source:list('button name press=pick(name) testId="row"', {actions:pick, more:filler}), has:'coldPatch'},
   filtered:{source:`routes nav
   tab home "/"
