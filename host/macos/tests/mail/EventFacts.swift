@@ -1,3 +1,18 @@
+private final class TabletSample: NSEvent {
+  var sampleType = NSEvent.EventType.leftMouseDown
+  var point = NSPoint.zero
+  var number = 0
+  override var type: NSEvent.EventType { sampleType }
+  override var windowNumber: Int { number }
+  override var window: NSWindow? { nil }
+  override var locationInWindow: NSPoint { point }
+  override var pressure: Float { 0.5 }
+  override var timestamp: TimeInterval { 1 }
+  override var clickCount: Int { 1 }
+  override var modifierFlags: NSEvent.ModifierFlags { [] }
+  override var subtype: NSEvent.EventSubtype { .tabletPoint }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -13,34 +28,55 @@ extension ExactMacAppDelegate {
     }
     if !window.isKeyWindow { window.becomeKey() }
     expect("")
-    let button = host.views[find("save")!]!
+    var surface = host.views[find("save")!]!
     func mouse(_ type: NSEvent.EventType, _ x: Int, _ y: Int) {
-      let p = button.convert(NSPoint(x: x, y: y), to: nil)
-      window.sendEvent(
-        NSEvent.mouseEvent(
-          with: type, location: p, modifierFlags: [.capsLock],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!)
+      let p = surface.convert(NSPoint(x: x, y: y), to: nil)
+      let event = NSEvent.mouseEvent(
+        with: type, location: p, modifierFlags: [.capsLock],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!
+      switch type {
+      case .mouseMoved: host.mouseMoved(with: event)
+      case .rightMouseDown: host.rightMouseDown(with: event)
+      default: window.sendEvent(event)
+      }
     }
     mouse(.leftMouseDown, 20, 20)
-    expect("down icon true 1x1 0,0 true false")
+    expect("down mouse icon true 1x1 0,0 true false")
+    mouse(.leftMouseDragged, 25, 22)
     mouse(.leftMouseDragged, 28, 24)
-    expect("move save true 1x1 8,4 true false")
+    expect("move mouse save true 1x1 8,4 true false")
     mouse(.leftMouseUp, 30, 21)
-    expect("up save true 1x1 2,-3 true false")
+    expect("up mouse save true 1x1 2,-3 true false")
     mouse(.leftMouseDown, 20, 20)
     mouse(.leftMouseUp, 20, 20)
     expect("icon [mouse] false true false")
 
-    func key(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
-      window.sendEvent(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: flags,
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
-          keyCode: code)!)
+    mouse(.rightMouseDown, 20, 20)
+    expect("menu mouse icon false 1x1 0,0 true false")
+    let tablet = TabletSample()
+    tablet.point = surface.convert(NSPoint(x: 20, y: 20), to: nil)
+    tablet.number = window.windowNumber
+    precondition(host.routePointer(tablet, from: window))
+    expect("down pen icon true 1x1 0,0 false false")
+    tablet.sampleType = .leftMouseUp
+    precondition(host.routePointer(tablet, from: window))
+    expect("icon [pen] false false false")
+
+    func key(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], up: Bool = false)
+    {
+      let event = NSEvent.keyEvent(
+        with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+        keyCode: code)!
+      if text == "b" && !up {
+        let payload = macKeyboardPayload(host.macKeyFocus, find("query")!, event, composing: false)
+        precondition(payload.hasPrefix("b\n"))
+      }
+      if up { NSApp.sendEvent(event) } else { window.sendEvent(event) }
     }
-    precondition(window.makeFirstResponder(button))
+    precondition(window.makeFirstResponder(surface))
     key("\r", 36)
     expect("save [] false false false")
     precondition(window.makeFirstResponder(host.views[find("query")!]))
@@ -48,5 +84,30 @@ extension ExactMacAppDelegate {
     expect("A query true true false")
     key("b", 11, [.numericPad])
     expect("b query false false false")
+    precondition(window.makeFirstResponder(host.views[find("anonymous")!]))
+    key("b", 11, up: true)
+    expect("released b [query]")
+    key("c", 8)
+    expect("c  false false false")
+
+    surface = host.views[find("pad")!]!
+    mouse(.leftMouseDown, 20, 20)
+    mouse(.leftMouseDragged, 28, 24)
+    expect("drag mouse pad true 1x1 8,4 true false")
+    mouse(.leftMouseUp, 30, 21)
+    expect("end mouse pad true 1x1 2,-3 true false")
+    mouse(.mouseMoved, 10, 10)
+    expect("drag mouse pad true 1x1 0,0 true false")
+    mouse(.mouseMoved, 15, 20)
+    expect("drag mouse pad true 1x1 5,10 true false")
+    mouse(.mouseMoved, 180, 10)
+    mouse(.mouseMoved, 55, 20)
+    expect("drag mouse pad true 1x1 0,0 true false")
+    mouse(.mouseMoved, 57, 21)
+    expect("drag mouse pad true 1x1 2,1 true false")
+    mouse(.mouseMoved, 61, 25)
+    host.leavePointer()
+    mouse(.mouseMoved, 25, 15)
+    expect("drag mouse pad true 1x1 0,0 true false")
   }
 }

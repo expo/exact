@@ -2157,7 +2157,8 @@ AppKit, UIKit, Android and Linux answer. The engine finds the `target` of a pres
 shown scene and that of a key from the focus. The modifier byte of a press
 adds the pointer in bits 4 and 5 (0 mouse, 1 touch, 2 pen) and Caps Lock
 and Num Lock in bits 6 and 7. A key carries its lock keys before the chord.
-When a listener and the focus can differ, an Apple presenter prefixes
+An Apple presenter keeps the focus of the press for the matching release.
+When the focus differs from the listener, the presenter prefixes
 the chord with a line break, `@`, the focused node number and a line break.
 An empty number means no focus. The engine resolves it through the shown
 node numbers. The presenter still addresses the listener.

@@ -108,7 +108,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 
   fileprivate var held: Contact?
   private var pending: Contact?
-  private var hoverSpare: Contact?
+  private var hoverContact: Contact?
   private var frame: CADisplayLink?
   fileprivate weak var sessionView: SessionView?
 
@@ -133,12 +133,12 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       return macMovesWindow(hit, unless: box) == true ? nil : Contact(box, node, event)
     }
     guard box.pointerTarget.motion else { return nil }
-    let c = pending ?? hoverSpare ?? Contact(box, node, event)
-    hoverSpare = nil
-    if c.owner !== box || c.target.generation != node.generation {
+    let c = pending ?? hoverContact ?? Contact(box, node, event)
+    if hoverContact == nil || c.owner !== box || c.target != (node.node, node.generation) {
       c.owner = box
       c.movement.previous = nil
     }
+    hoverContact = c
     c.target = (node.node, node.generation)
     c.last = event
     c.ending = false
@@ -226,7 +226,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     if let c = pending, let host = sessionView {
       pending = nil
       if c.owner?.pointerTarget.motion == true { post(host, c, .pointermove) }
-      if held === c { pan(host, c) } else { hoverSpare = c }
+      if held === c { pan(host, c) }
     }
     if animate() {
       if frame == nil, let host = sessionView { schedule(host) }
@@ -247,7 +247,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     frame?.invalidate()
     frame = nil
     pending = nil
-    hoverSpare = nil
+    hoverContact = nil
     (held?.owner as? SceneControlView)?.setPressed(false)
     held = nil
   }
@@ -267,8 +267,13 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     return true
   }
 
+  func leaveHover() {
+    if macPointerMovement { hoverContact = nil }
+  }
+
   func moved(_ host: SessionView, _ event: NSEvent, _ hit: NSView?) {
-    guard held == nil, let c = contact(host, hit, event) else { return }
+    guard held == nil else { return }
+    guard let c = contact(host, hit, event) else { return leaveHover() }
     schedule(host, c)
   }
 
@@ -292,7 +297,11 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       held = c
       (box as? SceneControlView)?.setPressed(true)
       _ = track(c, 0)
-      if held === c, box.pointerTarget.down { post(host, c, .pointerdown) }
+      if held === c, box.pointerTarget.down {
+        post(host, c, .pointerdown)
+      } else if macPointerMovement {
+        c.movement.previous = host.pointerRoot.convert(event.locationInWindow, from: nil)
+      }
     case .leftMouseDragged, .leftMouseUp:
       guard let c = held, !c.ending, activeWindow() != nil else { return false }
       if event.type == .leftMouseUp {

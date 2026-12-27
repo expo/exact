@@ -524,7 +524,7 @@ extension ExactWindow {
     queryAppNativeDecisionAllowed(host.session!, 0, target.node) == false
   }
   @MainActor @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
-    postAppNativeEvent(session, target, 6, macKeyboardPayload(host, event, composing: composing), snapshot)
+    postAppNativeEvent(session, target, 6, macKeyboardPayload(host.macKeyFocus, target.node, event, composing: composing), snapshot)
   }
   @inline(__always) func post(_ host: SessionView, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ activation: UInt64 = 0, _ value: String = "") -> Bool {
     postAppPress(host.session!, target, snapshot)
@@ -609,6 +609,7 @@ struct MacPointerInput {
   @inline(__always) func end(_ host: SessionView) {}
   @inline(__always) func revalidate(_ host: SessionView) {}
   @inline(__always) func cancel() {}
+  @inline(__always) func leaveHover() {}
   @inline(__always) func moved(_ host: SessionView, _ event: NSEvent, _ hit: NSView?) {}
   @inline(__always) func cursor(_ hit: NSView?) -> NSCursor? { nil }
 }

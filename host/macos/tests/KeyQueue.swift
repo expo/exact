@@ -36,8 +36,9 @@ func postAppNativeEventWithRequest(
   heard += "+\(value)\(target.node)"
   return true
 }
+struct MacKeyFocus {}
 func macKeyboardPayload(
-  _ host: SessionView, _ event: NSEvent, composing: Bool, up: Bool = false,
+  _ focus: MacKeyFocus, _ node: UInt32, _ event: NSEvent, composing: Bool, up: Bool = false,
   held: NSEvent.ModifierFlags? = nil
 ) -> String {
   event.characters!
@@ -75,6 +76,7 @@ func postAppNativeEvent(
   func hearModifier(_ event: NSEvent) {
     if !shortcutInput.hold(event, self) { heard += "^" }
   }
+  var macKeyFocus: MacKeyFocus { MacKeyFocus() }
   func activeFocusedMacNodeId() -> UInt32? { 1 }
   func performAccessiblePress(_: UInt32, shortcut: Bool, queuedGeneration: UInt32) -> Bool { true }
 }

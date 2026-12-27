@@ -210,6 +210,7 @@ extension SessionView {
   }
 
   func leavePointer() {
+    pointerInput.leaveHover()
     clearAppPointedPopover(self)
     interest.update(self, nil, keyboard: false)
     updateHover(nil)
@@ -281,6 +282,12 @@ extension SessionView {
     return node
   }
 
+  var macKeyNode: UInt32? {
+    macListKeyNode(macInputWindow(self)?.firstResponder) ?? activeFocusedMacNodeId()
+  }
+
+  var macKeyFocus: MacKeyFocus { MacKeyFocus(id: macKeyTarget ? macKeyNode : nil) }
+
   /// The listener for a key, and whether the press goes to the scene. An element that hears only
   /// the release leaves the press to the elements around it.
   func keyListener(
@@ -291,8 +298,7 @@ extension SessionView {
       keyListener(id, in: snapshot, modalOpen: modalOpen, flags: macKeyFlags)
     }
     // Native superviews skip unpainted groups. Resolve focus once, then follow the scene.
-    var current = activeFocusedMacNodeId()
-    if let list = macListKeyNode(macInputWindow(self)?.firstResponder) { current = list }
+    var current = macKeyNode
     var first: ExactSceneNode?
     while let id = current {
       if let listener = eligible(id) {
@@ -440,7 +446,7 @@ func macPointerModifiers(_ event: NSEvent, device: Bool = true) -> Int {
 // Keep the four keyboard fields in the same order as apple/keyboard/FieldKeys.swift.
 // `held` are the modifiers after a release that has no event of its own.
 @MainActor func macKeyboardPayload(
-  _ host: SessionView, _ event: NSEvent, composing: Bool, up: Bool = false,
+  _ focus: MacKeyFocus, _ node: UInt32, _ event: NSEvent, composing: Bool, up: Bool = false,
   held: NSEvent.ModifierFlags? = nil
 ) -> String {
   let mods = held ?? event.modifierFlags
@@ -454,10 +460,8 @@ func macPointerModifiers(_ event: NSEvent, device: Bool = true) -> Int {
   let name = specialName ?? typed()
   var out = String()
   out.reserveCapacity(48)
-  if macKeyTarget {
-    let focus =
-      macListKeyNode(macInputWindow(host)?.firstResponder) ?? host.activeFocusedMacNodeId()
-    out += "\n@\(focus.map(String.init) ?? "")\n"
+  if macKeyTarget && focus.id != node {
+    out += "\n@\(focus.id.map(String.init) ?? "")\n"
   }
   if macKeyCaps && mods.contains(.capsLock) { out.append("CapsLock+") }
   if mods.contains(.shift) { out.append("Shift+") }
