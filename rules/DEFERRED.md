@@ -582,6 +582,7 @@ than the beta still needs that reason answered.
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
   a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.
+  The same waiver covers these times on standalone iOS `audio`.
   It covers `waiting` and `playing` on standalone iOS audio and Now Playing seeks for
   background audio with `currentTime`.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**

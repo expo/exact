@@ -452,6 +452,7 @@ pub(super) struct SwiftHooks {
     pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub select_push: bool,
     pub slider_thumbless: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
@@ -536,6 +537,7 @@ pub(super) struct SwiftHooks {
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
     pub review_checks: bool,
+    pub gesture_timing: bool,
     pub appearance_acceptance: bool,
     pub alerts_acceptance: bool,
     pub fields_acceptance: bool,
@@ -673,6 +675,7 @@ impl SwiftHooks {
             tabs_acceptance, "tabs", "TabChecks";
             navigation_acceptance, "navigation", "NavigationChecks";
             review_checks, "review", "ReviewChecks";
+            gesture_timing, "gesture-timing", "GestureTimingChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";

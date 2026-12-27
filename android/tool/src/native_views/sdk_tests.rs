@@ -1110,25 +1110,24 @@ fn seeded_the_build_creates_the_service_of_a_module() {
     assert!(keep.contains("-keep class exact.local.one.Recorder$Service "));
 }
 
-fn linked_manifest(out: &Path, package: &str) -> String {
+pub(crate) fn linked_manifest(out: &Path, package: &str) -> String {
     let file = out.join("AndroidManifest.xml");
     let xml = fs::read_to_string(&file).unwrap();
     fs::write(file, xml.replace("EXACT_PACKAGE", package)).unwrap();
     let aapt = std::env::var("EXACT_AAPT2").unwrap();
     let jar = std::env::var("EXACT_ANDROID_JAR").unwrap();
-    run(
-        out,
-        &aapt,
-        &[
-            "link",
-            "-I",
-            &jar,
-            "--manifest",
-            "AndroidManifest.xml",
-            "-o",
-            "app.apk",
-        ],
-    );
+    let mut link = vec![
+        "link",
+        "-I",
+        &jar,
+        "--manifest",
+        "AndroidManifest.xml",
+        "-o",
+        "app.apk",
+    ];
+    let archives = [super::channels::SOUNDS, "resources.zip"];
+    link.extend(archives.iter().filter(|name| out.join(name).exists()));
+    run(out, &aapt, &link);
     let dump = run(
         out,
         &aapt,

@@ -492,7 +492,8 @@ pub(crate) fn local(
             if field.name == "id" {
                 return Err(format!("`{name}` reserves `id` for its mount"));
             }
-            if !field.optional && !matches!(field.ty, TypeRef::Option { .. }) {
+            let default = &value["defaults"][&field.name];
+            if !field.optional && default.is_null() && !matches!(field.ty, TypeRef::Option { .. }) {
                 required.push(field.name.clone());
             }
             props.insert(field.name, ty(field.ty)?);

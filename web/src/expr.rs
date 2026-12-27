@@ -163,6 +163,8 @@ struct Entry {
     failure: bool,
     needs_resource_projection: bool,
     value: Option<Value>,
+    // A literal `#id` in this list.
+    picture: Option<String>,
     fragments: Option<std::rc::Rc<Vec<String>>>,
     credential: alternatives::Evidence,
     id_text: Option<Box<IdText>>,

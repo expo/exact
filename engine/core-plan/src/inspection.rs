@@ -462,6 +462,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         has_block = true;
                         c.block_choice = Some(none);
                     }
+                    #[cfg(not(exact_core_no_std))]
+                    let canvas_transition = host == AndroidCanvas
+                        && b.is_style(StyleId::Transition)
+                        && presentation::carries(p, &b);
+                    #[cfg(exact_core_no_std)]
+                    let canvas_transition = false;
                     let dynamic_field_type = matches!(rule, Lower::ControlType)
                         && words
                         && links.selected_columns::<SELECT>().is_some()
@@ -482,6 +488,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
+                                || canvas_transition
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
                                 || theme::contextual(links)
@@ -846,6 +853,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     Some("handlers.pan-target")
                 }
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
+                    Some("handlers.selectionchange-target")
+                }
+                E::Selectionchange
+                    if host == AndroidCanvas && !selectable_text::<SELECT>(p, node_id, host) =>
+                {
                     Some("handlers.selectionchange-target")
                 }
                 #[cfg(not(exact_core_no_std))]

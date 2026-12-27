@@ -4,10 +4,11 @@ extension SceneScrollView: MacResizeReader {
   func captureReader() -> (() -> Void)? {
     let clip = contentView
     let rows = readingRows
-    guard rows > 0, !isLiveScrolling, !isHiddenOrHasHiddenAncestor,
-      clip.scrollPosition.y > 0, leavesMeasuredEnd(at: clip.scrollPosition.y),
+    guard !isLiveScrolling, !isHiddenOrHasHiddenAncestor,
+      clip.scrollPosition.y > 0, rows == 0 || leavesMeasuredEnd(at: clip.scrollPosition.y),
       !inspectorReader.holdsPosition,
-      let host, let snapshot = host.snapshot, !snapshot.inert(nodeId)
+      let host, let snapshot = host.snapshot, !snapshot.inert(nodeId),
+      rows > 0 || (listRowCount == 0 && snapshot.role(nodeId) == .list)
     else { return nil }
 
     // Prefer the first visible label near the horizontal centre. A nested scroll
@@ -39,7 +40,10 @@ extension SceneScrollView: MacResizeReader {
       let value = words(text), !value.isEmpty
     else { return nil }
     let point = text.convert(CGPoint(x: port.midX, y: port.minY), from: clip)
-    let line = text.readingLine(at: point)
+    let line: () -> CGFloat? =
+      rows == 0
+      ? { min(point.y, max(0, text.bounds.height - clip.scrollPixel)) }
+      : text.readingLine(at: point)
     func position() -> CGFloat? {
       guard let y = line() else { return nil }
       return text.convert(CGPoint(x: 0, y: y), to: clip).y - clip.bounds.minY

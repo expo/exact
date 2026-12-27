@@ -289,6 +289,28 @@ fn ios_and_macos_open_a_document_at_a_place_and_report_the_next() {
 }
 
 #[test]
+fn apple_readers_size_local_documents_with_scripts_off() {
+    let source = br#"component App
+  view
+    scroll height="100%"
+      iframe src="data:text/html,<p>Message</p>" sandbox="" width="100%" frame-sizing="content-height" max-height=240
+      iframe "/chapter.html" sandbox="" frame-sizing="auto"
+"#;
+    let files: Files = &[
+        ("app.contract", source),
+        ("chapter.html", b"<p>Chapter</p>"),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    for host in ["ios", "macos"] {
+        let (out, _) = run(&format!("exact check {host} --strict"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn frame_sizing_names_the_targets_that_take_it() {
     let source = r#"component App:
   state count = 0
@@ -318,10 +340,12 @@ fn frame_sizing_names_the_targets_that_take_it() {
         let mut lines = Vec::new();
         for error in &out.findings {
             if error.message.contains("`frame-sizing`") {
-                assert!(error
+                assert!(error.message.contains(
+                    "The web and Android accept it, as do iOS and macOS for local documents."
+                ));
+                let own = error
                     .message
-                    .contains("Omit `frame-sizing` or target web or Android."));
-                let own = error.message.contains("a document of the app");
+                    .contains("Omit `frame-sizing`. Without `height`, a document of the app");
                 assert!(own, "{host}");
                 assert_eq!(error.actual.as_deref(), Some("[lower-attr-tag]"));
                 let range = error.range.as_ref().unwrap();
@@ -329,7 +353,11 @@ fn frame_sizing_names_the_targets_that_take_it() {
                 lines.push(range.line);
             }
         }
-        let refused: &[usize] = if host == "android" { &[] } else { &[7, 8] };
+        let refused: &[usize] = if matches!(host, "windows" | "linux") {
+            &[7, 8]
+        } else {
+            &[]
+        };
         assert_eq!(lines, refused, "{host} {:?}", out.findings);
         let backdrop = |e: &exact_diag::Diagnostic| e.message.contains("::backdrop");
         let paints = matches!(host, "android" | "linux");

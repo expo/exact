@@ -107,7 +107,7 @@ component App:
         ("android", &format!("{source} atomFaces=faces"), true),
         ("android", &field, true),
         ("android", &markdown, false),
-        ("android", &nested, false),
+        ("android", &nested, true),
         ("ios", &nested, true),
         ("web", &field, true),
         ("web", source, true),
@@ -358,13 +358,14 @@ fn viewport_lookup_points_to_segments_and_current_syntax() {
 }
 
 #[test]
-fn a_part_of_a_file_belongs_to_a_video_without_controls() {
+fn a_part_of_a_file_plays_without_controls() {
     let player = |line: &str| {
         contract::compile(&format!(
             "component App:\n  state t = 2.5\n  view:\n    column:\n      {line}\n"
         ))
     };
     for line in [
+        "audio \"clip.mp3\" startTime=t endTime=5",
         "video \"clip.mp4\" startTime=2.5 endTime=5",
         "video \"clip.mp4\" startTime=t endTime=1 controls=false",
         "video \"clip.mp4\" endTime=t",
@@ -373,11 +374,6 @@ fn a_part_of_a_file_belongs_to_a_video_without_controls() {
         assert!(player(line).is_ok(), "{line}");
     }
     for (line, id, words) in [
-        (
-            "audio \"clip.mp3\" startTime=1",
-            "lower-attr-tag",
-            "`startTime` belongs to `video`",
-        ),
         (
             "text \"clip\" endTime=1",
             "lower-attr-tag",

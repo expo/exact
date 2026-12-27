@@ -470,6 +470,8 @@ fn seeded_backdrop_can_cover_the_whole_window_and_preserves_premultiplied_focus(
         width: 1,
         height: 1,
         pixels: vec![0x8040_6070],
+        #[cfg(feature = "drawn-tiles")]
+        drawn: Default::default(),
     };
     assert_eq!(tile.scaled(2).pixels, [0x8040_6070; 4]);
 }

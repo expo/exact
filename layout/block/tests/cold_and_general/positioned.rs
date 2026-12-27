@@ -1,4 +1,5 @@
 //! Absolutely positioned boxes against Chromium's.
+use super::implicit_column::assert_cold_with_flex;
 use super::*;
 
 /// Content that reaches into the scrollport can be scrolled to, though its box ends before
@@ -312,6 +313,106 @@ fn automatic_margins_centre_an_absolute_box_between_its_insets() {
                 [0., 0., 200., 100.],
             ],
         );
+    }
+}
+
+/// A centred dialog: a keyword for the height is the height of the content, also where that is more
+/// than the room between the insets. The boxes are those of Chromium and Firefox.
+#[test]
+fn an_absolute_box_with_a_height_keyword_is_as_high_as_its_content() {
+    use LengthValue::{Auto, Keyword, Percent};
+    use SizeKeyword::{FitContent, MaxContent, MinContent};
+    let dialog = |inset: [LengthValue; 4], limits: [LengthValue; 2]| BoxStyle {
+        position: Position::Absolute,
+        inset,
+        margin: [Auto; 4],
+        size: [px(100.), Keyword(FitContent)],
+        min_size: [Auto, limits[0]],
+        max_size: [Auto, limits[1]],
+        ..style(Display::Block)
+    };
+    let page = |display, height, dialog: &BoxStyle, content| {
+        let mut around = style(display);
+        around.position = Position::Relative;
+        around.size = [px(300.), height];
+        let mut inner = style(Display::Block);
+        (inner.size[1], inner.flex_shrink) = (content, 0.);
+        node(
+            around,
+            vec![node(dialog.clone(), vec![node(inner, vec![])])],
+        )
+    };
+    let (zero, none) = ([px(0.); 4], [Auto; 2]);
+    let from = |top, bottom| [top, px(0.), bottom, px(0.)];
+    let cases = [
+        (zero, none, px(60.), [70., 60.], 60.),
+        (zero, none, px(260.), [-30., 260.], 260.),
+        (zero, [Auto, px(80.)], px(120.), [60., 80.], 120.),
+        (zero, [Auto, Percent(0.5)], px(120.), [50., 100.], 120.),
+        (zero, [px(90.), Auto], px(60.), [55., 90.], 60.),
+        (zero, [Auto, Keyword(MinContent)], px(60.), [70., 60.], 60.),
+        (zero, [Keyword(MaxContent), Auto], px(60.), [70., 60.], 60.),
+        (zero, none, Percent(0.5), [100., 0.], 0.),
+        (from(px(30.), px(30.)), none, px(160.), [20., 160.], 160.),
+        (from(Auto, px(0.)), none, px(60.), [140., 60.], 60.),
+        (from(px(10.), Auto), none, px(60.), [10., 60.], 60.),
+        (from(Auto, Auto), none, px(60.), [0., 60.], 60.),
+    ];
+    let displays = [Display::Block, Display::Flex, Display::Grid];
+    let of = |own, style: BoxStyle| BoxStyle {
+        display: own,
+        flex_direction: FlexDirection::Column,
+        ..style
+    };
+    for (inset, limits, content, [top, height], inner) in cases {
+        for keyword in [FitContent, MaxContent, MinContent] {
+            for (own, parent) in displays.into_iter().flat_map(|d| displays.map(|p| (d, p))) {
+                let mut style = of(own, dialog(inset, limits));
+                style.size[1] = Keyword(keyword);
+                assert_boxes(
+                    page(parent, px(200.), &style, content),
+                    &[
+                        [0., 0., 300., 200.],
+                        [100., top, 100., height],
+                        [0., 0., 100., inner],
+                    ],
+                );
+            }
+        }
+    }
+    for (own, parent) in displays.into_iter().flat_map(|d| displays.map(|p| (d, p))) {
+        let style = of(own, dialog(zero, [Auto, px(80.)]));
+        let root = || page(parent, px(200.), &style, px(60.));
+        // The general solver lays out every grid around an absolute box.
+        if parent != Display::Grid {
+            assert_cold_with_flex(&root());
+        }
+        let edited = |content| page(parent, px(200.), &style, content).2[0].2[0].0.clone();
+        assert_edit(root(), &[0, 0], edited(px(70.)));
+        assert_edit(root(), &[0, 0], edited(px(120.)));
+        assert_edit(root(), &[], page(parent, px(90.), &style, px(60.)).0);
+        assert_edit(root(), &[0], of(own, dialog(zero, [px(90.), Auto])));
+    }
+}
+
+/// A keyword for the maximum is the height of the content, which an empty box has none of. The boxes
+/// are Chromium's; Firefox takes such a maximum for none.
+#[test]
+fn a_keyword_maximum_leaves_an_empty_absolute_box_no_height() {
+    use SizeKeyword::{FitContent, MaxContent, MinContent};
+    for keyword in [FitContent, MaxContent, MinContent] {
+        for display in [Display::Block, Display::Flex, Display::Grid] {
+            let mut around = style(display);
+            (around.position, around.size) = (Position::Relative, [px(300.), px(200.)]);
+            let mut empty = style(Display::Block);
+            (empty.position, empty.inset) = (Position::Absolute, [px(0.); 4]);
+            empty.size = [px(100.), px(40.)];
+            empty.max_size[1] = LengthValue::Keyword(keyword);
+            assert_boxes(
+                node(around, vec![node(empty, vec![])]),
+                &[[0., 0., 300., 200.], [0., 0., 100., 0.]],
+            );
+        }
     }
 }
 
