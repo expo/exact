@@ -30,7 +30,9 @@ final class SceneImageView: UIImageView {
   }
   #if CANONICAL
     /// The renderer resamples the whole picture, which `fit: none` in a large box keeps.
-    private static let whole: (fit: UInt32, box: CGSize) = (4, CGSize(width: 1 << 16, height: 1 << 16))
+    private static let whole: (fit: UInt32, box: CGSize) = (
+      4, CGSize(width: 1 << 16, height: 1 << 16)
+    )
     /// What the renderer draws in place of this view, by the name that the scene gives it.
     var canonicalPicture: (source: String, image: CGImage)? {
       guard kind != 2, authoredTint == nil, let image = displayedImage,
