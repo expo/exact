@@ -114,6 +114,31 @@ pub fn signature_parts(f: Stdlib) -> (String, Vec<String>) {
     (out, params)
 }
 
+/// A compiler intrinsic's call as the grammar writes it (`some(expr)`), and its
+/// arguments.
+pub fn intrinsic_parts(name: &str) -> Option<(String, Vec<String>)> {
+    let rows = rows();
+    let (_, row) = rows
+        .iter()
+        .find(|(names, _)| names.iter().any(|n| n == name))?;
+    let call = row
+        .call
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|span| span.split('(').next() == Some(name))?;
+    let inner = call
+        .strip_prefix(name)?
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    let params = inner
+        .split(',')
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .collect();
+    Some((call.to_owned(), params))
+}
+
 /// A roster type as an author writes it: the table's `list<T>` is `T[]`.
 fn written(ty: &str) -> String {
     match ty.strip_prefix("list<").and_then(|t| t.strip_suffix('>')) {
@@ -230,6 +255,23 @@ mod tests {
             signature(time),
             r#"formatTime(number, number | string, "short" | "2-digit") -> string"#
         );
+    }
+
+    #[test]
+    fn every_intrinsic_has_a_call_to_show() {
+        let intrinsics = functions().into_iter().filter(|f| f.signature.is_none());
+        for f in intrinsics {
+            let (call, params) = intrinsic_parts(&f.name).expect(&f.name);
+            assert!(params.iter().all(|p| call.contains(p.as_str())), "{call}");
+        }
+        assert_eq!(
+            intrinsic_parts("path").unwrap(),
+            (
+                "path(\"route\", args…)".into(),
+                vec!["\"route\"".into(), "args…".into()]
+            )
+        );
+        assert_eq!(intrinsic_parts("missing"), None);
     }
 
     #[test]

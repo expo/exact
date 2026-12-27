@@ -45,6 +45,33 @@ fn an_edit_sent_during_the_work_overtakes_checks_and_replies() {
 }
 
 #[test]
+fn an_unsaved_design_in_another_folder_belongs_to_the_app_that_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let (folder, shared) = (dir.join("app"), dir.join("shared"));
+    for path in [&folder, &shared] {
+        std::fs::create_dir(path).unwrap();
+    }
+    std::fs::write(
+        folder.join("app.json"),
+        r#"{"forma":"../shared/app.forma"}"#,
+    )
+    .unwrap();
+    let (app, design) = (folder.join("app.contract"), shared.join("app.forma"));
+    let mut server = Server::default();
+    let mut queue = Queue::new();
+    let (_tx, rx) = mpsc::sync_channel(8);
+    let opened = message("didOpen", &design, 1, "forma palette\n");
+    queue.push_back(Ok(opened.clone()));
+    assert!(server.overtaken(&app, &mut queue, &rx));
+
+    // A diagnostic may name the design from the app's folder.
+    server.edit(&opened).unwrap();
+    let found = server.reported_file(&app, &dir, "../shared/app.forma");
+    assert_eq!(found, Some(design));
+}
+
+#[test]
 fn an_unsaved_app_overtakes_a_standalone_check() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().canonicalize().unwrap();

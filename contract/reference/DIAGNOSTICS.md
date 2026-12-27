@@ -10668,6 +10668,10 @@ Source secret `…` needs a valid `secret.keep …` grant or the name in app.jso
 the plan names app …, but app.json names …
 ```
 
+### `app-json`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `app-manifest`
 
 ```text
@@ -10976,6 +10980,10 @@ This target does not read event_streams. Remove the declaration and read a separ
 ```text
 `…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web.
 ```
+
+### `ios-driving`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `ios-image-data-url`
 

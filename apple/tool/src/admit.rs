@@ -1311,10 +1311,8 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),
                                 "Replace `p` with `text` and keep its contents.",
                             );
-                        } else if let Role::Listbox
-                        | Role::Tree
+                        } else if let Role::Tree
                         | Role::Treeitem
-                        | Role::Grid
                         | Role::Treegrid
                         | Role::Row
                         | Role::Gridcell = role

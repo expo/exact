@@ -3404,7 +3404,7 @@ If a widget draws text, add the distance from its top to the baseline of its
 first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
 Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
 macOS. A row with `align-items="baseline"` then lines that text up with the text
-beside the widget. [The recipe](https://github.com/expo/exact/blob/main/contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+beside the widget. [The recipe](../contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
 shows how to measure it.
 
 - The baseline must lie between 0 and the height. Otherwise the call throws an
