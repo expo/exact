@@ -244,6 +244,7 @@ fn an_apk_without_delivery_json_holds_nothing_of_updates() {
         manifest: None,
         package: "com.example".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

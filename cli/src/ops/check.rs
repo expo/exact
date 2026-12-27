@@ -787,8 +787,10 @@ fn check_report(
                     findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                 }
             }
-            let world = manifest.json.pointer("/worlds/world").is_some();
-            match exact_android_tool::minimum_sdk(&manifest.json, world) {
+            let surfaces = manifest.json["surfaces"].as_object();
+            let draws = manifest.json.pointer("/worlds/world").is_some()
+                || surfaces.is_some_and(|rows| !rows.is_empty());
+            match exact_android_tool::minimum_sdk(&manifest.json, draws) {
                 // Packaging checks these alongside the libraries produced by Gradle.
                 Ok(api) if request.verb == "check" || request.flags.get("plan") == Some(&true) => {
                     if let Err(message) = exact_android_tool::check_manifests(&plan, app_dir, api) {

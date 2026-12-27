@@ -1,0 +1,297 @@
+package exact.android
+
+import android.app.Activity
+import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.SurfaceView
+import android.widget.FrameLayout
+import dev.exact.shell.ExactAppSurface
+import dev.exact.shell.ExactWorldSurface
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** A mounted canvas that names a surface. */
+internal class ShownSurface(val node: Int, val generation: Int, val name: String, val args: ByteArray) {
+    fun isSame(other: ShownSurface): Boolean = node == other.node && generation == other.generation
+
+    companion object {
+        fun read(rows: ByteArray): List<ShownSurface> {
+            val buffer = ByteBuffer.wrap(rows).order(ByteOrder.LITTLE_ENDIAN)
+            fun field() = ByteArray(buffer.int).also(buffer::get)
+            val shown = ArrayList<ShownSurface>()
+            while (buffer.hasRemaining()) {
+                shown.add(ShownSurface(buffer.int, buffer.int, String(field(), Charsets.UTF_8), field()))
+            }
+            return shown
+        }
+    }
+}
+
+/**
+ * The host of an app whose own Rust types draw its canvases (LLP 1009), in place of the one that
+ * holds a game. It shows one surface at a time, in a view that fills the window behind the page.
+ */
+internal class ExactWorldHost {
+    private class Mounted(val row: ShownSurface) {
+        lateinit var surface: ExactAppSurface
+        lateinit var view: SurfaceView
+
+        /** Read and written on the owner thread. */
+        val report = SurfaceReport(row)
+    }
+
+    /** Set on the main thread and read on both. */
+    @Volatile private lateinit var activity: ExactActivity
+    private lateinit var root: FrameLayout
+    private lateinit var page: ExactCanvasView
+    private lateinit var record: (String, String) -> Unit
+    private var rows: List<ShownSurface> = emptyList()
+    @Volatile private var mounted: Mounted? = null
+    private var started = false
+    private var resumed = false
+    private var focused = false
+    private var destroyed = false
+    private val refuse = Runnable { refuseOthers() }
+
+    /** The canvases that another surface keeps out. Read and written on the owner thread. */
+    private var waiting: List<SurfaceReport> = emptyList()
+
+    fun attach(
+        activity: Activity,
+        rootLayout: FrameLayout,
+        canvasView: ExactCanvasView,
+        onRecord: (String, String) -> Unit,
+        @Suppress("UNUSED_PARAMETER") onWake: () -> Unit = {},
+    ) {
+        root = rootLayout
+        record = onRecord
+        page = canvasView
+        this.activity = activity as ExactActivity
+        // The owner thread starts the page before the activity has its views.
+        activity.owner.execute { activity.sessionHandle.takeIf { it != 0L }?.let(::turned) }
+    }
+
+    fun latestRecord(): String? = null
+
+    /** What the page shows and sends, after each turn on the owner thread. */
+    fun turned(session: Long) {
+        if (!::activity.isInitialized) return
+        SurfaceNative.takeShown(session)?.let { bytes ->
+            val shown = ShownSurface.read(bytes)
+            activity.postOwnerResult { show(shown) }
+        }
+        while (true) {
+            val message = Native.takeSurfaceMessage(session) ?: break
+            if (message.size != 2) {
+                Log.e("Exact", "Expected a surface name and message from the session.")
+                continue
+            }
+            val (name, text) = message
+            activity.postOwnerResult { post(name, text) }
+        }
+        // The scene that this turn gave can have the canvas of a text that waits.
+        if (waiting.any { it.waits }) activity.owner.execute { waiting.forEach(::hear) }
+        val current = mounted ?: return
+        if (current.report.waits) activity.owner.execute { hear(current.report) }
+    }
+
+    private fun show(shown: List<ShownSurface>) {
+        if (destroyed) return
+        val changed = rows.size != shown.size || rows.indices.any { !rows[it].isSame(shown[it]) }
+        rows = shown
+        val current = mounted
+        val row = current?.let { shown.find(it.row::isSame) }
+        if (current != null && row != null) {
+            current.surface.setArgs(row.args)
+        } else {
+            unmount()
+            shown.firstOrNull()?.let(::mount)
+        }
+        // A page that leaves keeps its canvas until the next page covers it.
+        if (!changed) return
+        root.removeCallbacks(refuse)
+        if (shown.size > 1) {
+            val first = mounted?.row
+            activity.owner.execute {
+                waiting = waiting.filter { report ->
+                    shown.any(report.row::isSame) && first?.isSame(report.row) != true
+                }
+            }
+            root.postDelayed(refuse, REFUSE_AFTER_MS)
+        } else {
+            activity.owner.execute { waiting = emptyList() }
+        }
+    }
+
+    private fun mount(row: ShownSurface) {
+        val next = Mounted(row)
+        val hear = Runnable { activity.owner.execute { if (mounted === next) hear(next.report) } }
+        val listener = object : ExactWorldSurface.Listener {
+            // The surface has shown its first picture.
+            override fun onReady() {
+                if (mounted === next) page.isOverSurface = true
+            }
+
+            override fun onFailure(message: String) {
+                if (mounted !== next) return
+                page.isOverSurface = false
+                activity.owner.execute {
+                    next.report.failure = message
+                    hear(next.report)
+                }
+            }
+
+            override fun onRecord(json: String) {
+                if (mounted === next) record(row.name, json)
+            }
+        }
+        next.report.take = { next.surface.takeMessage() }
+        next.surface = ExactAppSurface(activity, row.name, listener, hear)
+        next.surface.setArgs(row.args)
+        next.view = next.surface.attachTo(root)
+        mounted = next
+        hear.run()
+        if (EXACT_NATIVE_VIEWS_ENABLED) next.view.z = BELOW_NATIVE_VIEWS
+        next.view.requestApplyInsets()
+        if (started) next.surface.onStart()
+        if (resumed) next.surface.onResume()
+        next.surface.onWindowFocusChanged(focused)
+    }
+
+    private fun unmount() {
+        val last = mounted ?: return
+        mounted = null
+        page.isOverSurface = false
+        last.surface.onDestroy()
+        root.removeView(last.view)
+    }
+
+    private fun refuseOthers() {
+        val current = mounted ?: return
+        val others = rows.filterNot(current.row::isSame)
+        activity.owner.execute {
+            waiting = others.map { row ->
+                waiting.find { it.row.isSame(row) } ?: SurfaceReport(row).apply {
+                    failure = "One app surface can be mounted at a time. Remove \"${current.row.name}\" before showing \"${row.name}\"."
+                    Log.e("Exact", "surface ${row.name}: $failure")
+                }
+            }
+            waiting.forEach(::hear)
+        }
+    }
+
+    /** Gives the page each text of `report` in turn, on the owner thread. */
+    private fun hear(report: SurfaceReport) {
+        val session = activity.sessionHandle
+        if (session == 0L) return
+        val gave = report.give { failed, text ->
+            val row = report.row
+            SurfaceNative.report(session, row.node, row.generation, failed, text, activity.nowMs())
+        }
+        if (gave) activity.drainOwner()
+    }
+
+    private fun post(name: String, text: String) {
+        val current = mounted?.takeIf { it.row.name == name }
+        val why = when (current?.surface?.postMessage(text)) {
+            ExactWorldSurface.POST_ACCEPTED -> return
+            ExactWorldSurface.POST_FULL -> "its earlier messages wait"
+            ExactWorldSurface.POST_OVERSIZED -> "it is too long"
+            else -> "the surface is not mounted"
+        }
+        Log.w("Exact", "a message for surface $name was dropped: $why")
+    }
+
+    fun onStart() {
+        started = true
+        mounted?.surface?.onStart()
+    }
+
+    fun onStop() {
+        started = false
+        mounted?.surface?.onStop()
+    }
+
+    fun onPause() {
+        resumed = false
+        mounted?.surface?.onPause()
+    }
+
+    fun onResume() {
+        resumed = true
+        mounted?.surface?.onResume()
+    }
+
+    fun onDestroy() {
+        destroyed = true
+        if (::root.isInitialized) root.removeCallbacks(refuse)
+        unmount()
+    }
+
+    fun onWindowFocusChanged(hasFocus: Boolean) {
+        focused = hasFocus
+        mounted?.surface?.onWindowFocusChanged(hasFocus)
+    }
+
+    fun onTrimMemory(level: Int) {
+        mounted?.surface?.onTrimMemory(level)
+    }
+
+    // The page keeps the keys and the pointer.
+    fun dispatchKeyEvent(@Suppress("UNUSED_PARAMETER") event: KeyEvent): Boolean = false
+
+    fun dispatchGenericMotionEvent(@Suppress("UNUSED_PARAMETER") event: MotionEvent): Boolean = false
+
+    companion object {
+        private const val BELOW_NATIVE_VIEWS = -1_000_000f
+        private const val REFUSE_AFTER_MS = 1_000L
+    }
+}
+
+/** The texts of one canvas that the page has yet to hear: its messages, then why it failed. */
+internal class SurfaceReport(val row: ShownSurface) {
+    var take: () -> String? = { null }
+    var failure: String? = null
+    private var held: String? = null
+    private var failed = false
+
+    /** Whether the page did not have the canvas for a text. */
+    var waits = false
+        private set
+
+    /** Calls `page` with each text until it takes one no more. Answers whether it took any. */
+    fun give(page: (failed: Boolean, text: String) -> Boolean): Boolean {
+        var gave = false
+        while (true) {
+            val text = held ?: take()
+            val why = if (text == null && !failed) failure else null
+            val next = text ?: why
+            if (next == null) {
+                waits = false
+                return gave
+            }
+            if (!page(why != null, next)) {
+                held = text
+                waits = true
+                return gave
+            }
+            held = null
+            failed = failed || why != null
+            gave = true
+        }
+    }
+}
+
+/** The activity asks this queue after each turn. A game's one keeps the page's messages here. */
+internal class ExactWorldPostQueue {
+    fun isNotEmpty(): Boolean = false
+
+    fun clearRetryScheduled() {}
+
+    fun drainOnOwner(
+        sessionHandle: Long,
+        worldHost: ExactWorldHost,
+        @Suppress("UNUSED_PARAMETER") scheduleRetry: () -> Unit,
+    ) = worldHost.turned(sessionHandle)
+}

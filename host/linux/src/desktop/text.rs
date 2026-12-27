@@ -24,7 +24,8 @@ pub(super) fn runs(
     node: u32,
     title: &mut String,
 ) -> Vec<Run> {
-    let hover = native::hover::ink_owner(scene, node);
+    let owners = |id| native::hover::ink_owners(scene, companion, id);
+    let own = owners(node);
     let mut runs = Vec::new();
     let mut first = Some((node, palette));
     let mut stack = Vec::new();
@@ -47,7 +48,7 @@ pub(super) fn runs(
         }
         exact_core_plan::presentation::append_caption(title, raw, m.white_space);
         // A run that changes with the whole text takes its colour from the widget.
-        let follows = hover.is_some() && native::hover::ink_owner(scene, id) == hover;
+        let follows = own != [None; 3] && owners(id) == own;
         runs.push(from_meta(
             m,
             title.len() as u32,
