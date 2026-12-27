@@ -1037,6 +1037,11 @@ dismissal finishes even when no further scene arrives. Exercise the same
 return without any sheet routes in `mail::fullscreen_dialog_on_main`.
 A queued dismissal callback must leave focus alone after retirement.
 
+An AppKit sheet keeps the system’s dimming. Only the panel preview draws
+`::backdrop` over the document. It follows the open dialog’s appearance and
+places the popover material under its tint for a positive blur, unless
+Reduce Transparency is on. See `mail::dialog::dialog_backdrop`.
+
 An AppKit dialog sheet uses the first height in `navigationDetent`.
 Limit it to the smaller of the presenting view’s height and the window’s
 content layout height so a covering view leaves room for the title bar.

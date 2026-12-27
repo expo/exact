@@ -1117,6 +1117,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     paint: snapshot.row(id, .paint), inks: inks)
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
+  glyphView.paragraphId = id
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";

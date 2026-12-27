@@ -253,6 +253,25 @@ fn unmeasured_publication_compresses_nothing() {
 }
 
 #[test]
+fn a_site_goes_into_an_empty_folder_and_into_no_other() {
+    use super::{publish_with_measure, Measure};
+    let output = tempfile::tempdir().unwrap();
+    let publish = |name: &str| {
+        let files = [("index.html".into(), b"<html></html>".to_vec())];
+        publish_with_measure(&output.path().join(name), files.into(), Measure::RawOnly)
+    };
+    for name in ["empty", "used"] {
+        std::fs::create_dir(output.path().join(name)).unwrap();
+    }
+    std::fs::write(output.path().join("used/notes.txt"), "keep").unwrap();
+    publish("empty").unwrap();
+    assert!(output.path().join("empty/index.html").exists());
+    let error = publish("used").unwrap_err();
+    assert!(error.message.contains("cannot erase unrelated files"));
+    assert!(output.path().join("used/notes.txt").exists());
+}
+
+#[test]
 fn parallel_measure_matches_sequential() {
     use super::{brotli_bytes, measure_brotli_parallel};
     let payloads: Vec<(String, Vec<u8>)> = (0..12)

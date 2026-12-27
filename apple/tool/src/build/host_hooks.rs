@@ -409,6 +409,25 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            if self.apple_backdrop {
+                out.push_str(include_str!("../../../backdrop/DialogBackdrop.swift"));
+                out.push_str("@MainActor private func dialogStyle(_ snapshot: Snapshot, _ dialog: UInt32) -> UIUserInterfaceStyle {\n");
+                if self.colour_scopes {
+                    out.push_str(
+                        "  var at = Int64(dialog)
+  while let node = UInt32(exactly: at) {
+    if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope),
+      let scheme = SceneScopeScheme(rawValue: scope.scheme), scheme != .inherit
+    {
+      return scheme == .dark ? .dark : .light
+    }
+    at = snapshot.parent(node)
+  }
+",
+                    );
+                }
+                out.push_str("  return .unspecified\n}\n");
+            }
             if self.alert_default {
                 out.push_str(include_str!("../../../controls/AlertReturn.swift"));
             }

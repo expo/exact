@@ -57,8 +57,8 @@ fn adds_up(tree: &dyn LayoutTree, node: NodeKey, levels: u8) -> bool {
 }
 
 /// The border-box height that the content of a column gives it, from its layout `id` at a
-/// given height, below its minimum too. `None` where items may have shrunk. The column
-/// [`adds_up`].
+/// given height, below its minimum too, though not below its padding and border. `None` where
+/// items may have shrunk. The column [`adds_up`].
 fn content_height(tree: &dyn LayoutTree, arena: &FragmentArena, id: FragmentId) -> Option<U> {
     let calc = tree.calc_table();
     arena.with(id, |f| {
@@ -101,7 +101,7 @@ fn content_height(tree: &dyn LayoutTree, arena: &FragmentArena, id: FragmentId) 
         if shrinks && sum >= i64::from(f.size.height.raw()) {
             return None;
         }
-        Some(LayoutSum::from_raw(sum).saturate_to_unit())
+        Some(LayoutSum::from_raw(sum).saturate_to_unit().max(vertical(f)))
     })
 }
 

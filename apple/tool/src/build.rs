@@ -113,7 +113,7 @@ pub use origin_product::{
     origin_session_links,
 };
 mod app_bytecode;
-pub use app_bytecode::{admit_kept, app_secrets, check_secret_owner, keeps_secrets};
+pub use app_bytecode::admit_kept;
 
 pub mod actor;
 
@@ -141,6 +141,8 @@ pub mod prebuilt;
 mod publication;
 pub mod reader;
 mod scene_headers;
+mod secrets;
+pub use secrets::{app_secrets, check_secret_owner, keeps_secrets};
 mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
