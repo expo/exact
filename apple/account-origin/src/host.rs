@@ -602,16 +602,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             return Err(Unopened::Retired);
         }
         let door = self.door.as_mut().ok_or(Unopened::Retired)?;
-        let mut target = url::Url::parse(&request.url)
-            .map_err(|_| Unopened::Refused("Invalid stream address".into()))?;
-        let scheme = match target.scheme() {
-            "ws" | "http" => "http",
-            "wss" | "https" => "https",
-            _ => return Err(Unopened::Refused("Invalid stream scheme".into())),
-        };
-        target
-            .set_scheme(scheme)
-            .map_err(|_| Unopened::Refused("Invalid stream scheme".into()))?;
+        let target = grant_url(&request.url)?;
         door.open_window_stream(
             door.generation(),
             |door| W::shown(door, &self.shown, mount),
@@ -819,3 +810,32 @@ fn off_main(work: impl FnOnce() + Send + 'static) {
 #[cfg(test)]
 #[path = "windows_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(feature = "account-streams")]
+fn grant_url(address: &str) -> Result<url::Url, exact_auth_door::Unopened> {
+    use exact_auth_door::Unopened;
+    let mut target =
+        url::Url::parse(address).map_err(|_| Unopened::Refused("Invalid stream address".into()))?;
+    let scheme = match target.scheme() {
+        "ws" | "http" => "http",
+        "wss" | "https" => "https",
+        _ => return Err(Unopened::Refused("Invalid stream scheme".into())),
+    };
+    target
+        .set_scheme(scheme)
+        .map_err(|_| Unopened::Refused("Invalid stream scheme".into()))?;
+
+    Ok(target)
+}
+
+#[cfg(all(test, feature = "account-streams"))]
+#[test]
+fn sockets_use_the_corresponding_http_grant() {
+    for (socket, fetch) in [
+        ("ws://127.0.0.1:8080/a", "http://127.0.0.1:8080/a"),
+        ("wss://feed.example:8443/b", "https://feed.example:8443/b"),
+    ] {
+        assert_eq!(grant_url(socket).unwrap().as_str(), fetch);
+    }
+    assert!(grant_url("file:///feed").is_err());
+}

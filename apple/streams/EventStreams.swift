@@ -128,7 +128,7 @@ final class EventStreams: NSObject {
 
   func end(_ id: UInt64, _ kind: StreamInput, _ text: String = "") {
     drop(id)
-    send(id, kind, 0, Data(text.utf8))
+    finishStream(self, id, kind, text)
   }
 
   /// The engine answers through `poll`, which waits for the input already in the queue.
@@ -145,7 +145,7 @@ final class EventStreams: NSObject {
   }
 }
 
-private final class EventStream: NSObject, StreamConnection, URLSessionDataDelegate {
+final class EventStream: NSObject, StreamConnection, URLSessionDataDelegate {
   private weak var owner: EventStreams?
   private let id: UInt64, idle: Duration
   private var task: URLSessionDataTask?

@@ -1368,3 +1368,62 @@ fn an_account_origin_carries_each_stream_format() {
         );
     }
 }
+
+#[test]
+fn account_archive_folders_distinguish_stream_rows_on_both_hosts() {
+    let app = account_app(true);
+    let dir = app.path();
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &dir.join("app.contract"),
+        origin::Target::Standalone(dir, false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut origin = origin.unwrap();
+    let mut folders = |rows: &str| {
+        origin.account_streams = rows.into();
+        let archive =
+            origin_product::account_archive("rust", origin.archive, &origin, &Default::default());
+        let (_, args) = delivery::archive_command(
+            catalogue::target(true),
+            "account-origin",
+            Some(archive),
+            false,
+        )
+        .unwrap();
+        let at = args.iter().position(|s| s == "--target-dir").unwrap();
+        let ios = PathBuf::from(&args[at + 1]);
+        let plan = CoreArchivePlan {
+            piece: "account-origin".into(),
+            catalogue: "rust".into(),
+            event_streams: rows.into(),
+            ..Default::default()
+        };
+        let mac = origin_product::target_directory(
+            dir,
+            origin.archive.collection,
+            false,
+            &plan,
+            &origin_product::target_flags(&plan),
+        );
+        [ios, mac]
+    };
+    let choices = [
+        "",
+        "profile record - - 60000 0 0",
+        "profile record - - 60000 1 0",
+        "profile record - - 60000 0 socket",
+    ];
+    let paths = choices.map(&mut folders);
+    assert_eq!(paths, choices.map(folders));
+    let distinct = [0, 1].map(|host| {
+        paths
+            .iter()
+            .map(|pair| &pair[host])
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    });
+    assert_eq!(distinct, [choices.len(); 2], "{paths:?}");
+}

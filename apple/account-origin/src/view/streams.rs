@@ -116,6 +116,11 @@ entry!(exact_account_view_connect(v, id: u64, context: *mut c_void, connect: Con
 });
 
 entry!(exact_account_view_stream_input(v, id: u64, kind: u32, status: u16, bytes: *const u8, len: usize, now: f64) -> bool {
+    // A close, idle timeout, failure or refusal ends the reader before the next poll.
+    if matches!(kind, 2..=4 | 7) {
+        v.streams.live.remove(&id);
+        v.streams.pending.remove(&id);
+    }
     let Some(engine) = v.stream_engine() else {
         return false;
     };

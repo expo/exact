@@ -1,3 +1,5 @@
+import Foundation
+
 /// The account door keeps this connection until it stops or the login retires.
 private final class AccountStream {
   weak var owner: EventStreams?
@@ -15,10 +17,11 @@ func connectStream(
   _ owner: EventStreams, _ stream: any StreamConnection, _ id: UInt64, _ parts: [String]
 ) {
   guard let session = owner.sessionForStream else { return }
-  // A malformed address must fail before the door lends the credentials.
-  // The callback runs under its lease and cannot post back into the engine.
-  guard URL(string: parts[0]) != nil else {
-    owner.end(id, .failed, "The address is not a URL")
+  let schemes = stream is EventStream ? ["http", "https"] : ["ws", "wss"]
+  guard let url = URL(string: parts[0]), let scheme = url.scheme,
+    schemes.contains(scheme.lowercased())
+  else {
+    owner.end(id, .failed, "The reader cannot open this stream address")
     return
   }
   let attempt = Unmanaged.passRetained(AccountStream(owner, stream, id))
@@ -47,5 +50,13 @@ func connectStream(
     owner.end(id, .failed, "The account could not authorize the stream")
   } else {
     stream.cancel()
+  }
+}
+
+// Opening a task can fail under the account door's credential lease.
+// Return from the callback before posting the terminal input.
+func finishStream(_ owner: EventStreams, _ id: UInt64, _ kind: StreamInput, _ text: String) {
+  DispatchQueue.main.async { [weak owner] in
+    owner?.send(id, kind, 0, Data(text.utf8))
   }
 }

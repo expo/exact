@@ -537,7 +537,8 @@ fn compile_presented_app(
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
             .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
     }
-    let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
+    let (refusals, _) =
+        crate::admit::plan_refusals(&plan, app_dir, envelope.is_some(), account.is_some());
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
     let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
     used.map_err(BuildError::Admission)?;

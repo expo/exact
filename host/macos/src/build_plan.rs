@@ -45,8 +45,15 @@ pub fn record_signing_plan(
         None => (&plan, &map),
     };
     let origin = envelope.is_some();
-    crate::admit::check_build_plan(whole, app_dir, sites, origin, options.release)
-        .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
+    crate::admit::check_build_plan(
+        whole,
+        app_dir,
+        sites,
+        origin,
+        account.is_some(),
+        options.release,
+    )
+    .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
     admit_manifest(
         app_dir,
         &plan,

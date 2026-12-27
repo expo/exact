@@ -13,6 +13,7 @@ use support::{Origin, World};
 #[derive(Default)]
 struct Task {
     id: u64,
+    wait: u32,
     request: String,
     closed: bool,
 }
@@ -22,13 +23,14 @@ extern "C" fn start(
     kind: u32,
     id: u64,
     _: u32,
-    _: u32,
+    wait: u32,
     _: *const u8,
     _: usize,
 ) {
     if kind == 0 {
         unsafe {
             (*context.cast::<Task>()).id = id;
+            (*context.cast::<Task>()).wait = wait;
         }
     }
 }
@@ -79,26 +81,7 @@ fn follow_login(ndjson: bool) {
     } else {
         "text/event-stream"
     };
-    let source = format!(
-        r#"source changes() -> Profile:
-  url "{url}"
-  header "Authorization" "Bearer {{secret:auth.access_token}}"
-
-"#
-    );
-    let feed = r#"  resource feed = changes() when draftText != "" as shape Profile else empty(subject="")
-"#;
-    let world = World::new().with(
-        false,
-        &[
-            ("collection notes:", &source),
-            ("  resource wall =", feed),
-            (
-                "  action home:",
-                "  action record:\n    title = title + feed.subject\n",
-            ),
-        ],
-    );
+    let world = feed(&url);
     let mut host = world.launch(Startup::Active);
     let sign_in = |host: &mut support::Host, account: &str| {
         host.sign_in(account);
@@ -193,4 +176,108 @@ fn follow_login(ndjson: bool) {
         exact_account_view_free(old);
         exact_account_view_free(new);
     }
+}
+
+fn feed(url: &str) -> World {
+    let source = format!(
+        r#"source changes() -> Profile:
+  url "{url}"
+  header "Authorization" "Bearer {{secret:auth.access_token}}"
+
+"#
+    );
+    let feed = r#"  resource feed = changes() when draftText != "" as shape Profile else empty(subject="")
+"#;
+    World::new().with(
+        false,
+        &[
+            ("collection notes:", &source),
+            ("  resource wall =", feed),
+            (
+                "  action home:",
+                "  action record:\n    title = title + feed.subject\n",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn reconnect_uses_the_token_at_the_end_of_the_wait() {
+    use exact_secrets::LeasedBackend;
+    use std::sync::atomic::Ordering::SeqCst;
+
+    let world = feed("https://feed.example/events");
+    let mut host = world.launch(Startup::Active);
+    host.carrier.hold.store(true, SeqCst);
+    host.sign_in("acct-a");
+    host.engine()
+        .declare_event_streams("feed record - - 60000 1 0");
+    host.type_draft("listen");
+    let mut first = Task::default();
+    let view = open(&mut host.origin, &mut first);
+    assert_eq!(first.wait, 0);
+    assert!(!first.request.is_empty());
+    input(view, first.id, 2, "");
+    assert!(
+        first.closed,
+        "a clean close must release the task before polling"
+    );
+
+    let mut next = Task::default();
+    let context = std::ptr::from_mut(&mut next).cast();
+    unsafe {
+        exact_account_view_take_streams(view, context, Some(start));
+    }
+    assert_eq!(next.wait, 1000);
+    assert_ne!(next.id, first.id);
+    // While the reader waits, the held profile fetch gets a 401 and refreshes.
+    world.provider().expire_access();
+    host.carrier.release();
+    host.settle();
+    let tokens = host.carrier.bearers();
+    assert_ne!(tokens[0], tokens[1]);
+    assert!(first.request.contains(&tokens[0]));
+    let backend = world.backend();
+    let held = backend.lease().unwrap();
+    let attempt = || unsafe { exact_account_view_connect(view, next.id, context, connect) };
+    assert_eq!(attempt(), 1);
+    assert!(next.request.is_empty());
+    drop(held);
+    host.settle();
+    assert_eq!(attempt(), 0);
+    assert!(next.request.contains(&tokens[1]));
+    assert!(!next.request.contains(&tokens[0]));
+    input(view, next.id, 4, "dropped");
+    assert!(next.closed);
+    unsafe { exact_account_view_free(view) };
+}
+
+#[test]
+fn an_ungranted_header_is_refused_without_opening_the_connection() {
+    let world = feed("https://feed.example/events");
+    // Seed a launch record missing the manifest's grant.
+    let mut launch = world.launching();
+    launch.config.grants.clear();
+    let mut host = world.launch_with(Startup::Active, launch);
+    host.sign_in("acct-a");
+    host.engine()
+        .declare_event_streams("feed record - - 60000 0 0");
+    host.type_draft("listen");
+    let mut task = Task::default();
+    let context = std::ptr::from_mut(&mut task).cast();
+    unsafe {
+        let view = Origin::view(NonNull::from(&mut host.origin));
+        exact_account_view_take_streams(view, context, Some(start));
+        assert_ne!(task.id, 0);
+        assert_eq!(
+            exact_account_view_connect(view, task.id, context, connect),
+            2
+        );
+        assert_eq!(
+            exact_account_view_connect(view, task.id, context, connect),
+            3
+        );
+        exact_account_view_free(view);
+    }
+    assert!(task.request.is_empty() && !task.closed);
 }

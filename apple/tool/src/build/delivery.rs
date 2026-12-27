@@ -675,7 +675,9 @@ pub(super) fn archive_command(
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
     let catalogue = account.map_or("rust", |a| a.catalogue);
-    let name = format!("{catalogue}-{unit}{suffix}");
+    let streams = account.map_or("", |a| a.origin.account_streams.as_str());
+    let streams = super::streams::archive_suffix(streams);
+    let name = format!("{catalogue}-{unit}{suffix}{streams}");
     let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map(|target| PathBuf::from(target).join(&name))
         .or_else(|| {
