@@ -425,7 +425,7 @@ component App:
           option f.label value=f.id selected=f.active
 ```
 
-Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
+Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. On the web, a `select` without `value` or `bind` starts at its first enabled option and keeps what a person chooses, also when the action changes something else. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
 
 `exact check` refuses `select multiple` on every host but the web. There, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
 

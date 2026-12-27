@@ -1,0 +1,29 @@
+component App:
+  state seen = ""
+  state closed = false
+  state grades = ["again", "hard", "good"]
+  action see(value: string):
+    seen = `${seen}${value} `
+  action turn:
+    grades = ["good", "hard", "again"]
+  action drop:
+    grades = ["hard", "again"]
+  action close:
+    closed = !closed
+  view:
+    column:
+      select change=see disabled=closed aria-label="Grade" testId="flat":
+        for grade in grades key=grade:
+          option grade value=grade
+      select change=see aria-label="Note type" testId="grouped":
+        optgroup label="Installed":
+          option "Basic" value="basic"
+        optgroup label="Suggested":
+          option "Cloze" value="cloze"
+      select value="basic" change=see aria-label="Kept" testId="controlled":
+        option "Basic" value="basic"
+        option "Cloze" value="cloze"
+      text seen testId="seen"
+      button "Turn" press=turn testId="turn"
+      button "Close" press=close testId="close"
+      button "Drop" press=drop testId="drop"

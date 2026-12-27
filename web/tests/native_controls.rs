@@ -758,6 +758,10 @@ fn select_groups_publish_as_optgroup_elements() {
             include_str!("fixtures/select-group-default.contract"),
         ),
         (
+            "select-unbound",
+            include_str!("fixtures/select-unbound.contract"),
+        ),
+        (
             "select-group-heading",
             include_str!("fixtures/select-group-heading.contract"),
         ),

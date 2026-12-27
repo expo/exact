@@ -199,6 +199,33 @@ test('an option in a disabled group is no default choice', async () => {
     expect(await toggle()).toBe('basic');
   });
 });
+async function unboundChoices(e, send) {
+  const read = () => e(`['flat','grouped','controlled','seen'].map(id => (n => n.value ?? n.textContent)(document.querySelector('[data-testid=' + id + ']')))`);
+  const choose = async (id, prefix, value) => {
+    await e(`document.querySelector('[data-testid=${id}]').blur()`);
+    await selectByTyping(e, send, prefix, value, undefined, `[data-testid=${id}]`);
+    return read();
+  };
+  const press = async id => { await pointer(e, send, `[data-testid=${id}]`); return read(); };
+  return [
+    await read(), await choose('flat', 'g', 'good'), await choose('grouped', 'c', 'cloze'), await choose('controlled', 'c', 'cloze'),
+    await press('turn'), await press('close'), await press('close'), await press('drop'),
+  ];
+}
+const unboundRows = [
+  ['again', 'basic', 'basic', ''],
+  ['good', 'basic', 'basic', 'good '],
+  ['good', 'cloze', 'basic', 'good cloze '],
+  // The third select has a value, which its action leaves alone.
+  ...Array(4).fill(['good', 'cloze', 'basic', 'good cloze cloze ']),
+  ['hard', 'cloze', 'basic', 'good cloze cloze '],
+];
+test('a select without a value keeps a choice until its option leaves', async () => {
+  expect(await page('select-unbound', unboundChoices)).toEqual(unboundRows);
+});
+test('a select that goes back to its first option fails that check', async () => {
+  expect(await page('select-unbound', unboundChoices, s => once(s, 'n._picked||=', 'n._picked&&='))).not.toEqual(unboundRows);
+});
 test('a button renames and enables a group on a page with no other control', async () => {
   await page('select-group-heading', async (e, send) => {
     const group = () => e("(({label, disabled, ariaLabel}) => [label, disabled, ariaLabel])(document.querySelector('optgroup'))");
