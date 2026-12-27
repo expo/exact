@@ -189,7 +189,7 @@ struct Interactions {
 fn command_control(name: &str) -> bool {
     matches!(
         name,
-        "select" | "checkbox" | "switch" | "range" | "date" | "time" | "color"
+        "select" | "checkbox" | "switch" | "range" | "date" | "time"
     ) || (cfg!(feature = "commands") && name == "file")
 }
 
@@ -209,7 +209,11 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
-            Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
+            Some(Type) => {
+                collection_commands |= b
+                    .direct_text(plan)
+                    .is_some_and(|name| name == "color" || command_control(name))
+            }
             _ => {}
         }
     }

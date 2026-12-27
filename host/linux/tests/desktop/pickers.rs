@@ -396,6 +396,87 @@ fn seeded_picker_discards_unmapped_drafts_and_sends_the_visible_time_once() {
     parent.close();
 }
 
+fn tint(value: &str) -> Control {
+    let source = format!(
+        r#"component App:
+  view:
+    input type="color" value="{value}" aria-label="Tint"
+"#
+    );
+    let mut host =
+        Host::boot(contract::compile(&source).unwrap(), "/", (), (), (200, 100)).unwrap();
+    host.frame().unwrap();
+    controls(&host)
+        .into_iter()
+        .find(|c| c.kind == Kind::Color)
+        .unwrap()
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+#[allow(deprecated)]
+fn a_color_button_commits_the_displayed_color_if_the_field_value_differs() {
+    use gtk4::prelude::{ColorChooserExt, DialogExt};
+    for (value, expected) in [
+        ("", "#000000"),
+        ("red", "#000000"),
+        ("#FFF", "#000000"),
+        ("#3366AA", "#3366aa"),
+        ("#3366aa", "#3366aa"),
+    ] {
+        let control = tint(value);
+        let picker = control.picker.as_ref().unwrap();
+        assert_eq!(picker.value, value);
+        let (tx, rx) = mpsc::channel();
+        let field = forms::picker::Field::new(control.target, tx);
+        let parent = Window::new();
+        parent.set_child(Some(&field.button));
+        field.update(&control, picker);
+        parent.present();
+        let dialog = open(&field.button, &parent)
+            .downcast::<gtk4::ColorChooserDialog>()
+            .unwrap();
+        assert_eq!(dialog.rgba(), gtk4::gdk::RGBA::parse(expected).unwrap());
+        dialog.response(gtk4::ResponseType::Ok);
+        glib::MainContext::default().block_on(glib::timeout_future_with_priority(
+            glib::Priority::LOW,
+            Duration::ZERO,
+        ));
+        if value != expected {
+            assert!(
+                matches!(rx.try_recv(), Ok(Action::Pick(_, _, text)) if text == expected),
+                "{value:?}"
+            );
+        }
+        assert!(rx.try_recv().is_err());
+        parent.close();
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_color_button_retires_an_open_choice_on_an_app_write_or_close() {
+    let before = tint("#336699");
+    let after = tint("#00ff00");
+    let (tx, rx) = mpsc::channel();
+    let field = forms::picker::Field::new(before.target, tx);
+    let parent = Window::new();
+    parent.set_child(Some(&field.button));
+    field.update(&before, before.picker.as_ref().unwrap());
+    parent.present();
+    glib::MainContext::default().block_on(async {
+        let old = open(&field.button, &parent);
+        field.update(&after, after.picker.as_ref().unwrap());
+        glib::timeout_future_with_priority(glib::Priority::LOW, Duration::ZERO).await;
+        assert!(!old.is_visible());
+        let next = open(&field.button, &parent);
+        native::destroy(&parent).await;
+        glib::timeout_future_with_priority(glib::Priority::LOW, Duration::ZERO).await;
+        assert!(!next.is_visible());
+        assert!(rx.try_recv().is_err());
+    });
+}
+
 const ATTACH: &str = r#"component Attach:
   state log = "Waiting"
   state photos = false

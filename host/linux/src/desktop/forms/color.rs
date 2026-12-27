@@ -3,7 +3,7 @@ use super::*;
 use exact_core_engine::forms::Picker;
 use gtk4::{gdk::RGBA, gio};
 
-/// The colour of a value as HTML reads it: `#rrggbb`, and black for anything else.
+/// Read six hex digits in either case. An empty or malformed value shows black.
 fn color(value: &str) -> RGBA {
     let simple = value.len() == 7 && value.starts_with('#');
     let parsed = simple.then(|| RGBA::parse(value).ok()).flatten();
@@ -89,7 +89,7 @@ impl Swatch {
                     return;
                 };
                 let value = text(&chosen);
-                if value != text(&from) {
+                if value != field.value {
                     let _ = tx.send(Action::Pick(target, field, value));
                 }
             },
