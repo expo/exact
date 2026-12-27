@@ -144,6 +144,14 @@ impl Session {
             && self.open_url_at(url, now_ms)
     }
 
+    // The safe-area resize can repeat an inset refusal before the host reads the
+    // launch error, which may also report a damaged navigation snapshot.
+    pub(crate) fn record_resize_error(&mut self, error: String) {
+        if self.error.is_empty() {
+            self.error = error;
+        }
+    }
+
     /// Apply one window sample and return the padding used by the native view.
     /// The IME and system bars overlap at the bottom rather than stacking.
     #[cfg(any(test, target_os = "android", exact_android_open_url))]
@@ -194,7 +202,7 @@ impl Session {
             let refused = crate::resize_error(&self.engine, "resize", verdict);
             self.pump_loader(now_ms);
             if let Some(error) = refused {
-                self.error = error;
+                self.record_resize_error(error);
                 return None;
             }
         }

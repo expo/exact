@@ -343,10 +343,10 @@ fn a_damaged_start_reports_what_a_restore_or_a_resize_does() {
     let mut fresh = open(None, 0.);
     assert_eq!(fresh.take_error(), "");
     assert!(!fresh.restore_nav_snapshot(&[1]));
-    let refused = fresh.take_error();
-    assert!(!refused.is_empty());
+    let started_nav_error = fresh.take_error();
+    assert!(!started_nav_error.is_empty());
     let mut started = open(Some(&[1]), 0.);
-    assert_eq!(started.take_error(), refused);
+    assert_eq!(started.take_error(), started_nav_error);
     assert_eq!(started.export_nav_snapshot(), fresh.export_nav_snapshot());
 
     #[cfg(exact_native)]
@@ -364,7 +364,16 @@ fn a_damaged_start_reports_what_a_restore_or_a_resize_does() {
             started.engine().viewport_sample(),
             fresh.engine().viewport_sample()
         );
-        let both = open(Some(&[1]), f32::NAN).take_error();
+        let mut damaged = open(Some(&[1]), f32::NAN);
+        let both = damaged.last_error().to_owned();
+        assert!(
+            both.contains(&refused) && both.contains(&started_nav_error),
+            "{both}"
+        );
+        // Before the first drain a window without viewport cover applies its safe area.
+        damaged.resize_window(window, bars, 0., true, 0);
+        assert_eq!(damaged.take_error(), both);
+        assert!(damaged.take_error().is_empty());
         assert_eq!(both.lines().count(), 1, "{both}");
     }
 }

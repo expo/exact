@@ -1320,7 +1320,7 @@ impl Session {
             self.engine_mut().resize(viewport)
         };
         if let Some(error) = resize_error(&self.engine, "resize", v) {
-            self.error = error;
+            self.record_resize_error(error);
         }
         self.pump_loader(now_ms);
         v == Verdict::Accepted
