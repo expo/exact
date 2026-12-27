@@ -628,21 +628,23 @@ async fn use_color() {
         let frame = gtk4::Snapshot::new();
         paintable.snapshot(&frame, 8., 8.);
         let picture = hand.0.renderer().unwrap().render_texture(
-            frame.to_node().unwrap(),
+            frame.to_node()?,
             Some(&gtk4::graphene::Rect::new(0., 0., 8., 8.)),
         );
         let mut pixels = vec![0; 8 * 8 * 4];
         picture.download(&mut pixels, 8 * 4);
         // Blue, green, red, alpha.
         let at = &pixels[4 * (8 * 4 + 4)..][..3];
-        format!("#{:02x}{:02x}{:02x}", at[2], at[1], at[0])
+        Some(format!("#{:02x}{:02x}{:02x}", at[2], at[1], at[0]))
+    };
+    let swatch = async |expected: &str| {
+        until(expected, || shown().as_deref() == Some(expected)).await;
     };
     let chooser = &|| {
         let all = Window::list_toplevels().into_iter();
         let open = all.filter_map(|w| w.downcast::<gtk4::ColorChooserDialog>().ok());
         open.filter(|w| w.is_visible()).collect::<Vec<_>>()
     };
-    let wait = || glib::timeout_future(std::time::Duration::from_millis(50));
     let choose = |from: &'static str, to: &'static str, answer| async move {
         // The second click finds the dialog open.
         button.emit_clicked();
@@ -653,16 +655,14 @@ async fn use_color() {
         assert!(!open[0].uses_alpha());
         open[0].set_rgba(&gdk::RGBA::parse(to).unwrap());
         open[0].response(answer);
-        while !chooser().is_empty() {
-            wait().await;
-        }
+        until("the colour dialog closes", || chooser().is_empty()).await;
     };
-    assert_eq!(shown(), "#336699");
+    swatch("#336699").await;
     choose("#336699", "#cc3366", gtk4::ResponseType::Cancel).await;
     choose("#336699", "#cc3366", gtk4::ResponseType::Ok).await;
     // A cancelled dialog sent nothing before the one choice.
     hand.shows("Heard input #cc3366 change #cc3366").await;
-    assert_eq!(shown(), "#cc3366");
+    swatch("#cc3366").await;
     let reset = labelled(hand.0.upcast_ref(), "Reset").unwrap();
     reset
         .ancestor(Button::static_type())
@@ -670,7 +670,7 @@ async fn use_color() {
         .unwrap()
         .emit_clicked();
     hand.shows("Tint #00ff00").await;
-    assert_eq!(shown(), "#00ff00");
+    swatch("#00ff00").await;
     hand.shows("Heard input #cc3366 change #cc3366").await;
     hand.0.close();
 }
