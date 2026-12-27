@@ -251,7 +251,8 @@ extension SessionView {
     #if SCROLL && VIEWPORT && NAV_CHROME
       // Navigation can retag a controller without moving its view.
       var checkScrollRoutes = navChanged && !scrollInsets.routes.isEmpty
-      // Save the position before removing an inline header briefly enlarges the list.
+      // Removing an inline header can briefly enlarge the list before
+      // UIKit reveals the bar. Save the reader before that frame clamps it.
       var barReaders: [(UInt32, UIScrollView, ViewportScrollInsets.Position)] = []
       let insetBarChanges =
         revision.chrome.compactMap { row -> UInt32? in
@@ -582,11 +583,9 @@ extension SessionView {
       orderIndex = [:]
       orderKeeps.removeAll(keepingCapacity: true)
       var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
-      let order = mountOrder(
+      for id in mountOrder(
         movingMountRoots(self, ordered + tailOrdered + frames, moving, !movedRoots.isEmpty))
-      let groups = prepareSheetRows(self, order, orderSet, tailSet)
-      defer { withExtendedLifetime(groups) {} }
-      for id in order where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
+      where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
         let framing = frameSet.contains(id)
         #if SCROLL || NOTES
           let mounting = views[id]
@@ -605,7 +604,8 @@ extension SessionView {
             worked("ordered", id)
             parent.bringSubviewToFront(outlet)
             self.reordered(parent)
-            // The scene index cannot order siblings of a view owned by navigation.
+            // The navigation controller owns this view. The scene's view index
+            // cannot use it to decide which siblings are already in order.
             let key = ObjectIdentifier(parent)
             orderKeeps[key] = []
             lastView[key] = outlet
@@ -800,7 +800,8 @@ extension SessionView {
     #else
       let titleCoverageChanged = false
     #endif
-    // Select first so native bar insets count toward clearance.
+    // Selecting the bar's scroll view can supply both native insets. Only
+    // add missing clearance after selection, then resolve explicit positions.
     #if VIEWPORT
       let cover = viewportCover
       #if SCROLL
@@ -961,7 +962,4 @@ private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {
 /// An app with `lang` links the concrete overload.
 private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
-private func prepareSheetRows(
-  _: some UIView, _: [UInt32], _: Set<UInt32>, _: Set<UInt32>
-) -> [UIView] { [] }
 @inline(__always) private func refreshSuggestions<T>(_: T) {}

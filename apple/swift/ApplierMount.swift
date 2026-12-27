@@ -376,35 +376,32 @@ extension SessionView {
       #else
         let held = false
       #endif
-      let group = sheetRowGroup(object, in: target)
-      let unit = group ?? object
       if !held && ordering && !tail && !fixedTextRoot(self) {
         let (prev, prevL) = (previousView(lastView[key], in: target), lastLayer[key])
-        let keeps = unit.superview === target && orderIndex != nil ? keeping(target) : []
-        if group == nil || prev !== unit,
-          !keeps.contains(ObjectIdentifier(unit.layer))
-            && (!keeps.isEmpty || unit.superview !== target
-              || behind(unit, prev, in: target, target.subviews)
-              || (prevL != nil
-                && behind(unit.layer, prevL, in: target.layer, target.layer.sublayers ?? [])))
+        let keeps = object.superview === target && orderIndex != nil ? keeping(target) : []
+        if !keeps.contains(ObjectIdentifier(object.layer))
+          && (!keeps.isEmpty || object.superview !== target
+            || behind(object, prev, in: target, target.subviews)
+            || (prevL != nil
+              && behind(object.layer, prevL, in: target.layer, target.layer.sublayers ?? [])))
         {
           worked("parented", id)
           if let prev {
-            target.insertSubview(unit, aboveSubview: prev)
+            target.insertSubview(object, aboveSubview: prev)
           } else {
-            target.insertSubview(unit, at: 0)
+            target.insertSubview(object, at: 0)
             refreshGradient(target)
           }
           if let prevL, prevL !== prev?.layer, prevL.superlayer === target.layer {
-            target.layer.insertSublayer(unit.layer, above: prevL)
+            target.layer.insertSublayer(object.layer, above: prevL)
           }
           reordered(target)
           moved = true
         }
-        (lastView[key], lastLayer[key]) = (unit, unit.layer)
-      } else if !held && ((tail && group == nil) || unit.superview !== target) {
+        (lastView[key], lastLayer[key]) = (object, object.layer)
+      } else if !held && (tail || object.superview !== target) {
         worked("parented", id)
-        target.addSubview(unit)
+        target.addSubview(object)
         reordered(target)
         moved = true
       }
@@ -455,7 +452,8 @@ extension SessionView {
           previous: &lastLayer[key], moved: &moved)
         frameLayer(layer, frame)
       }
-      // Recheck rank now that parent views and wrapper tiers are known.
+      // Updates may precede their parent. At mount all view boundaries
+      // are known, including a wrapper that just changed tier or rank.
       if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
       mountBoxShadowHook(self, id)
       if framing { syncTransformHook(self, id) }
@@ -551,5 +549,3 @@ private func chromeReadoutRoute<T>(_: T, _: UInt32, _: Snapshot) -> UInt32? {
 }
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
-
-private func sheetRowGroup(_: some UIView, in _: UIView) -> UIView? { nil }
