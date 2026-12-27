@@ -963,6 +963,21 @@ try {
     document.body.style.height = '430px';
   });
   assert.deepEqual(await bounds(), [[300, 150], [300, 150]]);
+  // Closing rejects the messages that wait, and does not call for another.
+  const closing = await hud.evaluate(async () => {
+    const shell = window.__exactReload, game = await shell.ready;
+    const accepted = Array.from({ length: 64 }, () => game.send('add', { amount: 1 }).then(() => 'accepted', String));
+    let limit, woken = false;
+    try { game.send('add', { amount: 1 }); } catch (error) {
+      limit = error.limit;
+      error.ready.then(() => { woken = true; });
+    }
+    shell.close();
+    const answers = new Set(await Promise.all(accepted));
+    await new Promise(resolve => setTimeout(resolve));
+    return { limit, answers: [...answers], woken };
+  });
+  assert.deepEqual(closing, { limit: 'messages', answers: ['Error: worker terminated'], woken: false });
   // Without CSS anchors the picture follows a grid item's box and appearance each frame.
   await hud.mouse.move(670, 420);
   await hud.evaluate(async () => {

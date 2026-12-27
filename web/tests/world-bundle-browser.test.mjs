@@ -44,6 +44,13 @@ component App:
     expect(await policy(publish('no-worker',[]))).toContain("; worker-src 'none';");
     expect(await policy(publish('late',['worker.mjs','game.wasm'],true))).toContain("; worker-src 'self';");
     const serve=publish('site',['worker.mjs','index.html']);
+    // The game's own page has no policy, so this site does not serve it.
+    const record=join(tmp,'site.json'),envelope=JSON.parse(readFileSync(record,'utf8'));
+    const page=envelope.result.files.map(({file})=>file).find(file=>/^worlds\/.*\/index\.html$/.test(file));
+    for(const path of [page,page.slice(0,-'index.html'.length)])expect((await serve('/'+path)).status).toBe(404);
+    envelope.result.head_policies[page]=envelope.result.head_policies['index.html'];
+    writeFileSync(record,JSON.stringify(envelope));
+    expect(()=>staticPublication(join(tmp,'site'))).toThrow('its inline hashes differ');
     server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request){
       const {found}=await serve(new URL(request.url).pathname);
       if(!found)return new Response(null,{status:404});

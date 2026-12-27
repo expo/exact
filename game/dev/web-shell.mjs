@@ -141,6 +141,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   let kept = null; // { genInfo, carried }
   let hold;
   let closed = false;
+  const ending = new AbortController();
   const heldCodes = new Set();
   const contacts = new Map();
   const buttons = new Set();
@@ -305,7 +306,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     const report = error => {
       if (active?.client === client) failure(error);
     };
-    const messages = sender(warmed.messagesIn ?? {}, event => deliver(client, report, event));
+    const messages = sender(warmed.messagesIn ?? {}, event => deliver(client, report, event), { signal: ending.signal });
     active = { gen: genInfo.gen, genInfo, client, canvas, actions: warmed.actions, report, messages };
     const callback = key => (name, value) => {
       if (active?.client === client) options[key]?.(name, value);
@@ -543,6 +544,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     close() {
       if (closed) return;
       closed = true;
+      ending.abort();
       for (const event of hold?.events ?? []) event.reject?.(new Error('session closed; fix: open a new game'));
       hold = null;
       heldCodes.clear();

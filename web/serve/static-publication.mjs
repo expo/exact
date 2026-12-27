@@ -230,6 +230,8 @@ export function staticPublication(dist) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }
+  // A game's bundle can hold pages of its own. The app does not open them and records no policy for them.
+  const gamePage = file => /^worlds\/[0-9a-f]{64}\//.test(file) && HTML.test(file) && !policies.has(file);
   const inventoried = (file, source) => {
     if (!files.has(file)) throw Error(source + ' is missing from the publication inventory: ' + file);
     return files.get(file);
@@ -310,8 +312,7 @@ export function staticPublication(dist) {
   }
 
   for (const file of names) {
-    // A game's bundle can hold pages of its own, which the app does not open.
-    if (!HTML.test(file) || /^worlds\/[0-9a-f]{64}\//.test(file)) continue;
+    if (!HTML.test(file) || gamePage(file)) continue;
     const all = [...pageScripts(checked(file).toString('utf8'))];
     const scripts = all.filter(({linked}) => !linked);
     const policy = policies.get(file);
@@ -457,7 +458,9 @@ export function staticPublication(dist) {
     if (!row && webRequestURL(target)) {
       const local = decodeURIComponent(pathname).slice(1);
       const file = routed || files.has(local) ? local : (local && local.replace(/\/$/, '') + '/') + 'index.html';
-      if (files.has(file) && (!routed || !HTML.test(file))) row = {document: file, status: statuses.get(file)};
+      // Beside pages with a policy, one without it would run any script on their origin.
+      const refused = policies.size > 0 && gamePage(file);
+      if (files.has(file) && (!routed || !HTML.test(file)) && !refused) row = {document: file, status: statuses.get(file)};
     }
     if (!row && (path === '/' || !path.endsWith('/'))) row = selectRow(shapes, parts);
     row ??= missing;

@@ -660,8 +660,9 @@ function publish({ bridgeWire, publications, messagesOut }, options, data, repor
   ${section('const packet =', 'if (EMBED && options.onPacket) return')}
 }
 // The delivery's checks and limits, over the messages that one generation takes.
-function sender(messagesIn, post) {
-  const BRIDGE = true, closing = false, failed = false, options = {};
+// Closing aborts options.signal. A failure does not end the page: the next generation takes messages again.
+function sender(messagesIn, post, options) {
+  const BRIDGE = true, closing = false, failed = false;
   ${section('const sends =', 'let sequence =')}
   let sequence = 0;
   const request = (_, { kind, at }) => post({ id: ++sequence, kind, at });
