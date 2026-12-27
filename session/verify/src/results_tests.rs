@@ -157,6 +157,16 @@ fn seeded_an_extra_app_call_arrival_is_refused() {
 
 #[test]
 fn a_dependent_press_keeps_the_ordering_gap_and_still_checks_the_new_reply() -> Result<(), String> {
+    check_dependent_press("item.title == \"Loaded\" && page == \"first\"", "was not accepted")
+}
+
+#[test]
+fn an_accepted_press_can_depend_on_the_first_reply_to_release_the_second_call() -> Result<(), String>
+{
+    check_dependent_press("page == \"first\"", "did not release the same call")
+}
+
+fn check_dependent_press(visible: &str, reason: &str) -> Result<(), String> {
     let dir = replay::Dir(replay::fresh()?);
     let app = dir.0.join("app.contract");
     std::fs::write(
@@ -169,13 +179,15 @@ component Catalog:
   state page = "first"
   resource item = load(page) as shape Item else empty()
   action advance:
-    page = "next"
+    if item.title == "Loaded":
+      page = "next"
   view:
     column:
       text item.title
-      if item.title == "Loaded" && page == "first":
+      if VISIBLE:
         button "Next" press=advance
-"#,
+"#
+        .replace("VISIBLE", visible),
     )
     .map_err(|e| e.to_string())?;
     let compiled = Compiled::new(&app)?;
@@ -200,7 +212,7 @@ component Catalog:
     );
     assert_eq!(claim.verdict(), "unknown", "{claim}");
     let report = claim.to_string();
-    assert!(report.contains("was not accepted"), "{report}");
+    assert!(report.contains(reason), "{report}");
     assert!(
         report.contains("2 app-call schedules, 2 late, 2 duplicate, 0 newer-first"),
         "{report}"
