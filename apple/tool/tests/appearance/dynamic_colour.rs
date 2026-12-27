@@ -658,6 +658,9 @@ fn extended_box_keeps_its_paint_children_and_clip_together() {
     let harness = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("chart");
     let chart = r#"
+final class Field: UIView {
+  override var canBecomeFirstResponder: Bool { true }
+}
 @main @MainActor
 struct Chart {
   static func main() {
@@ -722,6 +725,81 @@ struct Chart {
     let paired = host.detachRecycledViews([(7, 9)])
     host.adoptRecycledViews(paired)
     check(box.subviews.isEmpty && box.tag == 9, "paired mirror")
+    host.views[7] = box
+    host.addSubview(box)
+    let field = Field(frame: box.bounds)
+    box.addSubview(field)
+    check(field.becomeFirstResponder(), "focus")
+    applyBoxEdges(box, 8)
+    check(field.isFirstResponder && field.superview === boxEdgeContent(box), "focus at the start")
+    host.adoptRecycledViews(host.detachRecycledViews([(7, 9)]))
+    check(field.isFirstResponder && field.superview === box, "focus of a paired row")
+    applyBoxEdges(box, 8)
+    check(field.isFirstResponder && field.superview === boxEdgeContent(box), "focus of the next row")
+    // Each paint moves whole when the extension stops and starts again.
+    host.views[7] = box
+    var plainFill = ExactScenePaint()
+    plainFill.background_light = 0xff00_00ff
+    plainFill.background_dark = 0xff00_00ff
+    func own(_ layer: CALayer) -> [CALayer] {
+      (layer.sublayers ?? []).filter { !($0.delegate is UIView) }
+    }
+    for (name, row) in [("fill", plainFill), ("border", paint), ("gradient", nil)] {
+      (scene.paints[7], scene.gradient) = (row, row == nil ? gradient : nil)
+      for edges: UInt32 in [8, 0, 8] {
+        let old = boxEdgeFace(box).layer
+        applyBoxEdges(box, edges)
+        host.style(7)
+        let face = boxEdgeFace(box).layer
+        let shown = name == "fill" ? face.backgroundColor != nil
+          : name == "border"
+            ? host.layers[7]?.superlayer === (edges == 0 ? box.superview!.layer : face)
+          : own(face).contains { $0 is CAGradientLayer && $0.frame == box.bounds }
+        check(shown, "\(name) for \(edges)")
+        check(edges == 0 || old === face || (old.backgroundColor == nil && own(old).isEmpty), "\(name) left behind")
+      }
+    }
+    // The bands follow the page that the box or an ancestor moves to.
+    let pages = [CGFloat(40), 15].map { inset in
+      let page = UIViewController()
+      page.view.frame = host.bounds
+      page.additionalSafeAreaInsets.left = inset
+      owner.addChild(page)
+      host.addSubview(page.view)
+      page.didMove(toParent: owner)
+      return page
+    }
+    let line = UIView(frame: host.bounds)
+    func bands(_ inset: CGFloat, _ step: String) {
+      window.layoutIfNeeded()
+      let mirror = box.subviews[0]
+      check(mirror.frame.minX == -inset && mirror.frame.maxX == box.bounds.maxX, "\(step) \(mirror.frame)")
+    }
+    box.frame.origin = .zero
+    pages[0].view.addSubview(box)
+    bands(40, "mount")
+    pages[1].view.addSubview(box)
+    bands(15, "box moved")
+    pages[0].view.addSubview(line)
+    line.addSubview(box)
+    bands(40, "box moved into a row")
+    pages[0].view.addSubview(box)
+    line.addSubview(box)
+    bands(40, "box moved within the page")
+    pages[1].view.addSubview(line)
+    bands(15, "row moved")
+    pages[0].additionalSafeAreaInsets.left = 15
+    pages[0].view.addSubview(line)
+    bands(15, "row moved to the same inset")
+    pages[0].additionalSafeAreaInsets.left = 30
+    bands(30, "the new page changed its inset")
+    // The old owner stays an ancestor of the scroller.
+    let scroll = UIScrollView(frame: CGRect(x: 10, y: 0, width: 300, height: 300))
+    pages[0].view.addSubview(scroll)
+    scroll.addSubview(line)
+    bands(20, "row moved into a scroller")
+    pages[0].view.addSubview(line)
+    bands(30, "row moved out of a scroller")
     if !failures.isEmpty {
       print("Failed", failures)
       exit(2)

@@ -169,6 +169,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/Borders.swift"),
         include_str!("../../../apple/image-pipeline/EdgeBands.swift"),
         include_str!("../../../apple/image-pipeline/BoxEdges.swift"),
+        include_str!("../../../apple/gradient/NativeGradient.swift"),
         include_str!("../swift/Controls.swift"),
         include_str!("../swift/Text.swift"),
         include_str!("../../../apple/fonts/FaceOptionsStub.swift"),

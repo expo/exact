@@ -38,6 +38,13 @@ class SceneBoxView: SceneLayerNode {
   }
   var canReusePaint: Bool { painted != nil && !headerFace.pinned && !hasLayerExtras }
   func invalidateLayer() { painted = nil }
+  /// Takes the paint off `paintSurface` before the box draws on another layer.
+  final func clearSurface() {
+    if let layer = paintSurface.layer { MacBoxBorder.paintUniform(layer) }
+    MacBoxBorder.clear(&borderLayers)
+    backgroundTransition.detach()
+    (fillLayer, painted, needsDisplay) = (nil, nil, true)
+  }
 
   var headerFace = MacHeaderFace()
   var groupedLines = MacGroupedLines()

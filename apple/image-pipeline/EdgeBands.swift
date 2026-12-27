@@ -7,27 +7,37 @@
   typealias EdgeView = UIView
 #endif
 
+/// The nearest scroller or controller around the box, whose insets size the bands.
 @MainActor
-func bindEdgeBands(_ box: EdgeView, _ edges: UInt32, _ background: EdgeView, _ content: EdgeView)
-  -> [NSLayoutConstraint]
-{
-  guard box.window != nil, var owner = box.superview else { return [] }
+func edgeOwner(_ box: EdgeView) -> EdgeView? {
+  guard box.window != nil, var owner = box.superview else { return nil }
   #if os(macOS)
     while !(owner is NSScrollView), !(owner.nextResponder is NSViewController),
       owner !== box.window?.contentView, let parent = owner.superview
     {
       owner = parent
     }
-    let top = owner.topAnchor
-    let right = owner.rightAnchor
-    let bottom = owner.bottomAnchor
-    let left = owner.leftAnchor
   #else
     while !(owner is UIScrollView), !(owner.next is UIViewController),
       let parent = owner.superview
     {
       owner = parent
     }
+  #endif
+  return owner
+}
+
+@MainActor
+func bindEdgeBands(_ box: EdgeView, _ edges: UInt32, _ background: EdgeView, _ content: EdgeView)
+  -> [NSLayoutConstraint]
+{
+  guard let owner = edgeOwner(box) else { return [] }
+  #if os(macOS)
+    let top = owner.topAnchor
+    let right = owner.rightAnchor
+    let bottom = owner.bottomAnchor
+    let left = owner.leftAnchor
+  #else
     let frame = (owner as? UIScrollView)?.frameLayoutGuide
     let top = frame?.topAnchor ?? owner.topAnchor
     let right = frame?.rightAnchor ?? owner.rightAnchor

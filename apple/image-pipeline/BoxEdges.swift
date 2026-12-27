@@ -26,12 +26,30 @@ private final class BoxMirror: NativeBackground {
     bindings = bindEdgeBands(box, edges, self, contentView)
   }
 
+  // A move of the box or of an ancestor drops the constraints to the old owner. UIKit still
+  // reports them as active, so look for one where the present owner holds it.
+  private func bindAgain() {
+    guard let box = superview, let owner = edgeOwner(box), !bindings.isEmpty,
+      !owner.constraints.contains(bindings[edges.trailingZeroBitCount])
+    else { return }
+    bind()
+  }
+
   #if os(macOS)
     var translated = false
+    private var drawnSize = CGSize.zero
 
     override func layout() {
-      if bindings.contains(where: { !$0.isActive }) { bind() }
+      bindAgain()
       super.layout()
+      // The box draws on the face, which gets its size only here.
+      guard let face = contentView, let box = superview as? SceneBoxView,
+        drawnSize != face.frame.size
+      else { return }
+      drawnSize = face.frame.size
+      for child in face.subviews { child.frame = face.bounds }
+      box.invalidateLayer()
+      box.needsDisplay = true
     }
 
     override func viewDidMoveToWindow() {
@@ -42,7 +60,7 @@ private final class BoxMirror: NativeBackground {
     let children = UIView()
 
     override func layoutSubviews() {
-      if bindings.contains(where: { !$0.isActive }) { bind() }
+      bindAgain()
       super.layoutSubviews()
       if let box = superview { refreshGradient(box) }
     }
@@ -76,13 +94,6 @@ private final class BoxMirror: NativeBackground {
     }
     return box
   }
-
-  @MainActor func recycleBoxEdges(_ box: UIView) {
-    if #available(iOS 26, tvOS 26, visionOS 26, *), let mirror = box.subviews.first as? BoxMirror {
-      mirror.edges = 0
-      mirror.removeFromSuperview()
-    }
-  }
 #endif
 
 @MainActor func applyBoxEdges(_ box: EdgeBox, _ edges: UInt32) {
@@ -91,6 +102,7 @@ private final class BoxMirror: NativeBackground {
     mirror.edges = edges
     guard edges == 0 else { return }
     #if os(macOS)
+      box.clearSurface()
       for child in mirror.contentView?.subviews ?? [] {
         if child === box.childContainer {
           for view in child.subviews { box.addSubview(view) }
@@ -100,7 +112,6 @@ private final class BoxMirror: NativeBackground {
         }
       }
       box.translatesAutoresizingMaskIntoConstraints = mirror.translated
-      box.invalidateLayer()
     #else
       for child in mirror.children.subviews { box.addSubview(child) }
     #endif
@@ -118,18 +129,9 @@ private final class BoxMirror: NativeBackground {
     content.setAccessibilityElement(false)
     mirror.translated = box.translatesAutoresizingMaskIntoConstraints
     box.translatesAutoresizingMaskIntoConstraints = true
-    box.invalidateLayer()
+    box.clearSurface()
     box.layer?.masksToBounds = false
     box.layer?.mask = nil
-    // A glass group already owns the child container.
-    if content.superview == nil || content.superview === box { face.addSubview(content) }
-    for child in box.subviews {
-      if isAppBackdropSubview(child) {
-        face.addSubview(child, positioned: .below, relativeTo: face.subviews.first)
-      } else {
-        content.addSubview(child)
-      }
-    }
   #else
     let face = UIView(frame: box.bounds)
     let content = mirror.children
@@ -140,13 +142,27 @@ private final class BoxMirror: NativeBackground {
     box.layer.masksToBounds = false
     box.layer.mask = nil
     box.layer.cornerRadius = 0
-    face.addSubview(content)
-    for child in box.subviews { content.addSubview(child) }
   #endif
   mirror.automaticallyPlacesContentView = false
   mirror.translatesAutoresizingMaskIntoConstraints = false
   face.translatesAutoresizingMaskIntoConstraints = false
   mirror.contentView = face
   mirror.edges = edges
+  let children = box.subviews
+  // A child that leaves the window loses its focus, so the mirror enters first.
   box.addSubview(mirror)
+  #if os(macOS)
+    // A glass group already owns the child container.
+    if content.superview == nil || content.superview === box { face.addSubview(content) }
+    for child in children where child !== content {
+      if isAppBackdropSubview(child) {
+        face.addSubview(child, positioned: .below, relativeTo: face.subviews.first)
+      } else {
+        content.addSubview(child)
+      }
+    }
+  #else
+    face.addSubview(content)
+    for child in children { content.addSubview(child) }
+  #endif
 }

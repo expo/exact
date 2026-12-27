@@ -51,7 +51,7 @@ extension SessionView {
     resetRecycledGesture(view)
     resetRecycledGlyphText(view)
     resetLinkedView(self, id, view)
-    recycleBoxEdges(view)
+    applyBoxEdges(view, 0)
     // UIView keeps a system colour that is cleared after its layer lost the fill. The next box with
     // that colour would then look painted and stay empty.
     if view.backgroundColor != nil { view.backgroundColor = nil }
@@ -206,7 +206,7 @@ private func resetPooledLayerMotion(_: some UIView, _: CALayer) {}
 
 private func resetRecycledSelectHook(_: some UIView, _: UIView) {}
 
-private func recycleBoxEdges(_: some UIView) {}
+private func applyBoxEdges(_: some UIView, _: UInt32) {}
 private func resetGradient(_: some UIView) {}
 
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
