@@ -236,6 +236,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.when(self.text_styles, "@inline(__always) func resolveCustomMeasureFontHook(_ measurer: StyledTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> UIFont? { measurerCustomFontsHost(for: measurer).resolveUIFont(family: family, size: size, weight: weight, slant: slant) }\n");
             out.when(self.worker_engine, "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { family >= 3 ? workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) : nil }\n");
         }
+        swift_sources! { out;
+            self.face_options => [include_str!("../../../fonts/FaceOptions.swift")]
+                else include_str!("../../../fonts/FaceOptionsStub.swift");
+            self.symbol_variants => [include_str!("../../../image-pipeline/SymbolVariant.swift")]
+                else include_str!("../../../image-pipeline/SymbolVariantStub.swift");
+        }
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),

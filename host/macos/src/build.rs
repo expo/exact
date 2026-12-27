@@ -359,7 +359,7 @@ impl std::fmt::Display for BuildError {
         match self {
             Self::ExternalSigning => write!(
                 f,
-                "Sign in with Apple and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
+                "Sign in with Apple, iCloud Documents and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
             ),
             Self::EntitlementsConflict(path, SigningConflict::Plist(reason)) => write!(
                 f,
@@ -392,7 +392,7 @@ impl std::fmt::Display for BuildError {
     }
 }
 
-pub const EXTERNAL_PROFILE: &str = r#"The external signer must embed a provisioning profile that authorizes every entitlement in the plist. com.apple.developer.applesignin = ["Default"] needs a Mac development or Mac App Store profile. A Developer ID profile cannot authorize Sign in with Apple."#;
+pub const EXTERNAL_PROFILE: &str = r#"The external signer must embed a provisioning profile that authorizes every entitlement in the plist. For iCloud Documents, enable iCloud for the App ID and include the container in the profile. com.apple.developer.applesignin = ["Default"] needs a Mac development or Mac App Store profile. A Developer ID profile cannot authorize Sign in with Apple."#;
 
 struct PresentedApp {
     plan: Plan,
@@ -556,7 +556,7 @@ impl From<String> for BuildError {
 
 /// The app's settings with the options that replace them.
 fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppConfig, BuildError> {
-    let mut config = MacosAppConfig::load(app_dir).map_err(|reason| {
+    let refused = |reason| {
         let mut finding = Diagnostic::new(ids::CHECK_FINDING, reason);
         finding.range = fs::read_to_string(app_dir.join("app.json"))
             .ok()
@@ -564,7 +564,8 @@ fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppCon
                 crate::workspace::workspace_range("app.json", &text, "host.macos.manifest")
             });
         BuildError::Source(vec![finding])
-    })?;
+    };
+    let mut config = MacosAppConfig::load(app_dir).map_err(refused)?;
     if let Some(id) = &options.bundle_id_override {
         config.bundle_id = id.clone();
     }
@@ -575,6 +576,7 @@ fn configured(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppCon
         config.build_number = b.clone();
     }
     config.validate().map_err(BuildError::Admission)?;
+    config.check_containers(app_dir).map_err(refused)?;
     Ok(config)
 }
 
@@ -652,6 +654,7 @@ fn build_compiled(
         && options.release
         && app_dir.join("delivery.json").is_file();
     let mut selected = compiled.select(&mut config, options.release);
+    selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
@@ -986,8 +989,11 @@ fn build_compiled(
     let hardened_runtime = signed && identity.is_some();
     let capture = hardened_runtime && !packages.entitlements.is_empty();
     if capture || external {
-        fs::write(&entitlements, crate::plist::module_entitlements(packages))
-            .map_err(|e| e.to_string())?;
+        fs::write(
+            &entitlements,
+            crate::plist::module_entitlements(packages, &config.bundle_id, !options.release),
+        )
+        .map_err(|e| e.to_string())?;
     }
     if signed {
         sign_frameworks(&contents_dir, identity.unwrap_or("-"), hardened_runtime)?;
@@ -1145,8 +1151,9 @@ pub fn build_dev_generation_observing(
     let app_dir = resolve(app_dir)?;
 
     let mut config = MacosAppConfig::load(&app_dir)?;
+    config.check_containers(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs, false)?;
-    reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning);
+    reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
     crate::admit::warn_unsaved(&compiled.plan, generation);
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);

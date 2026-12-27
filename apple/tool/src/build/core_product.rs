@@ -42,6 +42,8 @@ impl Own {
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    /// The module host stays on this machine ([`push_quick`]).
+    pub(super) quick: bool,
     pub(super) account_files: bool,
     pub(super) packages: super::native_views::local::Packages,
     pub(super) config: CoreArchivePlan,
@@ -187,7 +189,7 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
-            BuildAction::ModuleHost(_) => (Some(Own::DynamicCore), false),
+            BuildAction::ModuleHost(..) => (Some(Own::DynamicCore), false),
             BuildAction::LinkPath { core: true, .. } | BuildAction::LinkSimulatorApp => {
                 (Some(Own::Core), false)
             }
@@ -199,9 +201,10 @@ impl Selected {
         };
         Self {
             own,
-            module_host: matches!(action, BuildAction::ModuleHost(_)),
+            module_host: matches!(action, BuildAction::ModuleHost(..)),
             observed,
             stress_lab: own == Some(Own::Tier2),
+            quick: matches!(action, BuildAction::ModuleHost(_, true)),
             ..Self::default()
         }
     }
@@ -602,7 +605,7 @@ impl Selected {
             self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
-            self.config.uikit.activities = exact_core_plan::host_facts::reads_push_start(plan);
+            self.config.uikit.activities = exact_core_plan::uses_activities(plan);
             self.config.root_settings = plan.root_settings_required();
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);
@@ -696,7 +699,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         *registry += &format!("let exact_images_sizes = {symbol}\n");
     }
 
-    fn ios_plan(
+    pub(super) fn ios_plan(
         &self,
         development: bool,
         (catalogue, target, piece): (&str, &str, &str),
@@ -705,6 +708,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         CoreArchivePlan {
             target: target.into(),
             development,
+            quick: development && target.ends_with("-sim"),
             catalogue: catalogue.into(),
             piece: piece.into(),
             tier2: self.is_tier2(),
