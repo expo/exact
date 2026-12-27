@@ -569,7 +569,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       controller.heights = heights
       controller.updateFitHeight(host?.snapshot?.node(id)?.height, invalidate: !install)
     }
-    if install {
+    if install && heights != "auto" {
       var detents: [UISheetPresentationController.Detent] = []
       for word in heights.split(separator: " ") {
         switch word {
@@ -598,8 +598,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         }
       }
       sheet.detents = detents
-      controller.configuredSheet = sheet
     }
+    if install { controller.configuredSheet = sheet }
     controller.watchOutside(row.closedby == 2)
     let visible = row.grabber == 1 || (row.grabber == 0 && sheet.detents.count > 1)
     if sheet.prefersGrabberVisible != visible { sheet.prefersGrabberVisible = visible }

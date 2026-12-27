@@ -395,6 +395,38 @@ fn field_commands_deliver_only_live_editors_in_order() {
     );
 }
 
+#[cfg(exact_field_commands)]
+#[test]
+fn selecting_text_names_the_editor_that_a_press_mounts_or_finds() {
+    let plan = contract::compile(
+        r#"component App:
+  state editing = false
+  action rename:
+    editing = true
+    selectText("name")
+  view:
+    column:
+      button "Rename" press=rename testId="rename"
+      if editing:
+        input id="name" value="Draft" aria-label="Name" testId="field"
+"#,
+    )
+    .unwrap();
+    #[cfg(all(exact_native, exact_android_canvas))]
+    exact_core_link::emit(&plan).unwrap();
+    let mut session = boot_plan(&plan).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    press(&mut session, &scene, "rename");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let editor = scene.by_test_id("field").unwrap();
+    assert_eq!(scene.reveals, [[editor, 6, 0, i32::MAX as u32, 0, 0]]);
+    // The second press changes no state, so the command comes without a change of the scene.
+    press(&mut session, &scene, "rename");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.reveals, [[editor, 6, 0, i32::MAX as u32, 0, 0]]);
+}
+
 #[cfg(all(exact_list_reveals, exact_field_commands))]
 #[test]
 fn the_new_editor_and_keyed_reveal_share_one_ordered_frame() {

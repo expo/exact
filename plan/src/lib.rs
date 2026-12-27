@@ -1062,6 +1062,15 @@ impl Plan {
         self.views.iter().find(|v| self.str(v.tag) == tag)
     }
 
+    /// Whether a token's value reads a custom property other than a run-time
+    /// dial's. What such a property holds is not in the plan, so the value is
+    /// part of the structure; a formula over a dial is a value like any other.
+    fn names_property(&self, value: StrId) -> bool {
+        self.str(value)
+            .split("(--exact-dial-")
+            .any(|part| part.contains("(--"))
+    }
+
     /// Apply the values of a structurally equivalent design without renumbering
     /// strings used by retained bytecode or by other tables.
     pub fn with_design<'a>(&self, next: &'a Plan) -> Option<Cow<'a, Plan>> {

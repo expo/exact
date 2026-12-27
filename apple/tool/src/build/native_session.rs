@@ -392,6 +392,7 @@ impl Host {
         let prominent_glass = hooks.button && exact_core_link::plan_uses_prominent_glass(plan);
         files.swift(prominent_glass, "glass/ButtonInk");
         files.swift(hooks.button, "swift/BoxlessControl");
+        files.swift(hooks.scroll, "list-placement/ReadingPosition");
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");

@@ -894,7 +894,10 @@ internal class CanvasAccessibility(
         }
         if (DESCRIPTIONS) node.describe(info)
         if (ACCESS_SETS) scene.describeAccessSet(info, node)
-        if (INLINE_ATOMS && !node.isDisabled && !node.isPointerNone) node.describeAtoms(info)
+        if (INLINE_ATOMS) {
+            if (node.kind == KIND_TEXT && node.label.isEmpty()) scene.spokenPills(node)?.let { info.contentDescription = it }
+            if (!node.isDisabled && !node.isPointerNone) scene.describeAtoms(info, node)
+        }
         if (TEXT_SELECTION && scene.selectable(node)) scene.describeSelection(info, node)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
@@ -1066,9 +1069,8 @@ internal class CanvasAccessibility(
             press(node)
             return true
         }
-        val atom = if (INLINE_ATOMS) node.atomNamed(action) else null
-        if (INLINE_ATOMS && atom != null) {
-            view.pressAtom(node.id, atom, 0)
+        if (INLINE_ATOMS) scene.atomNamed(node, action)?.let { (text, atom) ->
+            view.pressAtom(text.id, atom, 0)
             return true
         }
         if (!node.isReorderHandle || node.reorderHandleDisabled) return false

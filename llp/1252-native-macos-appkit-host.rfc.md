@@ -1445,7 +1445,7 @@ frame, tooltip and reading order before and after a text edit.
 
 Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that the pointer moved at most four points from the start. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
 
-A layout `pan` selects this same path even when it is the only handler. At the first drag beyond four points, reserve horizontal movement for `pan-x` and vertical movement for `pan-y`. Start a pan only when the other axis dominates, or on either axis for automatic policy and `none`. Keep that decision until release.
+A layout `pan` selects this same path even when it is the only handler. At the first drag beyond four points, reserve horizontal movement for `pan-x` and vertical movement for `pan-y`. Start a pan only when the other axis dominates, or on either axis for automatic policy and `none`. Keep that decision until release or until the condition on `pan` turns it off (LLP 1215.003 D1). A new pan needs a new mouse down.
 
 Use window positions so moving the target leaves the distance unchanged. Count from mouse down through the first delivery, then from the previous delivery with positive y down. Include a changed mouse-up position before `panrelease`. Estimate points per second from successive mouse samples before combining motion for display. Release at rest after more than 100 ms stationary or on loss of key status. Recheck the owner after each delivery (LLP 1215.003 D3).
 
@@ -1777,18 +1777,21 @@ clip at 360.
 
 #### Reading across a width change
 
-When a resting list changes width away from either end, keep its first
-visible text at the same height in the viewport. For a paragraph that
+When a resting list changes width away from its start, keep its first
+visible text at the same height in the viewport. A windowed list at
+its end stays there. In a plain list keep the distance into the label,
+up to its last visible pixel. In a windowed list, if a paragraph
 starts above the clip, follow the character near the horizontal centre
-of the first visible line through wrapping. Use the label's own layout.
-Ignore nested scroll views, and leave a position that the inspector
-reader holds to that reader. Only restore the same mounted label with
-unchanged text and row count. Apply authored positions and explicit
-reveals afterward.
+of the first visible line through wrapping. Use the label's own
+layout. Ignore nested scroll views, and leave a position that the
+inspector reader holds to that reader. Only restore the same mounted
+label with unchanged text and row count. Apply authored positions and
+explicit reveals afterward.
 
-The Mail placement tests narrow and widen one row, rewrap a plain and a
-shaped paragraph, then resize at the end. Check the text position and the
-end on both session owners.
+The Mail placement tests narrow a plain list seven points into a row,
+widen it from a point past the end of the shorter row, rewrap a plain
+and a shaped paragraph in windowed lists, then resize both kinds of list
+at the end. Check the text position and the end on both session owners.
 
 #### Jumping to the end of a list
 

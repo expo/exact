@@ -310,7 +310,7 @@ component App:
 }
 
 #[test]
-fn reminders_at_a_set_time_need_an_apple_host() {
+fn reminders_at_a_set_time_need_a_host_that_keeps_them() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     for (option, value) in [("at", "due"), ("daily", "time")] {
         let source = format!(
@@ -325,10 +325,10 @@ component App:
 "#
         );
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for host in ["ios", "macos"] {
+        for host in ["ios", "macos", "android"] {
             contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
         }
-        for host in ["android", "linux", "web"] {
+        for host in ["linux", "web"] {
             let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
             let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
             assert!(errors[0].message.starts_with(&expected), "{errors:?}");

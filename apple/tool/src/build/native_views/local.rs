@@ -951,8 +951,13 @@ impl Packages {
         &mut self,
         plan: &Plan,
         manifest: &serde_json::Value,
+        origin: bool,
     ) -> Result<(), String> {
         self.share_claim = manifest["share_target"]["claim"] == "acknowledged";
+        // The view holds the claim, and a change of login replaces the view.
+        if self.share_claim && origin {
+            return Err("An app with an account collection cannot use share_target.claim. Remove claim to take a share out of the inbox when its route opens.".into());
+        }
         if self.share_claim
             && !calls(plan).any(|row| {
                 let id = plan.str(row.package);

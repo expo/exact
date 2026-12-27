@@ -444,7 +444,6 @@ fn a_level_names_a_sound_of_the_app() {
 
 #[test]
 fn only_audio_products_link_the_audio_row_and_player() {
-    use exact_core_plan::BindingKey;
     let dir = tempfile::tempdir().unwrap();
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let audio =
@@ -461,33 +460,30 @@ fn only_audio_products_link_the_audio_row_and_player() {
         "\"note\"",
     );
     let sought = contract::compile("component App\n  action back\n    fastSeek(\"clip\", 3)\n  view\n    column\n      video \"assets/demo.mp4\" id=\"clip\"\n      button \"Back\" press=back\n").unwrap();
-    // Contract rejects startTime on audio. Seed it in the plan to check selection independently.
-    let mut timed_audio = placed.clone();
-    timed_audio
-        .bindings
-        .to_mut()
-        .iter_mut()
-        .find(|b| b.is_prop(exact_schema::PropId::CurrentTime))
-        .unwrap()
-        .id = exact_schema::PropId::StartTime as u16;
-    assert!(exact_apple_stamp::classify::unlinked_video_part(&timed_audio).is_none());
+    let timed_audio = contract::compile(
+        "component App\n  view\n    audio \"assets/song.mp3\" startTime=12.4 endTime=13.05\n",
+    )
+    .unwrap();
     let part = contract::compile(
         "component App\n  view\n    video \"assets/demo.mp4\" startTime=2 endTime=3.5\n",
     )
     .unwrap();
     let watched = contract::compile("component App\n  state off = true\n  action halted\n    off = true\n  view\n    video \"assets/demo.mp4\" paused=off pause=halted\n").unwrap();
     let mixed = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" controls=true\n").unwrap();
+    let mixed_part = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" endTime=3.5\n").unwrap();
     for (plan, sound, picture, events) in [
         (&hello, false, false, false),
         (&audio, true, false, false),
         (&heard, true, false, true),
         (&placed, true, false, true),
+        (&timed_audio, true, false, true),
         (&measured, true, false, false),
         (&video, false, true, false),
         (&sought, false, true, false),
         (&part, false, true, false),
         (&watched, false, true, false),
         (&mixed, true, true, false),
+        (&mixed_part, true, true, false),
     ] {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(plan, &serde_json::Value::Null, true)
@@ -514,11 +510,16 @@ fn only_audio_products_link_the_audio_row_and_player() {
         let playback = own.config.playback;
         let drives = playback.video_seek || playback.video_reports;
         let unlinked = core_archive_recipe("out", &archive, None).is_err();
-        let cut = std::ptr::eq(plan, &part);
+        let cut = std::ptr::eq(plan, &part) || std::ptr::eq(plan, &mixed_part);
         assert_eq!(unlinked, sound || drives || cut);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("'exact_audio'")), sound);
-        assert_eq!(args.iter().any(|a| a.contains("'exact_video_part'")), cut);
+        let sentence = std::ptr::eq(plan, &timed_audio);
+        assert_eq!(
+            args.iter().any(|a| a.contains("'exact_video_part'")),
+            cut || sentence
+        );
+        assert_eq!(swift.contains("audioPart = true"), sentence);
         let reports = args.iter().any(|a| a.contains("exact_audio_reports"));
         assert_eq!(reports, events || drives);
         let level = std::ptr::eq(plan, &measured);
