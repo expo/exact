@@ -538,7 +538,7 @@ async fn fit_thumbs() {
     assert_eq!(ticks[1].len(), 3);
     for level in [0, 100] {
         if level == 100 {
-            hand.click("1", "Most").await;
+            below.emit_clicked();
             hand.shows("Level 100").await;
         }
         for slider in &sliders[..2] {
@@ -663,7 +663,12 @@ async fn use_color() {
     // A cancelled dialog sent nothing before the one choice.
     hand.shows("Heard input #cc3366 change #cc3366").await;
     assert_eq!(shown(), "#cc3366");
-    hand.click("1", "Reset").await;
+    let reset = labelled(hand.0.upcast_ref(), "Reset").unwrap();
+    reset
+        .ancestor(Button::static_type())
+        .and_downcast::<Button>()
+        .unwrap()
+        .emit_clicked();
     hand.shows("Tint #00ff00").await;
     assert_eq!(shown(), "#00ff00");
     hand.shows("Heard input #cc3366 change #cc3366").await;
