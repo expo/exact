@@ -3,8 +3,12 @@ package exact.android
 import android.app.Activity
 import android.text.Spanned
 import android.text.style.LocaleSpan
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import exact.android.images.ImageStore
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -85,6 +89,43 @@ class DescriptionTest {
         button.description = "Free"
         button.reset(2)
         assertEquals("", button.description)
+    }
+
+    @Test
+    fun aDescriptionIsReadFromTheSceneAndLeavesTheNextRecord() {
+        val button = node(2, 1, KIND_BUTTON)
+        val words = "Größe".toByteArray()
+        val next = 0x26.toByte()
+        val sent = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+        sent.put(0x2a).putInt(words.size).put(words).put(next).flip()
+        scene.readDescription(button, sent)
+        assertEquals("Größe", button.description)
+        assertEquals(next, sent.get(sent.position()))
+        scene.readDescription(button, sent)
+        assertEquals("", button.description)
+        assertEquals(next, sent.get())
+    }
+
+    @Test
+    fun aFieldTellsThatItsDescriptionChanged() {
+        val manager = activity.getSystemService(AccessibilityManager::class.java)
+        shadowOf(manager).setEnabled(true)
+        val field = node(2, 1, KIND_FIELD) { label = "Email"; description = "Required" }
+        scene.editableIds.add(2)
+        update()
+        fun told(): Int {
+            val before = shadowOf(manager).sentAccessibilityEvents.size
+            update()
+            return shadowOf(manager).sentAccessibilityEvents.drop(before).count {
+                it.className == "android.widget.EditText" && it.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            }
+        }
+        assertEquals(0, told())
+        field.description = "Needs an @"
+        assertEquals(1, told())
+        assertEquals(0, told())
+        field.description = ""
+        assertEquals(1, told())
     }
 
     /** The parts of a text that have a language, which TalkBack reads with its voice. */

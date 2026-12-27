@@ -91,6 +91,7 @@ SliderStubKt.class
 SnapChangesStubKt.class
 SoundsStubKt.class
 SpinbuttonStubKt.class
+StateWordsStubKt.class
 StatusBarStubKt.class
 TapPositionsStubKt.class
 TextBoxStubKt.class

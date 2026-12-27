@@ -1,15 +1,11 @@
 package exact.android
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.RenderNode
 import android.os.Build
 import android.text.StaticLayout
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.CheckBox
-import android.widget.CompoundButton
-import android.widget.Switch
 import java.nio.ByteBuffer
 
 const val VECTOR_TAIL_MAGIC = 0x45585643
@@ -312,20 +308,6 @@ internal fun isCheckableAccessibilityRole(role: Int): Boolean = when (role) {
     ROLE_MENUITEM_RADIO,
     -> true
     else -> false
-}
-
-/** Whether a node is on or off, also while it is off. */
-internal val SceneNode.isTwoState: Boolean get() = TOGGLES && isToggle || isCheckableAccessibilityRole(role)
-
-/**
- * "On" or "not checked" in the phone's language, from the platform's own control. Without it a screen
- * reader says nothing about an empty checkbox.
- */
-internal fun SceneNode.stateWords(context: Context): CharSequence? {
-    val switch = kind == KIND_SWITCH || role == ROLE_SWITCH
-    val control: CompoundButton = if (switch) Switch(context) else CheckBox(context)
-    control.isChecked = isAxChecked
-    return control.stateDescription
 }
 
 internal fun applyAccessibilityNodeRoleAndRange(info: AccessibilityNodeInfo, node: SceneNode) {

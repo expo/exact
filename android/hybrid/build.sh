@@ -1039,6 +1039,7 @@ for f in "$host_dir"/*.kt; do
         LinkRoleStub.kt) [ "$has_link_role" = 0 ] || f="$host_dir/links/LinkRole.kt" ;;
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         ProgressStub.kt) [ "$has_progress" = 0 ] || f="$host_dir/controls/Progress.kt" ;;
+        StateWordsStub.kt) [ "$has_two_states" = 0 ] || f="$host_dir/controls/StateWords.kt" ;;
         TogglesStub.kt) [ "$has_toggles" = 0 ] || f="$host_dir/controls/Toggles.kt" ;;
         SliderStub.kt) [ "$has_slider" = 0 ] || f="$host_dir/controls/Slider.kt" ;;
         SpinbuttonStub.kt) [ "$has_own_spinbutton" = 0 ] || f="$host_dir/controls/Spinbutton.kt" ;;

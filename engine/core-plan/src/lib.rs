@@ -589,6 +589,21 @@ pub fn access_sets(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an element is on or off: a checkbox, a switch, or an element that has or can get a role of one.
+pub fn two_states(plan: &Plan) -> bool {
+    needs_toggle(plan)
+        || plan.bindings.iter().any(|b| {
+            let mut found = false;
+            b.is_prop(crate::vocab::PropId::AccessibilityRole)
+                && (!closed_words(plan, &b, |role| {
+                    found |= matches!(
+                        role,
+                        "checkbox" | "switch" | "radio" | "menuitemcheckbox" | "menuitemradio"
+                    );
+                }) || found)
+        })
+}
+
 /// Whether an element has a description that assistive technology reads after its name.
 pub fn descriptions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityHint)

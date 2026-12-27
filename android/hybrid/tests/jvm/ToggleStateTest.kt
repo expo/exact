@@ -34,7 +34,7 @@ internal fun testToggleState() = SdkLevel.at(30) {
     check(words()[1] == "checked") { "the word for the new state" }
 
     // The same for a button with the role, and for a role that the author gives a native switch.
-    scene.nodes[1]!!.children = intArrayOf(2, 3, 4, 5, 6, 7)
+    scene.nodes[1]!!.children = intArrayOf(2, 3, 4, 5, 6, 7, 8, 9)
     fun button(id: Int, role: Int, checked: Int) = NativeViewHostTest.addNode(
         scene, id, 1, KIND_BUTTON, y = 20f * id, w = 100f, h = 18f, flags = FLAG_PRESSABLE or checked,
     ).also { it.role = role }
@@ -42,6 +42,8 @@ internal fun testToggleState() = SdkLevel.at(30) {
     button(5, ROLE_SWITCH, 0)
     button(6, ROLE_SWITCH, FLAG_AX_CHECKED)
     button(7, ROLE_BUTTON, 0)
+    button(8, ROLE_RADIO, 0)
+    button(9, ROLE_MENUITEM_RADIO, FLAG_AX_CHECKED)
     ax.stale = true
     scene.revision++
     ax.onSceneUpdated()
@@ -53,8 +55,10 @@ internal fun testToggleState() = SdkLevel.at(30) {
         listOf("android.widget.Switch", true, false, "OFF"),
         listOf("android.widget.Switch", true, true, "ON"),
         listOf("android.widget.Button", false, false, null),
+        listOf("android.widget.RadioButton", true, false, "not selected"),
+        listOf("android.widget.RadioButton", true, true, "selected"),
     )
-    check((4..7).map(::authored) == expected) { "authored toggles: ${(4..7).map(::authored)}" }
+    check((4..9).map(::authored) == expected) { "authored toggles: ${(4..9).map(::authored)}" }
     events.clear()
     off.flags = off.flags or FLAG_AX_CHECKED
     scene.revision++

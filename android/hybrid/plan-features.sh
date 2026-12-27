@@ -109,6 +109,7 @@ read_plan_features() {
         has_time_picker:--has-time-picker \
         has_toggles:--has-toggles \
         has_transforms:--has-transforms \
+        has_two_states:--has-two-states \
         has_vectors:--has-vectors \
         has_vertical_input:--has-vertical-input \
         has_video:--has-video \

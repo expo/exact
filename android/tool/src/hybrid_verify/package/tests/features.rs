@@ -806,6 +806,36 @@ fn only_an_apps_own_set_ships_its_collection() {
 }
 
 #[test]
+fn only_an_app_with_two_states_ships_their_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (control, ships) in [
+        (r#"text "One""#, false),
+        (r#"button "One" role="tab""#, false),
+        (r#"button "One" role="checkbox" aria-checked=on"#, true),
+        (r#"button "One" role="radio" aria-checked=on"#, true),
+        (r#"button "One" role=(on ? "switch" : "button")"#, true),
+        (r#"input type="radio" value="a" aria-label="One""#, true),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    {control}\n");
+        write_contract(app, &source);
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("controls/StateWords.kt"), ships, "{control}");
+        assert_eq!(has("StateWordsStub.kt"), !ships, "{control}");
+        for (class, right) in [("StateWordsKt", ships), ("StateWordsStubKt", false)] {
+            let dex = [format!("exact.android.{class}")].into();
+            let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
+            assert_eq!(verdict.is_ok(), right, "{control}, {class}: {verdict:?}");
+        }
+    }
+}
+
+#[test]
 fn only_aria_keyshortcuts_ship_the_keys_of_a_button() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

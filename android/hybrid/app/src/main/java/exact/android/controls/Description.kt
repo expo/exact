@@ -1,5 +1,7 @@
 package exact.android
 
+import android.view.View
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.nio.ByteBuffer
 
@@ -10,6 +12,9 @@ private const val TAG = 0x2a
 open class DescribedNode : DecoratedNode() {
     /** The text of `aria-description`, or of the elements that `aria-describedby` names. */
     internal var description = ""
+
+    /** The description that the view of a field last gave notice of. */
+    internal var toldDescription = ""
 }
 
 internal fun SceneState.readDescription(node: SceneNode, buf: ByteBuffer) {
@@ -21,6 +26,7 @@ internal fun SceneState.readDescription(node: SceneNode, buf: ByteBuffer) {
 
 internal fun SceneNode.forgetDescription() {
     description = ""
+    toldDescription = ""
 }
 
 /**
@@ -29,4 +35,11 @@ internal fun SceneNode.forgetDescription() {
  */
 internal fun SceneNode.describe(info: AccessibilityNodeInfo) {
     if (description.isNotEmpty()) info.tooltipText = if (TEXT_LANGUAGE) spoken(description) else description
+}
+
+/** A field is a view of its own, so the event of the canvas does not make a screen reader ask it again. */
+internal fun SceneNode.tellDescription(field: View) {
+    if (toldDescription == description) return
+    toldDescription = description
+    field.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
 }

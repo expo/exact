@@ -84,7 +84,10 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
             ("TogglesStubKt", false),
             ("SliderStubKt", false),
         ] {
-            let dex = [format!("exact.android.{class}")].into();
+            let mut dex = std::collections::HashSet::from([format!("exact.android.{class}")]);
+            // A control that is on or off ships the words for its state too.
+            let words = toggle || control.contains("radio");
+            dex.extend(words.then(|| "exact.android.StateWordsKt".to_owned()));
             let verdict = verify(&plan, false, &dex, "");
             assert_eq!(verdict.is_ok(), ships, "{control}, {class}: {verdict:?}");
         }
@@ -100,6 +103,8 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
         "TogglesKt",
         "SliderKt",
         "SpinbuttonKt",
+        "StateWordsKt",
+        "DescriptionKt",
         "TimePickerKt",
     ] {
         let rule = format!("-keep class exact.android.{class}");

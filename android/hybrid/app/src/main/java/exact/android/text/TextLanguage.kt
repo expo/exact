@@ -39,11 +39,12 @@ private class SpokenParts {
 
     /** The words from [start] are those of [node]. */
     fun end(node: SceneNode, start: Int) {
-        parts.add(Triple(node.language, start, words.length))
+        if (node.language.isNotEmpty()) parts.add(Triple(node.language, start, words.length))
     }
 
-    fun text(): CharSequence =
-        SpannableString(words).also { for ((language, start, end) in parts) it.speak(language, start, end) }
+    fun text(): CharSequence = if (parts.isEmpty()) words.toString() else SpannableString(words).also {
+        for ((language, start, end) in parts) it.speak(language, start, end)
+    }
 }
 
 /** A text with the language of each of its runs. */

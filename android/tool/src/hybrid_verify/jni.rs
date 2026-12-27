@@ -76,6 +76,8 @@ pub(super) fn bridges(
         ("ProgressStubKt", false, &[]),
         ("TogglesKt", exact_core_plan::needs_toggle(plan), &[]),
         ("TogglesStubKt", false, &[]),
+        ("StateWordsKt", exact_core_plan::two_states(plan), &[]),
+        ("StateWordsStubKt", false, &[]),
         ("SliderKt", exact_core_plan::needs_slider(plan), &[]),
         ("SliderStubKt", false, &[]),
         ("SpinbuttonKt", exact_core_plan::own_spinbutton(plan), &[]),

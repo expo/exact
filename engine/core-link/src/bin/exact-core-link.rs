@@ -163,6 +163,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-time-picker", features::needs_time_picker),
     ("--has-toggles", features::needs_toggle),
     ("--has-transforms", link::plan_uses_android_transforms),
+    ("--has-two-states", features::two_states),
     ("--has-vectors", link::plan_uses_vectors),
     ("--has-vertical-input", link::plan_uses_vertical_input),
     ("--has-video", link::plan_uses_video),
