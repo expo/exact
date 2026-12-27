@@ -237,6 +237,12 @@ const ranges=`component App:
         send result = commitTextRange(range=range, replacement=some(words))
       none:
         ticks = ticks
+  action convert(start: number, reading: string?):
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, start=start, end=range.end, replacement=reading)
+      none:
+        ticks = ticks
   action rewrite:
     note = "tan blue"
   action toggle:
@@ -263,6 +269,10 @@ const ranges=`component App:
       button "Check" press=check
       button "Insert" press=insert("green\\nsea")
       button "Remove" press=insert("")
+      button "Preview" press=convert(3, none)
+      button "Outside" press=convert(5, none)
+      button "Fraction" press=convert(3.5, none)
+      button "Convert" press=convert(3, some("きょう"))
       button "Rewrite" press=rewrite
       button "Toggle" press=toggle
       button "Lock" press=lock
@@ -330,6 +340,23 @@ test.each(engines)('%s: a saved range is checked against the live text and repla
       await page.keyboard.press('ControlOrMeta+z');
       expect((await state(field))[0]).toBe('red blue');
     }
+    const kana=await save('Note','今日と今日',4,5);
+    for(const invalid of ['Outside','Fraction']){
+      await press('Preview');
+      await shows('result','current 3-5');
+      await press(invalid);
+      await shows('result','invalid -1--1');
+    }
+    expect(await state(kana)).toEqual(['今日と今日',4,5]);
+    await press('Convert');
+    await shows('result','applied 3-6');
+    expect(await kana.inputValue()).toBe('今日ときょう');
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await kana.inputValue()).toBe('今日と今日');
+    await press('Convert');
+    await shows('result','stale -1--1');
+    expect(await kana.inputValue()).toBe('今日と今日');
+
     const line=await save('Line','a 😀 b',2,4);
     await page.getByLabel('Note').focus();
     await press('Insert');
