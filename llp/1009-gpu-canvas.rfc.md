@@ -169,8 +169,10 @@ On Apple platforms `game/os-text` implements it with Core Text:
   bitmap, and the grid leaves its cell blank.
 
 On Android the surface's frame thread measures `0` and draws each cluster with the same `Paint`.
-The font size includes the display density. The page's font registry resolves Contract families,
-and Android supplies installed faces and fallback. A white mask gives coverage. Other ink keeps
+The font size includes the display density. The activity shares its font registry with its surfaces.
+Android supplies installed faces and fallback. An unmapped character leaves the cluster blank.
+If the view is gone or the call fails, measurement uses the same box as a `Stage`.
+A white mask gives coverage. Other ink keeps
 the premultiplied RGBA pixels from `Canvas`. Each grid upload draws at most 64 new clusters,
 so a cold grid of 80 by 24 cells repeating 94 printable characters fills in two uploads.
 An unfinished row keeps its places and asks for the next frame. A full atlas waits for a change.

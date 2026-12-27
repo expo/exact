@@ -651,7 +651,13 @@ fn hold(
     }
     if bitmap.is_none() {
         if *left == 0 {
-            return Ok(Place::Pending);
+            // Only rasterization tells us which atlas a miss needs. When one
+            // fills, wait for a cell change before spending another frame.
+            return Ok(if face.atlases.iter().any(|atlas| atlas.full()) {
+                Place::Blank
+            } else {
+                Place::Pending
+            });
         }
         *left -= 1;
         *bitmap = Some(draw(face, clusters, glyphs, cell));
@@ -778,7 +784,7 @@ mod tests {
         let grid = &stage.surface().0;
         assert!(grid.retry.iter().any(|r| r.full));
         assert!(grid.retry.iter().all(|r| !r.pending));
-        assert_eq!(stage.frames().len(), 2);
+        assert_eq!(stage.frames().len(), 1);
     }
 
     #[test]

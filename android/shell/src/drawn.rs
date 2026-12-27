@@ -20,6 +20,7 @@ impl Drawn {
             glyphs: AndroidGlyphs(paint),
         }
     }
+    /// Each handle belongs to the mounted surface’s frame thread.
     pub fn glyphs(&self) -> Box<dyn Glyphs> {
         Box::new(self.glyphs.clone())
     }
@@ -49,9 +50,11 @@ struct AndroidGlyphs(Arc<Paint>);
 
 impl Glyphs for AndroidGlyphs {
     fn metrics(&mut self, font: &Font<'_>) -> Metrics {
-        let bytes = (self.0)(font, None).expect("Android surface font metrics");
-        let [advance, ascent, descent] = bytes.as_chunks::<4>().0 else {
-            panic!("Android surface requires three font measures");
+        let Some(bytes) = (self.0)(font, None) else {
+            return exact_gpu_surface::Boxes.metrics(font);
+        };
+        let ([advance, ascent, descent], []) = bytes.as_chunks::<4>() else {
+            return exact_gpu_surface::Boxes.metrics(font);
         };
         let [advance, ascent, descent] = [*advance, *ascent, *descent].map(f32::from_le_bytes);
         Metrics {
@@ -150,6 +153,10 @@ mod tests {
             italic: true,
             size: 26.0,
         };
+        for reply in [None, Some(vec![0; 8]), Some(vec![0; 13])] {
+            let mut lost = AndroidGlyphs(Arc::new(move |_, _| reply.clone()));
+            assert_eq!(lost.metrics(&font), exact_gpu_surface::Boxes.metrics(&font));
+        }
         assert_eq!(
             glyphs.metrics(&font),
             Metrics {

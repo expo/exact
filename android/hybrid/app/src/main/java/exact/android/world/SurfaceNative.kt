@@ -1,6 +1,5 @@
 package exact.android
 
-import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -28,9 +27,8 @@ internal object SurfaceNative {
 }
 
 /** One surface's frame thread owns its paints. The grid has already scaled the em to pixels. */
-internal class SurfaceGlyphs(activity: Activity) : ExactAppSurface.Glyphs {
-    private val assets = activity.assets
-    private val registry by lazy { ExactFontRegistry(assets) }
+internal class SurfaceGlyphs(activity: ExactActivity) : ExactAppSurface.Glyphs {
+    private val registry = activity.surfaceFonts
     private data class Face(val name: String, val weight: Int, val italic: Boolean)
     private val faces = LruCache<Face, Typeface>(16)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
@@ -38,9 +36,10 @@ internal class SurfaceGlyphs(activity: Activity) : ExactAppSurface.Glyphs {
 
     private fun face(key: Face): Typeface {
         faces.get(key)?.let { return it }
-        val base = when (key.name) {
+        val base = when (key.name.lowercase()) {
             "ui-monospace", "monospace" -> Typeface.MONOSPACE
-            "system-ui" -> Typeface.DEFAULT
+            "system-ui", "-apple-system", "ui-sans-serif", "sans-serif", "ui-rounded" -> Typeface.SANS_SERIF
+            "ui-serif", "serif" -> Typeface.SERIF
             else -> {
                 registry.resolveTypefaceByName(key.name, key.weight, key.italic)?.let {
                     faces.put(key, it)
@@ -60,7 +59,17 @@ internal class SurfaceGlyphs(activity: Activity) : ExactAppSurface.Glyphs {
                 .putFloat(paint.measureText("0")).putFloat(-paint.ascent()).putFloat(paint.descent()).array()
         }
         // hasGlyph requires a single glyph. Several glyphs can make one accented character.
-        if (text.codePointCount(0, text.length) == 1 && !paint.hasGlyph(text)) return null
+        if (!paint.hasGlyph(text)) {
+            var start = 0
+            while (start < text.length) {
+                val code = text.codePointAt(start)
+                val end = start + Character.charCount(code)
+                // Joiners and variation selectors have no visible glyph of their own.
+                if (code !in 0x200C..0x200D && code !in 0xFE00..0xFE0F && code !in 0xE0100..0xE01EF &&
+                    !paint.hasGlyph(text.substring(start, end))) return null
+                start = end
+            }
+        }
         paint.getTextBounds(text, 0, text.length, bounds)
         if (bounds.isEmpty) return ByteArray(16)
         bounds.inset(-1, -1)

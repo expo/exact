@@ -7,13 +7,25 @@ const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 const SEEDS: [(&str, &str, &str); 40] = [
     ("no_scale", "canvas.scale(width / w, height / h)", "Unit"),
     ("failure_keeps_view", "                    unmount()\n", ""),
-    ("cached_parent", "page.scene.markAncestors(row.node, ancestors)", "Unit"),
+    (
+        "cached_parent",
+        "page.scene.markAncestors(row.node, ancestors)",
+        "Unit",
+    ),
     ("old_parent", "ancestors.clear()", "Unit"),
     ("wrong_mount", " && node.generation == row.generation", ""),
-    ("cached_frame", "        dirty()\n        super.", "        super."),
+    (
+        "cached_frame",
+        "        dirty()\n        super.",
+        "        super.",
+    ),
     ("no_size", "texture.layout(0, 0, w, h)", "Unit"),
     ("square", "if (corners != null) clipPath(corners)", "Unit"),
-    ("no_clip", "if (!ready) canvas.clipRect(0f, 0f, 0f, 0f)", "Unit"),
+    (
+        "no_clip",
+        "if (!ready) canvas.clipRect(0f, 0f, 0f, 0f)",
+        "Unit",
+    ),
     ("no_invalidation", "            invalidate()\n", ""),
     ("no_draw", "        texture.draw(canvas)", "        Unit"),
     ("stalled", "current.texture.draw(canvas)", "Unit"),
@@ -23,11 +35,7 @@ const SEEDS: [(&str, &str, &str); 40] = [
         "            current.surface.setArgs(row.args)\n",
         "            Unit\n",
     ),
-    (
-        "first_args",
-        "        next.surface.setArgs(row.args)\n",
-        "",
-    ),
+    ("first_args", "        next.surface.setArgs(row.args)\n", ""),
     (
         "mounts_again",
         "if (current != null && row != null) {",
@@ -200,4 +208,35 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         let refused = !output.status.success() && why.contains("SurfaceHostTestKt.main");
         assert!(refused, "{name} was not refused\n{why}");
     }
+}
+
+#[test]
+#[ignore = "compiles the surface rasterizer with kotlinc and runs it on the JVM"]
+fn surface_glyphs_use_the_page_fonts_and_encode_the_bitmap() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let hybrid = repo_root().join("android/hybrid");
+    let stage = TempDir(std::env::temp_dir().join(format!("exact-glyphs-{}", std::process::id())));
+    fs::create_dir(&stage.0).unwrap();
+    let jar = stage.0.join("glyphs.jar");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stdlib)
+            .arg(hybrid.join("app/src/main/java/exact/android/world/SurfaceNative.kt"))
+            .args(
+                ["Android", "Graphics", "Log", "Surface", "GlyphTest"]
+                    .map(|n| hybrid.join(format!("tests/jvm/surface/{n}.kt"))),
+            )
+            .arg("-d")
+            .arg(&jar),
+        "kotlinc GlyphTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&jar, &stdlib]).unwrap())
+            .arg("exact.android.GlyphTestKt"),
+        "java GlyphTest",
+    );
 }
