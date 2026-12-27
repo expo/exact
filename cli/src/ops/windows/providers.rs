@@ -189,7 +189,6 @@ pub(super) fn link(
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets => ("sockets", "Sockets"),
-        api::Runner::Video => ("video", "Video"),
         _ => ("standard", "Standard"),
     };
     let mut built_surface = super::SurfaceBuild::default();

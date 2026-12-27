@@ -103,7 +103,7 @@ pub mod worker;
 pub use address::web_address;
 pub use answer::{Answer, HttpAnswer, Typed};
 #[cfg(feature = "desktop-audio")]
-pub use exact_core_engine::{AudioEvent, AudioTrack, VideoPart};
+pub use exact_core_engine::{AudioEvent, AudioTrack};
 #[cfg(feature = "range-text")]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
 pub use frame::{Frame, Picture, Rect};

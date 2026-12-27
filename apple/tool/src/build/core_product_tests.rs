@@ -313,6 +313,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         DYNAMIC,
         IOS_DEVELOPMENT,
         "exact_typography",
+        "exact_pointer_samples",
         "exact_layout_pan",
     ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");

@@ -39,6 +39,9 @@ extension CanonicalPages {
   #endif
 }
 
+/// The engine's font for a face and a size that its lines of glyphs name.
+let canonicalFont: CanonicalFont = { exact_session_font_ref($0, $1, $2) }
+
 @MainActor func canonicalLink(_ host: SessionView, _ target: Any, _ step: Selector)
   -> CADisplayLink
 {
@@ -71,6 +74,10 @@ extension CanonicalPages {
   // A page's own view holds its ground. A scroll view would move the drawing.
   if let own = host.views[node], !(own is UIScrollView), own !== view, own.isDescendant(of: view) {
     return (own, .zero)
+  }
+  // The ground of a scroll view is a layer beside it, and what does not scroll is drawn over that.
+  if let ground = host.layers[node], ground.zPosition >= canonicalDepth {
+    ground.zPosition = canonicalDepth - 1
   }
   return (view, host.placement(node)?.1.origin)
 }

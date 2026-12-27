@@ -204,7 +204,25 @@ def observe_sync(watch, phone):
     add = "Add 2 reps to each set"
     press(phone, add)
     watch.expect(SENT)
+    simctl("terminate", phone, PHONE_ID)
+    watch.launch()
+    watch.expect(SENT)
     watch.press("Done")
+    watch.rest()
+    watch.press("Skip rest")
+    watch.expect(RUNNING)
+    watch.press("Done")
+    watch.expect(COMPLETE)
+    simctl("launch", phone, PHONE_ID)
+    deadline = time.monotonic() + 180
+    while "Finished sets: 2" not in axe(phone, "describe-ui"):
+        if time.monotonic() >= deadline:
+            sys.exit("The phone did not show both finished sets.")
+        time.sleep(0.5)
+    watch.press("Restart")
+    watch.expect(SENT)
+    watch.press("Done")
+    watch.rest()
     watch.press("Skip rest")
     watch.expect(RUNNING)
     press(phone, add)

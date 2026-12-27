@@ -299,7 +299,7 @@ fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
         .filter(|(block, _)| block.contains("run_locked_cdylib_build "))
         .map(|(block, _)| block.replace("cargo build ", "python3 probe.py "))
         .collect::<Vec<_>>();
-    assert_eq!(builds.len(), 3);
+    assert_eq!(builds.len(), 4);
     let probe = format!(
         r#"set -e
 {helper}
@@ -315,6 +315,7 @@ echo world_multi_touch=1 > world-table.meta
 has_native_views=0
 has_local_calls=0
 has_app_http=0
+rust_queries=0
 {flags}
 set -u
 android_lock="$storage/android.lock"
@@ -324,6 +325,7 @@ clang=clang
 ar_bin=ar
 links=""
 cat >probe.py <<'PY'
+#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
@@ -333,7 +335,17 @@ if ("link-arg=-Wl,--build-id=sha1" in flags) != play or (
         os.environ.get("CARGO_PROFILE_RELEASE_DEBUG") == "line-tables-only") != play:
     sys.exit("Play needs build IDs and debug lines in both native libraries")
 maps = [f for f in flags if "--version-script" in f]
-if "--profile" in sys.argv:
+if "build-queries" in sys.argv:
+    assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
+    # Cargo runs in the data crate, but the target belongs to the caller.
+    assert Path(sys.argv[4]) / "data" / sys.argv[6] == Path.cwd() / "target/custom build"
+    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
+    assert "exact_rust_sources" in flags
+    assert "link-arg=-Wl,--icf=all" in flags
+    assert "link-arg=-Wl,--pack-dyn-relocs=android+relr" in flags
+    assert "link-arg=-Wl,--exclude-libs,ALL" not in flags
+    assert "link-arg=-Wl,--no-eh-frame-hdr" not in flags
+elif "--profile" in sys.argv:
     path = Path.cwd() / "Project SDK, copy/target/android/jni.map"
     arg = f"link-arg=--version-script={{path}}"
     if maps != [arg] or flags[-4:] != ["-C", "link-arg=-Xlinker", "-C", arg]:
@@ -350,6 +362,18 @@ Path("library.so").touch()
 print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=["library.so"])))
 PY
 export play_input=""
+profile=release
+app_dir="$root/app"
+EXACT_ANDROID_TOOLS="$stage/probe.py"
+chmod +x probe.py
+(
+export CARGO_TARGET_DIR="target/custom build"
+rust_queries=1
+set +u
+{flags}
+set -u
+{}
+)
 profile=web
 ({})
 export CARGO_ENCODED_RUSTFLAGS="--cfg=inherited"
@@ -363,7 +387,7 @@ world_game=plant-life
 ({})
 ({})
 "#,
-        builds[0], builds[1], builds[2]
+        builds[0], builds[1], builds[2], builds[3]
     );
     let out = std::process::Command::new("/bin/sh")
         .env_clear()
@@ -528,7 +552,7 @@ printf '%s' "$out_apk"
                 .join("\n");
             let exports = |body: &str| {
                 let probe = format!(
-                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
+                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs= app_dir=app stage=stage profile=release cargo_feature_flags=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
                 );
                 let out = Command::new("/bin/sh")
                     .env_remove("RUSTFLAGS")
@@ -560,8 +584,8 @@ printf '%s' "$out_apk"
         }
     }
     assert_eq!(
-        blocks, 3,
-        "expected 3 isolated run_locked_cdylib_build subshell blocks in android/hybrid/build.sh"
+        blocks, 4,
+        "expected 4 isolated run_locked_cdylib_build subshell blocks in android/hybrid/build.sh"
     );
 }
 
@@ -822,6 +846,7 @@ dev_host=0
 use_core=1
 has_delivery=0
 has_ibc=0
+rust_queries=0
 has_pan=0
 has_route_sheets=0
 has_native_views=0

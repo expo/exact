@@ -594,6 +594,10 @@ pub(crate) struct Table {
     /// The target and error of the last failed app call, until that target succeeds.
     pub failed_call: Option<(String, String)>,
     pub hits: Vec<Hit>,
+    /// The directory of the test's files.
+    pub fixtures: std::path::PathBuf,
+    /// The files that `pick` steps chose in this launch, by their `app:/` paths.
+    pub picked: HashMap<String, std::path::PathBuf>,
     /// The line that answers each request or call of this launch, also while a deferral holds it.
     pub answers: BTreeMap<Ticket, Span>,
     pub active_step: Span,
