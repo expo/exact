@@ -1069,6 +1069,11 @@ echo "$f"
             "scroll/PullRefresh.kt",
         ),
         (
+            "RevealResultsStub.kt",
+            "has_reveal_results",
+            "lists/RevealResults.kt",
+        ),
+        (
             "ScrollZoomStub.kt",
             "has_scroll_zoom",
             "scroll/ScrollZoom.kt",
@@ -1181,6 +1186,7 @@ printf '%s' "$rustflags""#
         "--has-slider",
         "--has-pull-refresh",
         "--has-scroll-zoom",
+        "--has-reveal-results",
         "--has-own-spinbutton",
         "--has-text-selection",
         "--has-selection-events",
@@ -1202,6 +1208,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
             "--cfg exact_scroll_zoom ",
+            "--cfg exact_reveal_results ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
             "--cfg exact_selection_events ",

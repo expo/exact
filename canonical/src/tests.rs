@@ -1,3 +1,5 @@
+#[path = "gradient_tests.rs"]
+mod gradients;
 #[path = "picture_tests.rs"]
 mod pictures;
 #[path = "tiles_tests.rs"]
@@ -26,6 +28,7 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         rectangle: (10., 20., 100., 40.),
         paint: Some(paint),
         patterns: 0,
+        gradient: None,
         text: None,
         glyphs: None,
         font: None,

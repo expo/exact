@@ -1,12 +1,13 @@
-use crate::{Item, Outline};
+use crate::{Item, Outline, Ramp};
 use exact_canonical_text::{GlyphKey, Mask, rasterize};
 use std::{collections::HashMap, sync::Arc};
 
-/// What is drawn once as a mask that its colour is shown through.
+/// What is drawn once as a mask that its colour is shown through, or as four rows of colours.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum MaskKey {
     Glyph(GlyphKey),
     Outline(Arc<Outline>),
+    Ramp(Arc<Ramp>),
 }
 
 impl MaskKey {
@@ -14,6 +15,7 @@ impl MaskKey {
         match item {
             Item::Glyph(glyph) => Some(Self::Glyph(glyph.key)),
             Item::Outlined(outlined) => Some(Self::Outline(outlined.outline.clone())),
+            Item::Gradient(gradient) => Some(Self::Ramp(gradient.ramp.clone())),
             Item::Quad(_) | Item::Image(_) => None,
         }
     }
@@ -22,6 +24,7 @@ impl MaskKey {
         match self {
             Self::Glyph(key) => rasterize(key),
             Self::Outline(outline) => outline.rasterize(),
+            Self::Ramp(ramp) => Some(ramp.mask()),
         }
     }
 }

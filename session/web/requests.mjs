@@ -87,7 +87,7 @@ export function holdRequests(){
       row.bare.skipped=true;
       if(row.published)row.send();
     },
-    unanswered:()=>[...rows.filter(r=>r.stream||r.bare?.skipped),...uploads].map(r=>r.method+' '+r.href),
+    unanswered:()=>[...rows.filter(r=>r.stream||r.bare?.skipped&&!r.published),...uploads].map(r=>r.method+' '+r.href),
     // Empty if the app cancelled the request.
     url(ticket){
       const {signal,href}=rows.find(r=>r.record?.ticket===ticket);

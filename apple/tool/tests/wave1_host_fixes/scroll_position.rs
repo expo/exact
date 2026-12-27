@@ -42,6 +42,7 @@ fn check_reveals(row: &str, probe: &str, passed: &str) {
         &[
             &links,
             include_str!("../../../swift/Reveal.swift"),
+            include_str!("../../../keyboard/FieldResize.swift"),
             include_str!("../../../reveal/RevealOffset.swift"),
             include_str!("../../../swift/Reports.swift"),
             include_str!("RevealScene.swift"),

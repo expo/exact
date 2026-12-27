@@ -88,6 +88,8 @@ component Page:
       await shown(page, name);
     };
     const focused = (page, text) => page.waitForFunction(text => document.activeElement.textContent === text, text);
+    // A traversal can discard the document before an evaluation in it answers.
+    const go = (page, steps) => page.evaluate(steps => { setTimeout(() => history.go(steps)); }, steps);
     const reloadAndBack = async page => { await page.reload(); await page.goBack(); };
     const scroll = page => page.getByTestId('box-a').evaluate(node => { node.scrollTop = 333; });
     const placed = page => page.waitForFunction(() => document.querySelector('[data-testid=box-a]')?.scrollTop === 333);
@@ -125,7 +127,7 @@ component Page:
           await follow(page, 'Home from a', 'home');
           await follow(page, 'B from home', 'b');
           // Back over Home makes a new visit. The link in it takes the focus.
-          await page.evaluate(() => history.go(-2));
+          await go(page, -2);
           await focused(page, 'Home from a');
           expect(await key()).not.toBe(first);
           // The reload removes a link that needs the state. The heading takes the focus.
@@ -139,12 +141,12 @@ component Page:
           await follow(page, 'A from b', 'a');
           await page.reload();
           await follow(page, 'B from a', 'b');
-          await page.evaluate(() => history.go(-2));
+          await go(page, -2);
           await focused(page, 'A from b');
-          await page.evaluate(() => history.go(2));
+          await go(page, 2);
           await shown(page, 'b');
           await page.goto('about:blank');
-          await page.evaluate(() => history.go(-2));
+          await go(page, -2);
           await shown(page, 'a');
           await follow(page, 'Home from a', 'home');
           await reloadAndBack(page);
@@ -170,7 +172,7 @@ component Page:
         await follow(page, 'B from home', 'b');
         served.out = sites[1].out;
         await page.reload();
-        await page.evaluate(() => history.go(-2));
+        await go(page, -2);
         await shown(page, 'a');
         await focused(page, 'Page a');
         expect(await page.getByTestId('box-a').evaluate(node => node.scrollTop)).toBe(0);
