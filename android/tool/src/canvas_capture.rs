@@ -2,7 +2,7 @@
 use crate::hybrid_verify::app_config;
 use exact_core_plan::{literal_text, vocab::NodeType, vocab::PropId};
 use exact_grants::{Grant, GrantSet, PathPrefix};
-use exact_plan::{EventKind, NodesRow, Opcode, Plan, StrId};
+use exact_plan::{EventKind, NodesRow, Plan, StrId};
 use std::path::Path;
 
 const COMMAND: &str = "command.captureScreenshot";
@@ -22,7 +22,9 @@ pub fn canvas_capture(plan: &Plan, app: &Path) -> Result<Option<Vec<String>>, Ca
     }
     let refuse = |key, message: String| Err(CaptureRefusal { key, message });
     let nodes = |ty: NodeType| plan.nodes.iter().filter(move |n| n.node_type == ty as u8);
-    let calls = literal_calls(plan);
+    let Some(calls) = literal_calls(plan) else {
+        return refuse(COMMAND, "Cannot read the arguments of `captureScreenshot` in this plan. Rebuild the app from source.".into());
+    };
     let named = |node: &NodesRow| {
         let id = literal_text(plan, node, PropId::Id);
         id.is_some() && calls.iter().any(|call| call.id == id)
@@ -66,9 +68,15 @@ fn folders(config: &serde_json::Value) -> Result<Vec<PathPrefix>, String> {
         .filter(|grant| grant.starts_with("fs.write"));
     let lines: Vec<_> = writes.collect();
     let set = GrantSet::parse(&lines.join("\n"))?;
-    let folder = |grant: &Grant| match grant {
-        Grant::FsWrite(folder) => Some(folder.clone()),
-        _ => None,
+    let folder = |grant: &Grant| {
+        let Grant::FsWrite(path) = grant else {
+            return None;
+        };
+        let (namespace, parts) = path.components().split_first()?;
+        let app_root = parts
+            .first()
+            .is_none_or(|root| matches!(root.as_str(), "data" | "cache" | "tmp"));
+        (namespace == "app:" && app_root).then(|| path.clone())
     };
     Ok(set.iter().filter_map(folder).collect())
 }
@@ -79,26 +87,95 @@ struct Call<'a> {
     path: Option<&'a str>,
 }
 
-/// Every call without a `clip`, which lowering ends with `none`. The host checks a path that the
-/// app computes.
-fn literal_calls(plan: &Plan) -> Vec<Call<'_>> {
-    let mut calls = Vec::new();
-    for action in plan.actions.iter() {
-        let mut last = [None; 3];
-        for op in exact_plan::bytecode::instructions_of(plan.code_at(action.body)).flatten() {
-            if op.op == Opcode::Command && plan.str(StrId(op.args[0] as u32)) == "captureScreenshot"
-            {
-                if let [id, path, Some((Opcode::None, _))] = last {
-                    let text = |op| match op {
-                        Some((Opcode::Str, id)) => Some(plan.str(StrId(id))),
-                        _ => None,
-                    };
-                    let (id, path) = (text(id), text(path));
-                    calls.push(Call { id, path });
+/// Command statements start with an empty stack. Only the two bottom operands
+/// can name the canvas and file, even when the clip reads host geometry.
+fn literal_calls(plan: &Plan) -> Option<Vec<Call<'_>>> {
+    use exact_plan::{bytecode::instructions_of, Opcode as Op, Stdlib, TypesId};
+    use std::collections::BTreeMap;
+
+    #[derive(Clone, Copy, Default)]
+    struct Stack<'a> {
+        depth: usize,
+        literals: [Option<&'a str>; 2],
+    }
+
+    impl Stack<'_> {
+        fn join(&mut self, other: Self) {
+            for (value, incoming) in self.literals.iter_mut().zip(other.literals) {
+                if *value != incoming {
+                    *value = None;
                 }
             }
-            last = [last[1], last[2], Some((op.op, op.args[0] as u32))];
         }
     }
-    calls
+
+    let mut calls = Vec::new();
+    for action in plan.actions.iter() {
+        let mut stack = Stack::default();
+        let mut jumps = BTreeMap::<usize, Stack>::new();
+        let mut skip_to = 0;
+        let mut falls_through = true;
+        for step in instructions_of(plan.code_at(action.body)) {
+            let step = step.ok()?;
+            if step.pc < skip_to {
+                continue;
+            }
+            if let Some(mut incoming) = jumps.remove(&step.pc) {
+                if falls_through {
+                    incoming.join(stack);
+                }
+                stack = incoming;
+                falls_through = true;
+            } else if !falls_through {
+                continue;
+            }
+            let arg = step.args[0] as usize;
+            let pop = match step.op {
+                Op::Command | Op::CallActionProp | Op::Send | Op::Return => {
+                    if step.op == Op::Command && plan.str(StrId(arg as u32)) == "captureScreenshot"
+                    {
+                        let [id, path] = stack.literals;
+                        calls.push(Call { id, path });
+                    }
+                    stack = Stack::default();
+                    continue;
+                }
+                Op::Jump | Op::JumpIfFalse | Op::JumpIfNone => {
+                    if step.op == Op::JumpIfFalse {
+                        stack.depth = stack.depth.checked_sub(1)?;
+                    }
+                    jumps
+                        .entry(arg)
+                        .and_modify(|saved| saved.join(stack))
+                        .or_insert(stack);
+                    falls_through = step.op != Op::Jump;
+                    continue;
+                }
+                Op::BindLocal | Op::Pop | Op::StoreSlot | Op::SendKey => {
+                    stack.depth = stack.depth.checked_sub(1)?;
+                    continue;
+                }
+                Op::Map | Op::Filter => {
+                    skip_to = arg;
+                    1
+                }
+                Op::Call => Stdlib::from_wire(arg as u8)?.arity(),
+                Op::CallFn => plan.functions.get(arg)?.arity as usize,
+                Op::PendingKey => 1,
+                Op::List => arg,
+                Op::NativeProps => 2 * arg,
+                Op::Record => plan.type_(TypesId(arg as u32)).fields.len as usize,
+                op => match exact_core_eval::fixed_inputs(op) {
+                    Some(n) => n,
+                    None => continue,
+                },
+            };
+            stack.depth = stack.depth.checked_sub(pop)?;
+            if let Some(value) = stack.literals.get_mut(stack.depth) {
+                *value = (step.op == Op::Str).then(|| plan.str(StrId(arg as u32)));
+            }
+            stack.depth += 1;
+        }
+    }
+    Some(calls)
 }

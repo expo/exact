@@ -29,20 +29,21 @@ final class CanvasCaptureTest {
     private final BlockingQueue<String> answers = new LinkedBlockingQueue<>();
     private final Path storage;
     private final CanvasCaptures captures;
+    private final ExactCanvasView view;
 
-    private CanvasCaptureTest(Path storage) {
+    private CanvasCaptureTest(Path storage, List<String> grants) {
         this.storage = storage;
         var context = new Context();
         context.getResources().getDisplayMetrics().density = 2f;
         ink.setChildren(new int[]{2});
         scene.setRoots(new int[]{1});
-        var view = new ExactCanvasView(context, scene, new TextMeasurer(2, null, null),
+        view = new ExactCanvasView(context, scene, new TextMeasurer(2, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
                 (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
                 (revision, id, generation, kind, value) -> Unit.INSTANCE, () -> Unit.INSTANCE);
         var main = Thread.currentThread();
         var files = AppFiles.Companion.forApp(storage.resolve("files").toFile(), storage.resolve("cache").toFile());
-        captures = new CanvasCaptures(scene, GRANTS, () -> files, node -> view, (revision, node, generation, value) -> {
+        captures = new CanvasCaptures(scene, grants, () -> files, node -> view, (revision, node, generation, value) -> {
             answers.add((Thread.currentThread() == main ? "main " : "") + node + " " + generation + " " + value);
             return Unit.INSTANCE;
         });
@@ -63,17 +64,21 @@ final class CanvasCaptureTest {
 
     private record Request(String path, float... clip) {}
 
-    /** Sends the commands of one action as the engine does, and gives their answers. */
-    private List<String> run(Request... requests) throws InterruptedException {
+    private static ByteBuffer tail(Request... requests) {
         var tail = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN).putInt(0x45584350).putInt(requests.length);
         for (var request : requests) {
             var path = request.path.getBytes(StandardCharsets.UTF_8);
             tail.putInt(1).putInt(path.length).put(path).put((byte) (request.clip.length > 0 ? 1 : 0));
             for (float side : request.clip) tail.putFloat(side);
         }
-        same(true, captures.read(tail.putInt(99).flip()), "tail");
+        return tail.putInt(99).flip();
+    }
+
+    private List<String> run(Request... requests) throws InterruptedException {
+        var tail = tail(requests);
+        same(true, captures.read(tail), "tail");
         same(99, tail.getInt(), "the next tail");
-        captures.draw();
+        captures.finish(true);
         var said = new ArrayList<String>();
         for (var request : requests) said.add(answers.poll(30, TimeUnit.SECONDS));
         return said;
@@ -97,7 +102,53 @@ final class CanvasCaptureTest {
         if (!expected.equals(actual)) throw new AssertionError(label + ": expected <" + expected + ">, got <" + actual + ">");
     }
 
+    private void refusedScene() {
+        var request = new Request("app:/tmp/refused.png");
+        scene.setVideoTailHook(buf -> { captures.read(buf); return Unit.INSTANCE; });
+        var delta = SceneDecodingTestsKt.emptyScene().put(12, (byte) 0).put(tail(request));
+        try {
+            scene.applyDelta(SceneDecodingTestsKt.bytes(delta));
+            throw new AssertionError("unexpected bytes after capture");
+        } catch (IllegalStateException expected) {
+            same("trailing 4 unconsumed delta bytes", expected.getMessage(), "later tail refused");
+            captures.finish(false);
+        }
+        for (var invalid : List.of(tail(request).putInt(4, -1), tail(request).putInt(12, 2048),
+                tail(request).put(16 + request.path.length(), (byte) 2))) {
+            try {
+                captures.read(invalid);
+                throw new AssertionError("bad capture accepted");
+            } catch (IllegalStateException expected) {
+                captures.finish(false);
+            }
+        }
+    }
+
+    /** Close while the first write waits for storage and the second is queued. */
+    private void teardown() throws Exception {
+        var started = new LinkedBlockingQueue<Thread>();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var pending = new CanvasCaptures(scene, GRANTS, () -> {
+            started.add(Thread.currentThread());
+            try {
+                release.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+            return AppFiles.Companion.forApp(storage.toFile(), storage.toFile());
+        }, node -> view, (rev, id, gen, value) -> { answers.add(value); return Unit.INSTANCE; });
+        pending.read(tail(new Request("app:/tmp/first"), new Request("app:/tmp/second")));
+        pending.finish(true);
+        var writer = started.poll(30, TimeUnit.SECONDS);
+        pending.close();
+        release.countDown();
+        writer.join(30000);
+        same(false, writer.isAlive(), "writer stopped");
+        same(true, answers.isEmpty(), "no late answer");
+    }
+
     private void saves() throws Exception {
+        ink.setOpacity(0.4f);
         var whole = "app:/tmp/a/whole.png";
         var part = "app:/tmp/part.png";
         same(List.of("1 7 200\n100\n\n\n" + whole, "1 7 22\n4\n\n\n" + part),
@@ -113,6 +164,10 @@ final class CanvasCaptureTest {
         var clipped = picture("part.png");
         same(0, clipped[2 + 1], "left of the line");
         same(RED, clipped[2 + 2], "the line");
+        line.setFlags(FLAG_COVERED);
+        run(new Request(part, 9, 20, 11, 2));
+        same(0, picture("part.png")[2 + 2], "covered child");
+        line.setFlags(0);
         // The next picture replaces the file.
         line.setBgColor(GREY);
         run(new Request(part, 9, 20, 11, 2));
@@ -132,7 +187,7 @@ final class CanvasCaptureTest {
         refuses("InvalidStateError", new Request("app:/tmp/out.png"));
         try (var all = Files.walk(storage)) {
             var names = all.filter(Files::isRegularFile).map(p -> storage.relativize(p).toString()).sorted().toList();
-            same(List.of("cache/tmp/a/whole.png", "cache/tmp/part.png"), names, "no other file");
+            same(List.of("cache/tmp/a/whole.png", "cache/tmp/part.png", "files/data/out"), names, "no other file");
         }
     }
 
@@ -141,9 +196,18 @@ final class CanvasCaptureTest {
         var storage = Files.createTempDirectory("exact-canvas-capture");
         try {
             Files.createDirectories(storage.resolve("cache"));
-            var test = new CanvasCaptureTest(storage);
+            var test = new CanvasCaptureTest(storage, GRANTS);
+            var root = new CanvasCaptureTest(storage, List.of("app:"));
+            var tmp = "app:/tmp/part.png";
+            same(List.of("1 7 200\n100\n\n\n" + tmp), root.run(new Request(tmp)), "root grant");
+            root.captures.close();
+            test.refusedScene();
             test.saves();
+            test.teardown();
+            var file = "app:/data/out";
+            same(List.of("1 7 200\n100\n\n\n" + file), test.run(new Request(file)), "grant on one file");
             test.refuses();
+            test.captures.close();
         } finally {
             try (var all = Files.walk(storage)) {
                 all.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());

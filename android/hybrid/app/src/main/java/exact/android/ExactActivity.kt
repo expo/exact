@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : PictureActivity() {
+open class ExactActivity : CaptureActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -1214,6 +1214,7 @@ open class ExactActivity : PictureActivity() {
                             }
                         },
                         finishAndAcknowledge = {
+                            if (CANVAS_CAPTURE) finishCaptures(true)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
                                 canvasView.onPredictiveBackSceneUpdated(
                                     ::dialogHost.isInitialized && dialogHost.hasOpenDialog(),
@@ -1253,6 +1254,7 @@ open class ExactActivity : PictureActivity() {
                         },
                     )
                 } else {
+                    if (CANVAS_CAPTURE) finishCaptures(false)
                     if (IMAGE_EVENTS && scene.revision == 0L) images.suspendImageEvents()
                     owner.post {
                         val cur = sessionHandle

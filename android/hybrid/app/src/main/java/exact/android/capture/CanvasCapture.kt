@@ -45,16 +45,30 @@ internal class CanvasCaptures(
     fun read(buf: ByteBuffer): Boolean {
         if (buf.remaining() < 8 || buf.getInt(buf.position()) != EXCP) return false
         buf.int
-        repeat(buf.int) {
+        val count = buf.int
+        check(count in 1..buf.remaining() / 9) { "Invalid capture count" }
+        repeat(count) {
             val node = buf.int
-            val path = ByteArray(buf.int).also(buf::get).toString(StandardCharsets.UTF_8)
-            val clip = if (buf.get() == 1.toByte()) FloatArray(4) { buf.float } else null
+            val length = buf.int
+            check(length in 0 until buf.remaining()) { "Invalid capture path length" }
+            val path = ByteArray(length).also(buf::get).toString(StandardCharsets.UTF_8)
+            val clip = when (buf.get().toInt()) {
+                0 -> null
+                1 -> FloatArray(4) { buf.float }
+                else -> error("Invalid capture clip flag")
+            }
             waiting.add(Request(node, path, clip))
         }
         return true
     }
 
-    fun draw() {
+    fun close() {
+        waiting.clear()
+        writer.shutdownNow()
+    }
+
+    fun finish(applied: Boolean) {
+        if (!applied) return waiting.clear()
         val revision = scene.revision
         while (true) {
             val request = waiting.removeFirstOrNull() ?: return
@@ -70,13 +84,13 @@ internal class CanvasCaptures(
                     "0\n0\n$error\n${(e.message ?: e.toString()).replace('\n', ' ')}"
                 }
                 picture.getOrNull()?.recycle()
-                answer(revision, node.id, generation, "$value\n${request.path}")
+                if (!writer.isShutdown) answer(revision, request.node, generation, "$value\n${request.path}")
             }
         }
     }
 
     private fun picture(node: SceneNode, request: Request): Bitmap {
-        if (folders.none { request.path.startsWith("$it/") }) {
+        if (folders.none { request.path == it || request.path.startsWith("$it/") }) {
             throw CaptureRefused("NotAllowedError", "No fs.write grant covers ${request.path}")
         }
         val width = node.shownWidth
@@ -122,16 +136,29 @@ internal class CanvasCaptures(
             Files.newOutputStream(part).use {
                 check(picture.compress(Bitmap.CompressFormat.PNG, 100, it)) { "Android cannot encode the picture" }
             }
-            Files.move(part, path, StandardCopyOption.ATOMIC_MOVE)
+            if (!writer.isShutdown) Files.move(part, path, StandardCopyOption.ATOMIC_MOVE)
         } finally {
             Files.deleteIfExists(part)
         }
     }
 }
 
+open class CaptureActivity : PictureActivity() {
+    internal var captures: CanvasCaptures? = null
+
+    internal fun finishCaptures(applied: Boolean) {
+        captures?.finish(applied)
+    }
+
+    override fun onDestroy() {
+        captures?.close()
+        super.onDestroy()
+    }
+}
+
 /** Reads the requests of each scene behind the moves of its players, and draws once it is applied. */
 internal fun ExactActivity.captureCanvases() {
-    val captures = CanvasCaptures(
+    captures = CanvasCaptures(
         scene,
         captureGrants,
         files = { AppFiles.forApp(filesDir, cacheDir) },
@@ -148,7 +175,6 @@ internal fun ExactActivity.captureCanvases() {
     val players = scene.videoTailHook
     scene.videoTailHook = { buf ->
         players?.invoke(buf)
-        // The engine sends no other scene before this one is acknowledged, after this turn.
-        if (captures.read(buf)) postOwnerResult { if (!activityDestroyed) captures.draw() }
+        captures?.read(buf)
     }
 }

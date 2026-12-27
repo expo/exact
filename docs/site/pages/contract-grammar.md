@@ -2032,11 +2032,11 @@ component App
       text problem
 ```
 
-Add `"fs.write app:/tmp"` to `grants` in `app.json`. `exact check android` refuses a path that no grant covers. Exact makes the folders in the path and replaces an earlier file.
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check android` checks literal paths, including calls with a clip. Android checks computed paths before writing. Exact creates missing folders and replaces an earlier file.
 
-- The picture shows the canvas as the action leaves it, so it has the line that `sign` draws.
+- The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
 - On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.
-- Where nothing is drawn, the PNG is transparent. The `background-color` and the border of the canvas itself are not in it. Put a `view` with a colour inside the canvas to have a background.
+- Where nothing is drawn, the PNG is transparent. The canvas’s own `background-color`, border and `opacity` affect only its appearance on the page. Put a `view` with a colour inside the canvas to have a background.
 - An `image` that is still loading is not in the picture. Wait for its `load` event.
 - `clip=DOMRect(x=0, y=0, width=50, height=50)` saves a part of the canvas, in the units of its `width` and `height`.
 - Two commands in one action save two files, and their events run in the same order. `e.path` says which file an event is about.

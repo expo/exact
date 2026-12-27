@@ -291,9 +291,11 @@ fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
     let tmp_file = r#""app:/tmp/a.png""#;
     let computed = "`app:/${folder}/a.png`";
 
-    let folders = r#""fs.write app:/tmp","fs.read app:/data","fs.write app:/cache/ink""#;
+    let folders =
+        r#""fs.write app:/tmp","fs.read app:/data","fs.write app:/cache/ink","fs.write /data""#;
     grant(folders);
-    for path in [tmp_file, computed] {
+    let choice = r#"folder == "tmp" ? "app:/tmp/a.png" : "app:/data/a.png""#;
+    for path in [tmp_file, computed, choice] {
         stage_android_native_views(&compile(ink, path), &app, &out).unwrap();
         let staged = fs::read_to_string(out.join("capture/CaptureGrants.kt")).unwrap();
         assert!(
@@ -303,10 +305,31 @@ fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
         fs::remove_dir_all(&out).unwrap();
     }
 
+    grant(r#""fs.write app:/""#);
+    stage_android_native_views(&compile(ink, tmp_file), &app, &out).unwrap();
+    let staged = fs::read_to_string(out.join("capture/CaptureGrants.kt")).unwrap();
+    assert!(staged.contains(r#"listOf("app:")"#), "{staged}");
+    fs::remove_dir_all(&out).unwrap();
+
     let drawn = r#"canvas surface=board("x") id="ink" capture=saved width=100 height=50"#;
+    let bare = drawn.replace(" capture=saved", "");
+    let mixed =
+        "iframe \"https://example.com/\" id=\"ink\"\n      canvas id=\"other\" width=10 height=10";
+    let clips = [
+        "",
+        ", clip=DOMRect(x=0, y=0, width=10, height=10)",
+        r#", clip=DOMRect(x=0, y=0, width=frame("ink").width, height=10)"#,
+    ];
     let page = r#"iframe "https://example.com/" id="ink" capture=saved"#;
     for (grants, canvas, path, says) in [
         ("", ink, tmp_file, r#"Add "fs.write app:/tmp""#),
+        (r#""fs.write /data""#, ink, computed, "fs.write app:/tmp"),
+        (
+            r#""fs.write app:/unknown""#,
+            ink,
+            computed,
+            "fs.write app:/tmp",
+        ),
         (
             r#""fs.read app:/tmp""#,
             ink,
@@ -321,10 +344,16 @@ fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
         ),
         (folders, drawn, tmp_file, "Remove `surface`"),
         (folders, page, tmp_file, "not of an `iframe`"),
+        (folders, mixed, computed, "not of an `iframe`"),
+        (folders, bare.as_str(), computed, "Remove `surface`"),
     ] {
         grant(grants);
-        let error = stage_android_native_views(&compile(canvas, path), &app, &out).unwrap_err();
-        assert!(error.contains(says), "{canvas} {path}: {error}");
-        assert!(!out.exists());
+        for clip in clips {
+            let args = format!("{path}{clip}");
+            let error =
+                stage_android_native_views(&compile(canvas, &args), &app, &out).unwrap_err();
+            assert!(error.contains(says), "{canvas} {args}: {error}");
+            assert!(!out.exists());
+        }
     }
 }
