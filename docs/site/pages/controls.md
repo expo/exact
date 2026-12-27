@@ -296,7 +296,7 @@ test "an amount is read as one sum or refused":
 
 ### Offer suggestions under a field
 
-On the web and iOS, a text field can offer suggestions while a person types. The field takes any other text too:
+On the web, iOS and macOS, a text or search field can offer suggestions while a person types. The field takes any other text too:
 
 ```contract
 component App:
@@ -313,9 +313,9 @@ component App:
 
 The options can come from state or a `resource` through a `for`. Give an `option` a `value` when the field should hold something else than its text. A field with `type="password"` takes no `list`.
 
-On iOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and tap the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. The browser chooses how to show suggestions on the web.
+On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and choose the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. On macOS, Escape dismisses the list and keeps the draft. Disabled options remain visible and cannot be chosen. The browser chooses how to show suggestions on the web.
 
-On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Only the web offers suggestions in these pickers. Hosts other than the web and iOS refuse `list` on a text field. Show a `button` for each suggestion below the field there.
+On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Only the web offers suggestions in these pickers. Android, Linux and Windows refuse `list` on a text field. Show a `button` for each suggestion below the field there.
 
 ## Edit a record field
 
@@ -456,6 +456,36 @@ component App:
 Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. On the web, a `select` without `value` or `bind` starts at its first enabled option and keeps what a person chooses, also when the action changes something else. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
 
 `exact check` refuses `select multiple` on every host but the web. There, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
+
+### Open a long list of choices as a page
+
+On iOS, a `select` opens a menu. When the choices are too many for a menu, write `navigationPresentation="push"` on the `select`. Its row then opens the choices as a page of the navigation stack, with a checkmark on the current one:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state voice = "Aria"
+  state voices = ["Aria", "Bruno", "Clara", "Daniel", "Elena", "Felix"]
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            text "Reading" role="heading" aria-level=1
+          list listStyle="grouped" flex=1 min-height=0:
+            section:
+              label:
+                text "Voice"
+                select bind=voice navigationPresentation="push":
+                  for name in voices key=name:
+                    option name value=name
+```
+
+Choosing a voice delivers `change` once and returns to the form. The headings of `optgroup`s and the second lines of options show on the page as they do in the menu. Back returns without a `change`. The page also closes when its `select` leaves the page, turns `disabled` or `inert`, or the app itself goes to another page. In a system tab bar it stays open while the person looks at another tab. The page is no route, so it has no URL and the router's stack does not include it.
+
+The attribute takes only the literal `"push"` (`lower-attr-value`). The `select` keeps its menu where it is outside a navigation stack, such as in a dialog, and on the web, macOS, Linux and Windows. Android refuses a labelled `select`, with or without the attribute. Linux and Windows take fixed options only, so write out each `option` there.
 
 ### Choose one entity by its ID
 

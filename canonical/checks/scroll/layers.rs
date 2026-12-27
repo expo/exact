@@ -125,6 +125,7 @@ impl Host {
             if draws {
                 self.flying.push_back(number);
             }
+            tiles.reuse(frame);
         }
         self.show(&plan.layers);
         self.idle.extend(plan.free.iter().map(|view| view.index));

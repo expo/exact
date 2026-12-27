@@ -1510,6 +1510,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-layout",
  "exact-loader",
+ "exact-markdown",
  "exact-motion",
  "exact-origin-state",
  "exact-pkg-clipboard",
@@ -2067,11 +2068,13 @@ dependencies = [
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "exact-canonical-text",
  "exact-gpu-device",
  "exact-layout",
  "exact-painted",
  "exact-scene",
+ "exact-vector",
 ]
 
 [[package]]

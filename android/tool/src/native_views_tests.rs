@@ -5,7 +5,7 @@ use crate::hybrid_verify::{
 };
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, MockTools};
 use crate::link_fixture::{link_process, links, passed};
-use crate::native_views::stage_android_native_views;
+use crate::native_views::{sdk_tests::linked_manifest, stage_android_native_views};
 use crate::native_views_library_tests::build_for_java;
 use crate::tests::elf;
 use crate::PAGE;
@@ -997,6 +997,34 @@ fn clipboard_through_generated_calls() {
 
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn clipboard_pictures_through_generated_calls() {
+    if ran_with_kotlin("native_views_tests::clipboard_pictures_through_generated_calls") {
+        return;
+    }
+    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests");
+    let dir = tempfile::tempdir().unwrap();
+    // Only an app that copies pictures has the provider, and the record that ties the APK to it.
+    for (app, copies) in [("sensitive", false), ("picture", true)] {
+        let staged = dir.path().join(app);
+        stage_package(&apps.join(app), &staged);
+        let manifest = std::fs::read_to_string(staged.join("AndroidManifest.xml")).unwrap();
+        assert_eq!(manifest.contains("ClipboardPictures"), copies, "{manifest}");
+        for file in ["WritePng.kt", "ExactModules.json", "component-digest"] {
+            assert_eq!(staged.join(file).is_file(), copies, "{app}: {file}");
+        }
+    }
+    let doubles = ["android-png", "android-write/Framework.kt"];
+    run_with_doubles(
+        "clipboard",
+        "picture",
+        "exact.android.WritePngTestKt",
+        &doubles,
+    );
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn reminders_through_generated_calls() {
     run_generated_calls("notifications", "ring", "exact.android.ReminderTestKt");
 }
@@ -1060,6 +1088,85 @@ fn push_through_generated_calls() {
         "alarm",
         "exact.android.PushTestKt",
         doubles,
+    );
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
+fn timed_reminders_through_generated_calls() {
+    if ran_with_kotlin("native_views_tests::timed_reminders_through_generated_calls") {
+        return;
+    }
+    let main = "exact.android.TimedReminderTestKt";
+    run_with_doubles("notifications", "timed", main, &["android", "alarms"]);
+
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/timed");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("staged");
+    stage_package(&app, &out);
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("android.permission.RECEIVE_BOOT_COMPLETED"));
+    let (_, receiver) = manifest
+        .split_once("exact.modules.exact_notifications.ReminderReceiver")
+        .expect(&manifest);
+    let (receiver, _) = receiver.split_once("</receiver>").unwrap();
+    for action in ["BOOT_COMPLETED", "TIMEZONE_CHANGED", "TIME_SET"] {
+        let row = format!("\"android.intent.action.{action}\"");
+        assert!(receiver.contains(&row), "{row} is not in {receiver}");
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Gradle and Java 17 or newer"]
+fn firebase_shows_the_notification_icon_of_the_app() {
+    if ran_with_kotlin("native_views_tests::firebase_shows_the_notification_icon_of_the_app") {
+        return;
+    }
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/alarm");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir_all(app.join("assets")).unwrap();
+    for file in ["app.contract", "google-services.json"] {
+        std::fs::copy(fixture.join(file), app.join(file)).unwrap();
+    }
+    let settings = std::fs::read_to_string(fixture.join("app.json")).unwrap();
+    let stage = |name: &str, icon: &str| {
+        let row = format!(r#""host": {{"android": {{{icon}"#);
+        let json = settings.replace(r#""host": {"android": {"#, &row);
+        std::fs::write(app.join("app.json"), json).unwrap();
+        let out = dir.path().join(name);
+        stage_android_native_views(&android_plan(&fixture), &app, &out).map(|_| out)
+    };
+    let error = stage("missing", r#""notificationIcon": "assets/bell.xml","#).unwrap_err();
+    assert!(error.contains("the notification icon \"assets/bell.xml\" cannot be read"));
+
+    std::fs::write(
+        app.join("assets/bell.xml"),
+        r##"<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+  android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#fff" android:pathData="M4 4h16v16z"/></vector>"##,
+    )
+    .unwrap();
+    let name = "com.google.firebase.messaging.default_notification_icon";
+    let plain = linked_manifest(&stage("plain", "").unwrap(), "dev.exact.alarm");
+    assert!(!plain.contains(name), "{plain}");
+    let out = stage("icon", r#""notificationIcon": "assets/bell.xml","#).unwrap();
+    let tree = linked_manifest(&out, "dev.exact.alarm");
+    let aapt = std::env::var("EXACT_AAPT2").unwrap();
+    let mut dump = std::process::Command::new(aapt);
+    let dump = dump.args(["dump", "resources"]).arg(out.join("app.apk"));
+    let resources = String::from_utf8(dump.output().unwrap().stdout).unwrap();
+    let mut ids = resources.lines().filter_map(|line| {
+        let row = line.trim().strip_prefix("resource ")?;
+        row.strip_suffix(" drawable/exact_notification_icon")
+    });
+    let id = ids.next().expect(&resources);
+    let (_, row) = tree.split_once(name).expect(&tree);
+    let value = row.lines().nth(1).unwrap();
+    assert!(
+        value.contains(&format!("resource(0x01010025)=@{id}")),
+        "{value}"
     );
 }
 

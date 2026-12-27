@@ -90,6 +90,9 @@ extension SessionView {
     #if SCROLL || NOTES || CAPTURED_CLOCK
       var translated = Set<UInt32>()
     #endif
+    #if SCROLL || NOTES
+      var resizedReaders: [UInt32: ReadingPosition] = [:]
+    #endif
     var moving = false
     let shapeFlags = viewShapeFlags() | SceneFlag.stickyTopHeader
     for n in revision.nodes {
@@ -112,6 +115,16 @@ extension SessionView {
       let start = Int(n.children_offset)
       let children = revision.children[start..<(start + Int(n.children_count))]
       let sameChildren = oldKids.elementsEqual(children)
+      #if SCROLL || NOTES
+        // A new height alone must not hide a later scroll from a saved position.
+        if !whole, !shape, n.flags & SceneFlag.scrolls != 0,
+          old?.width != n.width
+            || old?.height != n.height
+              && scrollPort(views[n.node]).flatMap(ReadingPosition.saved) != nil
+        {
+          resizedReaders[n.node] = readingPosition(n.node, resizing: true)
+        }
+      #endif
       #if SCROLL || NOTES || CAPTURED_CLOCK
         // A move changes neither the content of a scroller's direct row nor an empty box.
         if !whole, !shape, let old, old.x != n.x || old.y != n.y,
@@ -223,7 +236,12 @@ extension SessionView {
     #if SCROLL || NOTES
       var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       var rests = SnapRests(self, snapshot, revision)
-      let readers = whole ? [] : revision.scroll_extents.compactMap(readingPosition)
+      let readers =
+        whole
+        ? []
+        : revision.scroll_extents.compactMap { extent in
+          resizedReaders[extent.node] == nil ? readingPosition(extent) : nil
+        }
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
     #endif
     let trackReadouts = chromeReadoutsEnabled(self)
@@ -815,6 +833,7 @@ extension SessionView {
       #endif
     #endif
     #if SCROLL || NOTES
+      for reader in resizedReaders.values { reader.restore(in: self) }
       for reader in readers { reader.restore(in: self) }
       followCaret?()
       placeField?()

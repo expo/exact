@@ -34,7 +34,7 @@ use identity::{
     CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, KINDS, LINK, READ_TEXT, SENSITIVE, TOO_LARGE,
     WRITE_TEXT,
 };
-pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_URL};
+pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_PNG, WRITE_URL};
 
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_clipboard";
 
@@ -46,7 +46,7 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     if calls(READ_TEXT) {
         sources.push(("ReadText.kt", include_str!("../android/ReadText.kt")));
     }
-    if calls(WRITE_TEXT) || calls(WRITE_HTML) {
+    if [WRITE_TEXT, WRITE_HTML, WRITE_PNG].into_iter().any(calls) {
         sources.push(("Write.kt", include_str!("../android/Write.kt")));
         sources.push((
             "WriteOptions.kt",
@@ -58,9 +58,31 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     }
     if calls(WRITE_HTML) {
         sources.push(("WriteHtml.kt", include_str!("../android/WriteHtml.kt")));
+    }
+    if calls(WRITE_PNG) {
+        sources.push(("WritePng.kt", include_str!("../android/WritePng.kt")));
+    }
+    if calls(WRITE_HTML) || calls(WRITE_PNG) {
         sources.push(("Sanitizer.kt", include_str!("../android/Sanitizer.kt")));
     }
     sources
+}
+
+/// The provider of `WritePng.kt`. Android lends the address of a copied picture to the app that pastes it.
+pub fn android_pictures() -> exact_module_schema::android::Component {
+    let attributes = [
+        ("authorities", "${applicationId}.exact-clipboard"),
+        ("exported", "false"),
+        ("grantUriPermissions", "true"),
+    ];
+    exact_module_schema::android::Component {
+        element: "provider".into(),
+        name: format!("{KOTLIN_PACKAGE}.ClipboardPictures"),
+        attributes: attributes.map(|(k, v)| (k.into(), v.into())).into(),
+        metadata: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        filters: vec![],
+    }
 }
 
 /// Manages clipboard spill temp files cleaned on TTL expiry and `destroy()` (LLP 1172.008.000 §3.7).
@@ -412,7 +434,7 @@ pub fn schema() -> ModuleSchema {
                 doc: "Write an address that other apps take as a link.".into(),
             },
             OperationDecl {
-                name: "writePng".into(),
+                name: WRITE_PNG.into(),
                 slice: "core".into(),
                 affinity: ExecutionAffinity::Pool,
                 sync_from_owner: false,
@@ -556,7 +578,7 @@ impl L1Reducer for ClipboardReducer {
                     })
                     .map_err(str::to_owned)
             }
-            "writePng" => {
+            WRITE_PNG => {
                 let bytes: Option<Vec<u8>> =
                     args.get("png").and_then(Json::as_array).and_then(|values| {
                         values
