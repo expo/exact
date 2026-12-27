@@ -542,8 +542,8 @@ internal class CanvasPrimitives(
         fun y(edge: Float) = if (snaps) floor(grid.y + edge * density + 0.5f) else edge * density
         val left = x(if (emptied) node.borderLeft else node.clipX)
         val top = y(if (emptied) node.borderTop else node.clipY)
-        val right = if (emptied) maxOf(left, wPx - node.borderRight * density) else x(node.clipX + node.shownClipW)
-        val bottom = if (emptied) maxOf(top, hPx - node.borderBottom * density) else y(node.clipY + node.shownClipH)
+        val right = if (emptied) maxOf(left, x(node.shownWidth - node.borderRight)) else x(node.clipX + node.shownClipW)
+        val bottom = if (emptied) maxOf(top, y(node.shownHeight - node.borderBottom)) else y(node.clipY + node.shownClipH)
         if (!hasRadius || left >= right || top >= bottom) {
             canvas.clipRect(left, top, right, bottom)
             return

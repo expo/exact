@@ -640,7 +640,7 @@ class ExactCanvasView(
         for (rootId in scene.roots) {
             drawNode(canvas, scene.nodeById(rootId) ?: continue, canCache = true)
         }
-        if (EXIT_MOTION) scene.exits.draw(scene, canvas, 0, density)
+        if (EXIT_MOTION) scene.exits.draw(scene, canvas, 0, primitives)
     }
 
     private fun drawDialog(canvas: Canvas, root: SceneNode) {
@@ -693,8 +693,10 @@ class ExactCanvasView(
             (SHARED_ELEMENTS && scene.shared.hides(node))) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
-        val layoutX = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx
-        val layoutY = (node.shownY + scene.transforms.dy(node)) * density
+        val dx = scene.transforms.dx(node)
+        val dy = scene.transforms.dy(node)
+        val layoutX = (node.shownX + dx) * density + colOffsetXPx
+        val layoutY = (node.shownY + dy) * density
         var wPx = node.shownWidth * density
         val effHeightDp = gt.heightOr(node.shownHeight)
         var hPx = effHeightDp * density
@@ -705,9 +707,9 @@ class ExactCanvasView(
         // The view behind a hole is placed from the layout, and the platform rounds the baseline of a text itself.
         val snaps = !isOverlayLeaf && !hasOverlayDescendant && node.kind != KIND_TEXT
         val grid = primitives.grid
-        // Its place at rest: a moving group keeps its recording.
-        val gridX = pastPixel(grid.x + if (snaps) node.x * density + colOffsetXPx else layoutX)
-        val gridY = pastPixel(grid.y + if (snaps) node.y * density else layoutY)
+        // Its place at rest: a group that an animation moves keeps its recording.
+        val gridX = pastPixel(grid.x + if (snaps) (node.x + dx) * density + colOffsetXPx else layoutX)
+        val gridY = pastPixel(grid.y + if (snaps) (node.y + dy) * density else layoutY)
         var xPx = if (grid.whole) grid.x + layoutX else layoutX
         var yPx = if (grid.whole) grid.y + layoutY else layoutY
         var colClipWPx = if (colEntry != null) colEntry.colW * density else 0f
@@ -973,7 +975,7 @@ class ExactCanvasView(
                     suppressVideoPunch = suppressVideoPunch, skipCovered = true,
                 )
                 if (scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !(EXIT_MOTION && scene.exits.recording)) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
-                if (EXIT_MOTION) scene.exits.draw(scene, target, node.id, density)
+                if (EXIT_MOTION) scene.exits.draw(scene, target, node.id, primitives)
                 target.restoreToCount(scSave)
             }
             if (PULL_REFRESH && !scene.backdrops.stopped && scene.drawRefresh(this, canvas, node, wPx, hPx)) postInvalidateOnAnimation()
@@ -989,7 +991,7 @@ class ExactCanvasView(
                 clipTopDp = clipTopDp, clipBottomDp = clipBottomDp,
                 suppressVideoPunch = suppressVideoPunch, skipCovered = false,
             )
-            if (EXIT_MOTION) scene.exits.draw(scene, canvas, node.id, density)
+            if (EXIT_MOTION) scene.exits.draw(scene, canvas, node.id, primitives)
             if (clipSave >= 0) canvas.restoreToCount(clipSave)
         }
 

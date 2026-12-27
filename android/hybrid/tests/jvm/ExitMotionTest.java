@@ -115,6 +115,21 @@ final class ExitMotionTest {
         trial.gone(300, "the exit is over");
     }
 
+    /** The panel and the element round to pixels, each from its place in the layout. */
+    private static void startsOnThePixelsItHad() {
+        var trial = new ExitMotionTest();
+        for (int id : new int[]{2, 3}) {
+            var node = trial.scene.getNodes().get(id);
+            node.setX(node.getX() + 0.35f);
+            node.setY(node.getY() + 0.35f);
+        }
+        trial.remove(2, new int[]{4}, 3);
+        var draw = trial.at(0);
+        var place = draw.ops.get(draw.drawn.get(pictures(draw).get(0)) - 1);
+        same(List.of("translate", 11f - 32, 11f - 32), List.of(place.op, place.l, place.t), "where it was drawn");
+        trial.gone(300, "an element between two pixels");
+    }
+
     private static void leavesAnEmptyContainer() {
         var trial = new ExitMotionTest();
         trial.remove(2, new int[0], 3, 4);
@@ -263,6 +278,7 @@ final class ExitMotionTest {
 
     static void run() {
         playsOverItsSiblings();
+        startsOnThePixelsItHad();
         leavesAnEmptyContainer();
         isCutByABoxThatItLeavesEmpty();
         drawsAScrollerAnew();

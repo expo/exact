@@ -32,6 +32,7 @@ private object ExitNative {
 private class Leaving(
     val id: Int, val parent: Int, val generation: Int, val x: Float, val y: Float,
     val picture: RenderNode, val margin: Float, val handle: Long, val cut: Boolean,
+    val snaps: Boolean,
 ) {
     val began = AnimationUtils.currentAnimationTimeMillis()
 }
@@ -87,7 +88,7 @@ internal class ExitMotion {
         leaving.add(
             Leaving(
                 node.id, node.parentId, parent?.generation ?: 0, node.shownX, node.shownY, picture, margin, handle,
-                cut = parent?.clipEnabled == true,
+                cut = parent?.clipEnabled == true, snaps = node.kind != KIND_TEXT,
             ),
         )
         changed = true
@@ -136,12 +137,21 @@ internal class ExitMotion {
     fun forEachParent(visit: (Int) -> Unit) = leaving.forEach { if (it.parent != 0) visit(it.parent) }
 
     /** Draw what has left [parent] over what is still in it. */
-    fun draw(scene: SceneState, canvas: Canvas, parent: Int, density: Float) {
+    fun draw(scene: SceneState, canvas: Canvas, parent: Int, primitives: CanvasPrimitives) {
         if (leaving.isEmpty() || scene.backdrops.stopped || !canvas.isHardwareAccelerated) return
         for (left in leaving) {
             if (left.parent != parent) continue
+            // It starts at the pixels where the canvas drew it.
+            val grid = primitives.grid
+            var x = left.x * primitives.density + if (grid.whole) grid.x else 0f
+            var y = left.y * primitives.density + if (grid.whole) grid.y else 0f
+            if (left.snaps) {
+                x -= pastPixel(x)
+                y -= pastPixel(y)
+            }
+            val margin = left.margin * primitives.density
             canvas.save()
-            canvas.translate((left.x - left.margin) * density, (left.y - left.margin) * density)
+            canvas.translate(x - margin, y - margin)
             canvas.drawRenderNode(left.picture)
             canvas.restore()
         }

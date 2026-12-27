@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.RectF;
 import exact.android.images.ImageStore;
 import kotlin.Unit;
@@ -46,7 +47,15 @@ public final class ImageFitTest {
         var op = screen.ops.stream().filter(o -> o.op.equals(radius > 0 ? "drawRoundRect" : "drawBitmap")).findFirst().orElseThrow();
         near(op.l, op.t, "a square picture");
         near(op.r, op.b, "a square picture");
-        return new float[]{op.l / density, op.r / density};
+        if (radius > 0) {
+            // The shader places the picture itself, which the rounded rectangle only shows a part of.
+            var place = new Matrix();
+            image.getCachedShader().getLocalMatrix(place);
+            var at = new RectF(0, 0, PIXELS, PIXELS);
+            place.mapRect(at);
+            return new float[]{op.l / density, op.r / density, at.left / density, at.right / density};
+        }
+        return new float[]{op.l / density, op.r / density, op.l / density, op.r / density};
     }
 
     /** The red of the row across an edge that the blur of 4 layout units has made soft. */
@@ -55,7 +64,8 @@ public final class ImageFitTest {
         for (int y = 0; y < PIXELS; y++) {
             for (int x = 0; x < PIXELS; x++) picture.setPixel(x, y, x < PIXELS / 2 ? 0xff000000 : 0xffff0000);
         }
-        int box = Math.round(side * density);
+        // The store asks for no size where the picture keeps its own.
+        int box = fit == FIT_NONE ? 0 : Math.round(side * density);
         var soft = ImageBlurKt.blurred(picture, box, box, ImageBlurKt.blurredFit(fit, 4 * density, density));
         near(PIXELS, soft.getWidth(), "the size of a blurred picture");
         var row = new int[PIXELS];
@@ -93,6 +103,8 @@ public final class ImageFitTest {
                 var cut = shown(density, FIT_NONE, 72, radius);
                 near(radius > 0 ? 0 : -24, cut[0], "a picture that is cut" + at);
                 near(radius > 0 ? 72 : 96, cut[1], "a picture that is cut" + at);
+                near(-24, cut[2], "the whole of a picture that is cut" + at);
+                near(96, cut[3], "the whole of a picture that is cut" + at);
             }
         }
         for (float[] box : new float[][]{{FIT_NONE, 200}, {FIT_NONE, 72}, {FIT_SCALE_DOWN, 200}, {FIT_SCALE_DOWN, 72}}) {

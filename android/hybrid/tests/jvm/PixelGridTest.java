@@ -5,6 +5,8 @@ import android.content.res.AssetManager;
 import android.graphics.Canvas;
 import android.graphics.RenderNode;
 import exact.android.images.ImageStore;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import kotlin.Unit;
@@ -104,6 +106,14 @@ public final class PixelGridTest {
             return node;
         }
 
+        /** Moves [id] by `transform: translate()`, in layout units and in percent of its own size. */
+        void translate(int id, float x, float y, float percentX) {
+            var tail = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN);
+            tail.putInt(0x45585446).put((byte) 0).putInt(0).putInt(1);
+            tail.putInt(id).putFloat(x).putFloat(y).putFloat(percentX).putFloat(0).putFloat(0).flip();
+            scene.getTransforms$main().applyTail(tail, scene);
+        }
+
         List<Mark> draw(boolean cached) {
             var screen = new Canvas() {
                 @Override public boolean isHardwareAccelerated() { return cached; }
@@ -139,8 +149,58 @@ public final class PixelGridTest {
         }
     }
 
+    /** The pixels of a translated group follow from where it is shown, and its recording from the same place. */
+    private static void followsTranslation(float density) {
+        var page = new Page(density, 0);
+        page.scene.getNodes().get(GROUP).setWidth(301);
+        for (float shift : new float[]{0.25f, 0.4f, -0.5f, 0.75f}) {
+            String at = "translated by " + shift + " of a pixel at " + density;
+            page.translate(GROUP, 160 + shift / density, shift / density, -50);
+            var recorded = page.draw(true);
+            same(page.draw(false), recorded, at);
+            float left = 24 + shift + 9.5f * density, top = 24 + shift;
+            var image = only(recorded, "drawBitmap");
+            near(round(left + 4.25f * density), image.l, "the left of the image, " + at);
+            near(round(top + 6.5f * density), image.t, "the top of the image, " + at);
+            near(round(left + (4.25f + SIDE) * density), image.r, "the right of the image, " + at);
+            near(left + 32.75f * density, only(recorded, "drawText").l, "the label, " + at);
+            var clip = only(recorded, "clipRect");
+            near(round(left + 70.5f * density), clip.r, "the right of the clip, " + at);
+        }
+    }
+
+    /** A box that has lost its last child cuts at the same pixels as before, inside its borders. */
+    private static void keepsClipOfEmptied(float density) {
+        var page = new Page(density, 0);
+        var paint = page.view.getPrimitives$main();
+        paint.getGrid().whole = true;
+        for (float past : new float[]{-0.4f, 0, 0.25f, 0.45f}) {
+            paint.getGrid().x = paint.getGrid().y = past;
+            var box = page.node(20, OUTER, 0, 0, 30.3f, 20.3f);
+            box.setBorderLeft(1.3f);
+            box.setBorderTop(1.3f);
+            box.setBorderRight(1.3f);
+            box.setBorderBottom(1.3f);
+            box.setClipX(1.3f);
+            box.setClipY(1.3f);
+            box.setClipW(27.7f);
+            box.setClipH(17.7f);
+            float w = CanvasPrimitivesKt.pixelsAcross(past, 30.3f * density), h = CanvasPrimitivesKt.pixelsAcross(past, 20.3f * density);
+            var cut = new ArrayList<Mark>();
+            for (boolean full : new boolean[]{true, false}) {
+                box.setClipEnabled(full);
+                var canvas = new Canvas();
+                paint.clipChildren(canvas, box, w, h, false);
+                flatten(canvas, new Place(), cut);
+            }
+            same(cut.subList(0, 1), cut.subList(1, 2), "an emptied box " + past + " past a pixel at " + density);
+        }
+    }
+
     public static void main(String[] args) {
         for (float density : new float[]{1, 2.625f}) {
+            followsTranslation(density);
+            keepsClipOfEmptied(density);
             for (float fraction : new float[]{0, 0.25f, 0.5f, 0.75f}) {
                 String at = fraction + " of a pixel at " + density;
                 var page = new Page(density, fraction);
