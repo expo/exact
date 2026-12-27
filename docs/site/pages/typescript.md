@@ -151,7 +151,7 @@ An answer that does not have the declared type fails the call too. The code is `
 
 ## Wait for a promise
 
-An `async` function works on every host. On the web, iOS, macOS, Android and Linux, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract. On Linux, an app whose `app.ts` stands beside its own modules cannot also have a collection, a Contract HTTP source, remote images, clipboard calls or a module that uses the camera, and the module's operations cannot take or return `bytes`.
+An `async` function works on every host. On the web, iOS, macOS, Android and Linux, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract. On Linux, an app whose `app.ts` stands beside its own modules cannot also have a collection, a Contract HTTP source, remote images, kept secrets, clipboard calls or a module that uses the camera, and the module's operations cannot take or return `bytes`.
 
 A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`. In ibex, other promises must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
