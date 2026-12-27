@@ -54,11 +54,13 @@ impl Watched {
 
     /// Present a frame and deliver what crossed, as the worker does.
     fn draw(&mut self) {
-        self.host.frame().unwrap();
-        for (target, seen) in self.watch.crossings(&self.host.surface(), 0) {
-            self.host.input(Action::Intersect(target, seen)).unwrap();
+        loop {
+            self.host.frame().unwrap();
+            self.watch.report(&mut self.host, 0).unwrap();
+            if !self.host.stale() {
+                break;
+            }
         }
-        self.host.frame().unwrap();
     }
 
     fn scroll(&mut self, offset: f64) {

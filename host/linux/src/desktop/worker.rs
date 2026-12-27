@@ -435,9 +435,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             // What shows is known once the display has the last frame.
             if receipt.id > 0 && pending.is_none() && !host.stale() {
-                for (target, seen) in watch.crossings(&host.surface(), visits.active) {
-                    host.input(Action::Intersect(target, seen))?;
-                }
+                watch.report(host, visits.active)?;
             }
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.

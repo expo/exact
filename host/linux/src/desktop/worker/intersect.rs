@@ -1,5 +1,5 @@
 //! Tells an element with an `intersect` action when it enters or leaves its viewport.
-use super::{Surface, Target};
+use super::{Action, Backend, Target};
 use exact_core_engine::{Intersection, Observer};
 use std::collections::{HashMap, HashSet};
 
@@ -16,8 +16,10 @@ pub(in crate::desktop) struct Watch {
 }
 
 impl Watch {
-    /// The elements that crossed an edge since the last call, and each new one.
-    pub fn crossings(&mut self, surface: &Surface<'_>, active: u64) -> Vec<(Target, Intersection)> {
+    /// A handler can move or remove the next observer. If it changes the scene,
+    /// measure the remaining elements when their new frame is on screen.
+    pub fn report(&mut self, host: &mut impl Backend, active: u64) -> Result<(), String> {
+        let surface = host.surface();
         let scene = surface.view.snapshot;
         let shown = Some((scene.header.session, scene.header.revision));
         if self.scene != shown {
@@ -26,8 +28,9 @@ impl Watch {
             let mounted: HashSet<_> = self.observers.iter().map(key).collect();
             self.told.retain(|told, _| mounted.contains(told));
         }
-        let mut crossings = Vec::new();
         for observer in &self.observers {
+            let surface = host.surface();
+            let scene = surface.view.snapshot;
             let covered = |id| surface.nav.covered(scene, id);
             let size = surface.view.size;
             let Some(now) = (surface.engine).intersection(scene, observer, size, covered) else {
@@ -35,15 +38,18 @@ impl Watch {
             };
             let same = |was: &Intersection| (was.root, was.inside) == (now.root, now.inside);
             if !self.told.get(&key(observer)).is_some_and(same) {
-                self.told.insert(key(observer), now);
                 let target = Target {
                     visit: active,
                     node: observer.node,
                     generation: observer.generation,
                 };
-                crossings.push((target, now));
+                host.input(Action::Intersect(target, now))?;
+                self.told.insert(key(observer), now);
+                if host.stale() {
+                    break;
+                }
             }
         }
-        crossings
+        Ok(())
     }
 }

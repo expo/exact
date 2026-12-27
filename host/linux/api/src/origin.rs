@@ -169,7 +169,7 @@ pub(super) fn window(plan: &Plan) -> bool {
     commands(plan) || presenter::COLLECTION_MENUS && (presenter::pointed_menus(plan) || menus(plan))
 }
 
-/// Earlier collection presenters ignored the second handler on a two-handler field.
+/// These actions need the identity of the presentation that showed the element.
 pub fn field_actions(plan: &Plan) -> bool {
     use exact_plan::EventKind::*;
     field_groups(plan)
@@ -178,6 +178,7 @@ pub fn field_actions(plan: &Plan) -> bool {
             handles(Focus)
                 || handles(Blur)
                 || handles(Submit)
+                || handles(Intersect)
                 || (handles(Input) && handles(Change))
         })
 }

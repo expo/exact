@@ -2,6 +2,8 @@ use super::*;
 use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
 
+#[path = "origin_tests/intersect.rs"]
+mod intersect;
 #[path = "origin_tests/menus.rs"]
 mod menus;
 #[path = "origin_tests/pickers.rs"]
@@ -477,7 +479,6 @@ fn seeded_collection_commands_recheck_the_winner_and_save_before_close() {
     );
 }
 
-#[cfg(feature = "commands")]
 fn saved_by_controls(
     declarations: &str,
     controls: &str,
@@ -564,23 +565,6 @@ fn seeded_collection_hover_writes_only_from_live_pointer_targets() {
         },
     );
     assert_eq!(saved, ["G+LG-in", "G+LG-out"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_hears_an_element_in_view_once() {
-    let saved = saved_by_controls(
-        r#"  action seen(e: IntersectionObserverEntry):
-    write notes.add(Note(title=`${e.isIntersecting ? "in" : "out"} ${e.intersectionRatio}`, updatedAt=1))"#,
-        // An inert box is in view too.
-        r#"column width=40 height=20 inert=true intersect=seen:
-          text "Mark""#,
-        |list, input| {
-            let shown = Action::Presented(list.receipt.id + 1);
-            input.send(shown).unwrap();
-        },
-    );
-    assert_eq!(saved, ["in 1"]);
 }
 
 #[cfg(feature = "commands")]
