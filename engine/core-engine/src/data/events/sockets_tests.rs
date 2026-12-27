@@ -195,6 +195,17 @@ fn a_message_sent_while_the_next_connection_is_open_waits_its_turn() {
 }
 
 #[test]
+fn a_refused_message_does_not_outlive_its_session() {
+    let mut socket = Socket::new(false);
+    socket.press("ask");
+    socket.host.engine.take_work();
+    let live = &mut socket.host.engine.calls.live;
+    assert_eq!(live.refused.len(), 1);
+    live.reset();
+    assert!(live.refused.is_empty());
+}
+
+#[test]
 fn a_full_connection_refuses_another_message() {
     let mut socket = Socket::new(false);
     socket.input(StreamInput::Open(101, ""));

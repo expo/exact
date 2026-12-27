@@ -8,6 +8,8 @@ for (at, path) in paths.enumerated() {
   var request = "\(origin)/\(path)\0Authorization\0Bearer t\0"
   if path.hasSuffix("protocol") { request += "Sec-WebSocket-Protocol\0prices\0" }
   if path == "retired" { engine.retired = id }
+  if path.hasPrefix("slow") { engine.slow = id }
+  if path == "stalled" { engine.stalled = id }
   engine.commands.append((0, id, 600, 0, request))
 }
 engine.opened = { id in

@@ -2,11 +2,12 @@ import Foundation
 
 let origin = CommandLine.arguments[1]
 let view = SessionView()
-for (at, path) in ["two", "beat", "moved", "flood", "held", "late"].enumerated() {
+for (at, path) in ["two", "beat", "moved", "flood", "held", "late", "stalled"].enumerated() {
   let request = "\(origin)/\(path)\0X-Token\0t-\(path)\0Accept\0text/event-stream\0"
   engine.commands.append((0, UInt64(at + 1), 600, path == "late" ? 500 : 0, request))
 }
-engine.commands.append((0, 7, 600, 0, "\(CommandLine.arguments[2])\0Accept\0text/event-stream\0"))
+engine.stalled = 7
+engine.commands.append((0, 8, 600, 0, "\(CommandLine.arguments[2])\0Accept\0text/event-stream\0"))
 drainEventStreams(view)
 RunLoop.main.run(until: Date(timeIntervalSinceNow: 3.5))
 closeEventStreams(view)

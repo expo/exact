@@ -173,6 +173,8 @@ impl Live {
     /// The host keeps its connections across an open, so ids go on from the last one.
     pub(crate) fn reset(&mut self) {
         self.issued.clear();
+        #[cfg(any(exact_engine_development, exact_socket_streams))]
+        self.refused.clear();
         for id in core::mem::take(&mut self.open).into_keys() {
             self.commands.push(StreamCommand::Stop(id));
         }

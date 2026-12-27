@@ -20,20 +20,33 @@ final class Engine {
 
   /// The WebSocket whose request ends with its first message.
   var retired: UInt64 = 0
+  /// The WebSocket whose turns take 200 ms each and send an answer.
+  var slow: UInt64 = 0
+  /// The stream whose first read comes after 900 ms, longer than its idle limit.
+  var stalled: UInt64 = 0
   var opened: (UInt64) -> Void = { _ in }
+
+  private func read(_ id: UInt64) {
+    let read = { self.commands.append((1, id, 0, 0, "")) }
+    guard id == stalled else { return read() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: read)
+  }
 
   func receive(_ id: UInt64, _ kind: UInt32, _ status: UInt16, _ text: String) {
     guard kind == 1 else {
       let told = [4, 5, 7].contains(kind) ? String(text.prefix(60)) : "\(status)"
       heard[id, default: []].append("\(names[Int(kind)]) \(told)")
       if kind == 0 { opened(id) }
-      if kind == 5 { commands.append((id == retired ? 2 : 1, id, 0, 0, "")) }
+      if kind == 5, id == slow { Thread.sleep(forTimeInterval: 0.2) }
+      if kind == 5, id == retired { commands.append((2, id, 0, 0, "")) }
+      if kind == 5, id != retired { read(id) }
+      if kind == 5, id == slow { commands.append((3, id, 0, 0, "ok")) }
       return
     }
     largest = max(largest, text.utf8.count)
     bodies[id, default: ""] += text
     // Connection 5 belongs to a request that ends with the first bytes.
-    commands.append((id == 5 ? 2 : 1, id, 0, 0, ""))
+    if id == 5 { commands.append((2, id, 0, 0, "")) } else { read(id) }
   }
 }
 

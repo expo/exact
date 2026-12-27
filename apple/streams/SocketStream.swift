@@ -5,13 +5,16 @@ func webSocket(_ owner: EventStreams, _ id: UInt64, _ idle: Duration) -> StreamC
 }
 
 /// One connection of a WebSocket source (LLP 1016.000 D10). The engine reads one message at a
-/// time, and the task keeps those after it, also when the server has closed.
+/// time. The next ones leave the task ahead of it, because a failed send completes the task and
+/// loses the messages still in it.
 private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocketDelegate {
   private weak var owner: EventStreams?
   private let id: UInt64, idle: Duration
   private var task: URLSessionWebSocketTask?
   private var heard = ContinuousClock.now
-  private var reading = false, opened = false
+  private var reading = false, opened = false, watching = false
+  private var unread: [String] = [], receives = 0
+  private var ended: (StreamInput, String)?
   /// The sign of life after which the last ping left.
   private var asked: ContinuousClock.Instant?
 
@@ -43,32 +46,54 @@ private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocke
 
   func read() {
     (reading, heard) = (false, .now)
+    if !watching { watch() }
     receive()
+    pump()
   }
 
+  /// Hold at most 16 messages of 64 KiB, those on their way included.
   private func receive() {
-    task?.receive { [weak self] result in
-      guard let self else { return }
-      switch result {
-      case .success(.string(let text)):
-        reading = true
-        owner?.send(id, .message, 0, Data(text.utf8))
-      case .success:
-        owner?.end(id, .refused, "Binary WebSocket message")
-      case .failure(let error as NSError):
-        // The task completes after any other failure, with the reason.
-        guard error.domain == NSPOSIXErrorDomain, error.code == Int(EMSGSIZE) else { return }
-        owner?.end(id, .refused, "Event exceeds 64 KiB")
-      }
+    while ended == nil, receives + unread.count < 16 {
+      receives += 1
+      task?.receive { [weak self] in self?.received($0) }
+    }
+  }
+
+  private func received(_ result: Result<URLSessionWebSocketTask.Message, any Error>) {
+    receives -= 1
+    guard ended == nil else { return }
+    switch result {
+    case .success(.string(let text)):
+      unread.append(text)
+      receive()
+    case .success:
+      ended = (.refused, "Binary WebSocket message")
+    case .failure(let error as NSError):
+      // The task completes after any other failure, with the reason.
+      guard error.domain == NSPOSIXErrorDomain, error.code == Int(EMSGSIZE) else { return }
+      ended = (.refused, "Event exceeds 64 KiB")
+    }
+    pump()
+  }
+
+  /// The end waits for the turns of the messages before it.
+  private func pump() {
+    guard !reading else { return }
+    if !unread.isEmpty {
+      reading = true
+      owner?.send(id, .message, 0, Data(unread.removeFirst().utf8))
+    } else if let (kind, text) = ended {
+      owner?.end(id, kind, text)
     }
   }
 
   /// One timer follows the last sign of life. The clocks also count while the device sleeps.
-  /// Half the limit without one asks the server for a pong.
+  /// Half the limit without one asks the server for a pong. `read` starts it again after a turn.
   private func watch() {
-    guard owner != nil else { return }
+    watching = owner != nil && !reading
+    guard watching else { return }
     let quiet = .now - heard
-    if quiet >= idle, !reading {
+    if quiet >= idle {
       owner?.end(id, .idle)
       return
     }
@@ -106,16 +131,16 @@ private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocke
   ) { completionHandler(nil) }
 
   func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    guard ended == nil else { return }
     let code = self.task?.closeCode.rawValue ?? 0
     // The system closes the sockets of a suspended app, which can be why no message came.
-    if .now - heard >= idle {
-      owner?.end(id, .idle)
+    if !reading, .now - heard >= idle {
+      ended = (.idle, "")
     } else if let error {
-      owner?.end(id, .failed, error.localizedDescription)
-    } else if code == 1000 {
-      owner?.end(id, .closed)
+      ended = (.failed, error.localizedDescription)
     } else {
-      owner?.end(id, .failed, "WebSocket closed: \(code)")
+      ended = code == 1000 ? (.closed, "") : (.failed, "WebSocket closed: \(code)")
     }
+    pump()
   }
 }

@@ -62,6 +62,9 @@ mod reader {
             "over" => &[(TEXT, &long)],
             "binary" => &[(2, "b")],
             "ended" => &[(TEXT, "1"), (TEXT, "2"), (CLOSE, "")],
+            "stalled" => &[(TEXT, "1")],
+            "slow" => &[(TEXT, "1"), (TEXT, "2"), (TEXT, "3"), (CLOSE, "")],
+            "slow-dropped" => &[(TEXT, "1"), (TEXT, "2"), (TEXT, "3")],
             "retired" | "dropped" => &[(TEXT, "1"), (TEXT, "2")],
             _ => &[],
         };
@@ -73,7 +76,7 @@ mod reader {
             };
             send(&mut stream, *kind, body)?;
         }
-        if path == "dropped" {
+        if path == "slow" || path.ends_with("dropped") {
             return Ok(());
         }
         loop {
@@ -84,7 +87,9 @@ mod reader {
                     send(&mut stream, TEXT, b"10")?;
                     send(&mut stream, TEXT, b"11")?;
                 }
-                PING if path != "mute" => send(&mut stream, PONG, &body)?,
+                PING if !matches!(path.as_str(), "mute" | "stalled") => {
+                    send(&mut stream, PONG, &body)?
+                }
                 CLOSE => {
                     let code = u16::from_be_bytes([body[0], body[1]]);
                     closes.send((path, code)).unwrap();
@@ -164,11 +169,58 @@ mod reader {
         let mut left = closes.iter().filter(|close| close.0 == "feed");
         assert!(matches!(left.next(), Some((_, 0 | 1000))), "{closes:?}");
 
-        let once = ("    receive()\n  }\n\n  private", "  }\n\n  private");
-        let (text, _) = read("ended", once);
-        assert_eq!(text, "ended: open 101, message 1, idle 0\n");
         let (text, _) = read("retired", ("owner = nil", ""));
         assert_ne!(text, "retired: open 101, message 1\n");
+    }
+
+    /// What the engine heard on `path`, without the reports of its own sends. The server has
+    /// closed when the first answer leaves, so that send fails.
+    fn heard_in_slow_turns(path: &str, change: (&str, &str)) -> String {
+        let (text, _) = read(path, change);
+        let (_, heard) = text.trim_end().split_once(": ").unwrap();
+        let heard = heard.split(", ").filter(|input| !input.starts_with("sent"));
+        heard.collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn messages_that_arrived_before_a_close_run_first_when_turns_are_slow() {
+        let all = "open 101, message 1, message 2, message 3, closed 0";
+        assert_eq!(heard_in_slow_turns("slow", ("", "")), all);
+        let dropped = heard_in_slow_turns("slow-dropped", ("", ""));
+        let messages = "open 101, message 1, message 2, message 3, failed ";
+        assert!(dropped.starts_with(messages), "{dropped}");
+        assert_eq!(dropped.matches("failed").count(), 1);
+        for (seed, change) in [
+            (
+                "the next messages stay in the task",
+                (
+                    "receives + unread.count < 16",
+                    "receives + unread.count < 1",
+                ),
+            ),
+            (
+                "the end does not wait",
+                (
+                    "    guard !reading else { return }\n    if !unread",
+                    "    if ended == nil, reading { return }\n    if ended == nil, !unread",
+                ),
+            ),
+        ] {
+            assert_ne!(heard_in_slow_turns("slow", change), all, "{seed}");
+        }
+    }
+
+    #[test]
+    fn the_timer_rests_during_a_turn_and_starts_again() {
+        let all = "stalled: open 101, message 1, idle 0\n";
+        let count = "watching = owner != nil && !reading";
+        let counted = format!("{count}; print(\"tick\")");
+        let (text, _) = read("stalled", (count, &counted));
+        let (ticks, rest): (Vec<_>, Vec<_>) = text.lines().partition(|line| *line == "tick");
+        assert_eq!(rest.join("\n") + "\n", all);
+        assert!(ticks.len() < 10, "{} ticks", ticks.len());
+        let (text, _) = read("stalled", ("if !watching { watch() }", ""));
+        assert_ne!(text, all);
     }
 
     #[test]

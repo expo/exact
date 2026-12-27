@@ -1364,3 +1364,40 @@ mod windows_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod stream_tests {
+    use super::Manifest;
+
+    #[test]
+    fn only_a_development_build_streams_from_a_loopback_ws_address() {
+        for (origin, release) in [("wss://feed.example", true), ("ws://127.0.0.1", false)] {
+            let source = format!(
+                r#"source updates() -> string:
+  url "{origin}/updates"
+component App:
+  resource value = updates() as shape string?
+  action record:
+  view:
+    text "Hi"
+"#
+            );
+            let plan = crate::compile(&source).unwrap();
+            let manifest = Manifest {
+                json: serde_json::json!({
+                    "grants": [format!("net.websocket {origin}")],
+                    "event_streams": {"value": {"on_event": "record"}}
+                }),
+                id: "test.app".into(),
+                name: "Test".into(),
+                declared: true,
+            };
+            let rows = |development| manifest.native_streams(&plan, true, development);
+            assert_eq!(rows(true).unwrap(), "value record - - 60000 0 socket");
+            match rows(false) {
+                Ok(row) => assert!(release, "{row}"),
+                Err(why) => assert!(!release && why.contains("needs wss://"), "{why}"),
+            }
+        }
+    }
+}

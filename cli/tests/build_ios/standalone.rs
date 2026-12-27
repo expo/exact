@@ -170,7 +170,7 @@ fn a_websocket_source_needs_its_grant_and_a_filled_header() {
     };
     let (feed, grant) = ("wss://feed.example", "net.websocket wss://feed.example");
     let token = "  header \"Authorization\" \"Bearer key\"\n";
-    // A development build opens `ws:` on loopback, and a release build refuses it.
+    // `exact check` admits what a development build opens.
     let (local, local_grant) = ("ws://127.0.0.1", "net.websocket ws://127.0.0.1");
     for (url, grant) in [(feed, grant), (local, local_grant)] {
         for run in check(url, token, grant) {

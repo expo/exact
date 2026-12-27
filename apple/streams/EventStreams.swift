@@ -148,7 +148,7 @@ private final class EventStream: NSObject, StreamConnection, URLSessionDataDeleg
   private let id: UInt64, idle: Duration
   private var task: URLSessionDataTask?
   private var heard = ContinuousClock.now
-  private var unread = Data(), reading = false
+  private var unread = Data(), reading = false, watching = false
   private var ended: (StreamInput, String)?
 
   init(_ owner: EventStreams, _ id: UInt64, _ idle: Duration) {
@@ -177,19 +177,22 @@ private final class EventStream: NSObject, StreamConnection, URLSessionDataDeleg
   }
 
   /// One timer follows the last byte that the engine has read. The continuous clock also counts while the device sleeps.
+  /// `read` starts it again after a turn.
   private func watch() {
+    watching = owner != nil && !reading
+    guard watching else { return }
     let left = heard + idle - .now
-    if left <= .zero, !reading {
+    if left <= .zero {
       owner?.end(id, .idle)
       return
     }
-    guard owner != nil else { return }
     let seconds = max(left, .milliseconds(100)) / .seconds(1)
     DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds) { [weak self] in self?.watch() }
   }
 
   func read() {
     (reading, heard) = (false, .now)
+    if !watching { watch() }
     pump()
   }
 

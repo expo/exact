@@ -91,6 +91,13 @@ component App:
     assert!((refused[0].message).contains("A browser cannot set `Authorization`"));
     header(r#""Sec-WebSocket-Key" "key""#);
     assert_eq!(diagnostics(&run("ios"), 1)[0]["id"], "source-line");
+    let protocol = r#""Sec-WebSocket-Protocol" "prices""#;
+    header(protocol);
+    assert!(run("ios").status.success());
+    header(&format!("{protocol}\n  header {protocol}"));
+    let errors = diagnostics(&run("ios"), 1);
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("is written twice"), "{message}");
 }
 
 #[test]
