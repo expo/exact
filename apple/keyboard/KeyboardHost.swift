@@ -15,6 +15,7 @@ final class KeyboardHost: NSObject {
   var heldFrame: CGRect?
   // The list under that finger, until the page has the next frame.
   weak var draggedList: UIScrollView?
+  weak var sheetTransition: UIViewControllerTransitionCoordinator?
   private var undockedFrame: CGRect?
   private(set) var laidOutMinY: CGFloat?
   #if !VIEWPORT

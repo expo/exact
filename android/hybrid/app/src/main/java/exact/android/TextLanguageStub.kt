@@ -4,6 +4,7 @@ package exact.android
 
 import android.icu.text.BreakIterator
 import android.text.TextPaint
+import android.widget.EditText
 import java.nio.ByteBuffer
 
 internal const val TEXT_LANGUAGE = false
@@ -15,6 +16,7 @@ internal var SceneNode.language: String
     set(_) {}
 
 internal fun SceneNode.readLanguage(buf: ByteBuffer, scene: SceneState) {}
+internal fun EditText.speak(language: String) {}
 internal fun SceneNode.spoken(words: CharSequence): CharSequence = words
 internal fun SceneState.spokenText(node: SceneNode): CharSequence = node.text
 internal fun SceneState.spokenName(

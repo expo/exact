@@ -26,7 +26,7 @@ nothing.
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
-| `orientationlock` attribute | No | Yes | Yes | No | No | No |
+| `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | No | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
@@ -116,7 +116,7 @@ account. Changes to those settings take effect on the next mount.
 | `width`, `height` | `number` | All | |
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
-| `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
+| `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
 | `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
 | `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
@@ -125,9 +125,9 @@ account. Changes to those settings take effect on the next mount.
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
-| `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
-| `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
-| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
+| `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
+| `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS 27.1 or later, Android | 1 |
+| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS 27.1 or later, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
 | `displayMode` | `string` | Web, macOS, Linux and Windows (`"fullscreen"` or `"browser"`) | `"standalone"` on iOS, `"browser"` on Android |
 | `fullscreen` | `bool` | Web, macOS, Linux, Windows | `false` |
@@ -140,6 +140,10 @@ account. Changes to those settings take effect on the next mount.
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+On iOS, build with the iOS 27.1 SDK or later to read fold posture and
+viewport segments. With an older SDK, even on a newer device, the app
+reports `"continuous"`, one segment on each axis and an empty `segments` list.
 
 `pointer` and `hover` describe the main input. `anyPointer` lists `"coarse"`,
 then `"fine"`, for each kind of pointer that is present, and `anyHover` is
@@ -641,8 +645,8 @@ element and a `data/Cargo.toml` file.
 
 ## Lock the screen orientation
 
-In a standalone iOS app or an Android app, set `orientationlock` on an
-element to request an orientation while the element is displayed on a
+In a standalone iOS app, an Android app or a web page in full screen, set
+`orientationlock` on an element to request an orientation while the element is displayed on a
 visible route. The system can decline to rotate.
 
 ```contract
@@ -681,6 +685,37 @@ there, Exact ignores it.
 
 `exact check ios` also refuses `orientationlock` in the same apps where
 it refuses [`wakelock`](#keep-the-screen-on).
+
+### Lock the orientation of a web page
+
+A browser locks the screen only for a page in full screen, and mostly on
+Android. Enter [full screen](../docs/site/pages/windows.md#show-the-window-full-screen)
+from a press:
+
+```contract
+type Window = { fullscreen: bool }
+
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    column orientationlock="landscape":
+      button (view.fullscreen ? "Leave full screen" : "Full screen") press=toggle
+```
+
+The page asks for the orientation when it enters full screen, follows each
+change of the request there, and releases the lock when it leaves. `"current"`
+keeps the orientation the screen has when full screen begins. While
+[one element](../docs/site/pages/migrate.md#keep-custom-video-controls-in-full-screen-on-the-web)
+has the screen, only the requests on it, inside it and on a sheet above it
+count. Outside full screen the attribute does nothing, and `orientation` in
+`app.json` does not limit the request. Computers and Safari do not lock the screen, and other
+browsers can decline. The console then says why and the page stays as it is, so
+lay it out for both orientations.
 
 ## Play video and audio
 
@@ -790,6 +825,12 @@ Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
 `ended`, `error`, `timeupdate` and `durationchange`. On iOS and Android,
 either omit `controls` or set it to the literal `false`.
 
+On iOS and the web, use `waiting=waitForData playing=resume` to show
+a spinner while the sound buffers. A slow start sends `play`, then
+`waiting`, then `playing` when the sound starts. A later stall sends
+`waiting` once and `playing` when the sound resumes. Clear the spinner
+on `pause`, `ended` and `error` too.
+
 iOS pauses the player when headphones come off, during a call and when
 another app takes over the sound. `pause` then fires, as it does after
 your own `paused=true`. Handle it so that the button shows Play:
@@ -848,7 +889,7 @@ changes and when a new `src` is ready. Keep it apart from the state that
 player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `metadata`, and handle the same events. `exact check`
+`playbackRate` and `metadata`. Omit `waiting` and `playing` there. `exact check`
 refuses `currentTime` there. Call `fastSeek` instead, also before the
 sound has loaded. Playback pauses while another page covers the element,
 and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
@@ -894,6 +935,14 @@ With `playback`, the last audible background player to start takes
 Now Playing and the system Play and Pause buttons. This works with or
 without video controls. On iOS, setting `paused=true` on that audio or
 video keeps system Play available.
+
+On iOS, give a seekable `audio` with a known duration a nonnegative
+`currentTime` to offer the Lock Screen skip buttons and scrubber.
+Use `currentTime=0` to start at the beginning or `currentTime=start` as
+in the chapter above. The player requests 15-second skips and uses the
+interval or position the system sends. A move updates Now Playing and
+fires `timeupdate` even while paused. Play resumes at the chapter’s
+`playbackRate`. Omit `currentTime` to keep just the playback buttons.
 
 Set `metadata` for what the system's controls show. Without a title, they
 show the app name, or the page title on the web. `artwork` is one picture:

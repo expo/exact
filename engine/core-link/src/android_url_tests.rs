@@ -76,25 +76,35 @@ fn android_canvas_links_select_commands_and_refuse_open_url_and_share_without_th
 }
 
 #[test]
-fn android_canvas_links_the_faces_of_a_text_and_refuses_those_of_a_field() {
+fn android_canvas_links_the_faces_of_a_text_and_of_a_plain_field() {
     let canvas = Some(super::NativeTarget {
         host: exact_core_plan::AdmissionHost::AndroidCanvas,
         scene_admission: None,
     });
     let emit = |tag: &str, tier2| {
         let plan = contract::compile(&format!(
-            "atom who link=\"who:\" gap=\"3px\"\ncomponent App:\n  view:\n    {tag} markup=\"markdown\" atoms=\"who\" atomFaces=[]\n"
+            "atom who {} gap=\"3px\"\ncomponent App:\n  state said = \"\"\n  action pressed(e: AtomEvent):\n    said = e.kind\n  view:\n    {tag} atoms=\"who\" atomFaces=[]\n",
+            if tag.contains("markdown") { "link=\"who:\"" } else { "prefix=\"@\"" }
         ))
         .unwrap();
         super::emit_for(&plan, false, false, tier2, canvas, false, false).map(|(links, _)| links)
     };
-    let links = emit("text \"Ask [Sam](who:1)\"", false).unwrap();
+    let links = emit("text \"Ask [Sam](who:1)\" markup=\"markdown\"", false).unwrap();
     assert!(links.contains("atoms: "), "{links}");
-    let inner = "text:\n      text \"By [Sam](who:1)\"";
+    let inner = "text:\n      text \"By [Sam](who:1)\" markup=\"markdown\"";
     let nested = emit(inner, false).unwrap_err();
     assert!(nested.contains("not inside another"), "{nested}");
-    let field = emit("textarea value=\"[Sam](who:1)\" aria-label=\"To\"", false).unwrap_err();
-    assert!(field.contains("not in a `textarea`"), "{field}");
-    let tier2 = emit("text \"Ask [Sam](who:1)\" text-align=\"justify\"", true).unwrap_err();
+    let field = "textarea value=\"@sam\" aria-label=\"To\"";
+    let links = emit(field, false).unwrap();
+    assert!(links.contains("atoms: "), "{links}");
+    for more in ["markup=\"markdown\"", "atompress=pressed"] {
+        let refused = emit(&format!("{field} {more}"), false).unwrap_err();
+        assert!(refused.contains("a plain `textarea`"), "{refused}");
+    }
+    let tier2 = emit(
+        "text \"Ask [Sam](who:1)\" text-align=\"justify\" markup=\"markdown\"",
+        true,
+    )
+    .unwrap_err();
     assert!(tier2.contains("Tier-2 text"), "{tier2}");
 }

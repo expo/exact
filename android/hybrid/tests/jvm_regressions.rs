@@ -306,6 +306,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             "android/graphics/Matrix",
             "android/graphics/Shader",
             "android/graphics/Typeface",
+            "android/os/Handler",
+            "android/os/LocaleList",
+            "android/os/Looper",
             "android/widget/OverScroller",
             "org/json/JSONArray",
         ]
@@ -352,6 +355,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/DisplayCornerTest.java"));
     gestures
         .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/CornerNative.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -457,6 +461,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "ImageDataStub.kt"
                                 // It needs the page of an iframe.
                                 | "FrameTabsStub.kt"
+                                // Only a linear gradient needs the alias for its single ramp.
+                                | "BackgroundLayersStub.kt"
                                 // They stand in for parts of SelectMenu.kt.
                                 | "OptionGroupsStub.kt"
                                 | "OptionLinesStub.kt"
@@ -712,6 +718,7 @@ object PlainStubParityTest {
         "ContextPressStubKt.class",
         "DescriptionStubKt.class",
         "DialPaintsStubKt.class",
+        "DialogBackdropStubKt.class",
         "DisclosureStubKt.class",
         "DisplayCornerStubKt.class",
         "ElementActionsStubKt.class",
@@ -736,6 +743,7 @@ object PlainStubParityTest {
         "ImageBlurStubKt.class",
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
+        "LaunchingApplicationStubKt.class",
         "ListRevealsStubKt.class",
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
@@ -854,6 +862,7 @@ object PlainStubParityTest {
                 "PressFeedbackStubKt",
                 "KeyframesStubKt",
                 "HoverLookStubKt",
+                "\0\u{22}exact/android/DialogBackdropStubKt",
                 "ScrollDragsStubKt",
                 "SwipeRowsStubKt",
                 "SnapChangesStubKt",
@@ -1264,7 +1273,7 @@ object PlainStubParityTest {
         "java GradientCanvasTest",
     );
     assert!(
-        gradient_stdout.contains("GradientCanvasTest: all 7 suites passed"),
+        gradient_stdout.contains("GradientCanvasTest: all 8 suites passed"),
         "unexpected GradientCanvasTest output: {gradient_stdout}"
     );
     let shapes = stage.0.join("bound-shapes");

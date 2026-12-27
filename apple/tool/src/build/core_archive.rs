@@ -306,6 +306,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_select_push"),
         (true, "exact_slider_thumbless"),
         (true, "exact_slider_limits"),
+        (true, "exact_suggestions"),
         (true, "exact_composition"),
         (true, "exact_paste"),
         (true, "exact_paste_html"),
@@ -516,6 +517,7 @@ pub struct CoreArchivePlan {
     pub slider_neutral: bool,
     pub select_push: bool,
     pub slider_limits: bool,
+    pub suggestions: bool,
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
@@ -701,6 +703,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.slider_limits, "exact_slider_limits"),
+        (plan.suggestions, "exact_suggestions"),
     ])
 }
 

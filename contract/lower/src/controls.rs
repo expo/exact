@@ -549,7 +549,7 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
 /// A filter for this input only (LLP 1069.002 D1).
 pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
 
-const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On the web, use a comma-separated list of extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*`, `files` for any file, `text/plain` and `text/uri-list`.";
+const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On macOS and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
 
 pub(crate) fn drop_token(token: &str) -> bool {
     let token = token.to_ascii_lowercase();

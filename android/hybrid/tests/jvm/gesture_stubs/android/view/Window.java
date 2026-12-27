@@ -24,5 +24,15 @@ public final class Window {
     public boolean isNavigationBarContrastEnforced() { return contrast; }
     public void setDecorFitsSystemWindows(boolean fits) {}
     public void setStatusBarColor(int color) {}
+    public android.graphics.drawable.Drawable backgroundForTest;
+    public float elevationForTest = 24f;
+    public void setElevation(float elevation) { elevationForTest = elevation; }
+    public float dimForTest = -1f;
+    private WindowManager.LayoutParams attributes = new WindowManager.LayoutParams();
+    public void setBackgroundDrawable(android.graphics.drawable.Drawable drawable) { backgroundForTest = drawable; }
+    public void setDimAmount(float amount) { dimForTest = amount; }
+    public WindowManager.LayoutParams getAttributes() { return attributes; }
+    public void setAttributes(WindowManager.LayoutParams next) { attributes = next; }
+    public android.content.Context getContext() { return decor.getContext(); }
     public void setNavigationBarColor(int color) { forcesDarkButtonsForTest = false; }
 }

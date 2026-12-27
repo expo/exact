@@ -27,6 +27,12 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
 APP_GROUPS = "com.apple.security.application-groups"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
+MEMORY = {
+    "extendedVirtualAddressing": ("com.apple.developer.kernel.extended-virtual-addressing",
+                                  "Extended Virtual Addressing"),
+    "increasedMemoryLimit": ("com.apple.developer.kernel.increased-memory-limit",
+                             "Increased Memory Limit"),
+}
 MAIL_CLIENT = "com.apple.developer.mail-client"
 HEALTH = "com.apple.developer.healthkit"
 HEALTH_BACKGROUND = HEALTH + ".background-delivery"
@@ -656,6 +662,11 @@ def profile_grants(profile, meta):
               f"The profile lacks {MAIL_CLIENT}, which Apple grants on request. Ask Apple for the "
               "default mail app entitlement for the App ID, add it to the distribution profile and "
               "regenerate the profile, or remove host.ios.mailClient.")
+    for field, (key, capability) in MEMORY.items():
+        if meta.get(field):
+            check(permissions.get(key) is True,
+                  f"The profile lacks {key}. Enable {capability} for the App ID and regenerate "
+                  f"the distribution profile, or remove host.ios.{field}.")
     requested = signed_groups(meta, team)
     if requested:
         groups = permissions.get(KEYCHAIN)
@@ -675,6 +686,9 @@ def profile_grants(profile, meta):
         grants[APP_GROUPS] = app_groups
     if meta.get("mail_client"):
         grants[MAIL_CLIENT] = True
+    for field, (key, _) in MEMORY.items():
+        if meta.get(field):
+            grants[key] = True
     if meta.get("push"):
         check(permissions.get("aps-environment") == "production",
               "push requires a production aps-environment in the distribution profile")
@@ -786,6 +800,9 @@ def distribution(app, meta):
           f"Rebuild the archive with every group in host.ios.appGroups in {APP_GROUPS}.")
     check(not meta.get("mail_client") or ent.get(MAIL_CLIENT) is True,
           f"Rebuild the archive with {MAIL_CLIENT} as requested in host.ios.mailClient.")
+    for field, (key, _) in MEMORY.items():
+        check(not meta.get(field) or ent.get(key) is True,
+              f"Rebuild the archive with {key} as requested in host.ios.{field}.")
     if allowed is not None or meta.get(KEYCHAIN):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
@@ -1066,6 +1083,11 @@ def approve(app, root, approval, platform, version, build):
               "Set host.ios.appGroups to distinct names like group.org.example.shared.")
         if app_groups:
             meta["app_groups"] = app_groups
+        for field in MEMORY:
+            enabled = ios.get(field, False)
+            check(isinstance(enabled, bool), f"Set host.ios.{field} to true or false.")
+            if enabled:
+                meta[field] = True
         mail_client = ios.get("mailClient", False)
         check(isinstance(mail_client, bool), "Set host.ios.mailClient to true or false.")
         if mail_client:

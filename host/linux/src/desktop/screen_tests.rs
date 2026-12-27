@@ -21,10 +21,176 @@ component App:
         text "Really?"
 "#;
 
+/// Read the window through the same declaration in each app.
+#[cfg(feature = "origin")]
+pub(in crate::desktop) mod facts {
+    use super::super::*;
+    use crate::desktop::origin::tests::{target, wait_for, Pages};
+
+    pub const RECORD: &str = "type View = { width: number, height: number, fullscreen: bool, displayMode: string, prefersColorScheme: string, prefersReducedMotion: bool }\n";
+    pub const READ: &str = "  resource seen = exactViewport() as shape View\n";
+    pub const SHOW: &str = "text `${seen.width}x${seen.height} ${seen.displayMode}:${seen.fullscreen} ${seen.prefersColorScheme} ${seen.prefersReducedMotion}`";
+
+    pub fn font() -> text::Font {
+        text::Font {
+            row: 20.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: None,
+        }
+    }
+
+    pub fn with_viewport(notes: &str, component: &str) -> String {
+        let root = format!("component {component}:\n");
+        notes.replacen(&root, &format!("{RECORD}{root}{READ}"), 1)
+    }
+
+    #[cfg(feature = "script")]
+    pub fn script_source(notes: &str, component: &str) -> String {
+        let source = r#"  resource answer = theme(seen.prefersColorScheme, seen.prefersReducedMotion, seen.fullscreen) as shape string else empty()
+  resource wall"#;
+        with_viewport(notes, component)
+            .replace("  resource wall", source)
+            .replace("    column gap=8:", "    column gap=8:\n      text answer")
+    }
+
+    /// The last reply can look right even if the script first ran with defaults.
+    #[cfg(feature = "script")]
+    pub fn check_first_call<C>(calls: Vec<exact_engine_api::Call<C>>) {
+        use exact_plan::Value;
+        let args: Vec<_> = calls
+            .into_iter()
+            .map(|call| Value::from_bytes(&call.args).unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            [Value::list(vec![
+                Value::str("dark"),
+                Value::Bool(true),
+                Value::Bool(true)
+            ])]
+        );
+    }
+
+    fn shows(input: &Sender<Action>, pages: &mut Pages, facts: &str) {
+        let frame = wait_for(input, pages, |f| target(f, facts).is_some());
+        input.send(Action::Presented(frame.receipt.id)).unwrap();
+    }
+
+    /// The window starts at 540 by 480 with the light scheme and all motion. It ends dark, at 700
+    /// by 500, with less motion.
+    pub fn follow(input: &Sender<Action>, pages: &mut Pages, first: &str) {
+        shows(input, pages, first);
+        let system = |dark, reduced| {
+            Action::Appearance(appearance::System {
+                dark,
+                reduced,
+                ..Default::default()
+            })
+        };
+        for (action, facts) in [
+            (Action::Size(700, 500), "700x500 browser:false light false"),
+            (Action::Screen(true), "700x500 fullscreen:true light false"),
+            (system(true, false), "700x500 fullscreen:true dark false"),
+            (system(true, true), "700x500 fullscreen:true dark true"),
+            (system(false, true), "700x500 fullscreen:true light true"),
+            (Action::Screen(false), "700x500 browser:false light true"),
+            (system(true, true), "700x500 browser:false dark true"),
+        ] {
+            input.send(action).unwrap();
+            shows(input, pages, facts);
+        }
+    }
+}
+
 #[cfg(feature = "origin")]
 mod worker_tests {
     use super::*;
     use crate::desktop::origin::tests::{channels, device, target, wait_for};
+
+    #[test]
+    fn a_page_and_a_collection_read_what_their_window_reports() {
+        let (record, read, show) = (facts::RECORD, facts::READ, facts::SHOW);
+        let notes = "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\n";
+        let rows = "\n      list virtualized=true height=100 estimated-item-height=48:\n        for note in notes:\n          row height=48:\n            text note.title";
+        let page = |data, rows| {
+            format!(
+                "{record}{data}component App:\n{read}  view:\n    column:\n      {show}{rows}\n"
+            )
+        };
+        let root = tempfile::tempdir().unwrap();
+        device(
+            root.path(),
+            &page(notes, rows),
+            LaunchUrl::default(),
+            |input, pages| facts::follow(input, pages, "540x480 browser:false light false"),
+        );
+
+        let plan = contract::compile(&page("", "")).unwrap();
+        let images = api::describe(root.path(), &plan, false).unwrap().images;
+        let (channels, mut pages) = channels(
+            LaunchUrl::default(),
+            #[cfg(feature = "commands")]
+            false,
+        );
+        let input = channels.input.clone();
+        let work =
+            worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
+        let worker = std::thread::spawn(move || work(facts::font(), channels));
+        input.send(Action::Size(540, 480)).unwrap();
+        facts::follow(&input, &mut pages, "540x480 browser:false light false");
+        input.send(Action::End).unwrap();
+        worker.join().unwrap().unwrap();
+    }
+
+    struct Asked(Sender<String>);
+
+    impl Http for Asked {
+        fn fetch(&mut self, _: &str, url: &str, _: &[u8]) -> exact_engine_api::Reply {
+            self.0.send(url.into()).unwrap();
+            exact_engine_api::Reply::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#"{"name":"Moon"}"#.to_vec(),
+            }
+        }
+    }
+
+    /// A page that opens on a dark desktop never asks for what a light one needs.
+    #[test]
+    fn the_first_request_knows_the_scheme_of_the_desktop() {
+        let source = r#"type Art = { name: string }
+source art(scheme: string) -> Art:
+  url "https://art.example.test/{scheme}"
+type View = { prefersColorScheme: string }
+component App:
+  resource view = exactViewport() as shape View
+  resource shown = art(view.prefersColorScheme) as shape Art else empty(name="")
+  view:
+    column:
+      button shown.name
+"#;
+        let plan = contract::compile(source).unwrap();
+        let (mut channels, mut pages) = channels(
+            LaunchUrl::default(),
+            #[cfg(feature = "commands")]
+            false,
+        );
+        channels.seen.system.dark = true;
+        let input = channels.input.clone();
+        let (asked, requests) = mpsc::channel();
+        let work = worker::work::<false, _, _>(plan, false, Default::default(), |_| {
+            Ok((Default::default(), (), Asked(asked)))
+        });
+        let worker = std::thread::spawn(move || work(facts::font(), channels));
+        input.send(Action::Size(540, 480)).unwrap();
+        wait_for(&input, &mut pages, |f| target(f, "Moon").is_some());
+        input.send(Action::End).unwrap();
+        worker.join().unwrap().unwrap();
+        let requests: Vec<_> = requests.try_iter().collect();
+        assert_eq!(requests, ["https://art.example.test/dark"]);
+    }
 
     #[test]
     fn seeded_an_app_asks_for_the_full_screen_and_hears_of_it() {
@@ -39,12 +205,7 @@ mod worker_tests {
         let (input, pages) = (channels.input.clone(), &mut pages);
         let work =
             worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
-        let font = text::Font {
-            row: 20.,
-            round: true,
-            theme: None,
-        };
-        let worker = std::thread::spawn(move || work(font, channels));
+        let worker = std::thread::spawn(move || work(facts::font(), channels));
         input.send(Action::Size(540, 480)).unwrap();
         for (button, full, before, mode) in [
             ("Fill", true, "Window", "browser"),

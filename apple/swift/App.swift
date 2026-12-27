@@ -231,9 +231,11 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
   guard !keepsViewportHeight(view), !readsKeyboardHeight(view), let host = view.superview,
     let content, content.window === host.window, let keys = dockedKeyboardFrame(in: host)
   else { return 0 }
-  return min(page.height - 1, max(0, page.maxY - content.convert(keys, from: host).minY))
+  let top = returningSheetTop(content, host, keys) ?? content.convert(keys, from: host).minY
+  return min(page.height - 1, max(0, page.maxY - top))
 }
 
+private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat? { nil }
 @MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func hearPads(_: some UIViewController) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}

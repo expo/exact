@@ -3,7 +3,45 @@ use crate::answer::{Mail, Mailbox};
 use exact_module_schema::local;
 use std::{fs, sync::mpsc, time::Duration};
 
-const LIMIT: Duration = Duration::from_secs(5);
+pub(super) const LIMIT: Duration = Duration::from_secs(5);
+
+#[cfg(any(feature = "notifications", feature = "nearby"))]
+const BUS: &str = r#"<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>"#;
+
+#[cfg(any(feature = "notifications", feature = "nearby"))]
+pub(crate) fn private_session() -> bool {
+    // The test owns the name of a service. Never request it on the developer's bus.
+    if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {
+        // Without service folders, the bus cannot start a portal installed on this machine.
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("bus.conf");
+        fs::write(&config, BUS).unwrap();
+        // A provider that asks for the system bus gets this one too.
+        let run = "DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$@\"";
+        let status = std::process::Command::new("dbus-run-session")
+            .arg("--config-file")
+            .arg(&config)
+            .args(["--", "sh", "-c", run, "sh"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env("EXACT_PRIVATE_REMINDER_BUS", "1")
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("XDG_DATA_HOME", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return false;
+    }
+    true
+}
 
 fn fixture() -> (Plan, ModuleSchema) {
     answering("string", "", "value")
@@ -129,6 +167,37 @@ fn seeded_record_reply_uses_field_name_order_and_refuses_wrong_fields() {
     assert!(driver.reply(2).unwrap_err().contains("reply refused"));
     driver.send(3, "extra field");
     assert!(driver.reply(3).is_err());
+}
+
+/// Only the interleaving of the two threads can show a gap, so the race runs many times.
+#[test]
+fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
+    let (plan, schema) = fixture();
+    let mail = Arc::<Mailbox>::default();
+    for _ in 0..500 {
+        let package = Package {
+            schema: schema.clone(),
+            open: Box::new(|| unreachable!()),
+        };
+        let grants = SessionGrants::default();
+        let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        let gate = services.gate.clone();
+        let both = std::sync::Barrier::new(2);
+        thread::scope(|threads| {
+            let call = threads.spawn(|| {
+                let args = [Value::record(vec![Value::Number(1.), Value::str("late")])];
+                let export = gate.exports.values().next();
+                both.wait();
+                let admitted = gate.admit(export, &args, Answer::to(1, mail.clone()));
+                admitted.map(|(_, job)| job.context.cancelled)
+            });
+            both.wait();
+            drop(services);
+            if let Some(cancelled) = call.join().unwrap() {
+                assert!(cancelled.load(Ordering::Acquire));
+            }
+        });
+    }
 }
 
 fn presentation() -> (Plan, ModuleSchema) {
@@ -402,7 +471,7 @@ component App:
     }
 
     pub fn press(&self, calls: &mut Services, key: u64, operation: &str, mail: &Arc<Mailbox>) {
-        let mut exports = calls.exports.iter();
+        let mut exports = calls.gate.exports.iter();
         let (source, _) = exports.find(|(_, e)| e.operation == operation).unwrap();
         let args = Value::record(vec![Value::Number(2.), Value::str("sample")]);
         let args = if operation == "read" {
@@ -636,12 +705,23 @@ impl Driver {
     fn with_grants(plan: Plan, schema: ModuleSchema, grants: SessionGrants) -> Self {
         let (entered, events) = mpsc::channel();
         let (send, release) = mpsc::channel();
-        let package = Package {
-            schema,
-            open: Box::new(move || Box::new(Held { entered, release })),
-        };
+        let open = Box::new(move || Box::new(Held { entered, release }) as _);
+        Self {
+            entered: events,
+            release: send,
+            ..Self::serving(plan, schema, grants, open)
+        }
+    }
+
+    fn serving(
+        plan: Plan,
+        schema: ModuleSchema,
+        grants: SessionGrants,
+        open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
+    ) -> Self {
+        let package = Package { schema, open };
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
-        let source = services.exports.keys().next().unwrap().clone();
+        let source = services.gate.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
         let (notify, ready) = mpsc::channel();
         mail.wake_with(Box::new(move || {
@@ -650,8 +730,8 @@ impl Driver {
         Self {
             services,
             source,
-            entered: events,
-            release: send,
+            entered: mpsc::channel().1,
+            release: mpsc::channel().0,
             mail,
             ready,
         }
@@ -678,6 +758,76 @@ impl Driver {
         reply
             .map(|bytes| Value::from_bytes(&bytes).unwrap())
             .map_err(|e| e.message)
+    }
+}
+
+/// Answers with its argument once a file of that name exists. Each call can answer later once.
+pub(super) struct Later;
+
+pub(super) const NO_LATER: &str = "this call has no later answer to give";
+
+impl Service for Later {
+    fn invoke(&mut self, ctx: &Context, _: &str, args: &Fields) -> Result<Json, String> {
+        let name = args["value"].as_str().unwrap().to_owned();
+        let answer = ctx.later(move |cancelled| appears(name, cancelled));
+        assert_eq!(ctx.later(|_| Ok(true)), Err(NO_LATER.into()));
+        answer.map(Json::from)
+    }
+}
+
+/// Leaves a file with the extension `cancelled` if the call was cancelled first.
+pub(super) fn appears(name: String, cancelled: &dyn Fn() -> bool) -> Result<String, String> {
+    let file = Path::new(&name);
+    assert_ne!(name, "panic");
+    let end = std::time::Instant::now() + LIMIT;
+    while !file.exists() {
+        if cancelled() {
+            std::fs::write(file.with_extension("cancelled"), "").unwrap();
+            return Err("cancelled".into());
+        }
+        assert!(std::time::Instant::now() < end, "{name} did not appear");
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(name)
+}
+
+/// In the program itself, and from the library of a module.
+#[test]
+fn a_later_answer_leaves_the_module_free_and_comes_once() {
+    let services: [Box<dyn FnOnce() -> Box<dyn Service> + Send>; 2] = [
+        Box::new(|| Box::new(Later)),
+        Box::new(|| Box::new(library::tests::Linked::open())),
+    ];
+    for open in services {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        let (slow, quick, never) = (path("slow"), path("quick"), path("never"));
+        std::fs::write(&quick, "").unwrap();
+        let (plan, schema) = fixture();
+        let mut d = Driver::serving(plan, schema, SessionGrants::default(), open);
+        d.send(1, &slow);
+        d.send(2, &quick);
+        assert_eq!(d.reply(2), Ok(Value::str(&quick)));
+        std::fs::write(&slow, "").unwrap();
+        assert_eq!(d.reply(1), Ok(Value::str(&slow)));
+        d.send(3, "panic");
+        assert_eq!(d.reply(3), Err("provider panicked".into()));
+        d.send(4, &quick);
+        assert_eq!(d.reply(4), Ok(Value::str(&quick)));
+
+        d.send(5, &never);
+        d.send(6, &quick);
+        assert_eq!(d.reply(6), Ok(Value::str(&quick)));
+        let session = Arc::downgrade(&d.services.gate.shared);
+        drop(d.services);
+        // The call holds the session until it has answered.
+        let end = std::time::Instant::now() + LIMIT;
+        while session.strong_count() > 0 {
+            assert!(std::time::Instant::now() < end, "the call goes on");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(Path::new(&path("never.cancelled")).exists());
+        assert!(d.mail.take(true).is_empty());
     }
 }
 
@@ -714,7 +864,13 @@ fn any_number_of_calls_wait_in_order_and_retired_ones_do_not_run() {
         .try_iter()
         .eq(rows.into_iter().map(|(_, row)| row)));
     assert_eq!(
-        d.services.shared.lock().unwrap().door.pending_call_count(),
+        d.services
+            .gate
+            .shared
+            .lock()
+            .unwrap()
+            .door
+            .pending_call_count(),
         0
     );
 }
@@ -725,7 +881,13 @@ fn seeded_wrong_reply_is_refused_and_a_panicking_owner_is_retired() {
     d.send(1, "invalid");
     assert!(d.reply(1).unwrap_err().contains("reply refused"));
     assert_eq!(
-        d.services.shared.lock().unwrap().door.pending_call_count(),
+        d.services
+            .gate
+            .shared
+            .lock()
+            .unwrap()
+            .door
+            .pending_call_count(),
         0
     );
     d.send(2, "panic");

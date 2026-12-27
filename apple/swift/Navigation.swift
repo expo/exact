@@ -1133,6 +1133,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
     let id = ObjectIdentifier(nav)
     let change = nav.transitionCoordinator
+    prepareTabFade(self, nav, page)
     flySharedElements(self, nav)
     #if ROUTED_PAINT
       change?.animate(alongsideTransition: { [weak self] _ in self?.updateViewportGround() }) {
@@ -1222,6 +1223,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   }
 
 }
+private func prepareTabFade(_: some UIView, _: UINavigationController, _: UIViewController) {}
+
 @MainActor private func prepareTabStack(_: some UIView, _: UInt32, _: [ExactSceneEntry]) {}
 func hidesNavigationBar(_: some UIView, _: [ExactSceneEntry]) -> Bool { false }
 private func needsFullscreenBackdrop(_: some UIView, _: UInt32) -> Bool { false }

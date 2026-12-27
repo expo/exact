@@ -1,5 +1,7 @@
 #[path = "picture_tests.rs"]
 mod pictures;
+#[path = "tiles_tests.rs"]
+mod tiles;
 
 use crate::{atlas::Atlas, lower::placed, *};
 use exact_canonical_text::InterShaper;
@@ -26,6 +28,7 @@ fn boxed(paint: Paint) -> Drawing {
         colour: None,
         picture: None,
         drawn_by_role: None,
+        unread: None,
         clip: Clip::Unclipped,
         within: None,
     }
@@ -250,6 +253,7 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         flags: 0,
     };
     refused(&|d| d.drawn_by_role = Some(control), "control");
+    refused(&|d| d.unread = Some("a shadow"), "a shadow");
     let style = |font: FontId, size| FontStyle {
         font,
         size,
@@ -572,7 +576,7 @@ fn a_clip_that_cuts_nothing_takes_no_group() {
     let mut host = Host::new();
     let frame = host.show(&clipped(1000, 100.), 0);
     // The viewport, and the page's own group.
-    assert_eq!(writes(&frame), [48, 1000 * 108]);
+    assert_eq!(writes(&frame), [1000 * 108, 48]);
     assert_eq!(drawn(&frame), [(0, 1000)]);
 }
 

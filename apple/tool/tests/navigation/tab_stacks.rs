@@ -1,12 +1,12 @@
 use std::fs;
 
-use super::{acquire_simulator, compile_tab_bar_host, repo_root, run_on_sim};
+use super::{acquire_simulator, compile_tab_bar_host, repo_root, run_on_sim, tab_bar_source};
 
 const TAB_STACK_PROBE_SWIFT: &str = include_str!("TabStackProbe.swift");
 
 #[test]
 fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(
@@ -367,9 +367,8 @@ struct TabTitleMain {
 
 #[test]
 fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
-    let tab_src = ["TabBarHost", "TabPhotos"]
-        .map(|f| fs::read_to_string(repo_root().join(format!("apple/tabs/{f}.swift"))).unwrap())
-        .concat();
+    let tab_src = tab_bar_source()
+        + &fs::read_to_string(repo_root().join("apple/tabs/TabPhotos.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         let flags = &["REMOTE_TAB_ICONS"];
@@ -461,7 +460,7 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
 
 #[test]
 fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(
@@ -474,6 +473,30 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
     };
     let bin = compile(&tab_src, "tab_keyboard");
     let seeds = [
+        (
+            "lowers-fixed-box",
+            "room.size.height += lift",
+            "room.size.height += keyboard",
+            "cover: the tab list ends at",
+        ),
+        (
+            "open-keyboard",
+            "room.size.height += lift",
+            "room.size.height += listBox == nil ? 0 : lift",
+            "mounted with a keyboard the list ends at",
+        ),
+        (
+            "stale-bottom",
+            "room.size.height += lift",
+            "room.size.height += min(keyboard, max(0, (listBox?.maxY ?? box.maxY) - box.maxY))",
+            "the moved list ends at",
+        ),
+        (
+            "painted-root",
+            "mountParent = routeSibling == nil ? mountTarget : outletParent",
+            "mountParent = mountTarget",
+            "inside a painted root the tabs end at",
+        ),
         (
             "lifts-bar",
             "guard let root = session.superview, let top",
@@ -579,7 +602,7 @@ const SIDEBAR_PROBE_SWIFT: &str = concat!(
 /// Runs a probe that prints `<word>_PASSED`, and sees it refuse each edit of `(name, old, new,
 /// failure)`.
 fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |tabs: &str, probe: &str, name: &str| {
         let defines = ["NAVIGATION", "NATIVE_HINTS"];
@@ -613,6 +636,9 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
         String::from_utf8_lossy(&res.stderr)
     );
     for (name, bin, failure) in seeded {
+        if name.starts_with("column-") && stdout.contains("COLUMN_UNAVAILABLE") {
+            continue;
+        }
         let res = run_on_sim(&sim, &bin);
         let stderr = String::from_utf8_lossy(&res.stderr);
         assert!(
@@ -697,6 +723,55 @@ const LIST_PLACE_PROBE_SWIFT: &str = concat!(
 #[test]
 fn later_and_higher_siblings_cover_the_pages_of_tabs() {
     let seeds = [
+        ("full-width", "listBox = room", "listBox = nil", "bar spans"),
+        (
+            "no-width-restore",
+            "if frame != bar {",
+            "if fitted != nil, frame != bar {",
+            "bar spans",
+        ),
+        (
+            "column-retry",
+            "if column == nil, !afterLayout {",
+            "if false {",
+            "the column ignores the list bottom",
+        ),
+        (
+            "column-restore",
+            "column.frame = parent.bounds",
+            "_ = parent.bounds",
+            "the column ignores the list bottom",
+        ),
+        (
+            "column-last-only",
+            "for tab in tabs.reversed()",
+            "for tab in tabs.suffix(1)",
+            "the column ignores the list bottom",
+        ),
+        (
+            "clipped-route",
+            "if canPlaceTabs(in: parent, over: outletParent)",
+            "if true",
+            "clipped route: the bar is covered",
+        ),
+        (
+            "hidden-chrome",
+            ", !tbc.view.isHidden else { return [] }",
+            " else { return [] }",
+            "hidden tabs still publish accessible views",
+        ),
+        (
+            "direct-parent",
+            "barParent.isDescendant(of: parent)",
+            "barParent === parent",
+            "the pages cover a control between the route and the list",
+        ),
+        (
+            "empty-controller",
+            "tbc.view.isHidden = empty",
+            "tbc.view.isHidden = false",
+            "the empty hidden tabs cover sign-in",
+        ),
         (
             "on-top",
             "last.flatMap { layers.firstIndex(of: $0) } ?? -1",
@@ -771,4 +846,66 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
         ),
     ];
     check_seeded(LIST_PLACE_PROBE_SWIFT, "LIST_PLACE", &seeds);
+}
+
+#[test]
+fn the_bar_fades_with_the_pages() {
+    let probe = concat!(
+        include_str!("../../../tabs/TabFade.swift"),
+        include_str!("TabFadeProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "TAB_FADE",
+        &[
+            (
+                "no-copy",
+                "fade && hidden ?",
+                "false ?",
+                "missing bar snapshot",
+            ),
+            (
+                "instant",
+                "holder.alpha = 0",
+                "holder.alpha = 1",
+                "bar appeared at once",
+            ),
+            (
+                "guard",
+                "if !deferred {",
+                "if wasHidden != hidden && !deferred {",
+                "Back ignored the guard",
+            ),
+            (
+                "early-pop",
+                "return pending != nil",
+                "return false",
+                "staged pop revealed the bar early",
+            ),
+            (
+                "cancel",
+                "if cancelled { self.setTabBarHidden",
+                "if false { self.setTabBarHidden",
+                "cancelled swipe kept the preview",
+            ),
+            (
+                "motion",
+                "animated && !reduceMotion",
+                "animated",
+                "Reduce Motion copied the bar",
+            ),
+            (
+                "shared-mask",
+                "outside.fillRule = .evenOdd",
+                "outside.fillRule = .nonZero",
+                "column mask did not isolate the tabs",
+            ),
+            (
+                "misses-back",
+                "hidden = previous",
+                "_ = previous",
+                "bar appeared at once",
+            ),
+        ],
+    );
 }

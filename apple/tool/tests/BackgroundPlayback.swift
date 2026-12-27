@@ -254,13 +254,17 @@ extension AudioPlayer {
     var playing = false
     report = { event, seconds, _ in
       if event == .durationchange { events.append(seconds) }
-      if event == .play { playing = true }
+      if event == .playing { playing = true }
     }
     resume()
     install(item)
+    story.allowSeeking(true) { _, _ in preconditionFailure("sought in a live lesson") }
     play()
     wait("lesson never played") { playing }
-    precondition(story.performCommand(MPRemoteCommandCenter.shared().pauseCommand) == .success)
+    let commands = MPRemoteCommandCenter.shared()
+    precondition(!item.seekableTimeRanges.isEmpty)
+    precondition(story.performCommand(commands.skipBackwardCommand, seconds: 15) == .commandFailed)
+    precondition(story.performCommand(commands.pauseCommand) == .success)
     let info = MPNowPlayingInfoCenter.default()
     func shown() -> Double? { info.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? Double }
     precondition(item.status == .readyToPlay && events.isEmpty && shown() == nil)
@@ -285,6 +289,82 @@ extension AudioPlayer {
     stop()
     drain()
     precondition(events == [12, 13] && info.nowPlayingInfo == nil, "duration: \(events)")
+  }
+
+  fileprivate func checkRemoteSeek() {
+    let commands = MPRemoteCommandCenter.shared()
+    let info = MPNowPlayingInfoCenter.default()
+    func intervals(_ expected: [NSNumber]) {
+      for command in [commands.skipBackwardCommand, commands.skipForwardCommand] {
+        precondition(command.preferredIntervals == expected, "\(command.preferredIntervals)")
+      }
+    }
+    var ticks: [Double] = []
+    report = { event, seconds, _ in
+      if event == .timeupdate { ticks.append(seconds) }
+    }
+    resume()
+    func chapter(_ position: Float) {
+      configure(source: "chapter.wav", flags: 0, volume: 1, rate: 1.25, position: position)
+      wait("no chapter") { self.playback == .playing && self.goal == nil }
+    }
+    chapter(75)
+    guard let player else { fatalError() }
+    intervals([15])
+    let targets = Activations()
+    chapter(-1)
+    precondition(targets.removals == 3)
+    precondition(story.performCommand(commands.skipBackwardCommand, seconds: 15) == .commandFailed)
+    intervals([])
+    chapter(75)
+    intervals([15])
+    suspend(playingOn: true)
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    wait("no pause") { self.held }
+    // A seek completion must publish the position even if no jump notification arrives.
+    NotificationCenter.default.removeObserver(
+      story, name: AVPlayerItem.timeJumpedNotification, object: nil)
+    func move(_ command: MPRemoteCommand, _ seconds: Double, _ expected: Double, rate: Float = 0) {
+      ticks = []
+      precondition(story.performCommand(command, seconds: seconds) == .success)
+      let tolerance = rate == 0 ? 0.01 : 0.5
+      wait("seek to \(expected) did not finish") { self.goal == nil }
+      let landed = player.currentTime().seconds
+      precondition(player.rate == rate && abs(landed - expected) < tolerance, "landed at \(landed)")
+      if ended {
+        precondition(info.nowPlayingInfo == nil)
+      } else {
+        let shown = info.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double
+        precondition(abs((shown ?? -1) - expected) < tolerance, "Now Playing at \(shown ?? -1)")
+      }
+      wait("no tick at \(expected)") { ticks.contains { abs($0 - expected) < tolerance } }
+    }
+    move(commands.changePlaybackPositionCommand, 75, 75)
+    move(commands.skipBackwardCommand, 15, 60)
+    move(commands.skipForwardCommand, 7, 67)
+    move(commands.skipBackwardCommand, 90, 0)
+    move(commands.changePlaybackPositionCommand, 30, 30)
+    resume()
+    precondition(player.rate == 0 && story.performCommand(commands.playCommand) == .success)
+    wait("no playback after the scrub") { self.playback == .playing }
+    precondition(player.rate == 1.25)
+    move(commands.changePlaybackPositionCommand, 90, 90, rate: 1.25)
+    move(commands.skipForwardCommand, 45, 120)
+    precondition(ended)
+    configure(source: "chapter.wav", flags: 1, volume: 1, rate: 1.25, position: 75)
+    chapter(75)
+    let before = targets.removals
+    let other = SceneAudioView()
+    other.startStory()
+    precondition(targets.removals == before + 6)
+    intervals([])
+    precondition(
+      story.performCommand(commands.skipBackwardCommand, seconds: 15) == .noActionableNowPlayingItem
+    )
+    precondition(
+      other.audio.story.performCommand(commands.skipForwardCommand, seconds: 15) == .commandFailed)
+    other.stop()
+    stop()
   }
 
   fileprivate func checkPausedSeek() {
@@ -398,7 +478,7 @@ extension NowPlayingArtwork {
 
 extension StoryPlayback {
   fileprivate func checkCoverRetry(_ assets: URL) throws {
-    let player = AVPlayer(url: assets.appendingPathComponent("clip.mp4"))
+    let player = AVPlayer(url: assets.appendingPathComponent("chapter.wav"))
     let item = player.currentItem
     let commands = MPRemoteCommandCenter.shared()
     let info = MPNowPlayingInfoCenter.default()
@@ -406,7 +486,7 @@ extension StoryPlayback {
       info.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
     }
     func show(_ path: String) {
-      _ = source("clip.mp4\0Story\0\0\0https://picture.test/\(path)", 128)
+      _ = source("chapter.wav\0Story\0\0\0https://picture.test/\(path)", 128)
       follow(player)
     }
     player.play()
@@ -503,6 +583,7 @@ struct BackgroundPlayback {
       .write(to: assets.appendingPathComponent("cover.png"))
     AudioPlayer().checkDuration(assets.appendingPathComponent("clip.mp4"))
     checkSourcePaths()
+    try silence(seconds: 120, at: assets.appendingPathComponent("chapter.wav"))
     try checkRemoteArtwork(assets)
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
@@ -510,6 +591,7 @@ struct BackgroundPlayback {
     audio.startStory()
     audio.audio.checkPausedSeek()
     audio.stop()
+    AudioPlayer().checkRemoteSeek()
     let targets = Activations()
     autoreleasepool {
       let view = SceneAudioView()

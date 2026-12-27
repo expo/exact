@@ -298,46 +298,79 @@ fn without_box(
     fallback
 }
 
-/// A grouped row takes the cell's vertical padding unless it, or its
-/// subtitle column, is known to write a box.
-pub(super) fn row_padding(
-    cx: Option<&crate::cx::LowerCx>,
+/// The same class arm decides whether the cell supplies both its padding
+/// and its fitted minimum. A custom box keeps the ordinary row or stack floor.
+pub(super) fn spacing(
     row: &[contract_syntax::Attr],
     children: &[Node],
     class: super::ClassRows<'_>,
+    column: bool,
+    labels: bool,
     span: contract_syntax::Span,
-) -> Vec<contract_syntax::Attr> {
-    let padding = without_box(
+) -> (contract_syntax::Attr, Vec<contract_syntax::Attr>) {
+    fn minimum(padding: &Expr, fallback: &str) -> Expr {
+        let span = padding.span();
+        match padding {
+            Expr::None(_) => super::mv(fallback, span),
+            Expr::Ternary(cond, yes, no, _) => Expr::Ternary(
+                cond.clone(),
+                Box::new(minimum(yes, fallback)),
+                Box::new(minimum(no, fallback)),
+                span,
+            ),
+            _ => super::mv("cell-min-height", span),
+        }
+    }
+
+    let (block, floor) = if column {
+        ("stack-padding-block", "stack-min-height")
+    } else {
+        ("row-padding-block", "row-min-height")
+    };
+    let mut padding = without_box(
         row,
         class,
-        |w| exact_kernel_style::grouped::authored_row_box(w, false),
-        super::mv("row-padding-block", span),
+        |w| exact_kernel_style::grouped::authored_row_box(w, column),
+        super::mv(block, span),
     );
-    if matches!(padding, Expr::None(_)) {
-        return Vec::new();
-    }
-    let padding = match texts(cx, children).as_slice() {
-        [Node::Element {
+    if !column && !matches!(padding, Expr::None(_)) {
+        if let [Node::Element {
             tag,
             attrs,
             children,
             ..
-        }] if tag == "column" && lines(children) => without_box(
-            attrs,
+        }] = texts(class.cx, children).as_slice()
+        {
+            if tag == "column" && lines(children) {
+                padding = without_box(
+                    attrs,
+                    class,
+                    exact_kernel_style::grouped::authored_subtitle_box,
+                    padding,
+                );
+            }
+        }
+    }
+    let height = if labels {
+        let fitted = without_box(
+            row,
             class,
-            exact_kernel_style::grouped::authored_subtitle_box,
-            padding,
-        ),
-        _ => padding,
+            |w| w.has(super::StyleId::PaddingTop) || w.has(super::StyleId::PaddingBottom),
+            padding.clone(),
+        );
+        super::attr("min-height", minimum(&fitted, floor), span)
+    } else {
+        super::m("min-height", floor, span)
     };
-    if matches!(padding, Expr::None(_)) {
+    let edges = if matches!(padding, Expr::None(_)) {
         Vec::new()
     } else {
         vec![
             super::attr("padding-top", padding.clone(), span),
             super::attr("padding-bottom", padding, span),
         ]
-    }
+    };
+    (height, edges)
 }
 
 /// A subtitle-shaped column keeps its text spacing, and takes the cell's

@@ -411,6 +411,7 @@ where
                     surfaces: surface::App::new(&app),
                     member: Some(member),
                     commands: Some(commands::Policy::read(&plan)),
+                    slider: exact_core_plan::needs_slider(&plan),
                     dev: dev && id == 1,
                     hint_delays: app.hint_delays,
                     ..Default::default()

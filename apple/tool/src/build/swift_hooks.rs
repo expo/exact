@@ -187,9 +187,9 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 #[path = "gesture_hooks.rs"]
 mod gesture_hooks;
 pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
-pub(super) use gesture_hooks::plan_uses_gesture_commits;
 pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
 pub(crate) use gesture_hooks::{bridge_events, is_gesture_commit};
+pub(super) use gesture_hooks::{needs_gesture_cues, plan_uses_gesture_commits};
 
 /// Selects the prebuilt Rust scene catalogue directory name for an Apple build.
 pub fn scene_catalogue(
@@ -258,16 +258,19 @@ pub(super) fn fades_disabled(plan: &exact_plan::Plan) -> bool {
 
 /// The engine gives the next far rows of a new page to a take that finds nothing else. One
 /// take a frame lets a transition start, and run, between them. While rows wait, at most one
-/// take in a row finds nothing.
+/// take in a row finds nothing. An acknowledgement can take a part between display ticks,
+/// so only two empty takes at the same revision mean the page is complete.
 const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
   private weak var view: SessionView?
-  private var empty = 0
+  private var emptyAt: UInt64?
   init(_ view: SessionView) { self.view = view }
   @objc func frame(_ link: CADisplayLink) {
-    guard let view, empty < 2 else { return link.invalidate() }
+    guard let view, let revision = view.snapshot?.header.revision else { return link.invalidate() }
     guard view.acknowledgement == nil else { return }
     view.take()
-    empty = view.acknowledgement == nil ? empty + 1 : 0
+    guard view.snapshot?.header.revision == revision else { return }
+    if emptyAt == revision { link.invalidate() }
+    emptyAt = revision
   }
 }
 @MainActor func takeLaterRowsHook(_ view: SessionView, _ revision: Revision) {
@@ -393,6 +396,7 @@ pub(super) struct SwiftHooks {
     pub select_push: bool,
     pub slider_thumbless: bool,
     pub slider_limits: bool,
+    pub suggestions: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -473,6 +477,7 @@ pub(super) struct SwiftHooks {
     pub notes_acceptance: bool,
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
+    pub review_checks: bool,
     pub appearance_acceptance: bool,
     pub alerts_acceptance: bool,
     pub fields_acceptance: bool,
@@ -501,6 +506,8 @@ pub(super) struct SwiftHooks {
     pub gesture_commits: bool,
     pub tap_positions: bool,
     pub percent_knees: bool,
+    pub swipe_haptics: bool,
+    pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub back_history: bool,
@@ -607,6 +614,7 @@ impl SwiftHooks {
         suites! {
             tabs_acceptance, "tabs", "TabChecks";
             navigation_acceptance, "navigation", "NavigationChecks";
+            review_checks, "review", "ReviewChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";
@@ -657,6 +665,14 @@ impl SwiftHooks {
         if self.snap {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
+        }
+        if self.scroll
+            && self.owner.element_scroll
+            && (self.owner.resize_end || self.owner.reloadable)
+        {
+            let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
+            out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
+            scroll = "ResizeScroll";
         }
         let row_reveal = self.owner.smooth_row || self.owner.reloadable;
         let end_reveal =

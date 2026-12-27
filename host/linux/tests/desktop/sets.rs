@@ -171,3 +171,148 @@ fn numbers_leave_a_widget_with_the_attribute_or_the_row() {
     assert_eq!(positioned(Ar::ListItem), Some(false));
     state.window.destroy();
 }
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_row_leads_to_the_lists_of_its_details() {
+    let plan = contract::compile(
+        r#"component App:
+  state step = 0
+  action advance:
+    step = step + 1
+  view:
+    column width=240 height=400:
+      button "Advance" testId="advance" press=advance height=20
+      list role="list" aria-label="Words" height=300:
+        for word in ["cat", "dog"] key=word:
+          column role="group" a11y-merge=true aria-details="seen read":
+            text word
+            if word == "cat" && step < 2:
+              dl id="seen" aria-label=(step == 0 ? "Seen" : "Seen again") margin=0:
+                dt:
+                  text "Seen"
+                dd margin=0:
+                  text `${step} times`
+                  text "Private" aria-hidden=true
+            if word == "cat" && step == 0:
+              dl id="read" aria-label="Read" margin=0:
+                dt:
+                  text "Read"
+                dd margin=0:
+                  text "Twice"
+            elif word == "cat" && step == 1:
+              dl id="read" aria-label="Read later" margin=0:
+                dt:
+                  text "Read"
+                dd margin=0:
+                  text "Once"
+"#,
+    )
+    .unwrap();
+    exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+    let host = Host::boot(plan, "/", (), (), (240, 400)).unwrap();
+    let advance = target(&host, "advance");
+    let mut actions = vec![Action::Presented(1)];
+    for step in 2..4 {
+        actions.extend([Action::Press(advance), Action::Presented(step)]);
+    }
+    actions.push(Action::End);
+    let frames = replies(host, actions);
+    assert_eq!(frames.len(), 3);
+    let mut state = button_window(mpsc::channel().0);
+    for (frame, lists) in
+        frames
+            .into_iter()
+            .zip([&["Seen", "Read"][..], &["Seen again", "Read later"], &[]])
+    {
+        let hidden = |name: &str| {
+            let texts = frame.controls.iter().filter(|c| c.title == name);
+            texts.map(|c| c.hidden).collect::<Vec<_>>()
+        };
+        // The row has its own name, and a reader who follows the relation reads the list.
+        assert_eq!(hidden("Seen"), vec![false; lists.len() / 2]);
+        assert_eq!(hidden("Private"), vec![true; lists.len() / 2]);
+        let mut named = HashMap::new();
+        for c in frame.controls.iter().filter(|c| c.group) {
+            named.insert(c.name.clone(), c.target);
+        }
+        state.present(frame).unwrap();
+        let widget = |name: &str| state.widgets[&named[name]].widget.clone();
+        let details = |name: &str| {
+            gtk4::test_accessible_has_relation(&widget(name), gtk4::AccessibleRelation::Details)
+        };
+        assert_eq!(details("cat"), !lists.is_empty());
+        assert!(!details("dog"), "a row without lists offers another row's");
+        if let [first, second] = lists {
+            let (first, second) = (widget(first), widget(second));
+            // SAFETY: GTK reads accessibles up to the null and returns null when they match.
+            let wrong: Option<glib::GString> = unsafe {
+                glib::translate::from_glib_full(ffi::gtk_test_accessible_check_relation(
+                    widget("cat").upcast_ref::<gtk4::Accessible>().as_ptr(),
+                    ffi::GTK_ACCESSIBLE_RELATION_DETAILS,
+                    first.as_ptr(),
+                    second.as_ptr(),
+                    std::ptr::null::<u8>(),
+                ))
+            };
+            assert_eq!(wrong, None);
+        }
+    }
+    state.window.destroy();
+}
+
+#[test]
+fn details_show_a_button_with_a_picture_and_a_list_in_a_box_with_a_name() {
+    let source = r#"component App:
+  state step = 0
+  action act:
+    step = step + 1
+  view:
+    column width=240 height=300:
+      column role="group" a11y-merge=true aria-details="seen named":
+        text "Cat"
+        dl id="seen" aria-label="Seen" margin=0:
+          dt:
+            text "Seen"
+          dd margin=0:
+            button testId="drawn" aria-label=(step == 9 ? "Draw" : "") press=act width=20 height=20:
+              svg viewBox="0 0 10 10" width=10 height=10:
+                path d="M0 0H10V10Z" fill="red"
+        column aria-label="Facts":
+          dl id="named" aria-label="Named" margin=0:
+            dt:
+              text "Named"
+            dd margin=0:
+              text "Never"
+"#;
+    let (_, catalogue) = vector::tests::open(source);
+    let plan = contract::compile(source).unwrap();
+    let host = Host::boot(plan, "/", (), (), (240, 300)).unwrap();
+    let drawn = target(&host, "drawn");
+    let actions = [Action::Presented(1), Action::End];
+    let frames = worker_frames(Options::default(), actions, |channels| {
+        drive::<false, _>(
+            host,
+            Interactions::default(),
+            catalogue,
+            api::Images::default(),
+            16.,
+            Instant::now(),
+            channels,
+            #[cfg(feature = "signed-live")]
+            None,
+        )
+    });
+    let frame = &frames.unwrap()[0];
+    let hidden = |name: &str| {
+        let mut texts = frame.controls.iter();
+        texts.find(|c| c.title == name).unwrap().hidden
+    };
+    assert!(!hidden("Seen"));
+    assert!(!hidden("Named"), "a list in a box with a name");
+    let drawn = frame.controls.iter().find(|c| c.target == drawn).unwrap();
+    assert!(drawn.graphic.is_some() && drawn.name.is_empty());
+    assert!(!drawn.hidden, "a button that a person can press");
+    assert_eq!(frame.details.len(), 1);
+    assert_eq!(frame.details[0].1.len(), 2);
+}

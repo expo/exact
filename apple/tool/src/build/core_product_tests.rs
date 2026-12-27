@@ -342,6 +342,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_select_push",
         "exact_slider_thumbless",
         "exact_slider_limits",
+        "exact_suggestions",
         "exact_arrangement",
         "exact_date_input",
         "exact_color_input",
