@@ -20,16 +20,17 @@ The build and the window apply the same check, so an app that passes opens.
 
 ## Install the tools
 
-On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for four programs, one of which it copies into each app. Install them from the clone.
+On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for five programs, one of which it copies into each app. Install them from the clone.
 
 ```sh
 cargo install --locked --path host/windows/app --bin exact-windows-plain
 cargo install --locked --path host/windows/app --bin exact-windows-standard --features standard
 cargo install --locked --path host/windows/app --bin exact-windows-script --features script
 cargo install --locked --path host/windows/app --bin exact-windows-web --features web
+cargo install --locked --path host/windows/app --bin exact-windows-streams --features streams
 ```
 
-The last one shows an [`iframe`](#show-an-html-document). It and `exact-windows-script` run `app.ts`. Building them needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip both if your apps have no `app.ts` and no `iframe`: `exact setup` then names them as missing, and other apps still build.
+`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). Both run `app.ts`, as `exact-windows-script` does. Building these three needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip them if your apps have no `app.ts`, no `iframe` and no stream: `exact setup` then names them as missing, and other apps still build.
 
 Building an app copies one of these programs and compiles nothing in C++ or Rust, unless the app [calls Win32](#call-win32) itself.
 
@@ -389,17 +390,18 @@ $to.Dispose(); $copy.Dispose()
 
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
-| Text | Headings, paragraphs with mixed styles, links, lists, `sans-serif`, `serif` and `monospace`, spacing, underline and line limits | `text-transform`, named fonts |
+| Text | Headings, paragraphs with mixed styles, links, lists, `sans-serif`, `serif` and `monospace`, spacing, underline and line limits | `text-transform`, named fonts, and `href`, `press` or `hover` on a `text` inside another `text` |
 | Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | Radio buttons, and `details` missing `open` or `toggle` |
-| Pointer | `press`, `hover`, and [`pointerdown`, `pointermove` and `pointerup`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
+| Pointer | `press`, `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app |
 | Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
+| Keys | [`keydown`](../interactions.md#keyboard) and `aria-keyshortcuts` | `keyup`, `keycapture`, `tabindex`, `stopPropagation()` |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32) | Native views, `@exact/` packages and canvas drawing |
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. Screen readers can read the page and use its controls through UI Automation.

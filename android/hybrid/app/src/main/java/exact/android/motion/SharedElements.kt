@@ -2,6 +2,11 @@ package exact.android
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.RenderNode
+import android.graphics.drawable.Drawable
+import android.view.ViewGroup
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import kotlin.math.abs
@@ -41,6 +46,12 @@ internal class SharedElements {
 
     /** The canvas, whose preview of Back also moves the pages. */
     var view: ExactCanvasView? = null
+        set(value) {
+            layer?.let { (field?.parent as? ViewGroup)?.overlay?.remove(it) }
+            layer = null
+            field = value
+        }
+    private var layer: FlightLayer? = null
 
     /** The page that a Back gesture let go: its scale, and the offset that places it, in dp. */
     var held: FloatArray? = null
@@ -113,6 +124,7 @@ internal class SharedElements {
         val start = if (node.kind == KIND_TEXT && scene.layoutMotion.hasTransition(node.id)) node.leadingAt(from) else from
         val flight = Flight(node.shownX + start.x - to.x, node.shownY + start.y - to.y, start)
         flights[node.id] = flight
+        if (layer == null) layer = view?.let { raise(scene, it) }
         scene.layoutMotion.fly(node, flight.x, flight.y, start.width, start.height, EASE)
     }
 
@@ -135,6 +147,12 @@ internal class SharedElements {
         if (ready == null || last != null && last.width > ready.width && hides(node)) return last
         if (last !== ready) pictures[name] = WeakReference(ready)
         return ready
+    }
+
+    /** Draw the flying elements with the canvas, or above its page once they have a layer there. */
+    fun paint(scene: SceneState, canvas: Canvas, view: ExactCanvasView) {
+        val layer = layer
+        if (layer == null) view.drawFlights(scene, canvas) else if (canvas.isHardwareAccelerated) layer.record()
     }
 
     /**
@@ -184,6 +202,47 @@ internal class SharedElements {
         if (!scene.isInView(node, x, y)) return null
         flights[id]?.let { if (node.animatingLayout) return it.look(node, x, y) }
         return Look(x, y, node.shownWidth, node.shownHeight, node.radii(), node.bgColor)
+    }
+}
+
+private fun ExactCanvasView.drawFlights(scene: SceneState, canvas: Canvas) =
+    scene.shared.draw(scene, canvas, primitives.density) { node, width, height ->
+        drawNodeBody(canvas, node, width, height, childrenCanCache = false, childCacheDepth = 1)
+    }
+
+/** Draws the flying elements over the fields of the page, which are views above the canvas. */
+private class FlightLayer(private val scene: SceneState, private val canvasView: ExactCanvasView) : Drawable() {
+    /** What the canvas drew last. A new recording shows without another drawing of the page. */
+    private val picture = RenderNode("flights")
+
+    fun record() {
+        picture.setPosition(0, 0, canvasView.width, canvasView.height)
+        val canvas = picture.beginRecording()
+        try {
+            canvasView.drawFlights(scene, canvas)
+        } finally {
+            picture.endRecording()
+        }
+    }
+
+    override fun draw(canvas: Canvas) {
+        canvas.save()
+        canvas.translate(canvasView.x, canvasView.y)
+        if (canvas.isHardwareAccelerated) canvas.drawRenderNode(picture) else canvasView.drawFlights(scene, canvas)
+        canvas.restore()
+    }
+
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(filter: ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+private fun raise(scene: SceneState, canvasView: ExactCanvasView): FlightLayer? {
+    val page = canvasView.parent as? ViewGroup ?: return null
+    return FlightLayer(scene, canvasView).also {
+        page.overlay.add(it)
+        page.invalidate()
     }
 }
 

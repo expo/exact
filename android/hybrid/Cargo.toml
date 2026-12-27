@@ -46,6 +46,9 @@ exact-scene = { path = "../../scene" }
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 
+[target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
+exact-vector = { path = "../../vector" }
+
 [target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, not(exact_native)))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
 
@@ -65,6 +68,7 @@ exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+base64 = "0.23"
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
@@ -89,6 +93,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_material_type)',
   'cfg(exact_typography)',
   'cfg(exact_text_decoration)',
+  'cfg(exact_hover_look)',
   'cfg(exact_text_language)',
   'cfg(exact_scroll_clip)',
   'cfg(exact_text_box)',
@@ -117,6 +122,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_media_seek)',
   'cfg(exact_motion_transaction)',
   'cfg(exact_audio_level)',
+  'cfg(exact_video_alpha)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
   'cfg(exact_access_actions)',
@@ -128,17 +134,22 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_route_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
+  'cfg(exact_option_groups)',
+  'cfg(exact_option_lines)',
   'cfg(exact_android_toggles)',
   'cfg(exact_key_routes)',
   'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',
   'cfg(exact_scroll_drags)',
+  'cfg(exact_tile_reorder)',
   'cfg(exact_snap_changes)',
   'cfg(exact_pull_refresh)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',
+  'cfg(exact_bound_shapes)',
+  'cfg(exact_bound_dashes)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
   'cfg(exact_transforms)',
@@ -171,6 +182,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
   'cfg(exact_app_download)',
+  'cfg(exact_event_streams)',
   'cfg(exact_single_line_inputs)',
   'cfg(exact_rust_sources)',
   'cfg(exact_field_length)',

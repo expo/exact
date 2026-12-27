@@ -226,6 +226,7 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
                 manifest: &host,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         });
         if !stamp.is_ok_and(|plan| plan.stampable) {
             continue;

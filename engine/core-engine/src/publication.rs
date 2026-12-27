@@ -75,6 +75,11 @@ pub(super) struct Sites<const SELECT: u32> {
     uikit: bool,
     #[cfg(exact_dynamic_slider_text)]
     slider_text: bool,
+    #[cfg(any(
+        exact_hover_look,
+        not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+    ))]
+    hovers: Option<Box<exact_core_plan::paint::hover::Looks>>,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
     #[cfg(exact_native)]
@@ -109,8 +114,12 @@ pub(super) struct Sites<const SELECT: u32> {
     pointer: bool,
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
+    /// The style whose changes alone publish only a transform: `translate`, where the plan
+    /// computes one. Snap points read the boxes that it moves.
+    #[cfg(exact_native)]
+    pub moves: Option<u16>,
     #[cfg(exact_accent_roles)]
-    accents: Option<accents::Accents>,
+    accents: Option<Box<accents::Accents>>,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
@@ -881,8 +890,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
         #[cfg(all(exact_native, exact_list_selection))]
-        if bound_list {
-            state.0 |= exact_scene::state::BOUNDLIST;
+        if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
+            use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
+            // With `delete=` this state of the list says that a row is selected.
+            let deletes = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
+            state.0 &= !SELECTED;
+            state.0 |= if bound_list { BOUNDLIST } else { 0 };
+            state.0 |= if deletes { SELECTIONMODE } else { 0 };
         } else if row
             .properties
             .flag(PropId::AccessibilitySelected as u16)
@@ -906,6 +920,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         crate::native::press_feedback(sides, node, flags, paint.as_ref());
+        #[cfg(any(
+            exact_hover_look,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        if let Some(looks) = &self.hovers {
+            if let Some(hover) = self.hover_row(looks, core, row, site, node, paint.as_ref()) {
+                side(sides, hover);
+            }
+        }
         let item = record(flags);
         if site.clips || flags & super::viewport::SCROLL_OWNERS != 0 {
             super::viewport::publish_overflow::<SELECT>(
@@ -1065,7 +1088,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             fields.role = fields.role.or(implicit_role);
-            #[cfg(exact_host_appkit)]
+            #[cfg(any(exact_host_appkit, exact_android_canvas))]
             if fields.text.is_none() && crate::submit::selects_runs(self, site) {
                 fields.text = Some(String::new());
             }
@@ -1323,6 +1346,12 @@ impl<const SELECT: u32> Sites<SELECT> {
 
 #[path = "publication_helpers.rs"]
 pub(crate) mod helpers;
+#[cfg(any(
+    exact_hover_look,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+))]
+#[path = "publication/hover.rs"]
+mod hover;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
 

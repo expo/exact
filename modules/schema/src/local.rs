@@ -213,6 +213,9 @@ pub fn approves(manifest: &Value, name: &str) -> bool {
     if name == local_network::GRANT {
         return service_types(manifest).next().is_some();
     }
+    if name == PROCESS_RUN {
+        return programs(manifest).next().is_some();
+    }
     grant_lines(manifest).any(|line| {
         line == name
             || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
@@ -224,6 +227,20 @@ pub fn service_types(manifest: &Value) -> impl Iterator<Item = &str> {
     grant_lines(manifest)
         .filter_map(|line| line.strip_prefix(local_network::GRANT)?.strip_prefix(' '))
         .filter(|ty| exact_grants::is_service_type(ty))
+}
+
+/// Lets a module start the programs that the app's grant names, as in `process.run git node`.
+pub const PROCESS_RUN: &str = "process.run";
+/// The module of `exact module install process`.
+pub const PROCESS: &str = "local/process";
+/// The argument that says which program a call starts.
+pub const PROGRAM: &str = "command";
+
+/// The names and absolute paths of the programs that the app may start.
+pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
+    grant_lines(manifest)
+        .filter_map(|line| line.strip_prefix(PROCESS_RUN)?.strip_prefix(' '))
+        .flat_map(str::split_whitespace)
 }
 
 fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
@@ -478,6 +495,29 @@ fn provider_files(
     Ok(paths)
 }
 
+/// Why a module that requires `process.run` has no provider for `target`. Only the Linux host
+/// compares a call with the programs that the app grants.
+fn starts_no_program(id: &str, grants: &[GrantSpec], target: Target) -> Option<String> {
+    let requires =
+        |grant: &GrantSpec| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN);
+    if target == Target::Linux || !grants.iter().any(requires) {
+        return None;
+    }
+    let instead = match target {
+        Target::Macos => {
+            "On macOS, start the program from Swift in a module of your own, with `Process`."
+        }
+        Target::Windows => {
+            "On Windows, start the program from Rust in a module of your own, with `std::process::Command`."
+        }
+        _ => "This host cannot start a command-line tool. Run the tool on a server and request its output.",
+    };
+    Some(format!(
+        "`{id}` runs programs on Linux and not on {}. {instead}",
+        target.as_str()
+    ))
+}
+
 fn add_sources(
     root: &Path,
     targets: &[Target],
@@ -493,21 +533,19 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        // The adapters of Linux and tvOS do not read them.
-        let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
-        let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
+        // The adapter of tvOS does not read them.
+        let mut keyed = schema.streams.iter().filter(|_| target == Target::Tvos);
+        let keyed = keyed.find(|st| !st.args.is_empty());
         let files = if let Some(st) = keyed {
-            let remedy = match target {
-                Target::Linux => {
-                    "Linux has no streams, so declare a keyed `read` and refresh its resource"
-                }
-                _ => "Replace it with a parameterless revision stream and a keyed `read`",
-            };
             refusal = Some(format!(
-                "`{}` cannot take stream arguments on {}. {remedy}.",
-                st.name,
-                target.as_str()
+                "`{}` cannot take stream arguments on tvos. Replace it with a parameterless revision stream and a keyed `read`.",
+                st.name
             ));
+            vec![]
+        } else if let Some(reason) =
+            starts_no_program(&schema.package_id, &schema.slices[0].grants, target)
+        {
+            refusal = Some(reason);
             vec![]
         } else if let Some((view, command)) = answering.filter(|_| target.is_apple()) {
             refusal = Some(format!(
@@ -559,6 +597,15 @@ fn add_sources(
                     let reads = schema.views.iter().any(|view| view.name == "reading-text");
                     if slug == "reading-text" && reads && target != Target::Web {
                         reason += ". `exact module install` has one for the web. On this host, show the sentence in a `text` without its readings.";
+                    }
+                    let taps = schema.operations.iter().any(|op| op.name == "readMicrophone");
+                    if slug == "microphone" && taps && !matches!(target, Target::Web | Target::Android) {
+                        reason += ". `exact module install` has one for Android and the web. ";
+                        reason += match target {
+                            Target::Ios => "On iOS, `local/midi` hears a keyboard on the clock of the sounds, and `@exact/media` records a finished clip.",
+                            Target::Macos => "On macOS, `@exact/media` records a finished clip.",
+                            _ => "This host has no microphone input.",
+                        };
                     }
                     reason
                 })
@@ -1005,7 +1052,11 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             {
                 Some((name, id))
             }
-            clipboard::PACKAGE_ID if name == clipboard::READ_TEXT => Some((name, id)),
+            clipboard::PACKAGE_ID
+                if matches!(name, clipboard::READ_TEXT | clipboard::HAS_WEB_URL) =>
+            {
+                Some((name, id))
+            }
             _ => None,
         }
     })
@@ -1083,6 +1134,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML)
         | (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => target == "linux",
+        (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
@@ -1153,6 +1205,7 @@ pub fn clipboard_provider(
         (CORE, WRITE_HTML),
         (LINK, WRITE_URL),
         (KINDS, CHANGES),
+        (DETECT, HAS_WEB_URL),
     ];
     let rows = || plan.modules.iter().filter(|m| plan.str(m.package) == id);
     let called = |slice| -> Vec<&str> {
@@ -1164,11 +1217,17 @@ pub fn clipboard_provider(
         linked.map(|(_, name)| name).collect()
     };
     let (core, link, kinds) = (called(CORE), called(LINK), called(KINDS));
+    let detect = called(DETECT);
     let mut schema = linked_slice(
         plan,
         id,
         schema,
-        &[(CORE, &core), (LINK, &link), (KINDS, &kinds)],
+        &[
+            (CORE, &core),
+            (LINK, &link),
+            (KINDS, &kinds),
+            (DETECT, &detect),
+        ],
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
     for slice in &mut schema.slices {

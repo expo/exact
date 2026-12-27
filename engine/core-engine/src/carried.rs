@@ -323,6 +323,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
     let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
+    let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
@@ -331,6 +332,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(enabled(PropId::Controls)) << 5)
         | (u32::from(continues) << 6)
         | (u32::from(stays) << 8)
+        | (u32::from(stacked) << 9)
 }
 
 #[cfg(test)]
@@ -506,15 +508,8 @@ pub(super) fn button_face_row(
             _ => 0,
         };
     }
-    if let Some(s) = styles().find(|s| s.written(P::LINE_CLAMP) || s.written(P::WHITE_SPACE)) {
-        let clamp = s.written(P::LINE_CLAMP) && s.typography().clamp == 1;
-        let ws = s.written(P::WHITE_SPACE);
-        if clamp || (ws && s.white_space() == 2) {
-            face.line_break = 1;
-        } else if ws && matches!(s.white_space(), 0 | 1 | 3) {
-            face.line_break = 2;
-        }
-    }
+    face.line_break =
+        exact_core::style_ir::ComputedStyle::title_line_break(caption_style, computed_style);
     if let Some(r) = paint
         .filter(|p| p.corners_written)
         .map(|p| p.corners[0][0])

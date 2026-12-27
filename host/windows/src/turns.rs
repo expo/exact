@@ -162,8 +162,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
     }
     let expose = matches!(input, Input::Expose);
+    // A slider that reports each value can resize a window that fits its content.
     #[cfg(feature = "slider")]
-    if matches!(input, Input::Size(..) | Input::Resize(..)) {
+    if matches!(input, Input::Size(..) | Input::Resize(..))
+        && !(cfg!(feature = "pointers") && host.view().slider.is_some())
+    {
         host.pointer_leave();
     }
     match input {
@@ -257,6 +260,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 }) => {}
         Input::Stroke(key, held, repeat) => {
             if host.stroke(key, held, repeat)? != display::After::Stay {
+                return Ok(false);
+            }
+        }
+        #[cfg(feature = "tray")]
+        Input::Typed(key, held, repeat) => {
+            let after = host.stroke(key.encode_utf8(&mut [0; 4]), held, repeat)?;
+            if after != display::After::Stay {
                 return Ok(false);
             }
         }

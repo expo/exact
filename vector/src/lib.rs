@@ -12,11 +12,6 @@ pub enum Catalogue {
 }
 
 impl Catalogue {
-    /// Whether the host gives a drawn shape new geometry and stroke values while the app runs.
-    fn binds_shapes(self) -> bool {
-        self != Self::Android
-    }
-
     /// Whether the host copies a shape for each item of a loop.
     fn draws_loops(self) -> bool {
         matches!(self, Self::Appkit | Self::Uikit)
@@ -33,7 +28,7 @@ pub fn bake(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Desktop)
 }
 
-/// Android reads the name from the scene and draws fixed geometry.
+/// Android reads the name and AppKit's bound shapes from the scene.
 pub fn bake_android(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Android)
 }
@@ -63,7 +58,7 @@ pub fn uikit_moves(plan: &exact_plan::Plan) -> bool {
         || lower::keeps_flat_outlines(plan)
 }
 
-/// Whether a drawing on an Apple host has dashes that follow a bound outline or offset.
+/// Whether a drawing has bound dashes, or dashes that follow a bound outline or offset.
 pub fn has_live_dashes(plan: &exact_plan::Plan) -> bool {
     let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
     records.iter().any(|r| !r.record.live_dashes().is_empty())

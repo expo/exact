@@ -114,7 +114,8 @@ pub(super) fn link_and_finalize(
             exact_apple_stamp::SdkTarget::Device
         },
         development,
-        ctx.origin.is_some_and(|origin| origin.account.is_some()),
+        // Kept secrets live in the app's private Keychain group, as account records do.
+        ctx.origin.is_some_and(|origin| origin.account.is_some()) || ctx.own.config.app_secrets,
     );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     world::link_if_selected(
@@ -266,7 +267,7 @@ pub(super) fn link_and_finalize(
     let mut opts = publication::plist_options(
         ctx.identifier,
         &names.product,
-        !ctx.app_worlds.is_empty(),
+        !ctx.app_worlds.is_empty() || ctx.hooks.frame_timers,
         ctx.multiple_scenes,
         ctx.hooks.app_fonts.clone(),
         ctx.manifest,

@@ -263,7 +263,7 @@ fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
     }
 }
 
-/// LLP 1263.004 D14: only Android reports a row's swipe, and it reports nothing else as `toggle`.
+/// LLP 1263.004 D14: Android, iOS and macOS report a row's swipe. Android reports nothing else as `toggle`.
 #[test]
 fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
     use AdmissionHost::*;
@@ -271,8 +271,8 @@ fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
     let popover = "column id=\"menu\" popover=\"auto\" toggle=changed:\n        text \"Menu\"";
     for (view, host, refused) in [
         (row, AndroidCanvas, None),
-        (row, UIKit, Some("handlers.swipe-toggle")),
-        (row, AppKit, Some("handlers.swipe-toggle")),
+        (row, UIKit, None),
+        (row, AppKit, None),
         (row, Gtk, Some("handlers.event.toggle")),
         (popover, AndroidCanvas, Some("handlers.toggle-target")),
         (popover, UIKit, Some("handlers.toggle-target")),
@@ -1090,6 +1090,26 @@ fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
             (true, links.1),
             "{body}"
         );
+    }
+}
+
+/// An app with native views on Linux compiles this crate with `exact_native`.
+#[test]
+fn seeded_desktop_hosts_stop_a_key_and_no_press() {
+    for host in [AdmissionHost::Portable, AdmissionHost::Gtk] {
+        for (handler, param, refused) in [("keydown", "(k: string)", false), ("press", "", true)] {
+            let plan = contract::compile(&format!(
+                "component App:\n  state last = \"\"\n  action stop{param}:\n    last = \"x\"\n    stopPropagation()\n  view:\n    column:\n      button \"Go\" {handler}=stop\n      text last\n"
+            ))
+            .unwrap();
+            let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+            assert_eq!(
+                report.missing.contains_key("command.stopPropagation"),
+                refused,
+                "{handler}: {:?}",
+                report.missing
+            );
+        }
     }
 }
 

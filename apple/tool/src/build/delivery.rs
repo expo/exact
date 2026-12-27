@@ -312,10 +312,14 @@ pub fn font_table(table: &[u8]) -> String {
 pub(super) fn record_ios_needs(
     bootstrap: Option<Vec<u8>>,
     plan: &exact_plan::Plan,
+    app_dir: &Path,
+    manifest: &contract::Manifest,
 ) -> Result<Option<Vec<u8>>> {
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
+    let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
+    cfg.linked_capabilities.extend(widgets);
     let bytes = serde_json::to_vec(&cfg)?;
     exact_delivery::DeliveryBootstrap::parse_and_validate(&bytes)
         .map_err(|e| format!("generated delivery.json: {e}"))?;
@@ -617,6 +621,7 @@ pub(super) fn archive_command(
             account.is_some_and(|a| a.archive.list_selection),
             "-list-selection",
         ),
+        (account.is_some_and(|a| a.archive.geometry), "-geometry"),
         (
             account.is_some_and(|a| a.origin.account_windows),
             "-windows",
@@ -656,6 +661,7 @@ pub(super) fn archive_command(
                 super::NO_SYSTEM_SPACING,
             ),
             (account.archive.list_selection, "exact_list_selection"),
+            (account.archive.geometry, "exact_geometry_observers"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([
