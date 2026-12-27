@@ -10,8 +10,8 @@ pub(crate) fn publish_drop(
 ) {
     let (mut kind, rejected) = match drop_policy(props) {
         Some(policy) => policy,
-        // A zero type length denotes a preview listener. An asterisk cannot be a local type.
-        None if drop != 0 => (String::from("*"), String::new()),
+        // A zero type length denotes a preview listener. The local wildcard must also be ineligible as a file filter.
+        None if drop != 0 => (String::from("x-exact/*"), String::new()),
         None if enter | over | leave != 0 => Default::default(),
         None => return,
     };

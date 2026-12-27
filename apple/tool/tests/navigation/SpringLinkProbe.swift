@@ -71,7 +71,7 @@ final class Snapshot {
     dropTargetReads += 1
     return id == 9
       ? ExactSceneDropTarget(
-        node: id, type_end: dropBytes.length == 1 ? 1 : 12, drag_leave: observeDrops ? 1 : 0,
+        node: id, drag_leave: observeDrops ? 1 : 0,
         drag_over: observeDrops ? 1 : 0) : nil
   }
   func row(_ id: UInt32, _ table: Effect) -> ExactSceneEffect? { nil }
@@ -271,6 +271,17 @@ final class RepeatingProvider: NSItemProvider, @unchecked Sendable {
   host.dropInteraction(destination, performDrop: missed)
   precondition(missing.item.ended, "missing receiver")
   scene.observeDrops = true
+  scene.dropBytes = Data("image/*,.CSV".utf8) as NSData
+  for items in [[documents[1], documents[2]], [documents[0]]] {
+    let wrong = external(items)
+    precondition(host.dropInteraction(destination, sessionDidUpdate: wrong).operation == .forbidden)
+    precondition(host.actions.isEmpty)
+  }
+  let csv = external([documents[1]])
+  precondition(host.dropInteraction(destination, sessionDidUpdate: csv).operation == .copy, "CSV")
+  host.dropInteraction(destination, sessionDidExit: csv)
+  host.actions.removeAll()
+  scene.dropBytes = Data(".epub, .json".utf8) as NSData
   precondition(host.dropInteraction(destination, canHandle: drop), "external EPUBs refused")
   precondition(host.dropInteraction(destination, sessionDidUpdate: drop).operation == .copy)
   let active = FileDrop.transfer(drop)!
@@ -309,6 +320,18 @@ final class RepeatingProvider: NSItemProvider, @unchecked Sendable {
 
   host.actions.removeAll()
   host.selection = nil
+  scene.dropBytes = Data("image/*,.CSV".utf8) as NSData
+  documents[2].itemProvider.suggestedName = "advertised.csv"
+  let disguised = external([documents[1], documents[2]])
+  let actual = FileDrop.transfer(disguised)!
+  precondition(host.dropInteraction(destination, sessionDidUpdate: disguised).operation == .copy)
+  host.dropInteraction(destination, performDrop: disguised)
+  wait(actual, cleaned: true)
+  documents[2].itemProvider.suggestedName = "books.json"
+  precondition(host.actions == [.localover, .localleave] && host.selection == nil)
+  precondition(!FileManager.default.fileExists(atPath: actual.directory.path))
+  host.actions.removeAll()
+  scene.dropBytes = Data("x-exact/file".utf8) as NSData
   let copying = external([drop.items[1]])
   let earlier = FileDrop.transfer(copying)!
   _ = host.dropInteraction(destination, sessionDidUpdate: copying)
@@ -465,14 +488,13 @@ enum Probe {
 
     let scene = host.snapshot!
     let originalPolicy = scene.dropBytes
-    scene.dropBytes = Data("*".utf8) as NSData
-    let bare: ExactSceneDropTarget = scene.row(9, .droptarget)!
+    scene.dropBytes = Data("x-exact/*".utf8) as NSData
+    let bare = ExactSceneDropTarget(node: 9, type_end: UInt32(scene.dropBytes.length))
     let cardItem = LocalLinkTransfer(type: "x-exact/card", data: "42", origin: (2, 3))
     precondition(cardItem.accepted(by: bare, in: scene), "bare local receiver")
     let other = LocalLinkTransfer(type: "x-exact/card", data: "42", origin: (1, 3))
     precondition(!other.accepted(by: bare, in: scene), "other session")
-    let files = LocalLinkTransfer(type: "Files", data: "x-exact/file")
-    precondition(!files.accepted(by: bare, in: scene), "bare file receiver")
+    precondition(FileDropFilter(bare, in: scene) == nil, "bare file receiver")
     scene.dropBytes = originalPolicy
 
     // A split column and the other columns share one viewport.

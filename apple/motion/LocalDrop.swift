@@ -16,8 +16,8 @@ extension LocalLinkTransfer {
     let effect: ExactSceneEffect? = scene.row(id, .effect)
     guard effect?.interactive != 0 else { return false }
     if row.type_end == 0 { return true }
-    // AppKit checks the whole Finder selection against the receiver's filter.
-    if type == "Files" && data.isEmpty { return true }
+    // Each host checks the whole selection against the receiver’s filter.
+    if type == "Files" { return true }
     var count = 0
     guard
       let start = exact_snapshot_side_text(
@@ -26,8 +26,7 @@ extension LocalLinkTransfer {
     let bytes = UnsafeBufferPointer(start: start, count: count)
     let end = Int(row.type_end)
     guard end <= count else { return false }
-    if type == "Files" { return data.utf8.elementsEqual(bytes[..<end]) }
-    if bytes[..<end].elementsEqual("*".utf8) {
+    if bytes[..<end].elementsEqual("x-exact/*".utf8) {
       guard let origin else { return false }
       return origin == (scene.header.session, scene.header.generation) && type.hasPrefix("x-exact/")
     }

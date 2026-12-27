@@ -31,7 +31,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let target = target(links);
     let host = target.presenter();
     let preview = links.preview(host);
-    let finder = host == AppKit
+    let file_targets = matches!(host, AppKit | UIKit)
         && cfg!(any(
             not(exact_core_product),
             exact_core_dynamic,
@@ -881,7 +881,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     None => Some("handlers.drop-target"),
                     Some(b) => (!b.direct_text(p).is_some_and(|t| {
                         t.starts_with("x-exact/") && !t.contains([',', ' '])
-                            || finder && file_drop_filter(t)
+                            || file_targets && file_drop_filter(t)
                     }))
                     .then_some("value.prop.dropAccept"),
                 },
@@ -926,7 +926,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
                 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops))]
                 E::Error if handles(p, &n, E::Drop) => {
-                    let files = finder
+                    let files = host == AppKit
+                        && file_targets
                         && literal_text(p, &n, PropId::DropAccept).is_some_and(file_drop_filter);
                     (!files && !preview).then_some("handlers.drop-error")
                 }

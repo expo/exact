@@ -330,8 +330,10 @@ fn bare_drop_receives_the_actual_local_type_but_never_files() {
     .unwrap();
     let (mut h, _) = host(&plan);
     let id = h.node("target");
-    let (row, _) = h.scene.row::<exact_scene::DropTarget>(id).unwrap();
-    assert_ne!(row.type_end, 0, "a preview listener cannot accept a drop");
+    let (row, policy) = h.scene.row::<exact_scene::DropTarget>(id).unwrap();
+    let accepted = &policy[..row.type_end as usize];
+    assert_eq!(accepted, "x-exact/*");
+    assert!(!exact_core_plan::file_drop_filter(accepted));
     let revision = h.scene.header.revision;
     let generation = h.scene.item(id).unwrap().node.generation;
     for kind in ["x-exact/card", "Files", "text/plain", "x-exact/tab"] {
