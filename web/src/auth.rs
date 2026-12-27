@@ -90,6 +90,9 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
         .any(|(name, _)| plan.fetch_named(name).is_some())
 }
 
+/// The worker of a browser sign-in, which keeps the tokens (`auth-public.js`).
+pub(crate) const WORKER: &str = "exact-oauth-worker.js";
+
 /// All visits share the live document's account and request book.
 pub(crate) fn refusal(
     plan: &Plan,
@@ -177,6 +180,7 @@ const ACCOUNT_RUNTIME: &str = "/*account.runtime*/";
 pub(crate) fn runtime(
     plan: &Plan,
     web: Option<&contract::WebAuth>,
+    views: bool,
     mut template: String,
 ) -> Result<String, String> {
     use crate::active::events::replace_once;
@@ -207,6 +211,7 @@ pub(crate) fn runtime(
         ("source-host", host),
         ("partition", settings || host),
         ("development", plan.facts.development),
+        ("views", views),
         ("routed", plan.router.is_some()),
         ("observers", !plan.conditional_mutations().is_empty()),
         ("instances", plan.repeated_mutations()),
@@ -292,7 +297,7 @@ pub(crate) fn publish_client(
     let callback = br#"<!doctype html><meta name="referrer" content="no-referrer"><link rel="icon" href="data:,"><title>Completing sign-in</title>"#;
     let worker = include_bytes!("async-oauth.js");
     for (path, bytes) in [
-        ("exact-oauth-worker.js", worker.as_slice()),
+        (WORKER, worker.as_slice()),
         ("exact-oauth.html", callback.as_slice()),
     ] {
         if files.insert(path.into(), bytes.to_vec()).is_some() {

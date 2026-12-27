@@ -310,10 +310,12 @@ fn seeded_csp_v2_handles_zero_script_hashed_styles_and_strict_frame_origins() {
 fn document_allows_a_worker_of_its_origin_only_if_published() {
     let docs = BTreeSet::from(["index.html".into()]);
     let (push, offline) = (crate::modules::PUSH_WORKER, crate::offline::WORKER);
+    let sign_in = crate::admission::auth::WORKER;
     for (worker, local, expected) in [
         ("", false, "'none'"),
         (push, false, "'self'"),
         (offline, false, "'self'"),
+        (sign_in, false, "'self'"),
         ("", true, "'self'"),
     ] {
         let mut files = BTreeMap::from([("index.html".into(), b"<head></head>".to_vec())]);

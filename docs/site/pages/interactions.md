@@ -1106,7 +1106,7 @@ component Slides:
 - "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
 - `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
 - An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
-- The web, macOS and iOS send `intersect`. `exact check` refuses it for Android, Linux and Windows, and for an iOS app with a `canvas` drawer or `worlds`. For the rows of a list on Android, [read their keys](#know-which-rows-show). `exact test` accepts it and never runs its action.
+- The web, macOS and iOS send `intersect`. `exact check` refuses it for Android, Linux and Windows, and for an iOS app with a `canvas` drawer, `surfaces` or `worlds`. For the rows of a list on Android, [read their keys](#know-which-rows-show). `exact test` accepts it and never runs its action.
 
 ### Pull to refresh
 
@@ -1739,7 +1739,13 @@ component App:
 
 Use `files`, `*/*` or `x-exact/file` to take any regular file. To import into a row, pass its key to the action with `drop=receive(deck.id)` and declare `action receive(id: string, e: DragEvent)`. Scrolling during the copy keeps the original row as long as it stays mounted and accepts the drop. The [file input](contract-grammar.md#records-and-lists) and the drop target can share the same `error` action.
 
-[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
+[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. On iOS, use `dropAccept="x-exact/file"` and `drop=receive` on a view to take regular files from Files. Native tab bar items cannot receive files. Omit the Mac example’s `error` binding.
+
+Text files such as `.txt`, `.csv`, `.json` and `.md` count too. Exact accepts a local file URL or a file representation. For text, the source must offer an attachment, allow opening in place or suggest a filename with an extension. A link or an inline selection of text or HTML does not count.
+
+Dropping two books calls `receive` once with both entries in `e.files`, in order. Pass each `path` to the [same Swift importer as the file picker](../../@main/modules/AUTHORING.md#read-a-picked-file-in-place). The shelf stays highlighted while files copy. A new drag ends the previous hover without cancelling the copy. If any file fails to copy or the target disappears, the app gets no drop and the copies are discarded. Without a Swift reader, the action can read the metadata and Exact deletes the copies after dispatch. With a reader, Exact removes any remaining copies when the session ends.
+
+Linux does not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
 On the web, an element with a `drop` action takes files of any type. To take only some, list them in `dropAccept` as in the `accept` of a [file input](controls.md#which-control-each-host-draws). To show where the files can be dropped, bind `dragenter` and `dragleave`:
 
@@ -1761,7 +1767,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On iOS, Android and Linux, name one type of your app.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. For an in-app drag on iOS, Android or Linux, name one type of your app.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 

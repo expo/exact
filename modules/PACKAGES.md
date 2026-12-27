@@ -10,7 +10,11 @@ before adding a package to
 ## Where packages run
 
 On **iOS, Android, macOS and Linux**, Contract can call
-`writeText(text=value)` from `@exact/clipboard` as a statement.
+`writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
+it with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses
+it with collections. Linux refuses it in the same apps as
+[`copyText`](BUILTINS.md#copy-text), such as apps with collections or
+`app.ts`.
 
 On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
 when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
@@ -536,7 +540,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 Android, Linux and the web support `writeHtml`. Linux and the web support
 `writeUrl`, and only Linux supports `clipboardKinds`. On the other hosts,
 `exact check` refuses each of these calls and says what to use instead. On
-Linux, an app with collections or `app.ts` can use only `writeText`.
+Linux, an app with collections or `app.ts` cannot use this package.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -894,7 +898,8 @@ component App:
 ```
 
 In `app.test.contract`, send changes to the resource with
-`answer events`. Times are milliseconds from the start of the test.
+`answer events`. Times are milliseconds from the start of the
+subscription.
 
 ```contract
 test "The network returns within one frame":
@@ -1479,8 +1484,10 @@ component App:
 - `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
   `light-dark()` of two of these. The points follow dark mode, and on the web
   the page does so once the app uses a color with a dark side elsewhere. On
-  Android, `AccentColor` is the device's accent. For a color of the app, write
-  it here.
+  Android, the points follow the `color-scheme` on the map or around it.
+  `AccentColor` there is the nearest `accent-color` on an element around the
+  map, or else the device's accent. An `AccentColor` token in the app's Forma
+  design does not reach the points on Android, so write that color here.
 - `filter` shows the points whose text property has one of the values. An
   empty list shows no point, and `none` shows all. A change sends only the name
   of the property and the values to the map, and leaves the camera alone.
@@ -1520,6 +1527,14 @@ Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
+
+To show why recording did not start, declare `mutation started as shape unit`.
+In the button's action, use `send started = startAudioRecording()` or
+`send started = startVideoRecording()`. On iOS, Android and the web, a refused
+request for the camera or microphone gives `PermissionDenied` in
+`failure(started)?.code`. After a successful start, `started` matches `Ok(_)`.
+Video asks for the camera first. If the iOS recorder fails to start after
+access is granted, the code is `error`.
 
 On iOS, stop before ten minutes and keep the app in the foreground. An
 interruption, a clock failure or reaching the limit discards the take. You can start
@@ -1586,15 +1601,18 @@ and then for the microphone, on the first recording.
 use startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
 
 component App:
+  mutation started as shape unit
   mutation clip as shape RecordingOutput
   action begin:
-    startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
+    send started = startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
   action finish:
     send clip = stopVideoRecording()
   view:
     column:
       button "Record" press=begin
       button "Stop" press=finish
+      if failure(started)?.code == some("PermissionDenied"):
+        text "Allow camera and microphone access to record."
       match clip:
         case some(take):
           text `${take.width ?? 0} × ${take.height ?? 0}, ${take.frameRate ?? 0} fps, ${take.size ?? 0} B`
@@ -1624,9 +1642,8 @@ the microphone or another app takes the camera. What was recorded until then
 is kept. If the system's recorder itself fails, there is no file and
 `stopVideoRecording()` fails.
 
-A refused permission fails the start with `PermissionDenied`. The start has no
-result to read, so a page learns of it at the end: if nothing was recorded,
-`stopVideoRecording()` fails, and `failure(clip)?.code` is `error`.
+Check `failure(started)?.code` as soon as the start fails. If there is
+no recording to stop, `failure(clip)?.code` reports only `error`.
 
 Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
@@ -2342,8 +2359,7 @@ nothing.
 
 These outcomes are replies, so the mutation succeeds. Options that the
 package cannot read fail the call. In Contract, the code is
-`invalidArgument` on iOS and macOS, `error` on Android and `refused` on the
-web.
+`invalidArgument` on iOS, macOS and the web, and `error` on Android.
 
 `create` and `get` need a press and show the system's sheet. Load the
 options before the press, so that the button can pass them on. Load new ones

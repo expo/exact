@@ -16,6 +16,9 @@ pub struct AndroidApp {
     pub(crate) release_sequence: u64,
     #[cfg(any(test, exact_root_settings))]
     pub(crate) settings: Option<Arc<dyn exact_core_plan::RootSettings>>,
+    /// The rows of `event_streams`, which the APK carries.
+    #[cfg(exact_event_streams)]
+    pub event_streams: std::sync::OnceLock<String>,
     pub app: Arc<exact_core_engine::ExactApp>,
 }
 
@@ -28,6 +31,8 @@ impl AndroidApp {
             release_sequence: 0,
             #[cfg(any(test, exact_root_settings))]
             settings: None,
+            #[cfg(exact_event_streams)]
+            event_streams: Default::default(),
         })
     }
 
@@ -272,6 +277,14 @@ impl Session {
         if !is_primary || rooted {
             inputs.kept = None;
         }
+        #[cfg(exact_event_streams)]
+        let inputs = crate::BootInputs {
+            event_streams: app
+                .event_streams
+                .get()
+                .map_or(inputs.event_streams, String::as_str),
+            ..inputs
+        };
         let url = if initial_url.is_empty() {
             "/"
         } else {

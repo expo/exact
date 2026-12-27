@@ -32,9 +32,9 @@ component App:
     note = "é"
     code = "é"
     copies = "é@example.test"
-  action editDraft(value: string):
+  action editDraft(value: string, e: InputEvent):
     draft = value
-    events = events + "I"
+    events = events + (e.isComposing ? "M" : "I")
   action review:
     reviewed = draft + "|" + filterText
   action toggleFilter:

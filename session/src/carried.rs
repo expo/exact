@@ -963,7 +963,7 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                         return vec![];
                     }
                     let mut table = faults.lock();
-                    if table.deliver(Release::Call(&asked.source), |reply, fixture| {
+                    if table.deliver(Release::Call(&asked.source), asked.ticket, |reply, fixture| {
                         state.test_delivery(asked.ticket, reply, fixture)
                     }) {
                         return vec![];
