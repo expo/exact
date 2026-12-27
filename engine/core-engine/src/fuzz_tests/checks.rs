@@ -1,6 +1,7 @@
 //! The oracles against seeded defects, the structural revisions the generator found
 //! wrong, and the work of the cases it found, by size.
 use super::*;
+use exact_core::SmallSort;
 
 /// The work of one counted span.
 pub(super) fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
@@ -484,7 +485,7 @@ pub(super) fn style_difference(live: &CoreEngine, cold: &CoreEngine) -> Option<&
                 })
             })
             .collect();
-        ink.sort_unstable();
+        ink.small_sort();
         (
             s.core().computed_style(id).unwrap().width,
             p.background,

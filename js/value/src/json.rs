@@ -10,6 +10,7 @@
 use crate::Shape;
 use exact_num::Piece;
 use exact_plan::Value;
+use exact_sort::SmallSort;
 use std::fmt;
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
@@ -156,7 +157,7 @@ impl Object {
     /// value without shifting later members on each insertion.
     pub(crate) fn of(mut members: Vec<(Arc<String>, Json)>) -> Self {
         if !members.is_sorted_by(|a, b| a.0 < b.0) {
-            members.sort_by(|a, b| a.0.cmp(&b.0));
+            members.small_sort_by(|a, b| a.0.cmp(&b.0));
             members.dedup_by(|later, kept| {
                 if later.0 != kept.0 {
                     return false;

@@ -216,6 +216,80 @@ The gallery and a newly placed widget use the `default`, or the first value if y
 
 Changing the menu requires a new iOS binary. Keep `kind`, `name` and `value` stable when you reorder options or change their titles. If a saved value is missing, the component gets the current default.
 
+#### Rows of the app in Edit Widget
+
+A parameter with the type `entity` offers rows that the app computes, such as the cities of a weather app. Describe each kind of row in `intents.entities`:
+
+```json
+{
+  "intents": {
+    "entities": {
+      "country": { "title": "Country", "rows": "countryRows" },
+      "city": { "title": "City", "rows": "cityRows", "within": "country", "search": false }
+    }
+  },
+  "widgets": [
+    {
+      "kind": "forecast",
+      "families": ["systemSmall"],
+      "component": "Forecast",
+      "props": "ForecastProps",
+      "refresh": "forecasts",
+      "preview": { "cities": [] },
+      "configuration": {
+        "title": "Forecast",
+        "parameters": [
+          { "name": "country", "type": "entity", "title": "Country", "entity": "country" },
+          { "name": "city", "type": "entity", "title": "City", "entity": "city" }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- `title` names one row.
+- Widget rows use the kind name as a filename. Give each kind a unique name even when ignoring case.
+- `rows` names a `derive`, `state` or `resource` of the root component with the type `{ id: string, title: string, description: string?, within: string? }[]`. `description` and `within` may be left out. The sheet lists the rows in this order, and its search looks in `title` and `description`.
+- `within` names another kind. A widget that offers both lists only the rows whose `within` is the `id` of the chosen row of that kind. A row without a `within` is always listed, and so are all rows until the person chooses. Put the parameter of the other kind first.
+
+The component reads the `id` of the chosen row as `string?`, which is `none` until the person chooses:
+
+```text
+type Row = { id: string, title: string, within: string? }
+type City = { id: string, country: string, name: string, degrees: number }
+type ForecastProps = { cities: City[] }
+type ForecastEntry = { date: number, props: ForecastProps }
+type Choices = { country: string?, city: string? }
+
+component App:
+  state cities: City[100] = [City(id="oslo", country="no", name="Oslo", degrees=4), City(id="rome", country="it", name="Rome", degrees=14)]
+  derive countryRows = [Row(id="it", title="Italy", within=none), Row(id="no", title="Norway", within=none)]
+  derive cityRows = cities.map(c => Row(id=c.id, title=c.name, within=some(c.country)))
+  derive forecasts = [ForecastEntry(date=0, props=ForecastProps(cities=cities))]
+  view:
+    text "Weather"
+
+component Forecast:
+  inject:
+    snapshot_configuration: Choices
+  props:
+    cities: City[]
+  derive chosen = cities.find(c => some(c.id) == snapshot_configuration.city)
+  view:
+    column gap=4:
+      match chosen:
+        some(city):
+          text city.name font-weight=600 line-clamp=1
+          text `${city.degrees}°` font-size=28
+        none:
+          text (snapshot_configuration.city == none ? "Choose a city in Edit Widget" : "Open the app to load this city")
+```
+
+The app saves up to 256 KiB per list in the App Group. The sheet is empty until the app has left the front once. It leaves out a row with an empty or NUL-containing `id`, or with the `id` of an earlier row. `"search": false` keeps the rows out of Spotlight. This is the default and the only supported setting.
+
+iOS keeps the choice. A chosen row that the list no longer has keeps its `id`, so that signing out or a failed request does not undo the choice, and the sheet then shows the `title` of its kind. A chosen row whose `within` no longer matches the other choice reads as `none`. Its dependent choices also read as `none`. For example, if a country moves out of the chosen region, both the country and its city read as `none`.
+
 ### Your own WidgetKit extension
 
 To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle), point `host.ios.widgetBundle` at its source folder relative to `app.json`. The [Shelf example](../../apple/tool/tests/fixtures/widget-bundle) uses these settings for two widget kinds.
@@ -491,7 +565,16 @@ List the capabilities your operations require in `grants`. For `app.contract`, `
 
 If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. With no target, `exact check --strict` also checks the preview used by `exact open` and `exact test`. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
 
-Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On iOS, Android, macOS and Linux, Contract can call `writeText` from `@exact/clipboard` as a statement. In standalone iOS, macOS and Android apps without collections, and in Linux apps without collections or `app.ts`, a press can also call [`readText`](../../modules/PACKAGES.md#exactclipboard). Those Android and Linux apps can also call `writeHtml`. Standalone iOS, macOS and Android apps without collections can record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. For both packages, an iOS app must also omit Canvas drawers, `surfaces` and `worlds`. The same iOS, macOS and Android apps can [ask for biometry or the device passcode](../../modules/PACKAGES.md#exactlocal-auth) with `@exact/local-auth`. The same iOS apps can [record video with sound](../../modules/PACKAGES.md#exactmedia) and call `scheduleLocal`, `subscribePush` and `unsubscribePush` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). Standalone macOS and Android apps without collections can also call `scheduleLocal`, and those Android apps [`subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android). On Linux, ordinary apps and device-local collections can call it with or without `app.ts`. On Android and Linux, pass `tapUrl` to open a local path on click. There, call `cancelLocal` to dismiss a reminder by id. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The table below lists declared capabilities, including ones a host refuses.
+Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On iOS, Android, macOS and Linux, Contract can call `writeText` from `@exact/clipboard` as a statement.
+
+Standalone iOS, macOS and Android apps without collections can also use the following calls. On iOS, omit Canvas drawers, `surfaces` and `worlds` too.
+
+- Read the clipboard with [`readText`](../../modules/PACKAGES.md#exactclipboard) on a press. Android also supports `writeHtml`.
+- Record audio and [read the level](../../modules/PACKAGES.md#show-a-live-recording-level) with `@exact/media`. You can also record video with sound on [iOS](../../modules/PACKAGES.md#exactmedia) and [Android](../../modules/PACKAGES.md#record-video-on-android).
+- [Ask for biometry or the device passcode](../../modules/PACKAGES.md#exactlocal-auth) with `@exact/local-auth`.
+- Schedule a reminder with `scheduleLocal` and dismiss it by id with `cancelLocal` from [`@exact/notifications`](../../modules/PACKAGES.md#exactnotifications). iOS and Android also support [`subscribePush` and `unsubscribePush`](../../modules/PACKAGES.md#push-on-android).
+
+On Linux, apps without collections or `app.ts` can call `readText` on a press and use `writeHtml`. Ordinary apps and apps with device-local collections can call `scheduleLocal` and `cancelLocal` with or without `app.ts`. For [Linux reminders](../../modules/PACKAGES.md#exactnotifications), omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. On Android and Linux, pass `tapUrl` to `scheduleLocal` to open a local path on click.
 
 - For `manifest-usage-description-missing`, add the Apple usage text in `apple.permissions`.
 - For `manifest-android-permission-missing`, add the Android permission and its purpose in top-level `permissions`.
@@ -505,7 +588,19 @@ For example, a web app that takes photos and copies text includes these entries 
 }
 ```
 
-On iOS, Android, macOS and the web, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. On iOS, Android and the web, import the [`barcode-scanner` view](../../modules/PACKAGES.md#exactbarcode-scanner) from `@exact/barcode-scanner`. In a standalone macOS app without collections, import the [`Browser` view](../../modules/PACKAGES.md#exactwebview) from `@exact/webview`. Contract accepts the `audioLevel` stream from `@exact/media`, the [`playbackLevel` stream](../../modules/PACKAGES.md#show-the-level-of-a-playing-sound) from the same package (on the web and in standalone iOS and Android apps without collections, on iOS also without Canvas drawers, `surfaces` and `worlds`), the [`networkChanges` stream](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device`, the [`nearbyServices` stream](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network` and, on the web, the [`pushEvents` stream](../../modules/PACKAGES.md#web-push) from `@exact/notifications`. It refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
+On iOS, Android, macOS and the web, import the [`Map` view](../../modules/PACKAGES.md#exactmaps) from `@exact/maps`. On iOS, Android and the web, import the [`barcode-scanner` view](../../modules/PACKAGES.md#exactbarcode-scanner) from `@exact/barcode-scanner`. On the web, import the [`shader` surface](../../modules/PACKAGES.md#exactshader) from `@exact/shader`. In a standalone macOS app without collections, import the [`Browser` view](../../modules/PACKAGES.md#exactwebview) from `@exact/webview`.
+
+Contract accepts these standard package streams.
+
+- `audioLevel` and [`playbackLevel`](../../modules/PACKAGES.md#show-the-level-of-a-playing-sound) from `@exact/media`. Use `playbackLevel` on the web or in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers, `surfaces` and `worlds`.
+- [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device`.
+- [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on Linux without collections or `app.ts`.
+- [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network`.
+- [`pushEvents`](../../modules/PACKAGES.md#web-push) from `@exact/notifications` on the web.
+
+Contract refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
+
+The table lists declared capabilities, including ones a host refuses.
 
 | Capability | Package | Needed by |
 |---|---|---|
@@ -583,7 +678,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `net.fetch https://*.example.com` | `*` as the leftmost label of a domain with at least two labels | `fetch` to every host strictly under the domain. |
 | `net.fetch https:` | A scheme alone | `fetch` to every origin of the scheme. |
 | `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). |
-| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS and macOS. Use `ws:` only for loopback in a development build. |
+| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS, macOS, Linux and Windows. Use `ws:` only for loopback in a development build. |
 | `net.dns-sd _wled._tcp` | A DNS-SD service type | Discovering that service on the local network. |
 | `net.listen unix:/tmp/app` | `unix:` or `unix:<absolute path prefix>` | Listening on a Unix domain socket with `exactListen` on desktop hosts. |
 | `fs.read app:/`, `fs.write doc:/` | An absolute path, `app:/`, `doc:/`, `home:/<folder>` or, for `fs.read` only, `bundle:/` (JSON-quote a path with spaces) | Reading or writing files under the path. `home:/` needs a folder under it. |
@@ -688,7 +783,7 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 | `commands` | object | The app's own verbs for the `exact.mjs` app script that Exact 2 created, each a command as an argument list. Exact 3 does not ship `exact.mjs`, so nothing runs them. |
 | `before_build` | argument list | A command that Exact 2's `exact.mjs` ran before each build to prepare files the repository does not hold, such as `["bun", "scripts/fetch.mjs"]`. Exact 3 does not ship `exact.mjs`, so nothing runs it. |
 | `preload` | object | Named requests sent at process start, by hosts that support them: `url`, `method`, `headers`, `body`, `timeoutMs` and `when` (`start` or `foreground`). Strings may use `{secret:NAME}` for a `secret.keep` grant and `{env:NAME}` for a declared setting. |
-| `event_streams` | object | Declared [server-sent event](../../web/DATA.md#follow-a-declared-stream), [NDJSON](../../web/DATA.md#read-a-json-value-from-each-line) or [WebSocket](docs/recipes/socket-ticket.md) streams, keyed by root resource name, each with an `on_event` handler and optional `on_open`, `on_end`, `idle_ms` and `reconnect`. Set `reconnect` to `true` to open a dropped connection again after a growing delay. The web, iOS and macOS read all three. Android, Linux and Windows read server-sent events and NDJSON, and other targets refuse the key. |
+| `event_streams` | object | Declared [server-sent event](../../web/DATA.md#follow-a-declared-stream), [NDJSON](../../web/DATA.md#read-a-json-value-from-each-line) or [WebSocket](docs/recipes/socket-ticket.md) streams, keyed by root resource name, each with an `on_event` handler and optional `on_open`, `on_end`, `idle_ms` and `reconnect`. Set `reconnect` to `true` to open a dropped connection again after a growing delay. The web, iOS, macOS, Linux and Windows read all three. Android reads server-sent events and NDJSON, and other targets refuse the key. |
 | `ndjson_posts` | object | One [Windows loopback POST](../../host/windows/README.md#stream-a-post-response) keyed by source name. Set `gate` and `when_body` to matching boolean state and request parameter names. Provide `on_open`, `on_record` and `idle_ms` (100 to 3,600,000). A true parameter requests ordered JSON lines. |
 | `auth` | object | System browser sign-in. `{ "scope": ... }` names the scope. For [OAuth clients](#oauth-clients), set `kind` to `"oauth2-pkce"`. On the web, configure `auth.web` for a [cookie session](#web-cookie-sessions) or a [public browser client](../../docs/site/pages/sign-in.md#sign-in-from-a-static-site). |
 | `forma` | path | The app's design: a `.forma` file relative to `app.json`. Default: `app.forma` beside `app.contract`, when there is one. |

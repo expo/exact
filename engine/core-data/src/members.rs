@@ -2,6 +2,7 @@
 use super::*;
 use alloc::rc::Rc;
 use core::cell::{OnceCell, RefCell};
+use exact_core::SmallSort;
 #[cfg(exact_shared_answers)]
 pub(super) mod shared;
 mod sweeps;
@@ -612,7 +613,7 @@ impl Family {
                 } else {
                     Rc::make_mut(&mut live.keys).retain(|_, &mut id| keep(id));
                 }
-                dropped.sort_unstable_by_key(|(id, _)| *id);
+                dropped.small_sort_by_key(|(id, _)| *id);
                 cancel.extend(dropped.into_iter().map(|(_, cap)| cap));
             }
             // Keep the stable ordinals, but do not copy vacant trailing rows on each edit.
@@ -735,7 +736,7 @@ impl Edit {
                 issuing.push((edit.live.ordinals[id], at, *family, id, work));
             }
         }
-        issuing.sort_unstable_by_key(|row| row.0);
+        issuing.small_sort_by_key(|row| row.0);
         for (_, at, family, id, work) in issuing {
             let target = Target::Member { family, id };
             for _ in 1..repeats.get(&family).copied().unwrap_or(0) {

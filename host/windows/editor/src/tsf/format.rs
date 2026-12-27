@@ -1,4 +1,5 @@
 //! A DirectWrite format and the settings it cannot carry.
+use super::FontList;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows_core::{Interface, Result};
 
@@ -8,6 +9,7 @@ pub(super) struct Format {
     pub text: IDWriteTextFormat,
     pub spacing: f32,
     pub tabular: bool,
+    pub list: Option<FontList>,
 }
 
 impl Format {
@@ -16,6 +18,7 @@ impl Format {
             text,
             spacing: 0.,
             tabular: false,
+            list: None,
         }
     }
 
@@ -24,11 +27,11 @@ impl Format {
         &self,
         factory: &IDWriteFactory,
         layout: &IDWriteTextLayout,
-        units: usize,
+        text: &[u16],
     ) -> Result<()> {
         let range = DWRITE_TEXT_RANGE {
             startPosition: 0,
-            length: units as u32,
+            length: text.len() as u32,
         };
         if self.spacing != 0. {
             let layout: IDWriteTextLayout1 = layout.cast()?;
@@ -41,6 +44,9 @@ impl Format {
                 parameter: 1,
             })?;
             layout.SetTypography(&figures, range)?;
+        }
+        if let Some(list) = &self.list {
+            list.share(layout, text, 0)?;
         }
         Ok(())
     }

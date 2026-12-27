@@ -111,7 +111,7 @@ pub(crate) struct Page {
     popover_display: bool,
     dialog_display: bool,
     pub animation_style: String,
-    pub paired_paint: bool,
+    pub(crate) sides: styles::Sides,
     pub media_styles: bool,
     pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
@@ -344,7 +344,7 @@ pub(crate) fn project_plan<'p>(
     census.events_multiple = false;
     census.root_height = false;
     census.local_insets = 0;
-    census.paired_paint = false;
+    census.sides = Default::default();
     census.unreachable_destructive.clear();
     census.mounted_shadows.clear();
     if crate::resource::sources::platforms(plan) {
@@ -448,7 +448,12 @@ pub(crate) fn project_plan<'p>(
             if auth.is_none() {
                 let result =
                     crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
-                context.census.take("plan:script", result, ());
+                let undeclared =
+                    matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
+                let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
+                if !undeclared || !sites.any(|site| site == "plan:resource") {
+                    context.census.take("plan:script", result, ());
+                }
             }
         }
         page.root_height |= context.census.root_height;
@@ -475,7 +480,7 @@ pub(crate) fn project_plan<'p>(
     if page.activation.is_empty() {
         plan.facts.motion.drop_layout_marks(&mut page.html);
     }
-    page.paired_paint |= context.census.paired_paint;
+    page.sides |= context.census.sides;
     if context.census.fragment.is_some() {
         crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
     }
@@ -578,6 +583,7 @@ pub(crate) fn project_plan<'p>(
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     // Only the finished page tells us whether a hint can need ::after for a shortcut.
     for rule in plan.facts.materials.borrow().iter() {
+        page.sides.system |= rule.contains("--exact-tint:light-dark(");
         if page.shortcut_blur && rule.contains("::after") {
             let blur = "[data-exact-material=progressive-blur]";
             page.part_style.push_str(&rule.replace(

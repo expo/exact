@@ -452,7 +452,7 @@ pub(crate) struct Declaration {
     pub text: String,
     pub root_height: bool,
     pub opaque_background: bool,
-    pub paired: bool,
+    pub sides: styles::Sides,
 }
 
 pub(crate) fn leaf(
@@ -471,11 +471,12 @@ pub(crate) fn leaf(
             styles::own_declaration(style, id, plan)
         })
     };
+    let sides = |style: &StyleProps| styles::row_sides(style, id, b.written);
     let mut first = Declaration {
         text: print(first_tuple, &names)?,
         root_height: styles::root_value(&style),
         opaque_background: id == StyleId::BackgroundColor && crate::ground::opaque(&style),
-        paired: styles::paired_value(style.get(id)),
+        sides: sides(&style),
     };
     census.local_insets |= plan.facts.local_insets.get();
     let Some(name) = names.first().filter(|_| tuples.len() > 1 || follows) else {
@@ -496,7 +497,7 @@ pub(crate) fn leaf(
         {
             return Err(refuse());
         }
-        first.paired |= styles::paired_value(other.get(id));
+        first.sides |= sides(&other);
         arms.push((tuple, print(tuple, &others).map_err(|_| refuse())?));
     }
     census.local_insets |= plan.facts.local_insets.get();

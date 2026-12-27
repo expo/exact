@@ -32,6 +32,8 @@ pub(super) fn requirements(
             "data_actor",
         ),
         (crate::reader::selected(plan), "reader"),
+        // The shared host links no secret store (LLP 1172.009.000 P9).
+        (exact_apple_tool::build::keeps_secrets(dir), "secrets"),
     ] {
         required.extend(selected.then_some(binding));
     }

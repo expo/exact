@@ -40,6 +40,7 @@ fn probe(runner: api::Runner, release: bool) -> Result<PathBuf, String> {
             api::Runner::Script => " --features script",
             api::Runner::Web => " --features web",
             api::Runner::Streams => " --features streams",
+            api::Runner::Sockets => " --features sockets",
         };
         format!("In the Exact source, run `cargo build --release -p exact-windows-app --bin {program}{features}` and copy the program to {}.", path.display())
     };
@@ -71,8 +72,8 @@ pub(super) fn setup() -> Result<Option<String>, String> {
 }
 
 /// The streams that the app declares, as its package holds them.
-fn streams(root: &Path, plan: &Plan) -> Result<String, String> {
-    contract::Manifest::read(root)?.native_streams(plan, true, false)
+fn streams(root: &Path, plan: &Plan, dev: bool) -> Result<String, String> {
+    contract::Manifest::read(root)?.native_streams(plan, true, dev)
 }
 
 pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: &mut Plan) {
@@ -90,7 +91,7 @@ pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
-    let streams = streams(root, plan).map(|rows| app.streams = rows);
+    let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let mut refusals = match api::admit(plan, &app) {
         Ok(_) => {
             let script = exact_core_plan::has_app_sources(plan);
@@ -166,7 +167,7 @@ pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         all.join("\n")
     };
     let mut app = api::describe(root, dev)?;
-    app.streams = streams(root, &plan)?;
+    app.streams = streams(root, &plan, dev)?;
     // The check also reads what a literal argument left out of the plan.
     if let Some((full, map)) = map.unpruned() {
         let mut full = full.clone();

@@ -13,6 +13,7 @@ default = []
 native_headers = []
 
 [dependencies]
+exact-sort = { path = "../kernel/sort" }
 exact-schema = { path = "../kernel/schema" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 

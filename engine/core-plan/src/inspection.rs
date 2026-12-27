@@ -147,7 +147,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let ignores_looks = !DOCUMENT && !p.looks.is_empty();
     let mut looks = p.looks.iter().flat_map(|l| l.bindings.iter()).peekable();
     let plays = ignores_looks && host.plays_press();
-    let pressed: BTreeMap<_, _> = crate::pressed_rows(p).filter(|_| plays).collect();
+    let pressed = exact_core::small_map(crate::pressed_rows(p).filter(|_| plays));
     let count = if ignores_looks {
         p.bindings.len()
     } else {

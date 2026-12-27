@@ -34,7 +34,7 @@ component App:
         text "Updated today"
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
@@ -607,9 +607,9 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | `background-color` | Yes | Yes | Not drawn | Yes |
 | `padding-left`, `padding-right` | Yes | No | No | No |
 | `border` | Yes | No | No | No |
-| `href`, or `press` with a `role` | Yes | Yes | No | No |
+| `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
-`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. They draw only `solid` and `inset` borders there, and `exact check` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. They draw only `solid` and `inset` borders there, and `exact check` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). Give marked words a weight or color as well, and on Linux put a `button` or `link` beside the paragraph.
 
 ### Put a symbol in front of a word
 
@@ -684,7 +684,7 @@ component App:
       text "The text of the chapter, in Inter." class=Body
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux.
+This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux.
 
 - The one-line form reads the weights from a variable font's `wght` axis. A font without that axis is weight 400.
 - The block form, `font "Inter":`, gives one file per line for a weight or a range of weights, with `italic` for an italic face: `400 = "assets/fonts/Inter-Regular.ttf"`, `700 italic = "assets/fonts/Inter-BoldItalic.ttf"` or `100 900 = "assets/fonts/InterVariable.ttf"`.
@@ -692,7 +692,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. Linux accepts the declaration, but does not load bundled font files yet.
 
 ## Reserve space for changing text
 

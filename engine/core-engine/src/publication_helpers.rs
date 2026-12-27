@@ -1,5 +1,6 @@
 //! Navigation keys, back guards, scene extent and native rows that depend on several nodes.
 use super::*;
+use exact_core::SmallSort;
 
 /// The last projection: its tables, each host node's place among their items, and the
 /// rows that decide its navigation entries.
@@ -324,7 +325,7 @@ pub(crate) fn fault(e: exact_core::CoreFault) -> String {
 
 pub(super) fn sort_removals(removals: &mut [exact_scene::Removal]) {
     // The catalogue assigns table numbers in visitor order.
-    removals.sort_unstable_by_key(|r| (r.table, r.key));
+    removals.small_sort_by_key(|r| (r.table, r.key));
 }
 
 /// Whether `id` is one of `rows`, the updated rows in ascending slot order.
