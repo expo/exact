@@ -822,16 +822,68 @@ fn seeded_collection_dialogs_keep_accepted_writes_and_reject_retired_presses() {
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_a_close_call_clears_the_item_of_a_collection_dialog() {
+    let project = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
+        .replace(
+            "  action add:",
+            r#"  state pending: string? = none
+  derive target = match pending { case some(id) => id, case none => "none" }
+  action ask:
+    pending = some("A12")
+  action leave:
+    close("remove")
+  action finish:
+    write notes.add(Note(title=`Closed ${target}`, updatedAt=1))
+  action add:"#,
+        )
+        .replace(
+            r#"button "Add note" press=add testId="add""#,
+            r#"button "Ask" press=ask
+        text `Item ${target}`
+        dialog id="remove" bind=pending close=finish width=340 height=300 aria-label="Remove?":
+          button "Leave" press=leave"#,
+        );
+    device(
+        project.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let send = |a| input.send(a).unwrap();
+            // The item is `none` again after each close, so the next press opens the dialog.
+            for _ in 0..2 {
+                let list = wait_for(input, pages, |f| {
+                    f.dialog.is_none() && target(f, "Ask").is_some()
+                });
+                send(Action::Presented(list.receipt.id));
+                send(Action::Press(target(&list, "Ask").unwrap()));
+                let dialog = wait_for(input, pages, |f| f.dialog.is_some());
+                send(Action::Presented(dialog.receipt.id));
+                send(Action::Press(target(&dialog, "Leave").unwrap()));
+            }
+            wait_for(input, pages, |f| {
+                let closed = |c: &&Control| c.name == "Closed A12";
+                f.dialog.is_none() && f.controls.iter().filter(closed).count() == 2
+            });
+        },
+    );
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_dialogs_reopen_in_place_and_keep_a_write_if_close_refuses() {
     let project = tempfile::tempdir().unwrap();
-    let extra = "    write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
+    let extra = "      write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
     let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
         .replace("  action add:", &format!(r#"  action reopen:
     close("ask")
     showModal("ask")
+  state kept = false
   action keep:
+    kept = true
     write notes.add(Note(title="Kept", updatedAt=1))
   action overflow:
+    if kept:
 {extra}  action add:"#))
         .replace(r#"button "Add note" press=add testId="add""#, r#"button "Ask" commandfor="ask" command="show-modal" -exact-menu="file" aria-keyshortcuts="Control+S"
         dialog id="ask" role="alertdialog" aria-label="Save?" cancel=reopen close=overflow:

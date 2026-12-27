@@ -451,7 +451,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Whether an item opens the dialog (LLP 1259.003).
-    pub fn binds_dialog(&self, node: u32) -> bool {
+    pub(super) fn binds_dialog(&self, node: u32) -> bool {
         let close = self
             .mounted_node(node)
             .and_then(|(session, id)| session.handler_row(id, EventKind::Close));
@@ -754,6 +754,48 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         self.publish_turn(self.router_changed(changed));
+        #[cfg(all(exact_dynamic_host, not(exact_native)))]
+        self.settle_closed_dialogs(&mut Vec::new());
+    }
+
+    /// Run the `close` action of each dialog that an action closed with `close(id)`. The hosts
+    /// of this engine draw the dialog themselves, so no platform reports the close later.
+    #[cfg(all(exact_dynamic_host, not(exact_native)))]
+    pub(super) fn settle_closed_dialogs(&mut self, writes: &mut Vec<Write>) {
+        // A `close` action can open and close dialogs too. An endless chain goes on in the
+        // next turn, so that the host can still draw.
+        for _ in 0..64 {
+            if !self.run_close_actions(writes) {
+                break;
+            }
+        }
+    }
+
+    /// Returns whether an action had closed a dialog.
+    #[cfg(all(exact_dynamic_host, not(exact_native)))]
+    pub(super) fn run_close_actions(&mut self, writes: &mut Vec<Write>) -> bool {
+        let session = self.session.as_mut();
+        let closed = session.map_or_else(Vec::new, |s| s.take_closed_dialogs());
+        for dialog in &closed {
+            let targets = self.command_targets();
+            let Some(target) = targets.get(&dialog.id) else {
+                continue;
+            };
+            let session = self.session.as_ref().expect("committed session");
+            // With `bind`, the state already holds the item of the new opening (LLP 1259.003).
+            if session.handler(target.slot, EventKind::Close).is_none()
+                || dialog.reopened && self.binds_dialog(target.node)
+            {
+                continue;
+            }
+            let refused = self.log.refused.len();
+            let verdict = self.deliver_action(target.slot, EventKind::Close, None, writes);
+            if verdict != Verdict::Accepted {
+                // As when a person closes it, the turn keeps what it wrote before.
+                self.log.refused.truncate(refused);
+            }
+        }
+        !closed.is_empty()
     }
 
     /// Drain only editor requests. Dialog effects still belong to the modal presenter.

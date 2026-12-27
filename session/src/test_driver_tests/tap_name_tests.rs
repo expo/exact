@@ -365,7 +365,7 @@ fn a_dialog_button_runs_its_press_before_its_command() {
 "#;
     assert_eq!(
         pressed(app, steps),
-        "yes close stay reopen leave cancel close open yes close "
+        "yes close stay reopen close leave cancel close open yes close "
     );
 }
 
