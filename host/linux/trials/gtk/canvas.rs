@@ -1461,7 +1461,9 @@ impl Display {
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         keys.connect_key_pressed(move |keys, key, _, mods| {
             if let Some(name) = field_key(key, mods) {
-                let locks = keys.current_event().map_or(0, |event| native::aim::locks(&event));
+                let locks = keys
+                    .current_event()
+                    .map_or(0, |event| native::aim::locks(&event));
                 let _ = tx.send(Action::FieldKey(target, name, locks));
             }
             glib::Propagation::Proceed

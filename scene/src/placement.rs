@@ -69,7 +69,7 @@ impl crate::Snapshot {
                 map.shift(-dx, -dy);
             }
         }
-        let [x, y] = map.local([x, y]);
+        let [x, y] = map.within([x, y]);
         let [left, top] = self.padding_edge(node);
         let offset = [x - left, y - top];
         offset.iter().all(|n| n.is_finite()).then_some(offset)
@@ -93,7 +93,7 @@ impl crate::Snapshot {
             let under = item.children.iter().filter_map(|&child| {
                 let node = &self.item(child)?.node;
                 let map = self.sides.placement(Some(Placement::at(0., 0.)), node, [0.; 2])?;
-                let local @ [x, y] = map.local(point);
+                let local @ [x, y] = map.within(point);
                 let inside =
                     (0.0..node.width.into()).contains(&x) && (0.0..node.height.into()).contains(&y);
                 (inside && hears(child)).then_some((child, local))
@@ -127,7 +127,7 @@ impl Placement {
     }
 
     /// The place of a point in the axes of this placement.
-    fn local(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+    fn within(&self, [x, y]: [f64; 2]) -> [f64; 2] {
         let [a, b, c, d] = self.axes;
         let det = a * d - b * c;
         let [ox, oy] = self.origin;
