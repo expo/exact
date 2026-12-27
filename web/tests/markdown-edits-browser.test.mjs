@@ -1,4 +1,4 @@
-// Drags and deletions in a styled Markdown field.
+// Drags and deletions in a styled Markdown field, and selections of its tables.
 import {afterAll, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -142,4 +142,31 @@ test.each(engines)('%s: a deletion without a direction takes its own range and j
     expect(await state(field)).toEqual(['\ntwo',0,0]);
     expect(await remove('deleteEntireSoftLine',[0,0])).toBe(true);
     expect((await state(field))[0]).toBe('\ntwo');
+  }),30000);
+
+test.each(engines)('%s: a selection across a table reads as its copied text',engine=>
+  withPage(engine,notes,async page=>{
+    const field=await editor(page),table=page.getByTestId('table');
+    await put(field,'Before\n\n| a one | b |\n|---|---|\n| c | **d** x |\n| e | f |\nafter it\n\nlast',0);
+    await table.locator('td').first().waitFor();
+    for(const [from,i,to,j,text] of [
+      ['a one',2,'b',1,'one\tb'],
+      ['a one',2,'d',1,'one\tb\nc\td'],
+      ['b',0,'f',1,'b\nc\td x\ne\tf'],
+      ['e',0,'after',3,'e\tf\naft'],
+      ['Before',3,'a one',3,'ore\na o'],
+      ['a one',0,'a one',3,'a o'],
+      ['b',0,'last',2,'b\nc\td x\ne\tf\nafter it\n\nla'],
+    ])for(const backward of [false,true]){
+      const own=await table.evaluate((n,[from,i,to,j,backward])=>{
+        const texts=document.createTreeWalker(n,NodeFilter.SHOW_TEXT),found=[];
+        while(texts.nextNode())found.push(texts.currentNode);
+        const at=start=>found.find(node=>node.data.startsWith(start));
+        const points=[at(from),i,at(to),j];
+        getSelection().setBaseAndExtent(...(backward?[...points.slice(2),...points.slice(0,2)]:points));
+        return getSelection().toString();
+      },[from,i,to,j,backward]);
+      expect(own).toBe(text);
+      await page.waitForFunction(text=>document.querySelector('[data-testid=picked]').textContent===text,text);
+    }
   }),30000);

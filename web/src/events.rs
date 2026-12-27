@@ -623,6 +623,13 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
         && plan.nodes.iter().any(|node| source_selection(plan, &node))
 }
 
+/// Whether a text that reports its selection can draw tables.
+pub(crate) fn selects_tables(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| dataset_mentions(plan, &b, "markdown-tables"))
+}
+
 /// Whether the plan has a `select multiple`. One on another route counts: a page can open that
 /// route in place, with the event runtime it has.
 pub(crate) fn chooses_several(plan: &Plan) -> bool {
@@ -789,6 +796,7 @@ pub(crate) fn runtime_for_plan(
             source_selection: selects_source(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
+            tables: selects_tables(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             primary: plan.names_primary(),
@@ -1137,10 +1145,13 @@ fn runtime_for(
         ));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
-    removal.push_if(
-        selects || hooks.character,
-        include_str!("reader-selection.js"),
-    );
+    if selects || hooks.character {
+        removal.push_str(&select_template(
+            include_str!("reader-selection.js"),
+            "tables",
+            hooks.tables,
+        ));
+    }
     out.push_if(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
