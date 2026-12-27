@@ -1413,7 +1413,7 @@ impl<
 }
 
 /// What a window tells its app beside its size.
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "frames"))]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct WindowFacts {
     /// The window fills its display.
@@ -1423,7 +1423,7 @@ pub(crate) struct WindowFacts {
     pub reduced: bool,
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "frames"))]
 impl WindowFacts {
     /// The preferences to give an engine that has `now`; none when it knows these facts already.
     pub fn news(self, now: u32) -> Option<u32> {

@@ -22,14 +22,16 @@
 //! # Ok::<(), String>(())
 //! ```
 
-use super::{Calls, Host, Http, Pictures};
+use super::{Calls, Host, Http, Pictures, WindowFacts};
 use crate::frame::{Frame as Picture, Grid};
 pub use crate::{Held, Rect};
-use exact_engine_api::Engine as _;
+use exact_engine_api::{Engine as _, Verdict};
 pub use exact_plan::{Plan, Value};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
+
+type Engine = exact_core_engine::CoreEngine;
 
 mod admit;
 mod labels;
@@ -41,6 +43,64 @@ pub struct Size {
     pub width: u32,
     pub height: u32,
     pub scale: f32,
+}
+
+/// What the app can read about the place and the person. The program answers for both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Surroundings {
+    /// The date and time now. They go on with [`Frames::advance`].
+    pub time: SystemTime,
+    /// Minutes east of UTC.
+    pub utc_offset: i16,
+    /// An IANA name, such as `Europe/Paris`.
+    pub time_zone: String,
+    pub dark: bool,
+    /// Show the end of each transition and finite animation at once, and play no endless one.
+    pub reduced_motion: bool,
+}
+
+impl Default for Surroundings {
+    /// The start of 1970 in UTC, light and with motion.
+    fn default() -> Self {
+        Self {
+            time: SystemTime::UNIX_EPOCH,
+            utc_offset: 0,
+            time_zone: "UTC".into(),
+            dark: false,
+            reduced_motion: false,
+        }
+    }
+}
+
+impl Surroundings {
+    /// Tell an engine whose clock is at `at`.
+    fn tell(&self, engine: &mut Engine, at: Duration) -> Result<(), String> {
+        let since = |early: SystemTime, late: SystemTime| {
+            let time = late.duration_since(early).ok()?;
+            Some(time.as_nanos() as f64 / 1e6)
+        };
+        let zero = SystemTime::UNIX_EPOCH;
+        let now = since(zero, self.time)
+            .or_else(|| Some(-since(self.time, zero)?))
+            .unwrap_or_default();
+        let told = engine.update_host_facts(|facts| {
+            facts.epoch_at_zero = now - at.as_nanos() as f64 / 1e6;
+            facts.utc_offset = self.utc_offset.into();
+            facts.time_zone.clone_from(&self.time_zone);
+        });
+        if told != Verdict::Accepted {
+            return Err("the app refused the time".into());
+        }
+        let window = WindowFacts {
+            full: false,
+            dark: self.dark,
+            reduced: self.reduced_motion,
+        };
+        if let Some(next) = window.news(engine.viewport_sample().preferences) {
+            engine.resize_preferences(next);
+        }
+        Ok(())
+    }
 }
 
 /// The picture as the last step left it.
@@ -79,6 +139,17 @@ impl Frames {
 impl<C: Calls, H: Http> Frames<C, H> {
     /// Open an app whose calls and requests the program answers.
     pub fn open_with(app: Plan, calls: C, http: H, size: Size) -> Result<Self, String> {
+        Self::open_in(app, calls, http, size, &Surroundings::default())
+    }
+
+    /// Open an app that finds these surroundings from its first task on.
+    pub fn open_in(
+        app: Plan,
+        calls: C,
+        http: H,
+        size: Size,
+        around: &Surroundings,
+    ) -> Result<Self, String> {
         let layout = size.layout()?;
         admit::admit(&app)?;
         let motion = motion::Motion::of(&app)?;
@@ -92,9 +163,20 @@ impl<C: Calls, H: Http> Frames<C, H> {
         let grid = Grid::new(layout, (size.width, size.height));
         let labels = labels::Labels::new(font.measurer(), grid)?;
         let platform = Box::new(font.for_plan(&app));
-        let links = exact_core_link::dynamic_window(super::StyleColumn::Neutral, true);
-        let mut host = Host::boot_measured(app, "/", calls, http, layout, links, platform)?;
+        let links = super::Links {
+            // GTK is the host that draws its own text and moves boxes itself, as a frame does.
+            native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
+            ..exact_core_link::dynamic_window(super::StyleColumn::Neutral, true)
+        };
+        let mut told = Ok(());
+        let start = (1, "/", |engine: &mut Engine| {
+            told = around.tell(engine, Duration::ZERO);
+        });
+        let mut host = Host::start_measured(app, start, calls, http, layout, links, platform)?;
+        told?;
         host.clear_ground();
+        host.set_dark(around.dark);
+        host.settle()?;
         let clock = Rc::new(Cell::new(0.));
         let read = clock.clone();
         host.lend_clock(Box::new(move || read.get()))?;
@@ -108,8 +190,21 @@ impl<C: Calls, H: Http> Frames<C, H> {
             spare: Vec::new(),
             damage: None,
         };
+        if let Some(motion) = &mut frames.motion {
+            motion.still(around.reduced_motion);
+        }
         frames.paint()?;
         Ok(frames)
+    }
+
+    /// Change what surrounds the app. The session's clock stays where it is.
+    pub fn surround(&mut self, around: &Surroundings) -> Result<(), String> {
+        around.tell(&mut self.host.engine, self.at)?;
+        self.host.set_dark(around.dark);
+        if let Some(motion) = &mut self.motion {
+            motion.still(around.reduced_motion);
+        }
+        self.poll()
     }
 
     /// Move the session's clock on by exactly this time. Timers run at their own times on

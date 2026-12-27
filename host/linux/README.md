@@ -46,6 +46,7 @@ fn main() -> Result<(), String> {
 
 - **Pixels** are premultiplied BGRA, eight bits each, in rows of `stride` bytes. What the app does not paint stays clear, so composite with `app + video × (1 − alpha)`.
 - **`advance`** moves the app's clock by exactly the time that you give. Timers, transitions and keyframes follow it, and nothing reads the computer's clock. On one computer, two runs with the same steps give the same bytes.
+- **`surround`** takes a `Surroundings`: the time of day, the time zone, dark or light, and reduced motion. Call it whenever one of them changes, also between two calls of `advance`. The time of day moves on with `advance`. Until you call it, an app finds the start of 1970 in UTC, a light scheme and motion. `open_in` opens an app with other surroundings.
 - **`frame`** lends the pixels until the next call. `damage` holds every change since the last `frame`, and is `None` when nothing changed.
 - **`press(x, y)`** takes a pixel of the frame, **`key(name, held)`** a `KeyboardEvent.key` name, **`open_path(path)`** a route, and **`act(action, arguments)`** a root action.
 - **`scale`** is the number of frame pixels in a layout pixel. Use 2 to draw the same layout twice as dense.
@@ -54,6 +55,6 @@ fn main() -> Result<(), String> {
 
 Each `Frames` has a session of its own, so one program can hold several. A `Frames` stays on the thread that opened it.
 
-Frames draw boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `translate` moves in whole layout pixels, and the edges and round corners of boxes are not smoothed. `open` refuses anything else by name: scrolling, text fields, dialogs, `scale`, `rotate`, `persist` and native modules, for example. A `transition` names the properties that it moves, because a frame cannot animate `all` of them. A press on a link to another site does nothing.
+Frames draw boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `translate` moves in whole layout pixels, and the edges and round corners of boxes are not smoothed. `open` refuses anything else by name: scrolling, text fields, dialogs, `scale`, `rotate`, `persist` and native modules, for example. A `transition` names the properties that it moves, because a frame cannot animate `all` of them. It can follow state, such as the `reducedMotion` of `exactViewport()`. Under reduced motion, each transition and animation shows its end at once, and an endless animation does not run. A press on a link to another site does nothing.
 
 The CPU draws the picture, so a program that composites on a GPU uploads it. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.

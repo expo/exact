@@ -1,7 +1,9 @@
 //! Transitions and keyframes, sampled at the session's own time.
 use super::{Calls, Host, Http};
 use crate::paint::Effect;
-use exact_core_plan::{node_bindings, presentation::transition_text, BindingKey};
+use exact_core_plan::{
+    binding_closed_values, literal_value, node_bindings, presentation::transition_text, BindingKey,
+};
 use exact_motion::{Animations, Change, Engine, Property, TransitionProperty, Transitions, Value};
 use exact_plan::Plan;
 use exact_schema::StyleId;
@@ -9,8 +11,8 @@ use std::collections::HashMap;
 
 pub(super) struct Motion {
     engine: Engine,
-    /// Each declaration's transitions. The engine admits no `transition` that follows state.
-    declared: HashMap<u32, Transitions>,
+    /// The transitions of each declaration that has some. `None` follows the state.
+    declared: HashMap<u32, Option<Transitions>>,
     /// The nodes that declare motion, by their engine key.
     nodes: HashMap<u32, u64>,
     effects: HashMap<u32, Effect>,
@@ -27,6 +29,21 @@ pub(super) fn plays(property: Property) -> bool {
     matches!(property, Opacity | Translate | BackgroundColor)
 }
 
+/// The transitions in a value of `transition`, when a frame plays them all.
+fn read(value: &exact_plan::Value) -> Result<Transitions, String> {
+    let text = transition_text(value).ok_or("transition: not a text")?;
+    let list = Transitions::parse(text).map_err(|why| format!("transition: {why:?}"))?;
+    let played =
+        |one: &TransitionProperty| matches!(one, TransitionProperty::Property(p) if plays(*p));
+    match list.0.iter().map(|one| one.property).find(|one| !played(one)) {
+        Some(other) => Err(format!(
+            "remove transition: {}. Frames animate opacity, translate and background-color, each by its name",
+            other.css_name()
+        )),
+        None => Ok(list),
+    }
+}
+
 impl Motion {
     /// Nothing for a plan in which nothing can move.
     pub fn of(plan: &Plan) -> Result<Option<Self>, String> {
@@ -39,29 +56,25 @@ impl Motion {
         {
             return Ok(None);
         }
-        let mut transitions = HashMap::new();
+        let mut declared = HashMap::new();
         for (declaration, node) in (0..).zip(plan.nodes.iter()) {
             for binding in node_bindings(plan, &node).filter(|b| b.is_style(Transition)) {
-                let value = exact_core_plan::literal_value(plan, &binding);
-                let text = (value.as_ref().and_then(transition_text))
-                    .ok_or("frames need a fixed transition, not one that follows state")?;
-                let list =
-                    Transitions::parse(text).map_err(|why| format!("transition: {why:?}"))?;
-                let other = list.0.iter().map(|one| one.property).find(
-                    |property| !matches!(property, TransitionProperty::Property(p) if plays(*p)),
-                );
-                if let Some(other) = other {
-                    return Err(format!(
-                        "remove transition: {}. Frames animate opacity, translate and background-color, each by its name",
-                        other.css_name()
-                    ));
+                let mut refused = None;
+                let closed = binding_closed_values(plan, &binding, |value| {
+                    refused = read(&value).err();
+                    refused.is_none().then_some(())
+                });
+                if let Some(why) = refused {
+                    return Err(why);
                 }
-                transitions.insert(declaration, list);
+                closed.ok_or("frames need every choice of a transition written in the app")?;
+                let fixed = literal_value(plan, &binding);
+                declared.insert(declaration, fixed.map(|value| read(&value)).transpose()?);
             }
         }
         Ok(Some(Self {
             engine: Engine::new(),
-            declared: transitions,
+            declared,
             nodes: HashMap::new(),
             effects: HashMap::new(),
         }))
@@ -69,6 +82,11 @@ impl Motion {
 
     pub fn advance(&mut self, now_ms: f64) -> Result<(), String> {
         (self.engine.advance(now_ms / 1000.)).map_err(|why| format!("motion: {why:?}"))
+    }
+
+    /// Show the end of each transition and finite animation at once, or play them again.
+    pub fn still(&mut self, still: bool) {
+        self.engine.set_still(still);
     }
 
     pub fn effect(&self, node: u32) -> Effect {
@@ -103,15 +121,26 @@ impl Motion {
                 continue;
             }
             nodes.insert(id, key);
-            let transitions = transitions.cloned().unwrap_or_default();
+            let transitions = match transitions {
+                Some(Some(fixed)) => fixed.clone(),
+                Some(None) => host
+                    .engine
+                    .painted_transition(id)
+                    .map_or(Ok(Transitions::default()), |value| read(&value))?,
+                None => Transitions::default(),
+            };
             self.engine
                 .set_transitions(key, transitions)
                 .map_err(refused)?;
             let palette = host.palette_at(id);
             // A playing animation keeps the colours that it started with.
             self.engine.set_node_dark(key, Some(palette.dark), false);
-            let animations = entering.iter().map(|entry| entry.animation()).collect();
-            (self.engine.set_animations(key, &Animations(animations))).map_err(refused)?;
+            let at_once = self.engine.is_still();
+            let mut animations = Animations(entering.iter().map(|e| e.animation()).collect());
+            if at_once {
+                crate::end_at_once(&mut animations);
+            }
+            (self.engine.set_animations(key, &animations)).map_err(refused)?;
             let [width, height] = size.map(f64::from);
             self.engine.set_translate_box(key, Some((width, height)));
             let opacity = host.companion.node(id).map_or(1., |meta| meta.opacity);
@@ -131,6 +160,10 @@ impl Motion {
                     velocity: None,
                 };
                 self.engine.observe(change).map_err(refused)?;
+                if at_once {
+                    // A transition that ran before stops too.
+                    (self.engine.snap(key, property, value)).map_err(refused)?;
+                }
             }
             let sample = |property| self.engine.sampled_value(key, property).unwrap_or_default();
             let at = sample(Property::Translate);

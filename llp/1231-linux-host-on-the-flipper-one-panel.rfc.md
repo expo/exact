@@ -19,7 +19,7 @@
 | `1231/shown` | A key reaches only what the presented frame shows (D2). | `cargo test -p exact-linux --test session a_button_not_yet_shown_takes_no_key` | holds |
 | `1231/acknowledged` | A revision is acknowledged when its frame is presented, and what changes before that arrives as one revision afterwards (D2). | `cargo test -p exact-linux --test session changes_made_while_a_frame_is_on_its_way_arrive_after_it` | holds |
 | `1231/headless` | An exported frame pairs CPU pixels with the requested revision’s accessibility tree even when the opening frame still awaits presentation (D2). | `cargo test -p exact-linux --features headless --test headless` | holds |
-| `1231/frames` | An app drawn into another program's picture keeps the alpha it declares, follows only the clock it is given, reports what changed, and shares no state with a second one (D2). | `cargo test -p exact-linux --features frames --test frames` | holds |
+| `1231/frames` | An app drawn into another program's picture keeps the alpha it declares, follows only the clock, the time of day, the colour scheme and the motion preference it is given, reports what changed, and shares no state with a second one (D2). | `cargo test -p exact-linux --features frames --test frames` | holds |
 | `1231/frame-work` | A frame walks each node of the scene once, and one is due only when the session changed (D3, W10). | `cargo test -p exact-linux --test session a_frame_visits_each_node_once` | holds |
 | `1231/late-answer` | An app function's answer given later, from another thread, reaches the page, and one dropped without being given fails its call (D8). | `cargo test -p exact-linux --test answers` | holds |
 | `1231/keyboard` | On a keypad, Ok on a field asks the system's keyboard and types what it gives (D8). | `cargo test -p exact-linux --test keyboard` | holds |
@@ -99,10 +99,18 @@ These are the system interface's own rules, from its guide to writing an app (`d
       ones give the same bytes. Convert whole nanoseconds to milliseconds in
       one division. Through seconds, 2.03 s falls just short of a deadline
       at 2030 ms.
+    - `surround` sets the time of day, the time zone, the colour scheme and
+      the motion preference. They are facts of the engine and leave the lent
+      clock where it is, so a caller can change each of them on its own. A
+      session starts at the epoch, because reading the computer's clock would
+      make two runs differ.
     - This host has no toolkit that plays motion, so `exact-motion` samples
       transitions and keyframes at that clock. The style reader supplies
       each mounted node's declarations. A fixed `transition` stays in the
-      plan and is read from there. The painter takes the sampled opacity,
+      plan and is read from there. One that follows state is read from the
+      applied revision, and every value it can take is checked on opening.
+      Under reduced motion each run shows its end at once, those under way
+      too. The painter takes the sampled opacity,
       background and offset as effects of the node, and rounds the offset to
       whole layout pixels.
     - Keyframes take the colour scheme of their node. A node that is not
@@ -114,7 +122,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
     - Opening refuses by name what a frame would leave out: scrolling,
       fields, dialogs, `scale`, `rotate`, motion of any property but the
       three that it samples, settings, native modules and sources that only a
-      host with a window answers, such as `exactTime()`.
+      host with a window answers, such as `exactPage()`.
   - A caller can stage into pixels retired by an earlier presentation. The painter resets every pixel to the display ground before drawing. Only a successful handoff releases the preceding frame's storage for reuse, so a refused frame leaves the displayed pixels and input targets intact.
   - Keys are aimed at the frame presented: a control the session has mounted and the display has not yet shown takes none (`1231/shown`).
   - Timers use the engine's deadlines: the host lends its clock, sleeps until the armed deadline, and posts the wake.

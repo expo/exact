@@ -1,15 +1,21 @@
 //! An app drawn into another program's picture (LLP 1231 D2).
-use exact_linux::frames::{Frame, Frames, Held, Plan, Rect, Size, Value};
+use exact_linux::frames::{Frame, Frames, Held, Plan, Rect, Size, Surroundings, Value};
 use exact_linux::{Answer, Calls, Host, Picture};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const STEP: Duration = Duration::from_millis(20);
 
 fn compile(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}"))
 }
+
+const SMALL: Size = Size {
+    width: 64,
+    height: 48,
+    scale: 1.,
+};
 
 fn sized(source: &str, width: u32, height: u32, scale: f32) -> Result<Frames, String> {
     let size = Size {
@@ -21,7 +27,7 @@ fn sized(source: &str, width: u32, height: u32, scale: f32) -> Result<Frames, St
 }
 
 fn open(source: &str) -> Frames {
-    sized(source, 64, 48, 1.).unwrap()
+    Frames::open(compile(source), SMALL).unwrap()
 }
 
 /// Blue, green, red and alpha.
@@ -194,6 +200,99 @@ component App
     }
 }
 
+/// These minutes after the start of 1970, in a zone two hours east of UTC.
+fn at_minute(minutes: u64) -> Surroundings {
+    Surroundings {
+        time: SystemTime::UNIX_EPOCH + Duration::from_secs(minutes * 60),
+        utc_offset: 120,
+        time_zone: "Africa/Cairo".into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn seeded_time_and_scheme_change_while_the_clock_stands() {
+    let clock = |label: &str| {
+        format!(
+            r##"component App
+  state now = 0
+  resource time = exactTime()
+  task tick mount
+    every(60000, step)
+  action step
+    now = performanceNow()
+  view
+    column background-color="light-dark(#ffffff, #000000)" width="100%" height="100%"
+      text {label} font-size=20 color="light-dark(#000000, #ffffff)"
+"##
+        )
+    };
+    let shown = |label: &str, around: &Surroundings| {
+        let source = clock(&format!("\"{label}\""));
+        let mut frames = Frames::open_in(compile(&source), (), (), SMALL, around).unwrap();
+        frames.frame().pixels.to_vec()
+    };
+    let source = clock("formatTime(time.epochAtZero + now, time.timeZone, \"short\")");
+    let mut around = at_minute(61);
+    let mut frames = Frames::open_in(compile(&source), (), (), SMALL, &around).unwrap();
+    assert!(frames.frame().pixels == shown("3:01 AM", &around));
+    // The app's own minute passes.
+    frames.advance(Duration::from_secs(60)).unwrap();
+    assert!(frames.frame().pixels == shown("3:02 AM", &around));
+    around = at_minute(125);
+    frames.surround(&around).unwrap();
+    assert!(frames.frame().pixels == shown("4:05 AM", &around));
+    around.dark = true;
+    frames.surround(&around).unwrap();
+    let frame = frames.frame();
+    assert_eq!(pixel(&frame, 63, 47), [0, 0, 0, 255]);
+    assert!(frame.pixels == shown("4:05 AM", &around));
+    frames.surround(&around).unwrap();
+    assert_eq!(frames.frame().damage, None);
+}
+
+#[test]
+fn seeded_reduced_motion_shows_the_end_and_selects_the_other_transition() {
+    let source = r##"keyframes pulse:
+  from opacity=0
+  to opacity=1
+type Media = { prefersReducedMotion: bool }
+component App
+  state away = false
+  resource media = exactViewport() as shape Media
+  action toggle
+    away = !away
+  view
+    column
+      box width=10 height=10 background-color="black" translate=(away ? "40px 0px" : "0px 0px") transition=(media.prefersReducedMotion ? "none" : "translate 1s linear")
+      box width=10 height=10 background-color="black" translate=(away ? "40px 0px" : "0px 0px") transition="translate 1s linear"
+      box width=10 height=10 background-color="black" animation="pulse 1s linear infinite"
+      box width=10 height=10 background-color="black" translate="4px" animation="pulse 2s linear both"
+"##;
+    let mut frames = open(source);
+    let left = |frame: Frame<'_>| {
+        [5, 15, 25, 35].map(|y| (0..64).find(|&x| pixel(&frame, x, y)[3] == 255))
+    };
+    frames.act("toggle", &[]).unwrap();
+    frames.advance(STEP * 25).unwrap();
+    assert_eq!(left(frames.frame()), [Some(20), Some(20), None, None]);
+    let mut around = Surroundings {
+        reduced_motion: true,
+        ..Default::default()
+    };
+    frames.surround(&around).unwrap();
+    // The endless animation leaves its box as it is styled.
+    let ended = [Some(40), Some(40), Some(0), Some(4)];
+    assert_eq!(left(frames.frame()), ended);
+    frames.act("toggle", &[]).unwrap();
+    assert_eq!(left(frames.frame())[..2], [Some(0), Some(0)]);
+    around.reduced_motion = false;
+    frames.surround(&around).unwrap();
+    frames.act("toggle", &[]).unwrap();
+    frames.advance(STEP * 25).unwrap();
+    assert_eq!(left(frames.frame())[..2], [Some(20), Some(20)]);
+}
+
 const COUNTER: &str = r#"component App
   state count = 0
   action add
@@ -313,13 +412,8 @@ component App
     box width=(pending(now) ? 0 : now.points) height=10 background-color="blue"
 "#;
     let kept = Rc::new(Cell::new(None));
-    let size = Size {
-        width: 64,
-        height: 48,
-        scale: 1.,
-    };
     let calls = Kept(kept.clone());
-    let mut frames = Frames::open_with(compile(source), calls, (), size).unwrap();
+    let mut frames = Frames::open_with(compile(source), calls, (), SMALL).unwrap();
     assert_eq!(pixel(&frames.frame(), 5, 5), [0; 4]);
     let answer = kept.take().expect("opening asks for the score");
     let reply = move || answer.give(Ok(Value::record(vec![Value::Number(20.)])));
@@ -344,9 +438,9 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
         let error = open_error(&source);
         assert!(error.to_lowercase().contains(named), "{view}: {error}");
     }
-    let time = "type Now = { epochAtZero: number }\ncomponent App\n  resource now = exactTime() as shape Now\n  view\n    box\n";
-    let error = open_error(time);
-    assert!(error.contains("exactTime"), "{error}");
+    let page = "type Page = { hasFocus: bool }\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    box\n";
+    let error = open_error(page);
+    assert!(error.contains("exactPage"), "{error}");
     for (stop, named) in [
         ("rotate=\"90deg\"", "@keyframes turn moves rotate"),
         (
@@ -359,6 +453,9 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
         ));
         assert!(error.contains(named), "{error}");
     }
+    let chosen = "component App\n  state on = false\n  view\n    text \"a\" transition=(on ? \"none\" : \"color 1s\")\n";
+    let error = open_error(chosen);
+    assert!(error.contains("transition: color"), "{error}");
     let kept = "component App\n  state score = 0 persist\n  view\n    text `${score}`\n";
     let error = open_error(kept);
     assert!(error.contains("persist"), "{error}");
@@ -368,7 +465,7 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
 }
 
 fn open_error(source: &str) -> String {
-    sized(source, 64, 48, 1.)
+    Frames::open(compile(source), SMALL)
         .err()
         .unwrap_or_else(|| panic!("opened {source}"))
 }

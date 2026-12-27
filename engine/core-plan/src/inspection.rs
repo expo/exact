@@ -463,11 +463,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         c.block_choice = Some(none);
                     }
                     #[cfg(not(exact_core_no_std))]
-                    let canvas_transition = host == AndroidCanvas
-                        && b.is_style(StyleId::Transition)
-                        && presentation::carries(p, &b);
+                    let chosen_transition = b.is_style(StyleId::Transition)
+                        && match host {
+                            AndroidCanvas => presentation::carries(p, &b),
+                            // This host reads the text that the mounted node has.
+                            AdmissionHost::Gtk => {
+                                code::binding_closed_values(p, &b, |_| Some(())).is_some()
+                            }
+                            _ => false,
+                        };
                     #[cfg(exact_core_no_std)]
-                    let canvas_transition = false;
+                    let chosen_transition = false;
                     let dynamic_field_type = matches!(rule, Lower::ControlType)
                         && words
                         && links.selected_columns::<SELECT>().is_some()
@@ -488,7 +494,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
-                                || canvas_transition
+                                || chosen_transition
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
                                 || theme::contextual(links)

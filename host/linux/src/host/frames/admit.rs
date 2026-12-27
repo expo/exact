@@ -75,7 +75,9 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
             "remove native modules, tools and embedded surfaces from an app for frames".into(),
         );
     }
-    let answered = |name| exact_plan::host_owned_source(name) && name != "exactViewport";
+    let answered = |name| {
+        exact_plan::host_owned_source(name) && !matches!(name, "exactViewport" | "exactTime")
+    };
     let mut asked = plan.resources.iter().map(|row| plan.str(row.source));
     if let Some(name) = asked.find(|name| answered(name)) {
         return Err(format!(
