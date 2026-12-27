@@ -102,6 +102,9 @@ enum RegionChange {
 }
 #[derive(Default)]
 struct State {
+    /// The text colours that follow a dial of the design.
+    #[cfg(exact_dials)]
+    dials: Option<Box<crate::dials::Inks>>,
     #[cfg(exact_localized)]
     locale: Option<Box<locale::Device>>,
     geometry: Option<Box<geometry::Samples>>,

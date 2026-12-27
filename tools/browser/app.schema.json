@@ -2061,6 +2061,12 @@
               "description": "Let a person choose the app as their default mail app (`com.apple.developer.mail-client`). Apple grants this entitlement on request. Register mailto in every build through protocol_handlers or host.ios.urlSchemes.",
               "x-ios-impact": "stamp-entitlements"
             },
+            "widgetBundle": {
+              "description": "Folder beside app.json with the Swift files and resources of the app's own WidgetKit extension.",
+              "type": "string",
+              "minLength": 1,
+              "x-ios-impact": "native-binary"
+            },
             "associatedDomains": {
               "description": "Associated domains entitlement (`com.apple.developer.associated-domains`), or false.",
               "oneOf": [
