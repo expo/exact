@@ -54,7 +54,8 @@ struct Place: Sendable {
   }
 }
 
-struct Group: Hashable, Sendable {
+struct Group: Sendable {
+  static let minimumScale = MKMapRect.world.size.width / (512 * exp2(22.0))
   let id: String
   var x: Double
   var y: Double
@@ -68,7 +69,8 @@ struct Group: Hashable, Sendable {
     property: String?, values: Set<String>
   ) -> [Group] {
     struct Cell: Hashable { let x, y: Int }
-    let radius = 50 * scale
+    guard scale.isFinite, scale > 0 else { return [] }
+    let radius = 50 * max(scale, minimumScale)
     let world = MKMapRect.world.size.width
     let center = rect.midX
     let search = rect.insetBy(dx: -2 * radius, dy: -2 * radius)
@@ -79,11 +81,12 @@ struct Group: Hashable, Sendable {
       if let property, p.properties[property].map(values.contains) != true { continue }
       let x = p.x + ((center - p.x) / world).rounded() * world
       guard search.contains(MKMapPoint(x: x, y: p.y)) else { continue }
-      if cluster && scale > world / (512 * exp2(22.0)) {
-        let a = Int(floor(x / radius))
-        let b = Int(floor(p.y / radius))
+      if cluster {
+        guard let a = Int(exactly: floor(x / radius)), let b = Int(exactly: floor(p.y / radius)),
+          a > Int.min, a < Int.max, b > Int.min, b < Int.max
+        else { continue }
         var nearest: Int?
-        var distance = radius
+        var distance = scale > minimumScale ? radius : 0
         for i in (a - 1)...(a + 1) {
           for j in (b - 1)...(b + 1) {
             for index in cells[Cell(x: i, y: j)] ?? [] {
@@ -114,7 +117,7 @@ struct Group: Hashable, Sendable {
 }
 
 private final class Dot: MKPointAnnotation {
-  let group: Group
+  var group: Group
   let color: Paint?
   init(_ group: Group, color: Paint?) {
     self.group = group
@@ -213,12 +216,12 @@ private final class DotView: MKAnnotationView {
   }
 }
 
-@MainActor private final class PointFile {
+@MainActor final class PointFile {
   let url: URL
   var item: MapPoints
   var color: Paint?
   var places: [Place]?
-  var dots = [Group: Dot]()
+  fileprivate var dots = [String: Dot]()
   var load: Task<Void, Never>?
   var draw: Task<Void, Never>?
 
@@ -255,7 +258,7 @@ private final class DotView: MKAnnotationView {
         let places = try await PointFile.read(url)
         guard let self, let surface, !Task.isCancelled else { return }
         self.places = places
-        render(surface.map)
+        render(surface)
       } catch {
         guard let self, !Task.isCancelled else { return }
         do {
@@ -265,10 +268,11 @@ private final class DotView: MKAnnotationView {
     }
   }
 
-  func render(_ map: MKMapView) {
-    guard let places, !map.bounds.isEmpty else { return }
+  func render(_ surface: MapSurface) {
+    let map = surface.map
+    guard let places, !surface.viewport.isEmpty else { return }
     let rect = map.visibleMapRect
-    let scale = rect.size.width / map.bounds.width
+    let scale = rect.size.width / surface.viewport.width
     guard scale.isFinite, scale > 0, !rect.isNull else { return }
     let property = item.filter?.property
     let values = Set(item.filter?.values ?? [])
@@ -279,14 +283,19 @@ private final class DotView: MKAnnotationView {
         places, rect: rect, scale: scale, cluster: cluster, property: property, values: values)
       await MainActor.run { [weak self, weak map] in
         guard let self, let map, !Task.isCancelled else { return }
-        var next = [Group: Dot]()
+        var next = [String: Dot]()
         var add = [Dot]()
         for group in groups {
-          if let old = self.dots[group], old.color === self.color {
-            next[group] = self.dots.removeValue(forKey: group)
+          if let old = self.dots[group.id], old.color === self.color, old.group.count == group.count
+          {
+            if old.group.x != group.x || old.group.y != group.y {
+              old.coordinate = MKMapPoint(x: group.x, y: group.y).coordinate
+            }
+            old.group = group
+            next[group.id] = self.dots.removeValue(forKey: group.id)
           } else {
             let dot = Dot(group, color: self.color)
-            next[group] = dot
+            next[group.id] = dot
             add.append(dot)
           }
         }
@@ -304,9 +313,10 @@ private final class DotView: MKAnnotationView {
 }
 
 final class MapSurface: MapLayers {
-  private var files = [String: PointFile]()
+  private(set) var files = [PointFile]()
 
-  override func applyPoints(_ props: MapInstance.Props) throws -> Bool {
+  override func preparePoints(_ props: MapInstance.Props) throws -> (() -> Void)? {
+    let current = Dictionary(uniqueKeysWithValues: files.map { ($0.item.src, $0) })
     let items = props.points ?? []
     var next = [String: PointFile]()
     do {
@@ -314,7 +324,7 @@ final class MapSurface: MapLayers {
         guard next[item.src] == nil else {
           throw Place.Invalid("Give each map-points its own src. Two have \(item.src)")
         }
-        if let file = files[item.src], file.item == item {
+        if let file = current[item.src], file.item == item {
           next[item.src] = file
         } else {
           next[item.src] = try PointFile(item, pointColor(item.color ?? "AccentColor"))
@@ -322,40 +332,44 @@ final class MapSurface: MapLayers {
       }
     } catch {
       try reject("points", error.localizedDescription)
-      return false
+      return nil
     }
-    var previous = files.filter { next[$0.key] == nil }.map(\.value)
-    for item in items {
-      let file = next[item.src]!
-      if let old = files[item.src] {
-        if old.item != item {
-          if old.item.color != item.color { old.color = file.color }
-          old.item = item
-          old.render(map)
-          next[item.src] = old
+    return { [self] in
+      var previous = files.reversed().filter { next[$0.item.src] == nil }
+      for item in items {
+        let file = next[item.src]!
+        if let old = current[item.src] {
+          if old.item != item {
+            if old.item.color != item.color { old.color = file.color }
+            old.item = item
+            old.render(self)
+            next[item.src] = old
+          }
+        } else {
+          if let prior = previous.popLast() {
+            prior.stop()
+            file.dots = prior.dots
+            file.places = prior.places
+            if prior.item.color == item.color { file.color = prior.color }
+            file.render(self)
+          }
+          file.start(self)
         }
-      } else {
-        if let prior = previous.popLast() {
-          prior.stop()
-          file.dots = prior.dots
-        }
-        file.start(self)
       }
+      for old in previous {
+        old.stop()
+        map.removeAnnotations(Array(old.dots.values))
+      }
+      files = items.map { next[$0.src]! }
     }
-    for old in previous {
-      old.stop()
-      map.removeAnnotations(Array(old.dots.values))
-    }
-    files = next
-    return true
   }
 
   override func regionChanged() {
-    for file in files.values { file.render(map) }
+    for file in files { file.render(self) }
   }
 
   override func stop() {
-    for file in files.values { file.stop() }
+    for file in files { file.stop() }
     files.removeAll()
   }
 
@@ -379,12 +393,8 @@ final class MapSurface: MapLayers {
         NSLog("Cannot encode point press: %@", String(describing: error))
       }
     } else {
-      let scale = max(MKMapRect.world.size.width / (512 * exp2(22.0)), group.extent / 75)
-      let width = map.bounds.width * scale
-      let height = map.bounds.height * scale
-      map.setVisibleMapRect(
-        MKMapRect(x: group.x - width / 2, y: group.y - height / 2, width: width, height: height),
-        animated: true)
+      let scale = max(Group.minimumScale, group.extent / 75)
+      focus(MKMapPoint(x: group.x, y: group.y), scale: scale, animated: true)
     }
   }
 }

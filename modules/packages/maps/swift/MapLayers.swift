@@ -104,7 +104,7 @@ class MapLayers: MapCamera {
   /// The offset at which the point of a system pin is on its place.
   private var pinOffset = CGPoint.zero
 
-  func applyPoints(_ props: MapInstance.Props) throws -> Bool { true }
+  func preparePoints(_ props: MapInstance.Props) throws -> (() -> Void)? { {} }
 
   override func apply(_ props: MapInstance.Props) throws {
     let areas = (props.polygons ?? []).map {
@@ -140,6 +140,7 @@ class MapLayers: MapCamera {
         return try reject(item.id, "Check \(item.id) coordinates, hex colors and positive width.")
       }
     }
+    var pictures = self.pictures
     for item in props.markers ?? [] {
       guard !item.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         markers[item.id] == nil,
@@ -161,8 +162,10 @@ class MapLayers: MapCamera {
       markers[item.id] = pins[item.id] ?? Pin(item)
     }
 
-    guard try applyPoints(props) else { return }
+    guard let commit = try preparePoints(props) else { return }
     try super.apply(props)
+    self.pictures = pictures
+    commit()
     let old = map.overlays
     let overlays = ordered.map { next[$0.key]!.1.overlay }
     paths = next

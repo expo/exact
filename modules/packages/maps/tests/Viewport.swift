@@ -380,14 +380,42 @@ import enum ExactModules.ModuleCallError
     precondition(groups(true, "kind", ["cafe"]) == [1, 1])
     precondition(groups(true, "kind").isEmpty)
 
-    func show(_ filter: MapFilter?) throws {
+    let folder = Bundle.main.resourceURL!.appendingPathComponent("assets")
+    let image = folder.appendingPathComponent("trial.png")
+    try Data(contentsOf: folder.appendingPathComponent("shop@2x.png")).write(to: image)
+    let marker = MapMarker(
+      id: "trial", coordinate: center, label: "Trial", image: "assets/trial.png")
+    func trial(_ points: [MapPoints]) throws {
+      try map.update(
+        .init(
+          center: center, zoom: 5, cameraPaddingBottom: nil, mapType: .satellite,
+          polylines: nil, polygons: nil, markers: [marker], points: points))
+    }
+    let beforeTrial = events.count
+    try trial([MapPoints(src: "assets/trial.json", color: "invalid")])
+    precondition(events.count == beforeTrial + 1 && events.last!.contains("unavailable"))
+    try Data().write(to: image)
+    try trial([])
+    precondition(events.count == beforeTrial + 2 && events.last!.contains("unavailable"))
+    precondition(camera.preferredConfiguration is MKHybridMapConfiguration)
+
+    let twins = [places[0], Place(id: "twin", x: places[0].x, y: places[0].y, properties: [:])]
+    let atLimit = Group.visible(
+      twins, rect: .world, scale: 0.125, cluster: true, property: nil, values: [])
+    precondition(atLimit.map(\.count) == [2])
+    let remote = MKMapRect(x: 1e22, y: 0, width: 1e15, height: width)
+    precondition(
+      Group.visible(places, rect: remote, scale: 1, cluster: true, property: nil, values: [])
+        .isEmpty)
+
+    func show(_ filter: MapFilter?, _ src: String = "places.geojson") throws {
       let source = MapPoints(
-        src: "assets/places.geojson", cluster: true, color: "light-dark(#a92d21, #ff9b90)",
+        src: "assets/" + src, cluster: true, color: "light-dark(#a92d21, #ff9b90)",
         filter: filter)
       try map.update(
         .init(
           center: MapCenter(latitude: 37.795, longitude: -122.394), zoom: 12,
-          cameraPaddingBottom: nil, mapType: nil, polylines: nil, polygons: nil, markers: nil,
+          cameraPaddingBottom: 88, mapType: nil, polylines: nil, polygons: nil, markers: nil,
           points: [source]))
     }
     func placeView(_ name: String) -> MKAnnotationView? {
@@ -396,6 +424,7 @@ import enum ExactModules.ModuleCallError
       }
     }
     window.appearance = NSAppearance(named: .aqua)
+    map.view.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: 44, bottom: 0, right: 20)
     try show(nil)
     wait { placeView("2 places") != nil }
     func red() -> CGFloat {
@@ -408,11 +437,14 @@ import enum ExactModules.ModuleCallError
     window.appearance = NSAppearance(named: .darkAqua)
     wait { red() > 0.9 }
     let clusterWidth = camera.visibleMapRect.size.width
+    let expected = hypot(places[0].x - places[1].x, places[0].y - places[1].y) / 75
     press(placeView("2 places")!)
     wait {
       camera.visibleMapRect.size.width < clusterWidth / 2 && placeView("ferry") != nil
         && placeView("pier") != nil
     }
+    precondition(
+      abs(camera.visibleMapRect.size.width / camera.safeAreaRect.width - expected) < 0.001)
     press(placeView("ferry")!)
     wait { events.contains { $0.contains("pointpress") && $0.contains("ferry") } }
     let zoomed = camera.visibleMapRect
@@ -420,6 +452,38 @@ import enum ExactModules.ModuleCallError
     wait { placeView("pier") == nil && placeView("ferry") != nil }
     precondition(MKMapRectEqualToRect(camera.visibleMapRect, zoomed))
 
+    try Data("{}".utf8).write(to: folder.appendingPathComponent("bad.json"))
+    try show(nil, "bad.json")
+    wait { events.contains { $0.contains("unavailable") && $0.contains("bad.json") } }
+    wait { placeView("pier") != nil }
+    // The places are 45 points apart in the safe area, but over 50 in the full frame.
+    camera.setVisibleMapRect(
+      zoomed.insetBy(dx: -zoomed.width / 3, dy: -zoomed.height / 3), animated: false)
+    wait { placeView("2 places") != nil }
+    camera.setVisibleMapRect(zoomed.offsetBy(dx: 10000, dy: 0), animated: false)
+    wait { camera.annotations.isEmpty }
+    camera.setVisibleMapRect(zoomed, animated: false)
+    wait { placeView("pier") != nil }
+    let old = placeView("ferry")!.annotation!
+    let revised = String(decoding: file, as: UTF8.self)
+      .replacingOccurrences(of: "-122.394,", with: "-122.39400000001,")
+      .replacingOccurrences(of: "pier", with: "second")
+    try Data(revised.utf8).write(to: folder.appendingPathComponent("new.json"))
+    // Replace the request before the main actor can deliver its result.
+    try Data(revised.replacingOccurrences(of: "second", with: "late").utf8)
+      .write(to: folder.appendingPathComponent("late.json"))
+    try show(nil, "late.json")
+    let superseded = (map.view as! MapSurface).files[0]
+    try show(nil, "new.json")
+    var completed = false
+    Task {
+      await superseded.load?.value
+      completed = true
+    }
+    wait { completed }
+    precondition(superseded.places?.first?.id == "ferry" && superseded.places?[1].id == "pier")
+    wait { placeView("second") != nil }
+    precondition(placeView("late") == nil && placeView("ferry")?.annotation === old)
     window.contentView = nil
     map.destroy()
     map.view.layoutSubtreeIfNeeded()

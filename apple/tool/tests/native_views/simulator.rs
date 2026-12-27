@@ -288,7 +288,31 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
     local::macos(&bare, &app)?.attach(&bare_ctx, &mut vec![])?;
     let bindings = std::fs::read_to_string(camera.path().join("ExactMapsBindings.swift"))?;
     assert!(!bindings.contains("MapPolyline"));
+    let layers = tempfile::tempdir()?;
+    let overlays = contract::compile_path(&app.join("app.contract")).unwrap();
+    let layers_ctx = local::Build {
+        out: layers.path(),
+        ..ctx
+    };
+    local::macos(&overlays, &app)?.attach(&layers_ctx, &mut vec![])?;
+    let bindings = std::fs::read_to_string(layers.path().join("ExactMapsBindings.swift"))?;
+    assert!(bindings.contains("typealias MapSurface = MapLayers"));
+    let symbols = |folder: &std::path::Path| {
+        run(
+            "nm",
+            &strings(&[folder.join("libExactMaps.a").to_str().unwrap()]),
+        )
+    };
+    let minimal = symbols(layers.path())?;
     local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
+    let full = symbols(out)?;
+    for name in ["MapPoints", "MapFilter", "PointFile", "DotView"] {
+        assert!(
+            !bindings.contains(name) && !minimal.contains(name),
+            "{name}"
+        );
+        assert!(full.contains(name), "{name}");
+    }
     let bin = out.join("viewport");
     run_swift(
         &strings(&[

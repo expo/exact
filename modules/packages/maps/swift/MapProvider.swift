@@ -54,7 +54,7 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
   private var pending = false
   private var padding: CGFloat = 0
   private var mapType: MapType?
-  private var viewport = CGRect.zero
+  private(set) var viewport = CGRect.zero
   private var appliedPadding: CGFloat = 0
 
   func stop() {}
@@ -169,16 +169,20 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
 
     // MapLibre zoom zero spans the world in 512 logical points.
     let scale = MKMapRect.world.size.width / (512 * exp2(zoom))
-    let width = visible.width * scale
-    let rectHeight = visible.height * scale
     let point = MKMapPoint(
       CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude))
-    let rect = MKMapRect(
-      x: point.x - width / 2, y: point.y - rectHeight / 2, width: width, height: rectHeight)
-    map.setVisibleMapRect(rect, animated: false)
+    focus(point, scale: scale, animated: false)
     pending = false
     // A resize can change the bounds without a camera delegate callback.
     reportRegion(gesture: false)
+  }
+
+  func focus(_ point: MKMapPoint, scale: Double, animated: Bool) {
+    let width = viewport.width * scale
+    let height = viewport.height * scale
+    let rect = MKMapRect(
+      x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
+    map.setVisibleMapRect(rect, animated: animated)
   }
 
   func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
