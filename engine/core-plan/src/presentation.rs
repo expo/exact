@@ -1017,9 +1017,6 @@ pub fn percent_knees(plan: &Plan) -> bool {
     })
 }
 
-/// The admission key of `cancel-press` in a gesture.
-pub const CANCEL_PRESS: &str = "prop.gesture.cancel-press";
-
 /// The admission key of `haptic` in a gesture.
 pub const SWIPE_HAPTIC: &str = "prop.gesture.haptic";
 

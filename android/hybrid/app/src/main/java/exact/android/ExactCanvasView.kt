@@ -1087,6 +1087,7 @@ class ExactCanvasView(
         if (action == MotionEvent.ACTION_DOWN) {
             if (LAYOUT_PANS) gestures.cancelLayoutPan()
             gestures.rememberTouchOrigin(event)
+            gestures.pressWaits = false
         }
         if (ExactPredictiveBack.ENABLED) {
             if (swallowingTouchForPredictiveBack) {
@@ -1147,7 +1148,12 @@ class ExactCanvasView(
             if (LAYOUT_PANS) downHit?.discardPans()
             if (draggingScroll) cancelScroll()
             dragging = false
-            cancelActivePress()
+            if (!gestures.pressWaits) cancelActivePress()
+            else if (action == MotionEvent.ACTION_UP) {
+                // The swipe moved the control with the finger, so its new place decides instead of the slop.
+                if (hitTest(event.x / density, event.y / density).pressableId != downTargetId) cancelActivePress()
+                releasePress(event, index, x, y, Float.MAX_VALUE)
+            }
             lastX = x
             lastY = y
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) finishTouch()
@@ -1224,7 +1230,7 @@ class ExactCanvasView(
                     if (downTargetId == 0 && !(CONTEXT_MENUS && downHit?.contextId != 0)) break
                     val dx = event.getHistoricalX(i) - event.x + x - downX
                     val dy = event.getHistoricalY(i) - event.y + y - downY
-                    if (exceededTouchSlop(dx, dy, touchSlop.toFloat())) cancelActivePress()
+                    if (exceededTouchSlop(dx, dy, touchSlop.toFloat()) && !gestures.defersPress()) cancelActivePress()
                 }
                 val starting = !dragging
                 val totalDx = abs(x - downX)
@@ -1239,6 +1245,10 @@ class ExactCanvasView(
                         cancelActivePress()
                         return true
                     }
+                    // A page that only scrolls down would otherwise take the start of a slanted swipe.
+                    if (downTargetId != 0 && lock.axis != SCROLL_AXIS_X && horizontalDrag(x - downX, y - downY) &&
+                        gestures.defersPress()
+                    ) return true
                     if (PULL_REFRESH) lock = scene.beginPull(downHit, lock, x - downX, y - downY, event.pointerCount)
                     if (lock.nodeId != 0) {
                         activeScrollId = lock.nodeId
@@ -1291,41 +1301,7 @@ class ExactCanvasView(
                 if (KEY_SURFACES && !dragging &&
                     !exceededTouchSlop(abs(x - downX), abs(y - downY), touchSlop.toFloat())
                 ) downHit?.let { focusKeys(it.keysId) }
-                val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
-                if (draggingScroll) {
-                    releaseScroll(owner, index)
-                } else if (shouldFirePressOnUp(
-                        dragging = dragging,
-                        downTargetId = downTargetId,
-                        downTargetGen = downTargetGen,
-                        scene = scene,
-                        downX = downX,
-                        downY = downY,
-                        upX = x,
-                        upY = y,
-                        touchSlopPx = touchSlop.toFloat(),
-                        videoTap = video,
-                    )
-                ) {
-                    if (video != null) {
-                        video.tap()
-                    } else {
-                        ripple.release()
-                        if (PRESS_FEEDBACK) press?.release()
-                        val atom = if (INLINE_ATOMS) downHit?.atom else null
-                        if (INLINE_ATOMS && atom != null) {
-                            pressAtom(downTargetId, atom, event.metaState)
-                        } else if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
-                            val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
-                            val sample = gestures.pressSample(this, event, index, downTargetId, detail)
-                            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)
-                        } else {
-                            onPress(downTargetRev, downTargetId, downTargetGen)
-                        }
-                    }
-                } else if (downTargetId != 0) {
-                    cancelActivePress()
-                }
+                if (draggingScroll) releaseScroll(owner, index) else releasePress(event, index, x, y, touchSlop.toFloat())
                 finishTouch()
                 return true
             }
@@ -1337,6 +1313,27 @@ class ExactCanvasView(
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun releasePress(event: MotionEvent, index: Int, x: Float, y: Float, slop: Float) {
+        val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
+        if (!shouldFirePressOnUp(dragging, downTargetId, downTargetGen, scene, downX, downY, x, y, slop, video)) {
+            if (downTargetId != 0) cancelActivePress()
+            return
+        }
+        if (video != null) return video.tap()
+        ripple.release()
+        if (PRESS_FEEDBACK) press?.release()
+        val atom = if (INLINE_ATOMS) downHit?.atom else null
+        if (INLINE_ATOMS && atom != null) {
+            pressAtom(downTargetId, atom, event.metaState)
+        } else if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
+            val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
+            val sample = gestures.pressSample(this, event, index, downTargetId, detail)
+            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)
+        } else {
+            onPress(downTargetRev, downTargetId, downTargetGen)
+        }
     }
 
     internal val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE

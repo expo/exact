@@ -621,36 +621,6 @@ Frame():
 }
 
 #[test]
-fn android_and_linux_say_what_a_drag_does_to_a_press_when_they_refuse_cancel_press() {
-    let source = r#"component App:
-  state result = ""
-  action show:
-    result = "Answer"
-  action grade:
-    result = "Good"
-  view:
-    column gesture="swipe(right, cancel-press=knee)" swiperight=grade:
-      button "Show" press=show
-      text result
-"#;
-    let files = [("app.contract", source.as_bytes())];
-    let key = "prop.gesture.cancel-press";
-    for host in ["ios", "macos"] {
-        let (out, _) = run(&format!("exact check {host}"), &files);
-        assert!(finding(&out, key).is_none(), "{host}");
-    }
-    for host in ["android", "linux"] {
-        let (out, _) = run(&format!("exact check {host}"), &files);
-        assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(
-            hint.starts_with("Omit `cancel-press`.") && hint.contains("after a few pixels"),
-            "{host}: {hint}"
-        );
-    }
-}
-
-#[test]
 fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
     let source = |choice: &str| {
         format!(

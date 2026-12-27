@@ -29,7 +29,7 @@ final class CanvasHandoffTest {
     private final List<Float> moves = new ArrayList<>();
     final List<Integer> commits = new ArrayList<>();
     private final List<String> rests = new ArrayList<>();
-    private final List<String> presses = new ArrayList<>();
+    final List<String> presses = new ArrayList<>();
     private long time;
 
     public static void main(String[] args) {
@@ -100,7 +100,7 @@ final class CanvasHandoffTest {
         sendAt(ACTION_POINTER_UP | (index << 8), id, 80, y, other, 80, otherY, FLAG_CANCELED);
     }
 
-    private void sendAt(int action, int id, int x, int y, int other, int otherX, int otherY, int flags) {
+    void sendAt(int action, int id, int x, int y, int other, int otherX, int otherY, int flags) {
         time += 20;
         var event = MotionEvent.obtain(1L, time, action, x, y, 0);
         event.setFlagsForTest(flags);
@@ -700,7 +700,7 @@ final class CanvasHandoffTest {
         return new CanvasContactTest(f.canvas, f.scene, f.list, f.reports, f.commits);
     }
 
-    private void registerSheet(boolean present) {
+    void registerSheet(boolean present) {
         if (present) scene.getGestureNodeIds().add(1);
         else scene.getGestureNodeIds().clear();
         scene.setGesturesVersion(scene.getGesturesVersion() + 1);
@@ -1456,6 +1456,7 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().horizontalSnap();
         new CanvasHandoffTest(false).interruptedHorizontalSnap();
         new CanvasHandoffTest(false).rowSwipe();
+        KneePressTest.run();
         for (var wheel : List.of(false, true)) {
             new CanvasHandoffTest(false).writeDuringScroll(wheel);
             new CanvasHandoffTest(false).writeStopsItsOwnScroll(wheel);

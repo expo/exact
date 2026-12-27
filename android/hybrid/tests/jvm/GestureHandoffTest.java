@@ -311,12 +311,14 @@ final class Native {
     }
 
     static double liftY;
+    /** What the next samples report. */
+    static final java.util.ArrayDeque<Integer> steps = new java.util.ArrayDeque<>();
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
             double time, double leading, double trailing, long[] hits, boolean still) {
         Native.still = still;
         if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
-        return 0;
+        return steps.isEmpty() ? 0 : steps.remove();
     }
 
     /** The quiet interval that core answers, if it has one. */

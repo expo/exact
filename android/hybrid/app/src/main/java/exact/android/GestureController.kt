@@ -231,6 +231,13 @@ class GestureController(
         }
     }
 
+    /** Whether the press under the last sample goes on until its swipe reaches the knee. */
+    internal var pressWaits = false
+
+    /** Whether this contact can still begin a swipe that leaves the press to its knee. */
+    internal fun defersPress(): Boolean = activePointerIds.size == 1 &&
+        activeHitChain.any { registrations[it.toInt()]?.spec?.contains("cancel-press") == true }
+
     private fun cancelPointers(x: Float, y: Float, now: Double) {
         for (pid in activePointerIds) stepPointer(pid, PHASE_CANCEL, x, y, now, EMPTY_LONGS)
         resetTouchState()
@@ -1278,9 +1285,12 @@ class GestureController(
         val right = (viewWDp - xDp).coerceAtLeast(0.0)
         val leading = if (isRtl) right else left
         val trailing = if (isRtl) left else right
-        val state = Native.gestureStepPointer(
+        val step = Native.gestureStepPointer(
             h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes, reducedMotion(),
         )
+        // A second finger ends the press.
+        pressWaits = (step and PRESS_WAITS) != 0 && activePointerIds.size <= 1
+        val state = step and PRESS_WAITS.inv()
         deliverGestures()
         if (phase == PHASE_CANCEL || phase == PHASE_UP) {
             for (id in activeHitChain) {
@@ -1444,5 +1454,6 @@ class GestureController(
         private const val STATE_POSSIBLE = 0
         private const val STATE_BEGAN = 1
         private const val STATE_CHANGED = 2
+        private const val PRESS_WAITS = 8
     }
 }
