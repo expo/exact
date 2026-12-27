@@ -1815,3 +1815,4 @@
 {"command":"RUSTFLAGS='--cfg exact_tier2_text' cargo test --manifest-path canonical/checks/Cargo.toml --test pixels -- --ignored","seconds":2.01,"build_seconds":3.3,"evidence":"measured"}
 {"command":"cargo test -p exact-linux --features web-writes,socket-streams --lib -- reads:: event_streams::","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-windows-app --features sockets --test streams","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-sort","seconds":0.212,"build_seconds":0.0,"evidence":"apportioned"}
