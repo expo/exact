@@ -164,6 +164,9 @@ pub enum Provider {
     Origin,
     #[cfg(feature = "script")]
     OriginScript,
+    /// As `OriginScript`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    OriginScriptHttp,
     OriginCommands,
     Motion,
     MotionWindow(MotionWindow),

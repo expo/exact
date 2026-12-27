@@ -1,5 +1,5 @@
 //! The cues of a drag, and a swipe that takes another choice of cues while it is held.
-use super::{GestureRuntime, RegisteredProgram};
+use super::{GestureRuntime, RegisteredProgram, SwipeHaptic};
 use crate::gesture::dsl::{parse_clauses, GestureClause, GestureDsl};
 use crate::gesture::program::{
     CrossingDirection, GestureProgram, GestureProgramEvent, HapticCue, HapticThreshold, ReleaseRule,
@@ -110,7 +110,18 @@ impl GestureRuntime {
     ///
     /// A held swipe goes on, and only what it crosses from here on plays a cue.
     pub fn retune(&mut self, node: u64, from: &str, to: &str) -> bool {
-        let (Ok(from), Ok(to)) = (parse_clauses(from), parse_clauses(to)) else {
+        self.retune_with_default(node, from, to, SwipeHaptic::Outward)
+    }
+
+    /// Use the same default for omitted cues as at registration.
+    pub fn retune_with_default(
+        &mut self,
+        node: u64,
+        from: &str,
+        to: &str,
+        default: SwipeHaptic,
+    ) -> bool {
+        let (Ok(from), Ok(to)) = (parse_clauses(from, default), parse_clauses(to, default)) else {
             return false;
         };
         if without_swipe_cues(from) != without_swipe_cues(to.clone()) {

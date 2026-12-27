@@ -108,6 +108,7 @@ exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 [dev-dependencies]
 exact-js-value = { path = "../../js/value" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
+exact-pkg-local-network = { path = "../../modules/packages/local-network" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
@@ -208,6 +209,7 @@ clipboard-read = ["providers", "exact-core-engine/clipboard-order"]
 # `writeHtml` and `writeUrl`, with the sanitizer.
 clipboard-rich = ["clipboard-read", "dep:exact-pkg-clipboard"]
 notifications = ["providers"]
+nearby = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "services", "dep:qrcodegen", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).
@@ -374,6 +376,12 @@ required-features = ["origin"]
 name = "exact-linux-origin-script"
 path = "src/origin_script_main.rs"
 required-features = ["origin", "script"]
+test = false
+
+[[bin]]
+name = "exact-linux-origin-script-http"
+path = "src/origin_script_http_main.rs"
+required-features = ["origin", "script-http"]
 test = false
 
 [[bin]]

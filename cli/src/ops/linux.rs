@@ -309,7 +309,8 @@ fn described(
         if package.is_some() {
             return Err("Linux module calls cannot be combined with a Rust query worker".into());
         }
-        return Ok((providers::describe(root, plan, dev)?, None));
+        let app = providers::describe(map, plan, dev, release.is_some())?;
+        return Ok((app, None));
     }
     if let Some(package) = package {
         if root.join("logic").exists() {
@@ -423,7 +424,7 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
     use api::Provider::*;
     can_prelaunch(provider)
         || matches!(provider.base(), Account | Providers | Documents)
-        || matches!(provider, OriginCommands | OriginScript)
+        || matches!(provider, OriginCommands | OriginScript | OriginScriptHttp)
         || (provider == Origin && extended_origin)
 }
 
@@ -611,13 +612,22 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     packages.join(", ")
 }
 
-/// A photo's place stays empty without a decoder, so the app can go without one.
-fn recommends(images: &api::Images) -> &'static str {
+/// What the app can go without: a photo's place stays empty without a decoder, and a search of
+/// the network is `unavailable` without Avahi.
+fn recommends(images: &api::Images, plan: &exact_plan::Plan) -> String {
+    use exact_module_schema::local::{local_network, provider_interface};
+    let mut packages = Vec::new();
     if images.photos() {
-        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
-    } else {
-        ""
+        packages.extend(["heif-gdk-pixbuf", "libheif-plugin-libde265"]);
     }
+    let mut modules = plan.modules.iter();
+    if modules.any(|m| provider_interface(plan.str(m.package)) == local_network::PACKAGE_ID) {
+        packages.push("avahi-daemon");
+    }
+    if packages.is_empty() {
+        return String::new();
+    }
+    format!("Recommends: {}\n", packages.join(", "))
 }
 
 fn debian(
@@ -669,7 +679,7 @@ fn debian(
     } else {
         Default::default()
     };
-    let recommended = recommends(&app.images);
+    let recommended = recommends(&app.images, plan);
     fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");

@@ -278,6 +278,7 @@ impl Provider {
         matches!(
             self,
             Self::ScriptHttp
+                | Self::OriginScriptHttp
                 | Self::MotionWindow(MotionWindow::ScriptHttp)
                 | Self::DataTransfer(DataWindow::ScriptHttp)
         )
@@ -286,7 +287,7 @@ impl Provider {
     pub fn base(self) -> Self {
         match self {
             #[cfg(feature = "script")]
-            Self::OriginScript => Self::Origin,
+            Self::OriginScript | Self::OriginScriptHttp => Self::Origin,
             Self::OriginCommands => Self::Origin,
             #[cfg(all(feature = "account", feature = "script"))]
             Self::AccountScript => Self::Account,
@@ -409,6 +410,8 @@ impl Provider {
             Self::Origin => "origin-v2",
             #[cfg(feature = "script")]
             Self::OriginScript => "origin-script-v3",
+            #[cfg(feature = "script")]
+            Self::OriginScriptHttp => "origin-script-http-v1",
             Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
             Self::Account => "account-v2",
@@ -470,6 +473,8 @@ impl Provider {
             Self::Origin => "exact-linux-origin",
             #[cfg(feature = "script")]
             Self::OriginScript => "exact-linux-origin-script",
+            #[cfg(feature = "script")]
+            Self::OriginScriptHttp => "exact-linux-origin-script-http",
             Self::OriginCommands => "exact-linux-origin-commands",
             #[cfg(feature = "account")]
             Self::Account => "exact-linux-account",
@@ -551,7 +556,12 @@ impl App {
                 return MotionWindow::Documents.presenter(interactions(plan, false).motion)
             }
             #[cfg(feature = "script")]
-            Some(Payload::DeviceScript(..)) => return Provider::OriginScript,
+            Some(Payload::DeviceScript(_, module)) => {
+                return match super::script::sends(module) {
+                    true => Provider::OriginScriptHttp,
+                    false => Provider::OriginScript,
+                }
+            }
             Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
