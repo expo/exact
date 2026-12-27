@@ -948,7 +948,7 @@ For a screen shared with Linux or Windows, omit both attributes and use a button
 
 ## Long and grouped lists
 
-A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. An optional `estimated-item-height` tells the list how much space to reserve for each item before measuring it. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
+A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. A list needs a height for each item before it measures it. It takes the numeric `height`, `min-height` and `max-height` of the element under the `for`, combined as CSS combines them. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
 ```contract
 type Item = {
@@ -962,7 +962,7 @@ component Feed:
   action more:
     asked = asked + 1
   view:
-    list virtualized=true height=400 estimated-item-height=48 reachend=more:
+    list virtualized=true height=400 reachend=more:
       for i in items key=i.id:
         row height=48:
           text i.title
@@ -997,7 +997,7 @@ component Cards:
     column:
       button "Select" press=choose
       button "Done" press=finish
-      list virtualized=true bind=selected height=200 estimated-item-height=48:
+      list virtualized=true bind=selected height=200:
         for card in cards key=card:
           button card press=open(card) height=48
 ```
@@ -1031,7 +1031,7 @@ component Notes:
     notes = notes.filter(note => !selected.includes(note))
   view:
     column:
-      list virtualized=true bind=selected delete=ask height=200 estimated-item-height=48:
+      list virtualized=true bind=selected delete=ask height=200:
         for note in notes key=note:
           button note height=48
       dialog id="confirm" role="alertdialog" aria-label="Delete the selected notes?":
@@ -1050,7 +1050,7 @@ component Move:
   state destination: string? = none
   view:
     column:
-      list virtualized=true bind=destination height=200 estimated-item-height=48:
+      list virtualized=true bind=destination height=200:
         for deck in decks key=deck:
           button deck height=48 background-color=(destination == some(deck) ? "-exact-fill" : "transparent")
       button "Move" disabled=(destination == none)
@@ -1402,9 +1402,62 @@ component Stats:
 
 iOS refuses `compact`, `readable` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
 
+### Lines between rows
+
+The platform draws the line between two rows of a grouped list. When a picture or a drawn box comes first in a row, the line starts at the title after it. The title is a `text`, or a `column` with a `text` in it. To hide one line, write `border-bottom-width=0` on the row above it or `border-top-width=0` on the row below:
+
+```contract
+component Decks:
+  state editing = false
+  action edit:
+    editing = !editing
+  view:
+    list listStyle="inset-grouped":
+      section:
+        button press=edit border-bottom-width=(editing ? 0 : none):
+          view width=36 height=36 border-radius=8 background-color="AccentColor"
+          text "Vocabulary"
+        if editing:
+          row:
+            text "New cards per day"
+            text "20"
+        row:
+          view width=36 height=36 border-radius=8 background-color="AccentColor"
+          column:
+            text "Grammar"
+            text "12 cards"
+```
+
+While the editor is open, no line stands between it and its deck. The other lines stay, and no row moves.
+
+- The line follows the title when the picture changes its width, and in right-to-left layouts. You write no inset.
+- A box with both a `width` and a `height` counts as a picture, so the line does not start at the initials in an avatar. A box that holds a control does not.
+- `none` leaves the line to the platform, as if you had not written the border.
+- With a `button`, an `input` or another control before the title, the line starts where the row's content does.
+- On the web, a row with a `position` of its own keeps its line at the start of the row's content. So does a row whose absolutely positioned child belongs to a box around the row.
+- On macOS, the line starts at the title in a `"plain"` list. In an `"inset-grouped"` or `"grouped"` list it has the same space at both ends, as in the system's own forms.
+- Android, Linux and Windows draw no lines between rows.
+
 ## Drag and drop
 
 A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+
+To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
+
+```contract
+component App:
+  view:
+    link href="/report" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a81f.pdf"], names=["Report.pdf"]):
+      text "Report.pdf"
+```
+
+- On Linux, `files` takes paths below `app:/data/` in an app whose `app.ts` uses `exact:http`. Its `grants` need an `fs.read` line that covers them, such as `fs.read app:/data/mail`. Write each path exactly, without `..`, `%` or `\`. One drag carries at most 20 of these files and 512 MiB.
+- On iOS, macOS and Linux, `files` takes JPEG and PNG pictures below `assets/`.
+- `exact check` refuses any other path that it can read in the source, and `exact check android` refuses `files`.
+- The other app always gets a copy. The app's own file stays as it is.
+- If a file is missing on Linux when the drag starts, nothing is dragged. The log of the app names the path.
+
+On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools).
 
 On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 
