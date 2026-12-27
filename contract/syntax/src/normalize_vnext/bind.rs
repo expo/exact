@@ -56,8 +56,8 @@ pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result
         for action in &mut c.actions {
             bind_writes(&mut action.body, &bindings.dialogs);
         }
-        c.actions.extend(bindings.generated);
     }
+    c.actions.extend(bindings.generated);
     c.actions
         .extend(bindings.list_press.map(|span| crate::Action {
             name: LIST_PRESS.into(),
@@ -347,6 +347,129 @@ impl Bindings<'_> {
         Ok(Some(state))
     }
 
+    fn decimal_target(&self, attrs: &[Attr], pos: usize) -> bool {
+        let Expr::Ident(slot, _) = &attrs[pos].value else {
+            return false;
+        };
+        let numeric = match self.states.get(slot.as_str()) {
+            Some(Expr::Typed(_, TypeExpr::Named(name, _), _)) => name == "number",
+            Some(Expr::Unary(crate::UnOp::Neg, value, _)) => matches!(**value, Expr::Number(..)),
+            Some(Expr::Number(..)) => true,
+            _ => false,
+        };
+        numeric
+            && attrs.iter().any(|a| {
+                a.name == "inputmode" && matches!(&a.value, Expr::Str(s, _) if s == "decimal")
+            })
+            && attrs
+                .iter()
+                .filter(|a| a.name == "type")
+                .all(|a| matches!(&a.value, Expr::Str(s, _) if s.eq_ignore_ascii_case("text")))
+    }
+
+    fn decimal(&mut self, attrs: &mut Vec<Attr>, pos: usize) -> Result<(), SyntaxError> {
+        if let Some(attr) = attrs
+            .iter()
+            .find(|a| matches!(a.name.as_str(), "blur" | "submit"))
+        {
+            return Err(bind_error(attr.span, format!("Decimal `bind` commits on blur and submit. Remove `{}` or use an explicit value and input handler.", attr.name)));
+        }
+        let bind = &mut attrs[pos];
+        let span = bind.span;
+        let Expr::Ident(slot, _) = &bind.value else {
+            unreachable!()
+        };
+        let draft = format!("@__decimal_{}", self.choices.len());
+        let edit = format!("{draft}@edit");
+        let commit = format!("{draft}@commit");
+        let ident = |name: &str| Expr::Ident(name.into(), span);
+        let string = |s: &str| Expr::Str(s.into(), span);
+        let call = |name: &str, args| Expr::Call(name.into(), args, span);
+        let store = |expr| Stmt::Assign {
+            target: draft.clone(),
+            expr,
+            span,
+        };
+        let ty = TypeExpr::Named("string".into(), span);
+        self.choices.push(crate::Binding {
+            name: draft.clone(),
+            expr: Expr::Typed(
+                Box::new(Expr::None(span)),
+                TypeExpr::Option(Box::new(ty.clone()), span),
+                span,
+            ),
+            span,
+        });
+        let input = ident(Expr::BIND_PARAM);
+        let normalized = call("replaceAll", vec![input.clone(), string(","), string(".")]);
+        self.generated.push(crate::Action {
+            name: edit.clone(),
+            params: vec![crate::Param {
+                name: Expr::BIND_PARAM.into(),
+                ty: Some(ty),
+                span,
+            }],
+            requires: vec![],
+            body: vec![
+                store(Expr::Some(Box::new(input), span)),
+                Stmt::Match {
+                    subject: call("parseNumber", vec![normalized]),
+                    some: (
+                        "@number".into(),
+                        vec![Stmt::Assign {
+                            target: slot.clone(),
+                            expr: ident("@number"),
+                            span,
+                        }],
+                    ),
+                    none: vec![],
+                    span,
+                },
+            ],
+            span,
+        });
+        self.generated.push(crate::Action {
+            name: commit.clone(),
+            params: vec![],
+            requires: vec![],
+            body: vec![store(Expr::None(span))],
+            span,
+        });
+
+        // Take just the separator from the selected locale. Formatting the value
+        // itself would round it and could introduce grouping into editable text.
+        let sample = call(
+            "formatNumber",
+            vec![
+                Expr::Number(1.5, span),
+                string("decimal"),
+                Expr::Number(1., span),
+            ],
+        );
+        let point = call(
+            "slice",
+            vec![sample, Expr::Number(1., span), Expr::Number(2., span)],
+        );
+        let text = call("toString", vec![bind.value.clone()]);
+        bind.name = "value".into();
+        bind.value = Expr::Match {
+            subject: Box::new(ident(&draft)),
+            var: "@text".into(),
+            some: Box::new(ident("@text")),
+            none: Box::new(call("replaceAll", vec![text, string("."), point])),
+            span,
+        };
+        for (event, handler) in [("input", &edit), ("blur", &commit), ("submit", &commit)] {
+            attrs.push(Attr {
+                name: event.into(),
+                value: ident(handler),
+                span,
+                written: true,
+            });
+        }
+        Ok(())
+    }
+
     fn expand(
         &mut self,
         attrs: &mut Vec<Attr>,
@@ -518,6 +641,8 @@ impl Bindings<'_> {
                             self.dialog(attrs, pos, children)?;
                         } else if tag == "list" {
                             self.list_row(&attrs[pos], children)?;
+                        } else if tag == "input" && self.decimal_target(attrs, pos) {
+                            self.decimal(attrs, pos)?;
                         } else {
                             let (prop, event, ty) = control_pair(tag, attrs, span)?;
                             let ty = ty.map(|ty| TypeExpr::Named(ty.into(), span));

@@ -248,7 +248,18 @@ For text that has line breaks of its own, use a `textarea`.
 
 ### Choose the keyboard type
 
-Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. The value stays text, as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+
+To edit a number, bind a text input with `inputmode="decimal"` to a state initialized with a number literal or declared as `number`.
+
+```contract
+component App:
+  state speed = 1.25
+  view:
+    input bind=speed inputmode="decimal" aria-label="Playback speed"
+```
+
+The field keeps `1,` as typed while `speed` holds `1`. Both `1,25` and `1.25` set it to `1.25`. An empty or invalid draft leaves the last number in place. On blur or submit the field shows that number without grouping, with a comma for French and a point for English. As with `formatNumber`, `{}` in `strings/fr.json` is enough to supply French formats. For your own `blur` or `submit` action, use an explicit `value` and `input` handler.
 
 ### Read an amount of money
 

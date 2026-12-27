@@ -401,3 +401,41 @@ fn a_format_in_a_named_zone_follows_the_format_locale() {
         assert_eq!(session.derive(DerivesId(i as u32)), Some(&Value::str(text)));
     }
 }
+
+#[test]
+fn decimal_binding_keeps_the_draft_until_commit() {
+    use exact_core::scene_delta::StringProperty;
+    use exact_plan::EventKind;
+    let plan = compiled(
+        &[("fr", "{}"), ("en", "{}")],
+        r#"component App:
+  state speed = 1.25
+  view:
+    input bind=speed inputmode="decimal" aria-label="Playback speed" testId="speed"
+"#,
+    );
+    for (locale, initial, partial, typed, committed, event) in [
+        ("fr", "1,25", "1,", "2,50", "2,5", EventKind::Blur),
+        ("en", "1.25", "1.", "2.50", "2.5", EventKind::Submit),
+    ] {
+        let mut session = open(&plan, 1, locale, locale);
+        present(&mut session);
+        let field = session.target("speed").unwrap();
+        let check = |s: &Session, text: &str, number| {
+            let row = s.reader().get(field).unwrap();
+            assert_eq!(row.properties.string(StringProperty::Value).unwrap(), text);
+            assert_eq!(s.slot_by_name("speed"), Some(&Value::Number(number)));
+        };
+        check(&session, initial, 1.25);
+        for (draft, speed) in [(partial, 1.), (typed, 2.5), ("", 2.5), ("3x", 2.5)] {
+            session
+                .dispatch(field, EventKind::Input, Some(Value::str(draft)))
+                .unwrap();
+            present(&mut session);
+            check(&session, draft, speed);
+        }
+        session.dispatch(field, event, None).unwrap();
+        present(&mut session);
+        check(&session, committed, 2.5);
+    }
+}
