@@ -427,6 +427,7 @@ fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Empty));
     let font = text::Font {
         row: 22.,
+        edges: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
@@ -448,6 +449,7 @@ fn seeded_opening_size_stops_at_the_first_non_resize() {
             start(
                 text::Font {
                     row: 22.,
+                    edges: 0.,
                     round: true,
                     theme: Some(pango::FontDescription::from_string("Sans 11")),
                 },
@@ -1349,6 +1351,7 @@ fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
     ];
     let font = text::Font {
         row: 22.,
+        edges: 0.,
         round: true,
         theme: None,
     };

@@ -1054,8 +1054,10 @@ async fn session(
         glib::Propagation::Stop
     });
     let context = window.pango_context();
+    let [row, edges] = text::theme_row(options.skip_theme_row);
     let font = text::Font {
-        row: text::theme_row(options.skip_theme_row),
+        row,
+        edges,
         round: context.is_round_glyph_positions(),
         theme: Some(context.font_description().unwrap_or_default()),
     };

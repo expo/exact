@@ -1,4 +1,4 @@
-//! Lines in a GTK window whose text layout measured with the window's own fonts.
+//! Lines and fields in a GTK window whose text layout measured with the window's own fonts.
 use super::*;
 use gtk4::{cairo, gdk};
 
@@ -13,9 +13,10 @@ impl Shown {
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.window.set_default_size(800, 400);
         let context = state.window.pango_context();
-        let row = text::theme_row(false);
+        let [row, edges] = text::theme_row(false);
         let font = text::Font {
             row,
+            edges,
             round: context.is_round_glyph_positions(),
             theme: context.font_description(),
         };
@@ -124,4 +125,23 @@ fn seeded_only_an_authored_ellipsis_takes_the_end_of_a_long_line() {
     assert!((0..dots.len()).all(|at| at % wide < 100 || dots[at] == 0));
     let line = |id| shown.ink(id, own as usize, height);
     assert!(line("near") == line("free"));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_large_field_holds_its_line_and_the_border_of_the_theme() {
+    let field = |size: u32| {
+        format!("      input aria-label=\"Note\" bind=note testId=\"field{size}\" font-size={size} font-family=\"serif\" font-weight=700 width=200\n")
+    };
+    let shown = Shown::open(&[field(12), field(32), field(48)].concat());
+    for size in [12, 32, 48] {
+        let id = format!("field{size}");
+        let entry = shown.widget(&id).downcast::<Entry>().unwrap();
+        let text = entry.delegate().and_downcast::<gtk4::Text>().unwrap();
+        let line = entry.create_pango_layout(Some("jgÅ|")).pixel_size().1;
+        // GTK gives a widget more than its request when it needs more.
+        let bounds = entry.compute_bounds(&shown.state.fixed).unwrap();
+        assert_eq!(bounds.height(), shown.controls[&id].1.h as f32, "{id}");
+        assert!(text.height() >= line, "{id}: {} of {line}", text.height());
+    }
 }

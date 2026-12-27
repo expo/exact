@@ -5,16 +5,23 @@ pub(super) use crate::shaped::*;
 use exact_core_engine::ParagraphFacts;
 use exact_scene::{Role, Text};
 
-pub(super) fn theme_row(skip: bool) -> f32 {
+/// The least height of a control, and what an entry adds above and below its text.
+#[allow(deprecated)]
+pub(super) fn theme_row(skip: bool) -> [f32; 2] {
     // Only text, fields and symbols use the theme's row height.
     if skip {
-        return 0.;
+        return [0.; 2];
     }
     let vertical = gtk4::Orientation::Vertical;
-    Button::with_label("M")
+    let entry = Entry::new();
+    let row = Button::with_label("M")
         .measure(vertical, -1)
         .0
-        .max(Entry::new().measure(vertical, -1).0) as f32
+        .max(entry.measure(vertical, -1).0);
+    let style = entry.style_context();
+    let (border, padding) = (style.border(), style.padding());
+    let edges = border.top() + border.bottom() + padding.top() + padding.bottom();
+    [row, edges.into()].map(|n: i32| n as f32)
 }
 
 pub(super) fn runs(
@@ -96,13 +103,6 @@ pub(super) fn fit(layout: &pango::Layout, c: &Control, width: f32) -> (f32, Para
         .or_else(|| c.runs.first().map(|r| r.face))
         .unwrap_or_default();
     let alignment = c.style.map_or(0, |s| s.alignment);
-    (
-        crate::shaped::fit(layout, &c.meta, (&face, cut), alignment, width),
-        face,
-    )
-}
-
-pub(super) fn draw_caption(
     let cut = match ellipsize(&c.meta, face.clamp) {
         // The title of a control has no `text-overflow` of its own.
         pango::EllipsizeMode::None if c.kind != Kind::Text && !wraps(&c.meta) => {
@@ -110,6 +110,13 @@ pub(super) fn draw_caption(
         }
         cut => cut,
     };
+    (
+        crate::shaped::fit(layout, &c.meta, (&face, cut), alignment, width),
+        face,
+    )
+}
+
+pub(super) fn draw_caption(
     snapshot: &gtk4::Snapshot,
     rect: crate::Rect,
     layout: &pango::Layout,
@@ -149,6 +156,8 @@ pub(super) fn apply(label: &Label, c: &Control) {
     } else {
         gtk4::Overflow::Hidden
     });
+    let width = c.rect.w.max(offered(c.span));
+    label.set_width_request(width);
     label.set_max_width_chars(1);
     label.set_selectable(!c.meta.pointer_ignored);
     // A selectable label can trap Tab even when its focusable flag is off.
@@ -156,8 +165,6 @@ pub(super) fn apply(label: &Label, c: &Control) {
     let alignment = c.style.map_or(0, |s| s.alignment);
     label.set_xalign(crate::font::xalign(alignment, face.rtl == Some(true)));
     if face.balance {
-    let width = c.rect.w.max(offered(c.span));
-    label.set_width_request(width);
         let layout = label.layout().copy();
         layout.set_width(units(width as f32));
         label.set_width_request(balanced(&layout, width));

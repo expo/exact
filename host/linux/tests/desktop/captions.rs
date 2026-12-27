@@ -50,6 +50,7 @@ fn seeded_hidden_text_gives_a_caption_neither_words_nor_style() {
 fn drawn(lines: &[String]) -> Vec<(f32, f32, pango::Layout)> {
     let font = || text::Font {
         row: 22.,
+        edges: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
@@ -136,7 +137,6 @@ fn a_line_cut_in_its_middle_keeps_its_ending() {
     }
 }
 
-#[gtk4::test]
 #[cfg(feature = "wayland-desktop")]
 #[test]
 fn only_an_authored_ellipsis_cuts_a_line_and_the_rest_runs_on() {
@@ -160,6 +160,7 @@ fn only_an_authored_ellipsis_cuts_a_line_and_the_rest_runs_on() {
     assert_eq!((place(false), place(true)), (0., over.round()));
 }
 
+#[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_button_release_in_a_scrolled_window() {
     let source = r#"component App

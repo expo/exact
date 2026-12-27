@@ -29,6 +29,7 @@ fn seeded_an_action_closes_its_window() {
         worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
     let font = text::Font {
         row: 20.,
+        edges: 0.,
         round: true,
         theme: None,
     };
