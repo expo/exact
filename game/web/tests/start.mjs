@@ -151,6 +151,9 @@ export async function authoredShaders(steps, executable) {
     const { PATH, HOME, CARGO_HOME, RUSTUP_HOME } = process.env;
     scaffold({ engine: ENGINE, dir: process.argv[1], state: stateOf(), ...apart, env: { PATH, HOME, CARGO_HOME, RUSTUP_HOME } });
   `, dir], dist);
+  // Only this fixture writes here, so another build cannot keep its deadline alive.
+  const target = join(dir, 'target');
+  await mkdir(target, { recursive: true });
   const source = join(dir, 'src/lib.rs'), original = await readFile(source, 'utf8');
   const game = original.replace('renderer.add(', 'renderer.add(light::Light);\n        renderer.add(');
   assert.notEqual(game, original, 'the shader producer must join the starter');
@@ -203,7 +206,7 @@ mod light {
             assert.match(error.message, /return select.*a && b \|\| c.*\n +\^/);
             return true;
           });
-        `, '--', ...args.slice(2)], dist);
+        `, '--', ...args.slice(2)], dist, target);
         assert.equal(await records.exists() ? await records.text() : null, before);
       }
       await steps.group(`${name} ${expression}`, async () => {
