@@ -52,6 +52,53 @@ fn seeded_live_gtk_keeps_state_on_handoff_and_reconciles_edits_on_recovery() {
 }
 
 #[test]
+fn seeded_live_gtk_text_has_the_fonts_of_the_release_that_it_shows() {
+    let width = crate::desktop::fonts::width;
+    let release = |rest: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("assets/fonts")).unwrap();
+        let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+        fs::write(dir.path().join("assets/fonts/Square.ttf"), font).unwrap();
+        let source = SOURCE.replace(
+            "testId=\"period\"",
+            &format!("testId=\"period\" font-family=\"Square, {rest}\""),
+        );
+        let font = "font \"Square\" = \"assets/fonts/Square.ttf\"\n";
+        package_in(dir.path(), &format!("{font}{source}"), SLOTS).unwrap()
+    };
+    // The list of the `text` has the same number in both releases. The font file is not installed.
+    let list = crate::shaped::stack(9).unwrap();
+    let (old, new) = (width("monospace"), width("serif"));
+    assert_ne!(old, new);
+    let (f, install) = app(api::Provider::Live, release("monospace"));
+    let session = install.launch().unwrap();
+    let content = install.load(&session).unwrap();
+    let (mut owner, mut host) = Owner::start(
+        install,
+        session,
+        content,
+        (540, 480),
+        Box::new(crate::font::Measurer),
+    )
+    .unwrap();
+    assert_eq!(width(&list), old);
+    let start = Instant::now();
+    publish(&f, &owner.install, 1, &release("serif"));
+    owner.painted(1, start).unwrap();
+    owner.healthy(1, start + Duration::from_secs(30)).unwrap();
+    owner.check(&mut host).unwrap();
+    assert!(owner.offer.is_some());
+    assert_eq!(width(&list), old);
+    assert!(owner.adopt(&mut host).unwrap());
+    assert_eq!(width(&list), new);
+    owner.painted(2, start).unwrap();
+    assert!(owner
+        .recover(&mut host, start + Duration::from_secs(2))
+        .unwrap());
+    assert_eq!(width(&list), old);
+}
+
+#[test]
 fn seeded_live_gtk_runs_the_actions_that_shared_components_take() {
     let source = SOURCE
         .replace(

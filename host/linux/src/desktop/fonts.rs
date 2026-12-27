@@ -27,6 +27,12 @@ extern "C" {
     fn FcConfigDestroy(config: *mut c_void);
 }
 
+/// Registers the fonts of the plan that the program opens. Their files are beside the program.
+pub(super) fn load(plan: &Plan) -> Result<(), String> {
+    let app = std::env::current_exe().map_err(|e| e.to_string())?;
+    register(plan, app.parent().unwrap_or(&app))
+}
+
 /// Gives the process the families and the font stacks of `plan`, whose files are below `folder`.
 /// Text falls back to the rest of its stack where a file is missing.
 pub(super) fn register(plan: &Plan, folder: &Path) -> Result<(), String> {
@@ -109,4 +115,18 @@ fn rules(plan: &Plan, folder: &Path) -> String {
     }
     out.push_str("</fontconfig>");
     out
+}
+
+/// The width of "HOME" at 20 px in a font map of its own, as a surface makes one.
+#[cfg(test)]
+pub(super) fn width(family: &str) -> i32 {
+    use gtk4::pango::{self, prelude::FontMapExt};
+    let context = pangocairo::FontMap::new().create_context();
+    let layout = pango::Layout::new(&context);
+    let mut font = pango::FontDescription::new();
+    font.set_family(family);
+    font.set_absolute_size(20. * f64::from(pango::SCALE));
+    layout.set_font_description(Some(&font));
+    layout.set_text("HOME");
+    layout.pixel_size().0
 }

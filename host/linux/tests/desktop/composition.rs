@@ -391,6 +391,13 @@ fn seeded_field_font_size_changes_without_an_edit() {
         let (_, bold, heavy) = drawn(3, 700);
         assert_eq!(bold, Bold);
         assert_eq!(drawn(3, 610).1, Semibold);
+        for (slant, style) in [(1, pango::Style::Italic), (0, pango::Style::Normal)] {
+            c.meta.font_slant = slant;
+            native.apply(c, 0, &mut Default::default());
+            wait_for_editor_frame(&window);
+            let font = editor.pango_context().font_description().unwrap();
+            assert_eq!(font.style(), style, "multiline={multiline}");
+        }
         // The faces have glyphs of different widths.
         assert!(light != wide && light != heavy, "{light} {wide} {heavy}");
         assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));

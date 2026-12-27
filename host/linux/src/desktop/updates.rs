@@ -295,16 +295,23 @@ impl Installation {
         if package::live_target(&self.config.envelope.target) {
             live::verify(session)?;
         }
-        self.mounted(
+        let content = self.mounted(
             &session.open_asset(ASSET).map_err(detail)?,
             session.active_release(),
-        )
+        )?;
+        self.fonts(&content.plan)?;
+        Ok(content)
+    }
+
+    /// Loads the fonts of the release that the window shows. An update brings no font files, so
+    /// they are the installed ones.
+    fn fonts(&self, plan: &exact_plan::Plan) -> Result<(), String> {
+        super::fonts::register(plan, &self.config.embedded_dir)
     }
 
     fn mounted(&self, bytes: &[u8], release: ActiveRelease) -> Result<Content, String> {
         let mut content = self.content(bytes)?;
         content.facts = self.release_facts(release);
-        super::fonts::register(&content.plan, &self.config.embedded_dir)?;
         Ok(content)
     }
 

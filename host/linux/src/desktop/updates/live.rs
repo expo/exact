@@ -325,6 +325,10 @@ impl Handoff<Host> for Owner {
                 ) {
                     return Err(Error::Schema("Changed live GTK state contract"));
                 }
+                // The new view measures its text as it is prepared.
+                self.install
+                    .fonts(&content.plan)
+                    .map_err(|_| Error::Schema("Cannot load the fonts of the GTK release"))?;
                 let next = prepare(current, content.plan, &content.facts)
                     .map_err(|_| Error::Schema("Cannot prepare the replacement GTK view"))?;
                 prepared = Some((content.app, content.facts));
@@ -333,6 +337,7 @@ impl Handoff<Host> for Owner {
         let (retired, pin) = match retired {
             Ok(v) => v,
             Err(Error::StaleRelease | Error::Schema(_)) => {
+                self.install.fonts(host.engine.plan())?;
                 self.show_offer(host, None)?;
                 return Ok(false);
             }
@@ -361,6 +366,7 @@ impl Handoff<Host> for Owner {
         self.app = retired.app;
         self.offer = None;
         self.check_pending = false;
+        self.install.fonts(retired.host.engine.plan())?;
         *host = prepare(host, retired.host.engine.plan().clone(), &self.facts)?;
         self.first = None;
         self.stable = false;

@@ -1,5 +1,6 @@
 //! Lines and fields in a GTK window whose text layout measured with the window's own fonts.
 use super::*;
+use crate::desktop::fonts;
 use gtk4::{cairo, gdk};
 
 /// A window that shows the first frame of these elements in an 800 by 400 column.
@@ -234,21 +235,13 @@ fn seeded_a_declared_font_draws_labels_fields_and_surfaces() {
         std::fs::write(&path, source(name, &elements.replace("Board", name))).unwrap();
         contract::compile_path(&path).unwrap()
     };
-    // A surface makes its own font map in the same process.
-    let surface = |family: &str| {
-        let context = pangocairo::FontMap::new().create_context();
-        let layout = pango::Layout::new(&context);
-        let mut font = pango::FontDescription::new();
-        font.set_family(family);
-        font.set_absolute_size(f64::from(text::units(20.)));
-        layout.set_font_description(Some(&font));
-        layout.set_text("HOME");
-        layout.pixel_size().0
-    };
     let plan = compile("Board");
-    crate::desktop::fonts::register(&plan, folder.path()).unwrap();
+    fonts::register(&plan, folder.path()).unwrap();
     let shown = Shown::plan(plan);
-    assert_eq!((shown.controls["label"].1.w, surface("Board")), (80, 80));
+    assert_eq!(
+        (shown.controls["label"].1.w, fonts::width("Board")),
+        (80, 80)
+    );
     let field = shown.widget("field").downcast::<Entry>().unwrap();
     let drawn = field.delegate().unwrap().downcast::<gtk4::Text>().unwrap();
     let (last, _) = drawn.compute_cursor_extents(4);
@@ -258,9 +251,9 @@ fn seeded_a_declared_font_draws_labels_fields_and_surfaces() {
 
     // The next family of the list draws the text of a missing file.
     let plan = compile("Gone");
-    crate::desktop::fonts::register(&plan, &folder.path().join("elsewhere")).unwrap();
+    fonts::register(&plan, &folder.path().join("elsewhere")).unwrap();
     let shown = Shown::plan(plan);
-    let serif = surface("serif");
-    assert!(serif != surface("monospace") && serif != 80);
+    let serif = fonts::width("serif");
+    assert!(serif != fonts::width("monospace") && serif != 80);
     assert!((shown.controls["label"].1.w - serif).abs() <= 1);
 }

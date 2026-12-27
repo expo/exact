@@ -511,7 +511,7 @@ fn installed_with<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         if verify {
             return Ok(());
         }
-        entry.check(&local.plan)?;
+        entry.admit(&local.plan)?;
         let ready = installed_ready(local, drawing, file.clone(), entry.clone(), dev)?;
         if present(ready, data, scale, painter, hosts)? == Exit::Closed {
             return Ok(());
