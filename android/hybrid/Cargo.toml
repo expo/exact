@@ -165,6 +165,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_scene_colours)',
   'cfg(exact_transforms)',
   'cfg(exact_gradients)',
+  'cfg(exact_background_layers)',
   'cfg(exact_inline_atoms)',
   'cfg(exact_atom_press)',
   'cfg(exact_markdown_labels)',

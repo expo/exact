@@ -47,6 +47,7 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
             &[
                 "manifest's `orientation`",
                 "Standalone UIKit apps and Android turn the window",
+                "A web page asks the browser while it is in full screen",
             ][..],
         ),
     ] {

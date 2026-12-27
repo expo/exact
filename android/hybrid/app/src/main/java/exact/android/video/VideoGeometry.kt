@@ -445,7 +445,7 @@ internal fun computeVideoAncestors(scene: SceneState, videoIds: Set<Int>): HashS
 
 internal fun SceneNode.videoRadius(density: Float): Float {
     // The canvas clips asymmetric corners through the hole it clears.
-    val uniform = abs(radiusTL - radiusTR) < 0.01f &&
+    val uniform = radiiY == null && abs(radiusTL - radiusTR) < 0.01f &&
         abs(radiusTR - radiusBR) < 0.01f &&
         abs(radiusBR - radiusBL) < 0.01f
     return if (uniform) radiusTL * density else 0f

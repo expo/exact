@@ -252,7 +252,7 @@ component App:
 The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
 
 - The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
-- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse; Android draws a circle there, with the horizontal radius.
+- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse.
 - A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
@@ -331,31 +331,15 @@ component App:
     view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
 ```
 
-This app passes `exact check` on the web, iOS and macOS. Each host takes different gradients:
+This app passes `exact check` on the web, iOS, macOS and Android. Each host takes different gradients:
 
-- **iOS and macOS** draw linear and radial layers.
-- **Android** draws one linear gradient. Keep only the `linear-gradient()` layer there. To ship both versions in one app, choose by platform as in the example below.
+- **iOS, macOS and Android** draw linear and radial layers.
 - **The web** also draws `conic-gradient()`, `repeating-linear-gradient()`, stops in `px`, system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
 - **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
 
 On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Write stop positions as percentages or omit them, and use fixed colors or `light-dark()`. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
 Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web, iOS and Android, a built macOS app cannot parse one at run time, and the web also refuses a gradient read from a string state. iOS and Android also refuse a `match` between gradients. Write a condition such as `saved == none` instead.
-
-This app reads the platform from [`exactPage()`](../../@main/modules/BUILTINS.md#read-the-time-the-screen-and-the-page) to draw one gradient on Android and both layers on the web, iOS and macOS:
-
-```contract
-type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  view:
-    column:
-      if page.platform == "android":
-        view height=160 background-image="linear-gradient(45deg, navy, teal)"
-      else:
-        view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
-```
 
 ## Give a platform its own styles
 
@@ -551,7 +535,8 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
-| `::selection`, `::slider-*` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Refused | Refused | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
@@ -873,7 +858,7 @@ component App:
 
 ## Calculated sizes, padding and offsets
 
-On iOS, macOS and Android, `space.xl` defaults to 32 points. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 33 points when `wide` is true. For `gap`, choose between complete lengths that resolve to points. A gap calculation cannot use a changing number, a percentage or a viewport unit.
+`space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. For `gap`, choose between complete lengths that resolve to points. A gap calculation cannot use a changing number, a percentage or a viewport unit.
 
 For sizes and offsets, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
 

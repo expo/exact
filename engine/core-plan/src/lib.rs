@@ -30,6 +30,7 @@ pub use catalog::AdmissionHost;
 pub use catalog::IMAGE_NODES;
 pub mod backdrops;
 pub mod baked;
+pub mod slider_parts;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
     clipboard_writer_required, copy_image_required, deferred_evaluation_order,

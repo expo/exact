@@ -247,6 +247,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !cfg!(exact_background_layers) && link::plan_uses_background_layers(plan) {
+        "Android radial and layered backgrounds require --cfg exact_background_layers"
     } else if !(native && cfg!(exact_field_decorations)) && exact_core_plan::field_decorations(plan)
     {
         "Android decorations require --cfg exact_native --cfg exact_field_decorations"

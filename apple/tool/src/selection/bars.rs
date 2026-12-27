@@ -246,6 +246,26 @@ fn in_bar(plan: &Plan, node: &NodesRow) -> bool {
         .is_some_and(|parent| exact_core_link::select_tab_bars(plan, true, |bar| bar == parent).bar)
 }
 
+/// The scene hides a native bar when its list or a box around it stops displaying.
+pub fn tab_fade(plan: &Plan, navigation: bool, reloadable: bool) -> bool {
+    if !navigation || reloadable {
+        return navigation;
+    }
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let hides = |id| {
+        node_styles(plan, &plan.node(id)).any(|b| {
+            b.is_style(StyleId::Display)
+                && (plan.node(id).arm.is_some() || literal_string(plan, b.expr).is_none())
+                && may_return_word(plan, &b, "none")
+        })
+    };
+    exact_core_link::select_tab_bars(plan, true, |id| {
+        hides(id) || mounts.ancestors(&plan.node(id)).into_iter().any(hides)
+    })
+    .bar
+}
+
 pub fn tab_menus(plan: &Plan) -> bool {
     tabs(plan).any(|(_, node)| menu(plan, &node) && in_bar(plan, &node))
 }

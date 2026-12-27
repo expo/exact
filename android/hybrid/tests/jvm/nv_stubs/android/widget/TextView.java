@@ -21,4 +21,5 @@ public class TextView extends View {
     public int getHighlightColor() { return 0x6633b5e5; }
     public Drawable getTextSelectHandleLeft() { return new Drawable(); }
     public Drawable getTextSelectHandleRight() { return new Drawable(); }
+    public android.content.res.ColorStateList getTextColors() { return new android.content.res.ColorStateList(); }
 }
