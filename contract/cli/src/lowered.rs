@@ -929,7 +929,7 @@ fn compile_loaded_once(
             LoweredPlan::Ordinary(plan) => plan,
             LoweredPlan::Collection(plan, _) => plan.plan(),
         };
-        crate::termination::group(plan, (sites, &sources), path, &app_root, warnings);
+        crate::termination::group(plan, &file, (sites, &sources), path, &app_root, warnings);
     }
     Ok((
         lowered,
