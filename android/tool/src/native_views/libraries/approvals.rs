@@ -45,6 +45,11 @@ fn idle(a: &Attribute) -> bool {
         }
 }
 
+/// How many attributes of this element the build has to understand.
+fn attributes(node: Node) -> usize {
+    node.attributes().filter(|a| !idle(a)).count()
+}
+
 fn location_service(c: &Component) -> bool {
     let types = c.attributes.get("foregroundServiceType");
     c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
@@ -225,7 +230,7 @@ impl Approvals {
                 .first_element_child()
                 .ok_or("Expected a query action.")?;
             if action.tag_name() != "action".into()
-                || node.attributes().len() != 0
+                || attributes(node) != 0
                 || action.next_sibling_element().is_some()
             {
                 return Err("Use one literal action per library query intent.".into());
@@ -462,10 +467,9 @@ fn join(whole: &mut Component, part: Component) {
 fn own_permission(node: Node) -> Option<BundleContribution> {
     let name = node.attribute((ANDROID, "name"))?;
     let level = node.attribute((ANDROID, "protectionLevel"));
-    let count = node.attributes().filter(|a| !idle(a)).count();
     let valid = match node.tag_name().name() {
-        "permission" => level == Some("signature") && count == 2,
-        "uses-permission" => count == 1,
+        "permission" => level == Some("signature") && attributes(node) == 2,
+        "uses-permission" => attributes(node) == 1,
         _ => false,
     };
     let own = name
@@ -691,7 +695,7 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         let value = child.attribute((ANDROID, "value"))?;
         if name != SPECIAL_USE
             || !types.split('|').any(|word| word == "specialUse")
-            || child.attributes().len() != 2
+            || attributes(child) != 2
             || child.first_element_child().is_some()
             || !literal(value)
         {
@@ -746,7 +750,7 @@ fn literal(value: &str) -> bool {
 
 fn filter(node: Node) -> Option<String> {
     let priority = node.attribute((ANDROID, "priority"));
-    if node.attributes().len() != usize::from(priority.is_some()) {
+    if attributes(node) != usize::from(priority.is_some()) {
         return None;
     }
     let mut xml = match priority {
@@ -763,7 +767,7 @@ fn filter(node: Node) -> Option<String> {
         }
         let tag = child.tag_name().name();
         match tag {
-            "action" | "category" if child.attributes().len() == 1 => {
+            "action" | "category" if attributes(child) == 1 => {
                 let name = child.attribute((ANDROID, "name"))?;
                 if !identifier(name)
                     || matches!(
@@ -776,7 +780,7 @@ fn filter(node: Node) -> Option<String> {
                 action |= tag == "action";
                 xml.push_str(&format!(r#"<{tag} android:name="{name}"/>"#));
             }
-            "data" if child.attributes().len() == 2 => {
+            "data" if attributes(child) == 2 => {
                 let scheme = child.attribute((ANDROID, "scheme"))?;
                 let host = child.attribute((ANDROID, "host"))?;
                 if !exact_module_schema::local::valid_scheme(scheme) || !address(host) {

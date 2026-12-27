@@ -2223,8 +2223,9 @@ parts of one service, such as the entries of a component registry. Approve
 one element that holds every part. Your copy of a service can also add
 attributes that its library leaves out, such as `android:foregroundServiceType`,
 and the `<property>` of a [`specialUse` service](#run-an-android-service-from-a-module).
-The app gets them too. It gets metadata and intent filters only if a library
-declares them.
+The app gets them too. A value that a library sets has to match, so you cannot
+add a second type to its `android:foregroundServiceType`. The app gets metadata
+and intent filters only if a library declares them.
 
 A library can write `tools:node="merge"`, which is the default, and
 `tools:ignore` and `tools:targetApi`, which only lint reads. The build refuses

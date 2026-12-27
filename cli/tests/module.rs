@@ -1148,6 +1148,12 @@ fn android_inspection_lists_what_the_apk_records() {
         "",
         "      if page.platform != \"android\":\n        map center=here zoom=3 width=100 height=100",
     );
+    let page = (
+        "",
+        "",
+        "",
+        "      iframe src=\"https://a.example/\" partition=\"persist:a\"",
+    );
     let [alarm, codes, maps, own] = [
         "@exact/notifications",
         "@exact/barcode-scanner",
@@ -1164,6 +1170,7 @@ fn android_inspection_lists_what_the_apk_records() {
             &[codes, maps, alarm, own],
         ),
         (&[push, elsewhere], &[alarm, maps], &[alarm]),
+        (&[push, page], &[alarm], &[alarm, "@exact/webview"]),
     ] {
         let part =
             |of: fn(&(&'static str, &'static str, &'static str, &'static str)) -> &'static str| {
@@ -1231,9 +1238,11 @@ fn android_inspection_lists_what_the_apk_records() {
             .surface
             .entries
             .iter()
-            .map(|e| &e.package_id)
+            .map(|e| e.package_id.as_str())
             .collect();
         listed.dedup();
-        assert_eq!(listed, expected, "{source}");
+        // The library of the web view serves an element, so it has no entry of its own.
+        let entries = expected.iter().filter(|id| **id != "@exact/webview");
+        assert!(listed.iter().eq(entries), "{source}: {listed:?}");
     }
 }

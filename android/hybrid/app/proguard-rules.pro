@@ -169,6 +169,7 @@
 -keep class exact.android.app.GeneratedLocalCalls {
     public <init>();
 }
+-keep class exact.android.LaunchingApplication
 -keep class exact.android.app.GeneratedLaunch {
     public <init>();
 }

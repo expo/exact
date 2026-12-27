@@ -84,7 +84,11 @@ const NATIVE_VIEW_MODULE_CLASS: &str = "exact.android.ExactModule";
 const NATIVE_VIEW_INSTANCE_CLASS: &str = "exact.android.ExactNativeInstance";
 const NATIVE_VIEW_EVENTS_CLASS: &str = "exact.android.ExactNativeEvents";
 const NATIVE_VIEW_CONTAINER_CLASS: &str = "exact.android.ExactNativeContainer";
-const LAUNCH_CLASS: &str = "exact.android.app.GeneratedLaunch";
+/// The calls that start the modules, and the base class of the application that makes them.
+const LAUNCH_CLASSES: [&str; 2] = [
+    "exact.android.app.GeneratedLaunch",
+    "exact.android.LaunchingApplication",
+];
 const NATIVE_VIEW_ENTRY_CLASS: &str = "exact.android.app.GeneratedExactModuleEntry";
 const NATIVE_VIEW_CAPABILITY_SYMBOL: &str =
     "Java_exact_android_ExactNativeViewHost_nativeCapability";
@@ -286,6 +290,21 @@ fn descriptor_entry(
     Ok(())
 }
 
+fn check_launch(dex: &HashSet<String>, release: Option<&local::Release>) -> Result<()> {
+    let launches = release.is_some_and(|release| {
+        release.grants.contains(&GrantSpec::Capability {
+            name: local::LAUNCH.into(),
+        })
+    });
+    reject_if!(LAUNCH_CLASSES.iter().any(|name| dex.contains(*name) != launches) =>
+        "The modules that start with the app disagree with {MODULES}. Rebuild the app.");
+    Ok(())
+}
+
+fn module_release(bytes: &[u8]) -> Result<local::Release> {
+    serde_json::from_slice(bytes).map_err(|e| format!("{MODULES}: {e}"))
+}
+
 pub(crate) fn check_play_providers(stage: &Path, dex: &HashSet<String>) -> Result<()> {
     let mut services = native_views::Services::new();
     let dir = stage.join(native_views::SERVICES);
@@ -311,9 +330,12 @@ pub(crate) fn check_play_providers(stage: &Path, dex: &HashSet<String>) -> Resul
                 .map_err(|_| "Invalid Android component digest")
         })
         .transpose()?;
+    let modules = read(MODULES)?;
+    let release = modules.as_deref().map(module_release).transpose()?;
+    check_launch(dex, release.as_ref())?;
     native_views::check_release_class(
         dex,
-        read(MODULES)?.as_deref(),
+        modules.as_deref(),
         read(INVENTORY)?.as_deref(),
         read(NOTICES)?.map(|data| Sha256::digest(data).into()),
         components,
@@ -1074,10 +1096,9 @@ pub(crate) fn verify_hybrid_with(
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
-    let mut launches = false;
     if let Some(bytes) = modules {
-        let release: local::Release =
-            serde_json::from_slice(bytes).map_err(|e| format!("{MODULES}: {e}"))?;
+        let release = module_release(bytes)?;
+        check_launch(&dex_classes, Some(&release))?;
         let ids = release.implementations.keys().map(String::as_str);
         for entry in &release.surface.entries {
             match entry.symbol_kind.as_str() {
@@ -1096,17 +1117,14 @@ pub(crate) fn verify_hybrid_with(
             reject_if!(expected.as_deref() != Some(bytes) =>
                 "{MODULES} disagrees with current Android provider inputs");
         }
-        launches = release.grants.contains(&GrantSpec::Capability {
-            name: local::LAUNCH.into(),
-        });
         routes = release.protocol_routes;
-    } else if !recorded.is_empty() {
-        bail!("missing {MODULES} for app-owned providers");
-    } else if let Some(app) = options.app_dir.as_deref() {
-        routes = local::protocol_routes(app)?;
+    } else {
+        reject_if!(!recorded.is_empty() => "missing {MODULES} for app-owned providers");
+        check_launch(&dex_classes, None)?;
+        if let Some(app) = options.app_dir.as_deref() {
+            routes = local::protocol_routes(app)?;
+        }
     }
-    reject_if!(dex_classes.contains(LAUNCH_CLASS) != launches =>
-        "The modules that start with the app disagree with {MODULES}. Rebuild the app.");
     let document = protocol::validate(&decoded_plan, &routes)?;
     reject_if!(dex_classes.contains(protocol::DOCUMENT) != document =>
         "Android protocol routes and windows disagree with the document activity in DEX");

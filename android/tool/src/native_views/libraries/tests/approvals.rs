@@ -484,7 +484,10 @@ fn seeded_the_app_approves_why_a_service_has_a_special_use() {
         assert_eq!(merged.matches(&library).count(), 1, "{merged}");
         assert_eq!(merged.matches("sdk.Track").count(), 1, "{merged}");
     }
+    // A type that the library declares cannot get another one beside it.
+    let location = service("location", "");
     for (app, second) in [
+        (&library, &location),
         (&other, &library),
         (&silent, &library),
         // Two libraries that disagree cannot share one approval.
@@ -561,4 +564,21 @@ fn seeded_a_library_can_write_the_merge_that_is_the_default() {
     }
     let mode = r#"<meta-data android:name="sdk.mode" android:value="1" tools:node="merge"/>"#;
     approved(mode, &[("sdk", mode)]).unwrap();
+
+    // The same directives on the parts of a component change nothing either.
+    let viewer = |note: &str| {
+        format!(
+            r#"<service android:name="sdk.Track" android:exported="false" android:foregroundServiceType="specialUse"><property {note} android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Tracks"/></service>
+            <activity android:name="sdk.View" android:exported="true"><intent-filter {note}><action {note} android:name="android.intent.action.VIEW"/><category {note} android:name="android.intent.category.DEFAULT"/><data {note} android:scheme="sdk" android:host="open"/></intent-filter></activity>"#
+        )
+    };
+    let noted = viewer(r#"tools:node="merge" tools:ignore="All" tools:targetApi="34""#);
+    let xml = approved(&viewer(""), &[("sdk", &noted)]).unwrap();
+    assert!(xml.contains(r#"android:scheme="sdk" android:host="open""#));
+    assert!(!xml.contains("tools:"), "{xml}");
+    let replaced = viewer(r#"tools:node="replace""#);
+    let error = approved(&viewer(""), &[("sdk", &replaced)]).unwrap_err();
+    for child in ["property android.app.PROPERTY", "intent-filter"] {
+        assert!(error.contains(child), "{error}");
+    }
 }
