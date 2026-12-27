@@ -100,7 +100,11 @@ pub(crate) fn check_video(
             continue;
         }
         match PropId::from_wire(b.id) {
-            Some(Disablepictureinpicture) if matches!(host, UIKit | AppKit) => continue,
+            Some(Disablepictureinpicture | StartTime | EndTime)
+                if matches!(host, UIKit | AppKit) =>
+            {
+                continue
+            }
             Some(Alpha) if host == AndroidCanvas => continue,
             Some(
                 Poster
@@ -203,6 +207,23 @@ pub fn picture_button(plan: &Plan, named: bool) -> bool {
             && last(PropId::Controls).is_some_and(|b| requests_playback_controls(plan, &b))
             && off != Some(Some(exact_plan::Value::Bool(true)))
             && (!named || off.is_some())
+    })
+}
+
+/// Bindings that select the part of a video to play, including those in inactive arms.
+#[cfg(not(exact_core_product))]
+pub fn video_parts(
+    plan: &Plan,
+) -> impl Iterator<Item = (exact_plan::BindingsId, &'static str)> + '_ {
+    plan.bindings.iter().enumerate().filter_map(|(i, b)| {
+        let key = if b.is_prop(PropId::StartTime) {
+            "prop.startTime"
+        } else if b.is_prop(PropId::EndTime) {
+            "prop.endTime"
+        } else {
+            return None;
+        };
+        Some((exact_plan::BindingsId(i as u32), key))
     })
 }
 

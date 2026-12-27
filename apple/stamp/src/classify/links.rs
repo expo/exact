@@ -89,6 +89,15 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+/// A shared host plays whole files.
+pub fn unlinked_video_part(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let (_, key) = exact_core_plan::native_tables::video_parts(plan).next()?;
+    Some((
+        key,
+        "Remove `startTime` and `endTime` from the video or build a standalone iOS app.",
+    ))
+}
+
 /// A shared host floats no video.
 pub fn unlinked_video_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::native_tables::drives_picture(plan).then_some((

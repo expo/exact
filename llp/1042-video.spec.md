@@ -9,4 +9,6 @@
 
 Android's `MediaPlayer` drops the alpha of VP9 and plays no HEVC with alpha. A `source` with `alpha="stacked"` names an ordinary file for it: the upper half of each frame is the picture, with colours that are not multiplied by their opacity, and the lower half is the mask. One decoded frame holds both, so seeking and speed cannot separate them, and the player keeps its sound and its events. The canvas draws the frame twice at the video's place in the paint order, the second time as a mask, so it needs no OpenGL and works from Android 10. An ordinary video stays a view behind the canvas, whose shape the canvas clears.
 
+On the web and in standalone iOS and macOS apps, `startTime` and `endTime` select a part of a video in seconds. The end is exclusive. A playing video takes a new part at the next boundary unless a seek into it starts it sooner. When the parts touch, the Apple player extends the end of the same item and reports the boundary without seeking. A repeat stays inside the part and sends no `ended` until it gives way to another part or stops at the end. The Apple tests `a_video_plays_one_part_of_its_file_and_then_the_next` read the numbers in decoded frames and count events.
+
 Its public text has not been written. Cite it by number, and do not rely on content it does not yet have.

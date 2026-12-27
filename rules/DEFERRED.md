@@ -548,7 +548,8 @@ than the beta still needs that reason answered.
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
   so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
   Android and a video of a standalone iOS or Mac app, which can float above other apps (picture in
-  picture) (owner waiver 2026-12-23).
+  picture). The owner waiver of 2026-12-23 also covers playing a part of a video with `startTime` and
+  `endTime` on the web and in standalone iOS and macOS apps.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

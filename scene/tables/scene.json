@@ -3265,7 +3265,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls, bit 6 continue in background when audible, bit 7 src is followed by NUL-separated title, artist and album, bit 8 picture in picture is off, bit 9 the lower half of each frame is the mask of the upper half"
+        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls, bit 6 continue in background when audible, bit 7 src is followed by NUL-separated title, artist and album, bit 8 picture in picture is off, bit 9 the lower half of each frame is the mask of the upper half, bit 10 src ends with NUL-separated startTime and endTime in seconds (hexadecimal binary64 bits or empty)"
       }
     },
     {

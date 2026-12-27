@@ -997,6 +997,18 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
+        if matches!(host, "linux" | "windows") {
+            for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
+                let name = key.trim_start_matches("prop.");
+                let hint = format!("Remove `{name}` or use a video on the web, iOS or macOS.");
+                refuse(
+                    format!("The `{host}` host cannot play part of a video. {hint}"),
+                    Some(key.into()),
+                    Some(hint),
+                    [AdmissionSite::Binding(id)].into(),
+                );
+            }
+        }
         if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {
                 refuse(

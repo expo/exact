@@ -285,6 +285,11 @@ fn a_resident_host_refuses_to_move_or_float_a_video_or_report_its_playback() {
             "to receive playback events from a video",
         ),
         (
+            "paused = true",
+            "startTime=2",
+            "Remove `startTime` and `endTime` from the video",
+        ),
+        (
             "exitPictureInPicture()",
             "",
             "to float a video above other apps",
@@ -451,6 +456,10 @@ fn only_audio_products_link_the_audio_row_and_player() {
         "\"note\"",
     );
     let sought = contract::compile("component App\n  action back\n    fastSeek(\"clip\", 3)\n  view\n    column\n      video \"assets/demo.mp4\" id=\"clip\"\n      button \"Back\" press=back\n").unwrap();
+    let part = contract::compile(
+        "component App\n  view\n    video \"assets/demo.mp4\" startTime=2 endTime=3.5\n",
+    )
+    .unwrap();
     let watched = contract::compile("component App\n  state off = true\n  action halted\n    off = true\n  view\n    video \"assets/demo.mp4\" paused=off pause=halted\n").unwrap();
     let mixed = contract::compile("component App\n  view\n    column\n      audio \"assets/song.mp3\"\n      video \"assets/demo.mp4\" controls=true\n").unwrap();
     for (plan, sound, picture, events) in [
@@ -461,6 +470,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         (&measured, true, false, false),
         (&video, false, true, false),
         (&sought, false, true, false),
+        (&part, false, true, false),
         (&watched, false, true, false),
         (&mixed, true, true, false),
     ] {
@@ -489,9 +499,11 @@ fn only_audio_products_link_the_audio_row_and_player() {
         let playback = own.config.playback;
         let drives = playback.video_seek || playback.video_reports;
         let unlinked = core_archive_recipe("out", &archive, None).is_err();
-        assert_eq!(unlinked, sound || drives);
+        let cut = std::ptr::eq(plan, &part);
+        assert_eq!(unlinked, sound || drives || cut);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("'exact_audio'")), sound);
+        assert_eq!(args.iter().any(|a| a.contains("'exact_video_part'")), cut);
         let reports = args.iter().any(|a| a.contains("exact_audio_reports"));
         assert_eq!(reports, events || drives);
         let level = std::ptr::eq(plan, &measured);
@@ -507,6 +519,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
             ("AudioReports", events),
             ("AudioLevel", level),
             ("VideoSeek", playback.video_seek),
+            ("VideoPart", cut),
             ("VideoReports", playback.video_reports),
             ("VideoReportsUIKit", playback.video_reports),
         ] {
