@@ -468,6 +468,40 @@ private fun Reader.recycled() {
 internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle: (DoubleArray?) -> Unit) {
     ranges()
     fun reader(act: Reader.() -> Unit) = Reader(create).act()
+    reader {
+        scene.nodes.getValue(PAGE).apply {
+            kind = KIND_BOX
+            flags = FLAG_SELECTABLE
+            // A scroller or stacking context can paint after the text that follows it.
+            sourceChildren = children
+            children = children.reversedArray()
+        }
+        scene.nodes.getValue(NOTE).flags = 0
+        scene.nodes.getValue(PARAGRAPH).flags = 0
+        hold(140)
+        expect("a word in a group", "note")
+        menuAt()
+        down(170, 130)
+        move(30, 330)
+        expect("a handle just before the next paragraph", "note")
+        move(70, 330)
+        up(70, 330)
+        expect("the handle in the next paragraph", "note\nRead")
+        choose(android.R.id.selectAll)
+        expect("the two paragraphs in reading order", "Copy this note\nRead the guide now")
+        check(highlights(NOTE, false).isNotEmpty() && highlights(PARAGRAPH, false).isNotEmpty())
+        requireHybridEquals(0 to 14, spoken(), "local offsets in the first paragraph")
+        check(ask(AccessibilityNodeInfo.ACTION_COPY))
+        requireHybridEquals("Copy this note\nRead the guide now", copied, "copy across paragraphs")
+        check(set(10, 14) && step(NEXT, WORD))
+        expect("extend by word into the next text", "note\nRead")
+        requireHybridEquals(0 to 4, spoken(PARAGRAPH), "local offsets of the last word")
+        check(ask(COPY, PARAGRAPH))
+        requireHybridEquals("note\nRead", copied, "copy from the second text")
+        scene.nodes.getValue(NOTE).flags = FLAG_FIELD_COMPUTED
+        hold(140)
+        expect("excluded text", null)
+    }
     reader { runs() }
     reader { layered(shaped = false) }
     reader { screenReader() }
