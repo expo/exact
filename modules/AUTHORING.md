@@ -167,7 +167,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
-| [`window-capture`](#capture-one-window) | macOS 15.2+ | `device.window-capture` | None |
+| [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 
 Import the members you use, for example
 `use { requestCamera, camera-preview } from "local/camera"`.
@@ -413,8 +413,10 @@ remove it from the list to hide it. Markers stay above both layers.
 ### Capture one window
 
 Run `exact module install window-capture` and add `device.window-capture` to
-`grants` in `app.json`. Opening the stream shows the Mac's window picker.
-Turning off the resource or leaving the page stops capture.
+`grants` in `app.json`. Opening the stream shows the system picker on a
+Mac or a list of windows on Windows. The person chooses one window. If
+that window closes, capture ends. Turning off the resource or leaving
+the page also stops capture.
 
 ```contract
 use WindowCaptureState, windowCapture from "local/window-capture"
@@ -439,20 +441,29 @@ When capture ends, `reason` is `cancelled`, `window-closed`,
 `stopped`, `invalid-selection`, `failed` or `unsupported`. Another start while
 the picker or capture is open ends with `busy`.
 
-Replace `FrameProbe()` in `macos/Provider.swift` with your own
-`WindowFrameConsumer` in the same module. Its `consume` method runs on a
-serial queue off the main thread. The capture time is a `CMTime`,
-the pixel format is BGRA and `validRect` is in pixels within the texture.
-When the window size stays the same for 100 ms, the stream adjusts the
-texture to match. During a drag, the image can be scaled to fit the
-previous texture. Check each frame's dimensions and read only `validRect`.
+Replace `FrameProbe` with your own `WindowFrameConsumer` in the installed
+module. One worker calls `consume` serially off the UI thread. It lends
+you a read-only BGRA texture. Read only the valid rectangle in pixels.
+The texture follows the window after its size stays the same for 100 ms.
 
-Finish reading the texture before `consume` returns, or call `frame.keep()`
-to keep it without copying the pixels. A session can keep two frames at
-once. When both slots are full, `keep()` returns `nil` immediately. Treat
-the texture and `pixelBuffer` as read-only. Hold the `KeptWindowFrame`
-until the GPU or encoder finishes reading it, even if capture stops or the
-window changes size. Releasing the last reference frees the slot.
+- On macOS, replace `FrameProbe()` in `macos/Provider.swift`. The Metal
+  texture has a `validRect` and a `CMTime` capture time. During a drag
+  the image can scale to fit the previous texture. `frame.keep()` retains
+  the pixel buffer without a copy and returns `nil` when both slots are full.
+- On Windows, replace `FrameProbe::default()` in `rust/session.rs`. See
+  `rust/frame.rs` for the trait. The Direct3D 11 texture has a `valid_rect`
+  and a `capture_time` in 100 ns ticks from the system performance counter.
+  During a drag the image can be clipped. After a second without a frame
+  the stream reports `paused`, even if the picture is simply still. The
+  next frame resumes delivery. Losing the graphics device ends capture
+  with `failed`. To keep a frame, take `mut frame: WindowFrame<'_>` and
+  call `frame.keep()`.
+  The result is `Ok(Some(kept))` after a GPU copy of the valid area,
+  `Ok(None)` when both slots are full or an error if the copy fails.
+
+Finish reading before `consume` returns or hold a `KeptWindowFrame` until
+the GPU or encoder finishes, even across a resize or stop. Each session
+can keep two frames. Releasing a kept frame frees its slot.
 
 ### Move the window and hold its shape
 
@@ -1633,6 +1644,38 @@ the class, and pass it what it needs as arguments.
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
+
+### Leave a module out of one host
+
+Put each use of the module under a condition on
+[`page.platform`](PACKAGES.md#call-a-package-on-some-platforms-only). This
+Android app draws its own field:
+
+```contract
+use item-entry from "local/item-entry"
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state code = ""
+  action enter(value: string):
+    code = value
+  view:
+    column:
+      if page.platform != "android":
+        item-entry(prompt="Enter item code", entered=enter, width="100%", height=44)
+      else:
+        input(value=code, input=enter, aria-label="Item code")
+```
+
+The module needs no `android/` provider, and the Android build has none of its
+libraries, permissions or manifest entries. `exact module inspect android`
+lists what the build selects. A use that Android can reach still needs the
+provider, and `exact check android` refuses the app without it.
+
+To put a module in the binary before the app uses it, so that a later update
+can, add `"link": ["local/item-entry"]` to `app.json`. Every host then links the
+module, whatever the conditions say, and needs its provider.
 
 ### Write a provider in Rust
 
@@ -3074,7 +3117,7 @@ If a widget draws text, add the distance from its top to the baseline of its
 first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
 Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
 macOS. A row with `align-items="baseline"` then lines that text up with the text
-beside the widget. [The recipe](../contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+beside the widget. [The recipe](https://github.com/expo/exact/blob/main/contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
 shows how to measure it.
 
 - The baseline must lie between 0 and the height. Otherwise the call throws an
@@ -4418,6 +4461,25 @@ modal GTK dialog, `WriteText` for `clipboard.write` or `RequestCamera` for
 granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
+
+### Cover the page with a transparent Android view
+
+Android draws a native view behind the page and clears the page above it,
+so text and images under the view's transparent parts disappear. For a
+view above the whole page, such as confetti or a splash that opens to show
+the page, mark the instance with `ExactNativeInstance.WindowOverlay`:
+
+```kotlin
+class Confetti(context: Context, events: ExactNativeEvents) :
+    ExactNativeInstance(events), ExactNativeInstance.WindowOverlay {
+    override val view = ConfettiView(context)
+    override fun setProps(props: Map<String, String>) {}
+}
+```
+
+Put the view last on the page. It also draws above text fields, videos and
+anything that comes after it. A `dialog` or sheet has its own window and
+stays above it. Add `pointer-events="none"` so that taps reach the page.
 
 ### Bring a call transport to iOS
 

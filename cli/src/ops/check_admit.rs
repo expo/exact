@@ -174,6 +174,16 @@ fn picture_in_picture(key: &str) -> bool {
 /// iOS and macOS also shrink a text that wraps, and say so themselves.
 const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
+const GRID_REPAIR: &str = r#"Write one literal track list, which can fit its columns to the width: `repeat(auto-fill, minmax(160px, 1fr))`. For other tracks in a wide window, put a grid for each width under an `if` that reads `exactViewport()`, not in `@media`. A `state` of type `bool` can choose between two literals, as in `(open ? "1fr 1fr" : "1fr")`, in an app that sets no `grid-column` or `grid-row`."#;
+
+/// The style attributes that a refusal is about. Its key names an inner feature.
+fn authored_styles(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<BTreeSet<String>> {
+    use exact_core_plan::BindingKey;
+    let name = |id: StyleId| format!("`{}`", id.name().replace('_', "-"));
+    let styles = sites.iter().map(|site| site.binding(plan)?.style_id());
+    styles.map(|id| id.map(name)).collect()
+}
+
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
@@ -202,6 +212,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
+        _ if key.ends_with(exact_core_link::COMPUTED) => "Write a literal value here, or put an element for each value under an `if`.",
         "style-binding.control-inheritance" => "Give this control a fixed `appearance`.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         exact_core_plan::presentation::CANCEL_PRESS => "Omit `cancel-press`. A drag on this host cancels the press after a few pixels.",
@@ -478,8 +489,22 @@ pub(super) fn push_admission_missing(
         {
             (refusal, None)
         } else {
-            let hint = guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from));
-            let mut msg = format!("{host} host does not admit `{key}` ({uses})");
+            let computed = key.ends_with(exact_core_link::COMPUTED);
+            let styles = sites.and_then(|ids| authored_styles(ctx.plan, ids));
+            let styles = styles.filter(|_| computed || key.contains("style."));
+            let names = Vec::from_iter(styles.into_iter().flatten()).join(", ");
+            let hint = if computed && names.contains("grid-template") {
+                Some(GRID_REPAIR.into())
+            } else {
+                guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from))
+            };
+            let what = match names.as_str() {
+                "" => format!("`{key}` ({uses})"),
+                _ if computed => format!("a computed {names} (`{key}`, {uses})"),
+                _ if key.starts_with("value.") => format!("this value of {names} (`{key}`, {uses})"),
+                _ => format!("{names} (`{key}`, {uses})"),
+            };
+            let mut msg = format!("{host} host does not admit {what}");
             if let Some(h) = &hint {
                 msg.push_str("; fix: ");
                 msg.push_str(h);
