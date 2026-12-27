@@ -1091,6 +1091,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         {
                             true
                         }
+                        // A dialog that goes away in this turn has closed.
+                        ("close" | "hidePopover", [id, ..])
+                            if id.as_str().is_some_and(|id| turn.unmounts(id)) =>
+                        {
+                            true
+                        }
                         ("showModal" | "close", [id, ..]) => ok(id, Modal),
                         ("showPopover", [id, Value::Option(None)]) | ("hidePopover", [id]) => {
                             ok(id, Popover)
