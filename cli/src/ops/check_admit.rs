@@ -254,13 +254,14 @@ fn audio_repair(plan: &Plan) -> Option<String> {
     let audios = plan.nodes.iter().filter(|node| is_audio(plan, node));
     let bindings = audios.flat_map(|node| node.bindings.iter());
     let names = bindings.map(|id| plan.binding(id)).filter_map(|b| {
-        let timed = [PropId::CurrentTime, PropId::StartTime, PropId::EndTime];
+        let timed = [PropId::StartTime, PropId::EndTime];
         let refused = timed.iter().any(|&id| b.is_prop(id)) || !audio_takes(plan, &b);
         let name = PropId::from_wire(b.id).filter(|_| refused)?.name();
         Some(format!("`{name}`"))
     });
     let names = Vec::from_iter(names.collect::<BTreeSet<_>>()).join(", ");
-    (!names.is_empty()).then(|| format!("Remove {names} from the audio. Android has no such player setting. To move the sound, use `fastSeek`."))
+    (!names.is_empty())
+        .then(|| format!("Remove {names} from the audio. Android has no such player setting."))
 }
 
 fn omit_call(host: &str) -> String {
