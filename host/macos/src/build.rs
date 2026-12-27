@@ -324,6 +324,10 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             !s.archive_plan.event_streams.is_empty(),
             exact_apple_tool::build::streams::SOURCE,
         ),
+        (
+            exact_apple_tool::build::streams::sockets(&s.archive_plan.event_streams),
+            exact_apple_tool::build::streams::SOCKET_SOURCE,
+        ),
     ] {
         if enabled {
             sources.push(ws.join(path));
@@ -729,7 +733,7 @@ fn admit_manifest(
 ) -> Result<(contract::Manifest, String), String> {
     let manifest = contract::Manifest::read(app_dir)?;
     manifest.admit_data_actor(standalone, !release)?;
-    let streams = manifest.native_streams(plan, standalone)?;
+    let streams = manifest.native_streams(plan, standalone, !release)?;
     Ok((manifest, streams))
 }
 
