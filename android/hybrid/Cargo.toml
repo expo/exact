@@ -56,6 +56,9 @@ exact-schema = { path = "../../kernel/schema" }
 [target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
 exact-stdlib = { path = "../../engine/stdlib" }
 
+[target.'cfg(exact_inline_atoms)'.dependencies]
+exact-markdown = { path = "../../markdown" }
+
 [target.'cfg(exact_canvas_images)'.dependencies]
 exact-svg-parse = { path = "../../svg-parse" }
 

@@ -18,7 +18,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
-        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or on the web a list of file types"),
+        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on macOS and the web"),
         PropId::TextReservation => Some(r#"a list of strings, as in ["Hide", "Reveal character"]"#),
         PropId::DropReject => Some("a list of local item ids excluded by dropAccept"),
         PropId::NavigationDetent => Some("space-separated large, medium, finite positive point heights, or percentages of the sheet's maximum height above 0% and at most 100%; fit-content alone or as fit-content large; otherwise ascending, point heights and percentages (or medium) not mixed, large last"),
@@ -71,7 +71,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The `id` of a `dl` in the same component, or several, whose terms and descriptions VoiceOver offers on this element under More Content on iOS and macOS. On a box with `role=\"group\" a11y-merge=true` the list can stand inside the box and stays out of its name. In a browser the attribute points at the list. Android, Linux and Windows refuse it.",
         ),
         "list" => Some(
-            "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web, Linux and Windows mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. Linux and Windows show no marks while two would be closer than 8 px, and the browser decides for itself. On the web and iOS, text and search fields offer suggestions while a person types and accept other text too. On iOS, each row shows the option text with its `title` beneath it. Choosing a row enters its `value`. The browser's picker of a date, time, `datetime-local` or colour field offers them as well. The other targets refuse `list`.",
+            "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web, Linux and Windows mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. Linux and Windows show no marks while two would be closer than 8 px, and the browser decides for itself. On the web, iOS and macOS, text and search fields offer suggestions while a person types and accept other text too. On iOS and macOS, each row shows the option text with its `title` beneath it. Choosing a row enters its `value`. The browser's picker of a date, time, `datetime-local` or colour field offers them as well. The other targets refuse `list`.",
         ),
         "-exact-enabled-min" | "-exact-enabled-max" => Some(
             "The lowest or highest value a person can select on an iOS or macOS slider. The track still spans `min` to `max`.",
