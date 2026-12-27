@@ -48,6 +48,7 @@ final class MovingPanelTest {
                 "the ripple left the panel that cuts its button: " + layer.getClipBounds());
         test.owner(ACTION_CANCEL, 300);
         test.owner(ACTION_DOWN, 300);
+        frame();
         test.expect(layer.getTranslationX() == 0 && layer.getClipBounds() == null, "the next ripple began at the last one's place");
     }
 
