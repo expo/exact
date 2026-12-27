@@ -2,7 +2,7 @@ const origins = new Set(document.querySelector('script[data-preview-origins]').d
 const frames = new Map();
 const selector = 'exact-preview[data-exact-preview]';
 
-/*preview.local{*/// `local_document` in `preview.rs` says what this repairs.
+/*preview.document{*/// `local_document` in `preview.rs` says what this repairs.
 function previewURL(source) {
   const [, base64, body] = /^data:text\/html(?:;charset=utf-8)?(;base64)?,([^]*)$/i.exec(source) ?? [];
   if (body === undefined) {
@@ -17,7 +17,7 @@ function previewURL(source) {
     '<meta name="responsive-embedded-sizing" content="allow-origins=*">' + html.slice(doctype?.length ?? 0)).replace(/[%#\t\n\r]/g, encodeURIComponent));
 }
 
-/*}else{*//*}preview.local*/function unmount(host) {
+/*}else{*//*}preview.document*/function unmount(host) {
   const frame = frames.get(host);
   if (!frame) return;
   frames.delete(host);
@@ -27,7 +27,7 @@ function previewURL(source) {
 
 function update(host) {
   let source;
-  try { source = /*preview.local{*/previewURL/*}else{*/new URL/*}preview.local*/(host.getAttribute('src')); } catch {}
+  try { source = /*preview.document{*/previewURL/*}else{*/new URL/*}preview.document*/(host.getAttribute('src')); } catch {}
   const sandbox = host.getAttribute('sandbox');
   const tokens = sandbox?.trim().split(/\s+/).filter(Boolean);
   const valid = tokens?.every(t => ['allow-scripts','allow-forms','allow-same-origin'].includes(t));
@@ -35,8 +35,8 @@ function update(host) {
   // CSP can upgrade an HTTP source to HTTPS. Use HTTP previews with an HTTP editor.
   const sharedOrigin = source?.origin === location.origin ||
     (source?.protocol === 'http:' && location.protocol !== 'http:');
-  if (!source || source.username || source.password || /*preview.local{*/!(source.protocol === 'data:' ?
-      !tokens?.length && (origins.has('data:') || host.dataset.exactPreview === 'data:') : origins.has(source.origin))/*}else{*/!origins.has(source.origin)/*}preview.local*/ ||
+  if (!source || source.username || source.password || /*preview.document{*/!(source.protocol === 'data:' ?
+      !tokens?.length && (origins.has('data:') || host.dataset.exactPreview === 'data:') : origins.has(source.origin))/*}else{*/!origins.has(source.origin)/*}preview.document*/ ||
       !valid || (isolated && sharedOrigin)) {
     unmount(host);
     return;

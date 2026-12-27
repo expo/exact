@@ -409,7 +409,7 @@ impl Previews {
             let source = include_str!("preview.js");
             let module = crate::routes::select_template(source, "preview.keep", self.messages);
             let local = self.local_literal || self.local_binding;
-            let module = crate::routes::select_template(&module, "preview.local", local)
+            let module = crate::routes::select_template(&module, "preview.document", local)
                 .replace("/*preview.part*/", part)
                 .replace("/*preview.warn*/", if development { DROPPED } else { "" })
                 .into_bytes();

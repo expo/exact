@@ -608,7 +608,7 @@ test('a local document shows whole, takes its height and stays in the frames tha
   let browser, preview, reader, site;
   const publish = (name, body, policy) => {
     site = resolve(app, name);
-    writeFileSync(resolve(app,'app.json'), JSON.stringify({name:'Reader', app:{id:'dev.exact.local',name:'Reader'},
+    writeFileSync(resolve(app,'app.json'), JSON.stringify({name:'Reader', app:{id:'dev.exact.reader',name:'Reader'},
       ...(policy && {web_previews:policy})}));
     writeFileSync(resolve(app,'app.contract'), body);
     const result = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',site,'--json'], {cwd:root});
