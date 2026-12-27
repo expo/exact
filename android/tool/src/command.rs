@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode>, exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>], exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>], exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
 fn command(args: Vec<OsString>) -> Result<()> {
     match args.as_slice() {
@@ -85,7 +85,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
             print!("{}", exact_js_ibex::links::for_module(&ibc));
         }
-        [command, file] if command == "ibex-features" => {
+        [command, file, app @ ..] if command == "ibex-features" && app.len() <= 1 => {
             let ibc = std::fs::read(file)
                 .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
             let requests = exact_js_ibex::fetch_grants(&ibc).map_err(|e| e.to_string())?;
@@ -95,6 +95,23 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let grants = |line: &str| requests.iter().any(|granted| granted.starts_with(line));
             println!("app_upload={}", u8::from(grants("fs.read ")));
             println!("app_download={}", u8::from(grants("fs.write ")));
+            let kept = exact_js_ibex::secret_grants(&ibc).map_err(|e| e.to_string())?;
+            // The Keystore store applies no presence policy yet (LLP 1172.009.000 D5). The
+            // Contract build refuses one in `app.ts`; this holds a precompiled module to it too.
+            if let Some((name, policy)) = kept.iter().find_map(|line| {
+                let mut words = line.split_whitespace().skip(1);
+                Some((words.next()?, words.next()?))
+            }) {
+                return Err(format!(
+                    "android cannot apply the `{policy}` policy of `{name}` yet. Remove the \
+                     policy from its `secret.keep` grant."
+                ));
+            }
+            if let Some(app) = app.first().filter(|_| !kept.is_empty()) {
+                let manifest = contract::Manifest::read(Path::new(app))?;
+                host::check_secret_owner(Some(&manifest.json))?;
+            }
+            println!("app_secrets={}", u8::from(!kept.is_empty()));
         }
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;

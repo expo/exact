@@ -26,14 +26,14 @@ private class Look(val x: Float, val y: Float, val width: Float, val height: Flo
     /** The same element on a page that the preview of Back has scaled and moved. */
     fun on(page: FloatArray): Look {
         val (scale, dx, dy) = page
-        return Look(x * scale + dx, y * scale + dy, width * scale, height * scale, FloatArray(4) { radii[it] * scale }, background)
+        return Look(x * scale + dx, y * scale + dy, width * scale, height * scale, FloatArray(8) { radii[it] * scale }, background)
     }
 
     fun toward(to: Look, part: Float): Look {
         fun mix(from: Float, to: Float) = from + (to - from) * part
         return Look(
             mix(x, to.x), mix(y, to.y), mix(width, to.width), mix(height, to.height),
-            FloatArray(4) { mix(radii[it], to.radii[it]) }, mix(background, to.background, part),
+            FloatArray(8) { mix(radii[it], to.radii[it]) }, mix(background, to.background, part),
         )
     }
 }
@@ -281,7 +281,7 @@ internal class SharedElements {
             canvas.scale(scale, scale)
             try {
                 node.layoutSample = doubleArrayOf(node.shownX.toDouble(), node.shownY.toDouble(), node.width.toDouble(), height.toDouble())
-                node.wear(FloatArray(4) { shown.radii[it] / scale }, shown.background)
+                node.wear(FloatArray(8) { shown.radii[it] / scale }, shown.background)
                 body(node, node.width * density, height * density)
             } finally {
                 node.layoutSample = sample
@@ -359,7 +359,7 @@ private fun raise(scene: SceneState, canvasView: ExactCanvasView): FlightLayer? 
     }
 }
 
-private fun SceneNode.radii() = floatArrayOf(radiusTL, radiusTR, radiusBR, radiusBL)
+private fun SceneNode.radii() = radii(FloatArray(8))
 
 /** The element as it is laid out, with the middle of its leading edge where the other one had it. */
 private fun SceneNode.leadingAt(other: Look): Look {
@@ -369,9 +369,11 @@ private fun SceneNode.leadingAt(other: Look): Look {
 
 private fun SceneNode.wear(radii: FloatArray, background: Int) {
     radiusTL = radii[0]
-    radiusTR = radii[1]
-    radiusBR = radii[2]
-    radiusBL = radii[3]
+    radiusTR = radii[2]
+    radiusBR = radii[4]
+    radiusBL = radii[6]
+    val down = FloatArray(4) { radii[2 * it + 1] }
+    radiiY = down.takeIf { (0..3).any { i -> down[i] != radii[2 * i] } }
     bgColor = background
 }
 
@@ -384,7 +386,7 @@ private fun Flight.look(node: SceneNode, x: Float = 0f, y: Float = 0f): Look {
     val way = end[side] - start[side]
     val part = if (way == 0f) 1f else ((shown[side] - start[side]) / way).coerceIn(0f, 1f)
     val radii = node.radii()
-    for (i in 0..3) radii[i] = from.radii[i] + (radii[i] - from.radii[i]) * part
+    for (i in radii.indices) radii[i] = from.radii[i] + (radii[i] - from.radii[i]) * part
     return Look(x, y, shown[2], shown[3], radii, mix(from.background, node.bgColor, part))
 }
 

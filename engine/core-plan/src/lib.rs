@@ -30,6 +30,7 @@ pub use catalog::AdmissionHost;
 pub use catalog::IMAGE_NODES;
 pub mod backdrops;
 pub mod baked;
+pub mod slider_parts;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
     clipboard_writer_required, copy_image_required, deferred_evaluation_order,
@@ -196,9 +197,9 @@ pub use sites::{
     keyboard_dismissal, mount_parents, names_shortcut, needs_clips, needs_date_picker,
     needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
     own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look, pressed_row,
-    pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags, shrinks_one_line,
-    sizing_titles, snap_changes, text_fields, unkept_date_step, uses_display_corner,
-    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags, shrinking_titles,
+    shrinks_one_line, sizing_titles, snap_changes, text_fields, unkept_date_step,
+    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -574,11 +575,34 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
-/// Whether a range, or another field, names suggestions with `list`.
-pub fn suggests(plan: &Plan, range: bool) -> bool {
+/// The control that presents a datalist.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SuggestionKind {
+    Range,
+    Text,
+    Picker,
+}
+
+pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
+    use crate::vocab::PropId;
     plan.nodes.iter().any(|n| {
-        range_input(plan, &n) == range
-            && (n.bindings.iter()).any(|id| plan.binding(id).is_prop(crate::vocab::PropId::List))
+        if !n
+            .bindings
+            .iter()
+            .any(|id| plan.binding(id).is_prop(PropId::List))
+        {
+            return false;
+        }
+        let presenter = if range_input(plan, &n) {
+            SuggestionKind::Range
+        } else if n.node_type == exact_schema::NodeType::Control as u8
+            || literal_text(plan, &n, PropId::Type).is_some_and(|v| v.eq_ignore_ascii_case("color"))
+        {
+            SuggestionKind::Picker
+        } else {
+            SuggestionKind::Text
+        };
+        presenter == kind
     })
 }
 

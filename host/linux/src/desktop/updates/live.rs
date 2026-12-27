@@ -98,6 +98,7 @@ struct Owner<A = api::App, H = Host> {
     check_pending: bool,
     first: Option<(u64, Instant)>,
     stable: bool,
+    fonts: fonts::Live,
 }
 
 fn set_facts(host: &mut Host, facts: &DeliveryFacts) -> Result<(), String> {
@@ -170,6 +171,7 @@ impl Owner {
 impl<A, H> Owner<A, H> {
     fn new(install: Installation, session: HostSession, app: A, facts: DeliveryFacts) -> Self {
         Self {
+            fonts: fonts::Live::new(&install.config.embedded_dir, None),
             install,
             session,
             app,
@@ -325,6 +327,10 @@ impl Handoff<Host> for Owner {
                 ) {
                     return Err(Error::Schema("Changed live GTK state contract"));
                 }
+                // The new view measures its text as it is prepared.
+                self.fonts
+                    .show(&content.plan)
+                    .map_err(|_| Error::Schema("Cannot load the fonts of the GTK release"))?;
                 let next = prepare(current, content.plan, &content.facts)
                     .map_err(|_| Error::Schema("Cannot prepare the replacement GTK view"))?;
                 prepared = Some((content.app, content.facts));
@@ -333,6 +339,7 @@ impl Handoff<Host> for Owner {
         let (retired, pin) = match retired {
             Ok(v) => v,
             Err(Error::StaleRelease | Error::Schema(_)) => {
+                self.fonts.show(host.engine.plan())?;
                 self.show_offer(host, None)?;
                 return Ok(false);
             }
@@ -361,6 +368,7 @@ impl Handoff<Host> for Owner {
         self.app = retired.app;
         self.offer = None;
         self.check_pending = false;
+        self.fonts.show(retired.host.engine.plan())?;
         *host = prepare(host, retired.host.engine.plan().clone(), &self.facts)?;
         self.first = None;
         self.stable = false;
@@ -535,7 +543,15 @@ impl Installation {
                     Some(session) => session,
                     None => self.launch()?,
                 };
-                let mut content = health::started(self.load(&session), &mut session)?;
+                // The window opens before the release is known, so its fonts follow here. An update
+                // brings no font files, so they are the installed ones.
+                let window = Some(channels.frames.clone());
+                let mut fonts = fonts::Live::new(&self.config.embedded_dir, window);
+                let content = self.load(&session).and_then(|content| {
+                    fonts.show(&content.plan)?;
+                    Ok(content)
+                });
+                let mut content = health::started(content, &mut session)?;
                 let routed = content.plan.router.is_some();
                 let catalogue = std::mem::take(&mut content.catalogue);
                 let images = content.app.images.clone();
@@ -544,6 +560,7 @@ impl Installation {
                     .unwrap_or_else(|| font.measurer());
                 let (mut owner, host) =
                     Owner::start(self, session, content, size, Box::new(measure))?;
+                owner.fonts = fonts;
                 let mut boundary = Boundary {
                     #[cfg(feature = "signed-network")]
                     notify: owner.install.online.then(|| channels.input.clone()),

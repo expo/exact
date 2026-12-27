@@ -20,6 +20,8 @@ mod backdrops;
 #[cfg(any(exact_native, exact_engine_development))]
 mod bar;
 mod border;
+#[cfg(all(exact_native, exact_android_slider))]
+mod slider_parts;
 pub use border::inset_rgba;
 mod carried;
 #[cfg(not(exact_core_no_std))]

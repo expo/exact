@@ -298,9 +298,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
-        // Only the Apple hosts paint a radial gradient or a second layer.
+        // Only the Apple and Android hosts paint a radial gradient or a second layer.
         if paint::LAYERS
-            && !apple
+            && !(apple || host == AdmissionHost::AndroidCanvas)
             && b.is_style(StyleId::BackgroundImage)
             && styles.is_some_and(|s| paint::paints_layers(p, &b, s.parse))
         {
@@ -1073,9 +1073,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let refused = match b.style_id() {
                 Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) if apple => {
+                Some(StyleId::Fit) if apple || host == AdmissionHost::Gtk => {
                     let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
                     !sites::shrinks_lines(p, node_id, &b, runs)
+                        && !(apple && sites::shrinks_title(p, node_id))
                 }
                 #[cfg(exact_text_fit)]
                 Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
@@ -1281,19 +1282,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // The web and Android play every cue. A portable engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     {
-        use presentation::{swipe_cue, swipe_haptic, SWIPE_HAPTIC};
-        use AdmissionHost::{AppKit, Gtk, UIKit};
-        let refused: Option<fn(&str) -> bool> = match host {
-            UIKit => Some(swipe_haptic),
-            // A swipe plays no cue here, which is what `haptic=none` asks for.
-            AppKit | Gtk => Some(swipe_cue),
-            _ => None,
-        };
-        if let Some(has) = refused {
-            presentation::gesture_option_sites(p, has, |at| {
+        use presentation::{swipe_cue, SWIPE_HAPTIC};
+        if host == AdmissionHost::Gtk {
+            presentation::gesture_option_sites(p, swipe_cue, |at| {
                 if let Some(at) = at {
                     site(at, SWIPE_HAPTIC);
                 }

@@ -225,6 +225,7 @@ internal class RustProvider : exact.android.app.RustModule(\"{slug}\") {{
         let mut entry = ENTRY.replace("ModuleClass", &native_class(&slug, "RustProvider"));
         let mut sources = vec![
             ("api.rs", &*self.api),
+            ("later.rs", build::LATER),
             ("module.rs", build::MODULE),
             ("native.rs", NATIVE),
         ];

@@ -16,6 +16,7 @@ void exact_gesture_set_still(void *, bool);\n\
 void exact_gesture_session_free(void *);\n\
 typedef struct { uint32_t primary; bool photo; bool pressOnly; bool handoff; double minimum; } ExactGestureRegistration;\n\
 ExactGestureRegistration exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
+bool exact_gesture_retune(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t);\n\
 uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\
 bool exact_gesture_node_failed(void *, uint64_t);\n\
 uint32_t exact_gesture_step_pointer(void *, uint32_t, uint32_t, double, double, double, double, double, const uint64_t *, size_t);\n\
@@ -39,6 +40,11 @@ void exact_gesture_reorder_companions(void *, void *, ExactReorderOffsetEmit);\n
 uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, ExactReorderTargetEmit);\n\
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
 
+pub(in crate::build) fn needs_gesture_cues(plan: &exact_plan::Plan) -> bool {
+    exact_apple_stamp::gesture::needs_reorder(plan)
+        || exact_core_plan::presentation::gesture_cues(plan)
+}
+
 impl super::SwiftHooks {
     pub(in crate::build) fn select_gestures(
         &mut self,
@@ -50,6 +56,8 @@ impl super::SwiftHooks {
         self.gestures = template || super::needs_gesture_bridge(plan);
         self.gesture_commits = template || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();
+        self.gesture_cues = template || needs_gesture_cues(plan);
+        self.swipe_haptics = template || exact_core_plan::presentation::changes_swipe_cues(plan);
         self.percent_knees = template || exact_core_plan::presentation::percent_knees(plan);
         // A resident UIKit host can admit its first pan after linking the text seed.
         self.layout_pan = if template || resident.is_some_and(|recipe| !recipe.kind.draws()) {
@@ -124,6 +132,11 @@ pub(super) fn emit_face(out: &mut String, transform: bool) {
 pub(super) fn emit_host_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     return_if!(!hooks.gestures);
     swift_sources! { out;
+        hooks.gesture_cues => [r#"@MainActor func playGestureHaptic(_ kind: UInt32, in view: SessionView) {
+  if let cue = HapticCue(gesture: kind) { HapticFeedback.forSession(view).play(cue, in: view) }
+}
+"#] else "@inline(__always) func playGestureHaptic(_: UInt32, in _: SessionView) {}\n";
+        hooks.swipe_haptics => ["let changesSwipeCues = true\n"] else "let changesSwipeCues = false\n";
         hooks.tap_positions => [r#"@MainActor func tapPositions(_ owner: ExactGestureBridge, _ touch: UITouch) -> [UInt64] {
   var rows: [UInt64] = []
   owner.forEachBridge { bridge in

@@ -847,3 +847,65 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
     ];
     check_seeded(LIST_PLACE_PROBE_SWIFT, "LIST_PLACE", &seeds);
 }
+
+#[test]
+fn the_bar_fades_with_the_pages() {
+    let probe = concat!(
+        include_str!("../../../tabs/TabFade.swift"),
+        include_str!("TabFadeProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "TAB_FADE",
+        &[
+            (
+                "no-copy",
+                "fade && hidden ?",
+                "false ?",
+                "missing bar snapshot",
+            ),
+            (
+                "instant",
+                "holder.alpha = 0",
+                "holder.alpha = 1",
+                "bar appeared at once",
+            ),
+            (
+                "guard",
+                "if !deferred {",
+                "if wasHidden != hidden && !deferred {",
+                "Back ignored the guard",
+            ),
+            (
+                "early-pop",
+                "return pending != nil",
+                "return false",
+                "staged pop revealed the bar early",
+            ),
+            (
+                "cancel",
+                "if cancelled { self.setTabBarHidden",
+                "if false { self.setTabBarHidden",
+                "cancelled swipe kept the preview",
+            ),
+            (
+                "motion",
+                "animated && !reduceMotion",
+                "animated",
+                "Reduce Motion copied the bar",
+            ),
+            (
+                "shared-mask",
+                "outside.fillRule = .evenOdd",
+                "outside.fillRule = .nonZero",
+                "column mask did not isolate the tabs",
+            ),
+            (
+                "misses-back",
+                "hidden = previous",
+                "_ = previous",
+                "bar appeared at once",
+            ),
+        ],
+    );
+}

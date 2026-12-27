@@ -5,6 +5,9 @@ use exact_scene::flag;
 #[path = "../compile/child_order.rs"]
 mod child_order;
 
+#[cfg(all(exact_native, exact_android_keyframes))]
+#[path = "session/keyframes.rs"]
+mod keyframes;
 #[path = "session/route_results.rs"]
 mod route_results;
 #[cfg(all(exact_native, exact_geometry_observers))]
@@ -701,6 +704,35 @@ fn sibling_paint_order_changes_without_reordering_accessibility() {
                 step as u64 + 1
             ));
         }
+    }
+}
+
+#[test]
+fn both_radii_of_a_corner_reach_the_canvas() {
+    let plan = compile_plan(
+        r#"component App:
+  state wide = true
+  action change:
+    wide = !wide
+  view:
+    column align-items="flex-start":
+      button testId="box" aria-label="Box" press=change width=(wide ? 60 : 20) height=20 border-radius="50%"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    for (step, radii, vertical) in [(1, 30., Some([10.; 4])), (2, 10., None)] {
+        let update = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let id = scene.by_test_id("box").unwrap();
+        let node = &scene.nodes[&id];
+        assert_eq!((node.radii, node.radii_y), ([radii; 4], vertical));
+        session.press(update.revision, id, node.generation, step);
     }
 }
 
