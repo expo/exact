@@ -175,9 +175,21 @@ fn seeded_text_in_a_collection_window_can_open_its_own_menu() {
         let text = shown.find(text).unwrap();
         shown.input(Action::Context(text, [9, 9, 0, 0], Some(answer)));
         assert!(shown.find(said).is_some());
-        free.try_recv().unwrap()
+        // A window that drops the question gives the text no menu.
+        free.try_recv().unwrap_or(Some(false))
     };
     assert_eq!(free("Free words", "Pressed asked"), Some(true));
     assert_eq!(free("Kept words", "Pressed refused"), Some(false));
     assert_eq!(free("Note", "Pressed asked"), Some(false), "it has a menu");
+    assert_eq!(
+        free("Late words", "Pressed asked"),
+        Some(false),
+        "it names a menu"
+    );
+    #[cfg(feature = "commands")]
+    assert_eq!(
+        free("Cover words", "Pressed asked"),
+        Some(false),
+        "a dialog covers it"
+    );
 }

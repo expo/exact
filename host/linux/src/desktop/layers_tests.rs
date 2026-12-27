@@ -267,12 +267,41 @@ const WORDS: &str = r#"component App:
     asked = id
     if id == "kept":
       preventDefault()
+  action cover:
+    showModal("card")
   view:
     column width=300 height=300:
-      text "Free words" contextmenu=ask("free")
-      text "Kept words" contextmenu=ask("kept")
+      text "Free words" contextmenu=ask("free") testId="free"
+      text "Kept words" contextmenu=ask("kept") testId="kept"
+      text "Named words" contextmenu=ask("named") contextPopover="late" testId="named"
+      text "Cover words" contextmenu=cover testId="cover"
+      if asked != "gone":
+        text "Gone words" contextmenu=ask("gone") testId="gone"
+      column inert=(asked == "still"):
+        text "Still words" contextmenu=ask("still") testId="still"
       text `Asked ${asked}`
+      if asked == "late":
+        column id="late" popover="auto" role="menu" position="absolute":
+          button "Late" role="menuitem"
+      dialog id="card" aria-label="Card":
+        text "Card words" contextmenu=ask("card") testId="card"
 "#;
+
+#[test]
+fn seeded_text_offers_its_menu_only_where_the_user_can_reach_it() {
+    let plan = contract::compile(WORDS).unwrap();
+    let mut host: Host =
+        Host::boot_product(plan, "/", (), (), (360, 400), api::desktop_links()).unwrap();
+    host.frame().unwrap();
+    let hits = ["free", "kept", "named", "gone", "still", "cover", "card"];
+    let mut free = hits.to_vec();
+    free.retain(|hit| {
+        let free = host.ask_context(host.find(hit).unwrap(), [9, 9, 0, 0]);
+        host.frame().unwrap();
+        free.unwrap()
+    });
+    assert_eq!(free, ["free", "card"]);
+}
 
 async fn copy_selected_words() {
     let hand = Hand::opened("Free words").await;
@@ -304,6 +333,14 @@ async fn copy_selected_words() {
     assert!(copy.activate());
     let copied = hand.0.clipboard().read_text_future().await.unwrap();
     assert_eq!(copied.as_deref(), Some("Free"));
+
+    hand.click("3", "Cover words").await;
+    hand.shows("Card words").await;
+    glib::timeout_future(Duration::from_millis(200)).await;
+    assert!(shown("Copy").is_none(), "the dialog covers the text");
+    hand.click("3", "Card words").await;
+    hand.shows("Asked card").await;
+    hand.shows("Copy").await;
     hand.0.close();
 }
 

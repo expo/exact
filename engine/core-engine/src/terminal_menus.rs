@@ -305,6 +305,18 @@ impl TerminalCompanion {
             near(|m| m.context_popover.is_some()),
         )
     }
+
+    /// Whether an open dialog covers `node`. A window learns this before it draws the dialog.
+    #[cfg(feature = "shortcut-menu")]
+    pub fn behind_dialog(&self, scene: &Snapshot, node: u32) -> bool {
+        self.open_modals.last().is_some_and(|top| {
+            !ancestors(scene, node).any(|n| {
+                self.nodes.get(&n).is_some_and(|m| {
+                    m.semantic_tag.as_deref() == Some("dialog") && m.id.as_ref() == Some(top)
+                })
+            })
+        })
+    }
 }
 
 /// Brings the menus that were shown up to date with those to show, and says whether the writing

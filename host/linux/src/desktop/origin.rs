@@ -309,8 +309,9 @@ struct Asked {
     menu: Option<Binding>,
     /// The node that has the action, and the first turn that can run it.
     action: Option<(u32, u64)>,
-    /// Hears whether the text under the pointer can open a menu of its own.
-    text: Option<futures_channel::oneshot::Sender<bool>>,
+    /// The text under the pointer, if no menu is named for it. It hears whether it can open a
+    /// menu of its own.
+    text: Option<(u32, futures_channel::oneshot::Sender<bool>)>,
 }
 
 #[derive(Default)]
@@ -723,8 +724,12 @@ impl Display {
             if let Some(Asked { menu, action, text }) = self.asked.take() {
                 let ran = action.is_none_or(|(node, from)| accepted(engine, node, from));
                 let shows = ran && !engine.take_prevented();
-                if let Some(text) = text {
-                    let _ = text.send(shows && menu.is_none());
+                if let Some((node, text)) = text {
+                    let reached = self.scene.item(node).is_some()
+                        && !self.nav.covered(&self.scene, node)
+                        && !self.nav.inert(&self.scene, &self.companion, node)
+                        && !self.companion.behind_dialog(&self.scene, node);
+                    let _ = text.send(shows && reached);
                 }
                 let next = menu.filter(|_| shows).and_then(|menu| {
                     let covered = |n| self.nav.covered(&self.scene, n);
@@ -953,7 +958,7 @@ impl Display {
                 self.asked = Some(Asked {
                     menu,
                     action: action.map(|n| (n, engine.next_turn_index())),
-                    text,
+                    text: text.filter(|_| owner.is_none()).map(|text| (t.node, text)),
                 });
                 let Some(node) = action else { return Ok(()) };
                 let generation = self.scene.item(node).ok_or("Missing element")?;
