@@ -1684,7 +1684,7 @@ While the editor is open, no line stands between it and its deck. The other line
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, omit `dropAccept` on a row, tab or container to take any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Both Apple hosts require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
 
@@ -1787,7 +1787,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. For an in-app drag on iOS, Android or Linux, name one type of your app.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On macOS, Android and Linux, name one type of your app for an in-app drag.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 

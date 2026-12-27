@@ -1251,6 +1251,7 @@ component App:
     assert_eq!(selects(&page("", menu)), [true, false, true]);
     assert_eq!(selects(&page("", action)), [false, false, true]);
     assert_eq!(selects(&page("", drop)), [false, true, true]);
+    assert_eq!(selects(&page("", "drop=receive")), [false, true, true]);
     let files = page("", r#"dropAccept="x-exact/file" drop=receive"#).replace(
         r#"draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1")"#,
         "",

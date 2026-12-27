@@ -311,3 +311,48 @@ component App:
         "copy-failed"
     );
 }
+
+#[cfg(all(exact_native, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn bare_drop_receives_the_actual_local_type_but_never_files() {
+    let plan = contract::compile(
+        r#"component App:
+  state result = ""
+  action take(label: string, e: DragEvent):
+    result = result + label + e.types.join(",")
+  view:
+    column:
+      row drop=take("/") testId="target":
+        text "Drop here"
+      text result testId="result"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    let id = h.node("target");
+    let (row, _) = h.scene.row::<exact_scene::DropTarget>(id).unwrap();
+    assert_ne!(row.type_end, 0, "a preview listener cannot accept a drop");
+    let revision = h.scene.header.revision;
+    let generation = h.scene.item(id).unwrap().node.generation;
+    for kind in ["x-exact/card", "Files", "text/plain", "x-exact/tab"] {
+        let event = Event::Shown {
+            revision,
+            generation,
+            input: Box::new(Event::Native {
+                target: exact_scene::Target::new(revision, id, generation),
+                kind: exact_scene::NativeEvent::LocalDrop,
+                request: 0,
+                value: format!("{kind}\n9\n74\n8\n12\n42"),
+            }),
+        };
+        let event = h.engine.admit_shown_input(event, true).unwrap();
+        assert_eq!(h.engine.post(event), Verdict::Queued);
+    }
+    while h.engine.run() != Verdict::Idle {}
+    h.apply(&Op::Present);
+    let result = h.node("result");
+    assert_eq!(
+        h.scene.row::<exact_scene::Text>(result).unwrap().1,
+        "/x-exact/card/x-exact/tab"
+    );
+}

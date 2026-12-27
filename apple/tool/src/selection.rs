@@ -1351,13 +1351,13 @@ pub fn file_drops(plan: &Plan) -> bool {
 }
 
 pub fn local_drops(plan: &Plan) -> bool {
-    use EventKind::{Dragenter, Dragleave, Dragover};
+    use EventKind::{Dragenter, Dragleave, Dragover, Drop};
     native_property(plan, &[PropId::TransferType])
         && (native_property(plan, &[PropId::DropAccept])
             || plan
                 .handlers
                 .iter()
-                .any(|h| matches!(h.event, Dragenter | Dragover | Dragleave)))
+                .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
 }
 
 pub fn drag_links(plan: &Plan) -> bool {

@@ -2,13 +2,19 @@
 use super::{insert, EventKind, Properties, Sides, Site};
 use crate::transfer::{drop_policy, offer, Offer};
 
-pub(crate) fn publish_drop(node: u32, props: &Properties, sides: &mut Sides, preview: [u32; 3]) {
+pub(crate) fn publish_drop(
+    node: u32,
+    props: &Properties,
+    sides: &mut Sides,
+    [enter, over, leave, drop]: [u32; 4],
+) {
     let (mut kind, rejected) = match drop_policy(props) {
         Some(policy) => policy,
-        None if preview != [0; 3] => Default::default(),
+        // A zero type length denotes a preview listener. An asterisk cannot be a local type.
+        None if drop != 0 => (String::from("*"), String::new()),
+        None if enter | over | leave != 0 => Default::default(),
         None => return,
     };
-    let [enter, over, leave] = preview;
     let row = exact_scene::DropTarget::new(node, kind.len() as u32, enter, over, leave);
     kind.push_str(&rejected);
     insert(sides, row, kind);

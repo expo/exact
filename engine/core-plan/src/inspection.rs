@@ -851,6 +851,19 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     Some("handlers.pointer-source")
                 }
                 E::Drop => match node_bindings(p, &n).find(|b| b.is_prop(PropId::DropAccept)) {
+                    None if (uikit || cfg!(exact_native) && host == AdmissionHost::Portable)
+                        && matches!(
+                            NodeType::from_wire(n.node_type),
+                            Some(
+                                NodeType::View
+                                    | NodeType::Pressable
+                                    | NodeType::ScrollView
+                                    | NodeType::List
+                            )
+                        ) =>
+                    {
+                        None
+                    }
                     None => Some("handlers.drop-target"),
                     Some(b) => (!b.direct_text(p).is_some_and(|t| {
                         t.starts_with("x-exact/") && !t.contains([',', ' '])
