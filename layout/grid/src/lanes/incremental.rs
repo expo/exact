@@ -126,7 +126,7 @@ fn definite_tracks(
         }
         *slot = track;
     }
-    let inner = finalize_simple_tracks(&mut tracks, gap, geom, grid_axis);
+    let (inner, _) = finalize_simple_tracks(&mut tracks, gap, geom, grid_axis);
     Some((tracks, gap, inner))
 }
 
@@ -420,7 +420,7 @@ impl LanesRun {
         } else {
             union(border_box(size), self.overflow, LayoutPoint::default())
         };
-        let proof = p.geom.height_proof(inner[1], self.proved, true);
+        let proof = p.geom.height_proof(inner[1], false, self.proved, true);
         let frag = Fragment {
             node: p.node,
             size,

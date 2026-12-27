@@ -1192,6 +1192,13 @@ impl<'a> Pass<'a> {
                     self.record(fields).form
                 }
                 _ if self.kind(a) == self.kind(b) => match self.kind(a) {
+                    Some(TypeKind::List) if *remaining > 0 => {
+                        *remaining -= 1;
+                        let left = self.element(a);
+                        let right = self.element(b);
+                        let item = self.join_shape(left, right, remaining);
+                        Form::List(self.save(item))
+                    }
                     Some(TypeKind::String) => Form::Text,
                     Some(TypeKind::Number) => Form::Number,
                     _ => Form::Unknown,

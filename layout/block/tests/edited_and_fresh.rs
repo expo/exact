@@ -12,6 +12,8 @@ mod asked_widths;
 mod baseline_rows;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
+#[path = "edited_and_fresh/content_heights.rs"]
+mod content_heights;
 #[path = "edited_and_fresh/declined.rs"]
 mod declined;
 #[path = "edited_and_fresh/edges.rs"]

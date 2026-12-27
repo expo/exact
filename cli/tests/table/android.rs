@@ -555,6 +555,24 @@ fn android_and_preview_admit_open_url_without_a_reply() {
 }
 
 #[test]
+fn android_points_each_scroll_refusal_at_its_own_call() {
+    let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
+    for (first, second, lines) in [(page, element, [3, 4]), (element, page, [4, 3])] {
+        let source = format!(
+            "component App:\n  action go:\n    {first}\n    {second}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
+        );
+        let out = run_app("exact check android", &source);
+        assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
+        for (key, line) in ["command.scrollBy.page", "command.scrollBy"]
+            .into_iter()
+            .zip(lines)
+        {
+            assert_eq!(finding_sites(&out, key), [("app.contract", line)], "{key}");
+        }
+    }
+}
+
+#[test]
 fn android_accepts_an_http_import_through_a_package() {
     let source = br#"component App:
   mutation saved as shape string

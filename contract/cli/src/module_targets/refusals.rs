@@ -5,6 +5,7 @@ use super::*;
 /// The targets that have a feature, and their names in a message.
 type Hosts = (&'static [&'static str], &'static str);
 const IOS: Hosts = (&["ios"], "an iOS");
+const IOS_AND_WEB: Hosts = (&["ios", "web"], "an iOS or web");
 const APPLE: Hosts = (&["ios", "macos"], "an iOS or macOS");
 const APPLE_AND_WEB: Hosts = (&["ios", "macos", "web"], "an iOS, macOS or web");
 
@@ -19,7 +20,7 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 16] = [
+pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::copy_image_required,
@@ -115,6 +116,13 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 16] = [
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
         message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
+    },
+    // A browser moves its own keyboard, so a shared editor needs no change there.
+    AppleOnly {
+        hosts: IOS_AND_WEB,
+        used: exact_core_plan::native_tables::textarea_dismissal,
+        site: |sites| sites.textarea_dismissal,
+        message: "cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode` and call `blur()` from a Done button",
     },
 ];
 

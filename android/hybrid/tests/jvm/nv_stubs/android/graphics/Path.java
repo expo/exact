@@ -43,6 +43,9 @@ public class Path {
         lastRoundRect = new RectF(rect);
         lastRadii = radii != null ? Arrays.copyOf(radii, radii.length) : null;
     }
+    public void addRoundRect(RectF rect, float rx, float ry, Direction dir) {
+        lastRoundRect = new RectF(rect);
+    }
     public void addRoundRect(float left, float top, float right, float bottom, float[] radii, Direction dir) {
         lastRoundRect = new RectF(left, top, right, bottom);
         lastRadii = radii != null ? Arrays.copyOf(radii, radii.length) : null;
