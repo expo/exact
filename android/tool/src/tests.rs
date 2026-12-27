@@ -502,7 +502,10 @@ fn only_a_use_of_the_offset_selects_its_wake() {
         ("progress start=0 end=1000", false),
     ] {
         let plan = contract::compile(&format!("component App\n  view\n    {element}\n")).unwrap();
-        assert!(exact_core_link::plan_uses_android_wall_clock(&plan), "{element}");
+        assert!(
+            exact_core_link::plan_uses_android_wall_clock(&plan),
+            "{element}"
+        );
         assert_eq!(reads_utc_offset(&plan), expected, "{element}");
     }
 }

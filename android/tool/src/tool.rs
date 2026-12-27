@@ -91,7 +91,10 @@ pub fn reads_utc_offset(plan: &exact_plan::Plan) -> bool {
         has(&|b| b.is_prop(PropId::Datetime))
             && !has(&|b| {
                 b.is_prop(PropId::TimeFormat)
-                    && matches!(b.direct_text(plan), Some("relative" | "timer" | "countdown"))
+                    && matches!(
+                        b.direct_text(plan),
+                        Some("relative" | "timer" | "countdown")
+                    )
             })
     });
     plan.each_code(&mut |code| {
