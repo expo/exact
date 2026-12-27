@@ -1,4 +1,4 @@
-//! Percentage heights of vertical text around which a height becomes definite, or stops being so.
+//! Vertical text around which a height becomes definite, or stops being so.
 use super::*;
 
 const HALF: LengthValue = LengthValue::Percent(0.5);
@@ -96,4 +96,25 @@ fn the_height_of_a_row_in_a_column_is_no_basis_for_vertical_text() {
         Edit::Style(4, block()),
     ];
     assert_fresh(node(block(), vec![column]), &edits);
+}
+
+/// Vertical text without a percentage breaks its lines at a definite height too.
+#[test]
+fn a_row_starts_and_stops_stretching_a_row_around_vertical_text() {
+    let row = || flex(FlexDirection::Row);
+    let narrow = BoxStyle {
+        size: [px(40.), LengthValue::Auto],
+        max_size: [LengthValue::Auto, px(90.)],
+        ..row()
+    };
+    for align in [AlignItems::Center, AlignItems::Baseline] {
+        let start = || aligned(row(), align);
+        let item = node(block(), vec![text(vertical(block()), 3)]);
+        let page = node(
+            block(),
+            vec![node(start(), vec![node(narrow.clone(), vec![item])])],
+        );
+        let edits = [row(), start(), row()].map(|s| Edit::Style(1, s));
+        assert_fresh(page, &edits);
+    }
 }
