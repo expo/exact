@@ -241,6 +241,7 @@ extension SessionView {
       let detail = accepted ? "" : sessionError()
       let message = String(describing: error) + (detail.isEmpty ? "" : "; " + detail)
       publication.failure = message
+      settleLeavingField(self, through: sequence, next: false)
       let retry = accepted && !whole
       #if RESIDENT
         if let opening {
@@ -371,6 +372,7 @@ extension SessionView {
           if accepted { self.flushCanvasImageSizes() }
         #endif
         if !tookOwnerLayout && !flushedButtonFaces { self.take() }
+        settleLeavingField(self, through: sequence, next: self.acknowledgement != nil)
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT

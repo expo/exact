@@ -149,6 +149,7 @@ impl SwiftHooks {
         self.atom_press_checks = app == "press-atoms" && config.atom_press;
         self.run_checks = app == "inline-runs" && pads_runs;
         self.fit_checks = app == "fitting-text";
+        self.leaving_checks = app == "leaving-field";
         self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
@@ -158,6 +159,7 @@ impl SwiftHooks {
             (self.atom_press_checks, "AtomPressChecks"),
             (self.run_checks, "RunChecks"),
             (self.fit_checks, "FitChecks"),
+            (self.leaving_checks, "LeavingChecks"),
             (self.language_checks, "LanguageChecks"),
             (self.selected_run_checks, "SelectedRunChecks"),
             (self.measured_checks, "MeasuredChecks"),

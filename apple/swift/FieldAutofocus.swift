@@ -33,9 +33,7 @@ extension SessionView {
   func applyAutofocus(_ ids: [UInt32], owner: UnsafeMutableRawPointer) {
     guard !ids.isEmpty, session == owner else { return }
     cancelPendingAutofocus(self)
-    guard let window, window.isKeyWindow,
-      KeyboardHost.firstResponder(in: window) == nil
-    else { return }
+    guard let window, window.isKeyWindow, focusIsFree(in: window) else { return }
     for id in ids {
       if focusEditor(id) { return }
     }
@@ -53,7 +51,7 @@ extension SessionView {
         guard self.session == owner, self.views[id] === field,
           let node = self.snapshot?.node(id), node.generation == generation,
           node.flags & SceneFlag.autofocus != 0, let window = self.window,
-          KeyboardHost.firstResponder(in: window) == nil
+          self.focusIsFree(in: window)
         else { return }
         self.focusEditor(id)
       }

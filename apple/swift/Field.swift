@@ -367,7 +367,8 @@ extension SessionView: UITextFieldDelegate {
   }
   private func endTextInputFocus(_ id: UInt32, _ input: TextInputView) {
     settleFieldLength(input)
-    clearTextInputHeldKeys(id)
+    // A field that is leaving can share its node with the next one.
+    if views[id] === input { clearTextInputHeldKeys(id) }
     #if FIELD_KEYS
       if let window = input.window as? KeyWindow, window.editing === input { window.editing = nil }
     #endif

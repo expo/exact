@@ -335,6 +335,7 @@ extension SessionView {
       }
     #endif
     let recycled = detachRecycledViews(recycle)
+    holdLeavingField(self, whole, generations, removed)
     generations.forEach { remove($0) }
     if whole { for id in objectIDs where snapshot.node(id) == nil { remove(id) } }
     removed.forEach { remove($0) }
@@ -653,7 +654,7 @@ extension SessionView {
     #if APPEARANCE
       for (id, view) in wrappers {
         removeEmptyMaterial(from: view)
-        if view.subviews.isEmpty { detachView(id, view) } else { view.removeFromSuperview() }
+        detachView(id, view, pool: view.subviews.isEmpty)
       }
     #endif
     #if SCROLL || NOTES
@@ -888,8 +889,9 @@ extension SessionView {
     retireAccess(id)
     removePresentation(id)
   }
-  private func detachView(_ id: UInt32, _ view: UIView) {
-    if chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
+  private func detachView(_ id: UInt32, _ view: UIView, pool: Bool = true) {
+    if keepsLeavingField(self, view) { return }
+    if !pool || chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
       view.removeFromSuperview()
     }
   }

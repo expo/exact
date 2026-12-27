@@ -362,6 +362,7 @@ pub(super) fn emit_field_entries(
 ) {
     let root = crate::root();
     sources.push(root.join("apple/swift/Field.swift"));
+    sources.swift(true, "keyboard/LeavingField");
     sources.swift(fields.submit, "swift/FieldSubmit");
     if fields.canvas && fields.commands {
         sources.swift(true, "swift/FieldFocus");
