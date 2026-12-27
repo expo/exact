@@ -1,6 +1,7 @@
 import {expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {heading, prose} from './support/published-pages.mjs';
+import {heading, press, prose} from './support/published-pages.mjs';
 import {newPage, publish, published, follow} from './route-guards-pages.mjs';
 import './route-guards-resets.mjs';
 
@@ -1013,3 +1014,35 @@ ${follow}  view:
   await heading(page, 'login');
   expect(new URL(page.url()).pathname).toBe('/login');
 });
+
+const guide = readFileSync(join(import.meta.dir, '../../docs/site/pages/sign-in.md'), 'utf8');
+const signIn = guide.split('```contract\n')[1].split('\n```')[0];
+for (const engine of ['chromium', 'webkit', 'firefox'])
+  published(`the sign-in guide goes on to the address that was asked for: ${engine}`, `guide-next-${engine}`, signIn,
+    '/note/groceries', async page => {
+      const at = () => new URL(page.url()).pathname;
+      await heading(page, 'Sign in');
+      expect(at()).toBe('/login');
+      await press(page, 'Sign in as Kit');
+      await heading(page, 'groceries');
+      expect(at()).toBe('/note/groceries');
+      const {origin} = new URL(page.url());
+      await page.goto(origin);
+      await heading(page, 'Notes');
+      await press(page, 'Sign out');
+      await heading(page, 'Sign in');
+      await press(page, 'Sign in as Kit');
+      await heading(page, 'Notes');
+      for (const next of ['https://other.example/', '//other.example/', 'javascript:alert(1)']) {
+        await press(page, 'Sign out');
+        await heading(page, 'Sign in');
+        await page.goto(`${origin}/login?next=${encodeURIComponent(next)}`);
+        await press(page, 'Sign in as Kit');
+        expect(page.url().split('?')[0], next).toBe(origin + '/login');
+        // The refused action signed nobody in.
+        await page.goto(origin);
+        await heading(page, 'Sign in');
+        await press(page, 'Sign in as Kit');
+        await heading(page, 'Notes');
+      }
+    }, [], {}, engine);

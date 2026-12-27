@@ -15,6 +15,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "ShortcutOwner.class",
             "SliderOwner.class",
             "SelectionOwner.class",
+            "SelectionReports.class",
             "ScrollDrags.class",
             "SwipeRows.class",
             "SnapChanges.class",

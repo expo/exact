@@ -56,12 +56,13 @@ fn location_service(c: &Component) -> bool {
 }
 
 /// The Android type of a component whose class is in the Kotlin of a local module or a standard
-/// package. Only a standard package can have a provider of its own.
+/// package. Only a standard package can have a provider or a receiver of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
     let standard = c.name.starts_with("exact.modules.");
     match c.element.as_str() {
         "service" if standard || c.name.starts_with("exact.local.") => Some("android.app.Service"),
         "provider" if standard => Some("android.content.ContentProvider"),
+        "receiver" if standard => Some("android.content.BroadcastReceiver"),
         _ => None,
     }
 }

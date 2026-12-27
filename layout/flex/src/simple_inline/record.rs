@@ -139,9 +139,16 @@ pub(super) fn record_flex_child_obs(
         && it.measured_unconstrained()
         && (it.cross_known.is_some() || gives_cross && it.is_leaf())
         || gives_cross && empty;
-    let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
-        min_content: it.clamp(0, it.nat_min_w + it.edges[0]),
-        max_content: it.clamp(0, it.nat_w + it.edges[0]),
+    let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| {
+        // Asked again, a box of `max-content` gives that width for its minimum too. A row that
+        // shrinks it reads the minimum of its content, which that answer does not show.
+        let widest = a == 1
+            && ctx.tree.style(it.node).size[0] == LengthValue::Keyword(SizeKeyword::MaxContent);
+        let min = if widest { it.nat_w } else { it.nat_min_w };
+        MinMaxSizes {
+            min_content: it.clamp(0, min + it.edges[0]),
+            max_content: it.clamp(0, it.nat_w + it.edges[0]),
+        }
     });
     main_ok |= intrinsic_main;
     // A record can ask a container for its max-content width again, but not for its minimum.

@@ -6,7 +6,7 @@ use crate::paint::{PaintField as F, PaintRows, PaintValue as V, ShadowColour};
 use crate::{baked::Operands, Declaration, Links, StyleLink};
 use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
 pub use exact_color::{
-    dial::{Formula, Hue},
+    dial::{Colour, Formula, Hue, Mix, MixSide},
     HueMethod, Interpolation, MixSpace, Space, Wide,
 };
 use exact_core::{
@@ -39,7 +39,7 @@ impl Eq for Dialed {}
 
 /// A formula and the dial it follows, by its row in the plan.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Dial(pub u8, pub Formula);
+pub struct Dial(pub u8, pub Colour);
 
 /// One appearance of a gradient's layer. Its samples depend on the colours at both sides of
 /// each, so a step bakes the whole ramp again.

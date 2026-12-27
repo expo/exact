@@ -18,6 +18,8 @@ mod content_heights;
 mod declined;
 #[path = "edited_and_fresh/edges.rs"]
 mod edges;
+#[path = "edited_and_fresh/fitted_boxes.rs"]
+mod fitted_boxes;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
 #[path = "edited_and_fresh/held_items.rs"]

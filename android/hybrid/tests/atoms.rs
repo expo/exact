@@ -61,13 +61,51 @@ component App:
     assert!(error.contains("a plain `textarea`"), "{error}");
 }
 
-#[cfg(all(
-    exact_native,
-    exact_inline_atoms,
-    exact_atom_press,
-    exact_android_canvas
-))]
+#[cfg(all(exact_native, exact_markdown_labels, exact_android_canvas))]
 mod wire;
+
+/// Without pills, the host still receives a style for each run of the text.
+#[cfg(all(exact_native, exact_markdown_labels, exact_android_canvas))]
+#[test]
+fn emphasis_needs_no_inline_atoms() {
+    let source = r#"component App:
+  state bold = true
+  action move:
+    bold = false
+  view:
+    column:
+      text `${bold ? "**Café** au *lait*" : "Café au **lait**"}` markup="markdown" testId="label"
+      button "Move" press=move testId="move"
+"#;
+    let mut session = boot(source).unwrap();
+    let mut mirror = wire::Mirror::default();
+    for expected in [
+        vec![(4, 700, 0), (4, 400, 0), (4, 400, 1)],
+        vec![(8, 400, 0), (4, 700, 0)],
+    ] {
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let find = |id: &str| mirror.nodes.iter().find(|(_, node)| node.test_id == id);
+        let (label, node) = find("label").unwrap();
+        let (_, rows) = mirror.atoms.clone().expect("the runs of the label");
+        let [(id, false, wire)] = &rows[..] else {
+            panic!("{rows:?}");
+        };
+        assert_eq!(id, label);
+        assert_eq!(node.text, "Café au lait");
+        // Length, size, weight, family, slope, figures and decoration of each run.
+        let bytes: Vec<u8> = expected
+            .iter()
+            .flat_map(|&(length, weight, italic)| {
+                [length, 16f32.to_bits(), weight, 0, italic, 0, 0]
+            })
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let runs = wire.lines().next().unwrap();
+        assert_eq!(runs, exact_scene::exgl::encode_base64(&bytes));
+        let (&button, node) = find("move").unwrap();
+        session.press(mirror.revision, button, node.generation, 16);
+    }
+}
 
 #[cfg(all(
     exact_native,
@@ -191,5 +229,59 @@ component App:
             exact_android::fields::atoms(&source, tables[0], tables[1]),
             sam
         );
+    }
+}
+
+#[cfg(all(
+    exact_native,
+    exact_inline_atoms,
+    exact_atom_press,
+    exact_android_canvas
+))]
+#[test]
+fn a_pill_inside_a_paragraph_and_a_button_belongs_to_its_own_text() {
+    const ATOM_PRESS: u32 = 62;
+    let source = r#"atom who link="who:"
+component App:
+  state said = "nothing"
+  action pressed(e: AtomEvent):
+    said = e.href
+  action outside:
+    said = "button"
+  view:
+    column:
+      text:
+        text "By "
+        text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] atompress=pressed testId="inner"
+      button press=outside:
+        text "[Lee](who:2)" markup="markdown" atoms="who" atomFaces=[] atompress=pressed testId="label"
+      text said testId="said"
+"#;
+    let mut session = boot(source).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let find = |mirror: &wire::Mirror, id: &str| {
+        let (&id, node) = mirror
+            .nodes
+            .iter()
+            .find(|(_, node)| node.test_id == id)
+            .unwrap();
+        (id, node.generation, node.text.clone())
+    };
+    let (_, rows) = mirror.atoms.clone().expect("a table of pills");
+    let holders: Vec<u32> = rows.iter().map(|row| row.0).collect();
+    assert_eq!(
+        holders,
+        [find(&mirror, "inner").0, find(&mirror, "label").0]
+    );
+    for (id, value, said) in [
+        ("inner", "0 12 0\n[Sam](who:1)", "who:1"),
+        ("label", "0 12 0\n[Lee](who:2)", "who:2"),
+    ] {
+        let (node, generation, _) = find(&mirror, id);
+        let value = value.to_owned();
+        assert!(session.native_event(mirror.revision, node, generation, ATOM_PRESS, value, 16));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(find(&mirror, "said").2, said);
     }
 }
