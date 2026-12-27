@@ -359,7 +359,10 @@ fn link_product<const EMIT: bool>(
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
     }
-    let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+    let labels = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Gtk
+    );
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }

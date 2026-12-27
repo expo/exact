@@ -31,6 +31,7 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// distinct flags; its limit on `#if` directives counts `swift` alone.
 const OPTIONAL_HOSTS: &[&str] = &[
     "accessibility",
+    "appearance",
     "backdrop",
     "calendar",
     "confirmation",
@@ -714,13 +715,14 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(area.contains("contentOffset = .zero"));
     assert!(include_str!("../keyboard/FieldKeys.swift").contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
-    let port = part(applier, "func scrollPort(", "\n    }");
+    let extents = include_str!("../scroll/ScrollExtents.swift");
+    let port = part(extents, "func scrollPort(", "\n  }");
     assert!(port.contains(
         "guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }"
     ));
     for (source, view) in [
-        (applier, "views[UInt32(at)]"),
-        (applier, "views[extent.node]"),
+        (extents, "views[UInt32(at)]"),
+        (extents, "views[extent.node]"),
         (apply, "previousParent"),
         (apply, "mountedTarget"),
     ] {

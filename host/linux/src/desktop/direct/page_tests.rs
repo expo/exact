@@ -50,8 +50,9 @@ impl Window {
             input: input.clone(),
             events,
         };
+        let symbols = api::Images::symbols(&plan).unwrap();
         let start = worker::work::<false, (), ()>(plan, false, Default::default(), |_| {
-            Ok(Default::default())
+            Ok((symbols, (), ()))
         });
         let mut host = Model::new("Test", desk, pages, input, (woken, waker));
         host.resize(SIZE.0, SIZE.1, scale).unwrap();
@@ -613,5 +614,93 @@ fn seeded_an_action_closes_the_direct_window() {
             window.host.turn().unwrap();
             window.paint();
         }
+    }
+}
+
+const CHIP: &str = r##"component App
+  state at = "none"
+  action point(inside: bool, e: HoverEvent)
+    at = inside ? `${e.x} ${e.y} ${e.width} ${e.height}` : "none"
+  view
+    column width="100%" height="100%" background-color="#ffffff" padding=20
+      text width=130 line-height="30px" font-size=16 color="#000000"
+        text "One two "
+        text hover=point background-color="#ccddee" border="2px solid #112233" padding="0 6px"
+          Star()
+          text " three four five"
+      text at testId="at"
+component Star
+  view
+    image "symbol:star-fill" width=12 height=10 color="#cc0000" aria-label="Starred"
+"##;
+
+#[test]
+fn a_run_paints_and_reports_its_box_in_each_line_with_its_symbol() {
+    for scale in [ONE, 2 * ONE] {
+        let mut window = Window::open(CHIP, scale);
+        let times = (scale / ONE) as usize;
+        let text = |window: &Window| {
+            let controls = &window.host.frame.controls;
+            let c = controls
+                .iter()
+                .find(|c| c.meta.test_id.as_deref() == Some("at"));
+            c.unwrap().title.clone()
+        };
+        let (w, h) = SIZE;
+        let first = |window: &Window, wanted: u32| {
+            let at = |i: usize| (i % w as usize, i / w as usize);
+            let places = (0..(w * h) as usize).map(at);
+            let mut found = places.filter(|&(x, y)| window.pixel(x * times, y * times) == wanted);
+            found.next().unwrap()
+        };
+        let mut controls = window.host.frame.controls.iter();
+        assert!(controls.any(|c| c.name == "One two Starred three four five"));
+        let enter = |window: &mut Window, at| {
+            let before = window.host.hovered.clone();
+            window.host.enter(at);
+            if window.host.hovered != before {
+                window.next();
+            }
+        };
+        let star = first(&window, 0xcc0000);
+        let mut boxes = Vec::new();
+        for y in 20..140 {
+            enter(&mut window, Some((24., y as f32)));
+            if window.host.hovered.is_empty() {
+                continue;
+            }
+            let at = text(&window);
+            if !boxes.contains(&at) {
+                boxes.push(at);
+            }
+        }
+        assert!(
+            boxes.len() >= 2 && !boxes.contains(&"none".into()),
+            "{boxes:?}"
+        );
+        let read = |at: &String| -> [usize; 4] {
+            let sides: Vec<_> = at.split(' ').map(|n| n.parse().unwrap()).collect();
+            sides.try_into().unwrap()
+        };
+        for at in boxes.iter().map(read) {
+            let [x, y, width, height] = at;
+            let edge = |x: usize, y: usize| window.pixel(x * times, y * times);
+            assert_eq!(edge(x + width / 2, y), 0x112233, "{at:?}");
+            assert_eq!(edge(x + width / 2, y + height - 1), 0x112233, "{at:?}");
+            assert_eq!(edge(x + width / 2, y + 3), 0xccddee, "{at:?}");
+        }
+        enter(&mut window, Some((star.0 as f32, star.1 as f32)));
+        assert!(
+            !window.host.hovered.is_empty(),
+            "the symbol lies in its element"
+        );
+        enter(&mut window, None);
+        assert_eq!(text(&window), "none");
+        for _ in 0..3 {
+            window.host.press(24., 24., true);
+            window.host.press(24., 24., false);
+        }
+        let copied = window.host.copy_selection();
+        assert_eq!(copied.as_deref(), Some("One two  three four five"));
     }
 }

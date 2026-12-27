@@ -13,9 +13,10 @@ use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
-    grid_columns, init_simple_cols, insert_or_reuse_childless, is_simple_space,
-    positioned_item_offset, record_grid_child_obs, room_for_only_column, simple_item_geometry,
-    solve_childless_item, widths_read, ItemNat, PlacedGridItem, Placer, PrebuiltGuard,
+    follows_content, grid_columns, init_simple_cols, insert_or_reuse_childless, is_simple_space,
+    max_content_sum, positioned_item_offset, record_grid_child_obs, room_for_only_column,
+    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem, Placer,
+    PrebuiltGuard,
 };
 
 const MAX_SIMPLE_COLS: usize = 32;
@@ -251,6 +252,32 @@ fn try_answer_cold_grid_intrinsic(
     let mut col_tracks = SmallBuf::<Track, 4>::from_elem(Track::collapsed(), ncols);
     let cols: &mut [Track] = &mut col_tracks;
     let (_, any_auto_col) = init_simple_cols(columns, None, calc, cols)?;
+    // The boxes around such a grid can each ask for its widths, as for those of a flex container.
+    // So it keeps its answer, whatever width around it is given if nothing in it reads that. A
+    // question that leaves out the grid's own width or its limits has another answer.
+    let reads_width = ctx.tree.deps(ctx.node).reads_basis(0, false);
+    let keeps = any_auto_col
+        && cols.iter().any(follows_content)
+        && *input
+            == IntrinsicInput {
+                epoch: input.epoch,
+                env: input.env,
+                percent_basis: [input.percent_basis[0].filter(|_| !reads_width), None],
+                max_content_only: input.max_content_only,
+                ignore_preferred_inline_size: input.ignore_preferred_inline_size
+                    && s.size[0].is_auto(),
+                ..Default::default()
+            };
+    if keeps {
+        let kept = cold.intrinsic_memos.get(&ctx.node);
+        // Without the exact minimum, it holds one that is not less.
+        if let Some((_, sizes)) = kept.filter(|m| !m.0 || m.1.min_content <= enough) {
+            budget.charge(1);
+            return Some(Ok(FrameAnswer::Intrinsic(sizes)));
+        }
+    }
+    // Where every column starts at a length, no item sets the minimum.
+    let measures_minimum = !cols.iter().all(|col| matches!(col.min, Breadth::Fixed(_)));
     let [lo, hi] = geom.limits[0];
     let gaps = i64::from(col_gap.raw()) * ncols.saturating_sub(1) as i64;
     let room = enough - geom.edges[0];
@@ -265,11 +292,16 @@ fn try_answer_cold_grid_intrinsic(
     let ask_again = first == LayoutUnit::MAX && any_auto_col;
     let widths = |cols: &[Track]| {
         let (mut min_sum, mut max_sum) = (LayoutSum::ZERO, LayoutSum::ZERO);
+        let mut flexible = false;
         for t in cols {
             min_sum = min_sum.add_unit(t.base);
             max_sum = max_sum.add_unit(t.limit());
+            flexible |= matches!(t.max, Breadth::Flex(_));
         }
-        if input.max_content_only {
+        if flexible {
+            max_sum = max_content_sum(cols)?;
+        }
+        if input.max_content_only && measures_minimum {
             // A lower bound: the minimums were not measured.
             min_sum = LayoutSum::from_raw(-gaps);
         }
@@ -314,6 +346,7 @@ fn try_answer_cold_grid_intrinsic(
                 cs,
                 input.env,
                 first,
+                true,
                 cold,
                 budget,
                 &mut cols[col_start..col_end],
@@ -334,6 +367,15 @@ fn try_answer_cold_grid_intrinsic(
         return try_answer_cold_grid_intrinsic(
             input, ctx, s, kids, geom, calc, exact, cold, budget,
         );
+    }
+    if keeps {
+        let max_only = measures_minimum && out.min_content <= enough;
+        let sizes = if max_only && input.max_content_only {
+            MinMaxSizes::fixed(out.max_content)
+        } else {
+            out
+        };
+        cold.intrinsic_memos.insert(ctx.node, max_only, sizes);
     }
     Some(Ok(FrameAnswer::Intrinsic(out)))
 }
@@ -509,7 +551,7 @@ pub(crate) fn try_answer_cold_grid(
             let cols = &mut cols[usize::from(it.col_start)..usize::from(it.col_end)];
             let cs = tree.style(it.node);
             let Some(read) =
-                accumulate_simple_col(ctx, it.node, cs, sp.env, enough, cold, budget, cols)
+                accumulate_simple_col(ctx, it.node, cs, sp.env, enough, false, cold, budget, cols)
             else {
                 cold.note_misfit(node);
                 return None;

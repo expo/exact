@@ -1021,7 +1021,17 @@ pub(super) fn measure_points<const SELECT: u32>(
                         language: Language::from_bytes(run.language.bytes()),
                         ..base
                     };
-                    let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(run.text));
+                    #[cfg(target_os = "linux")]
+                    let text = if platform.measures_room() {
+                        run.text
+                    } else {
+                        let marked = run.text.strip_prefix('\u{fdd0}');
+                        let body = marked.and_then(|text| text.split_once('\u{fdd0}'));
+                        body.map_or(run.text, |(_, body)| body)
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let text = run.text;
+                    let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(text));
                     TextRun::new(shown, run_style)
                 })
                 .collect::<Vec<_>>();
