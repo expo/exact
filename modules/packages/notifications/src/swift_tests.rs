@@ -18,6 +18,7 @@ final class Center: ExactNotificationCenter, @unchecked Sendable {
   var permitted = false
   var asked: (@Sendable () -> Void)?
   var prompts = 0
+  var destination: String?
   var bodies: [String] = []
   func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
     precondition(options.contains(.alert))
@@ -25,7 +26,10 @@ final class Center: ExactNotificationCenter, @unchecked Sendable {
     asked?()
     return permitted
   }
-  func add(_ request: UNNotificationRequest) async throws { bodies.append(request.content.body) }
+  func add(_ request: UNNotificationRequest) async throws {
+    destination = request.content.userInfo["exact.tapUrl"] as? String
+    bodies.append(request.content.body)
+  }
   func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
   func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {}
 }
@@ -63,7 +67,7 @@ struct Probe {
       sessionId: 7, generation: 1, owner: 0, requestId: 1, origin: .userGesture,
       userActivation: true, foreground: true)
     let note = ExactNotifications_ScheduleLocalArgs(
-      id: "r1", title: "Review", body: "Chapter 3", requestPermission: true)
+      id: "r1", title: "Review", body: "Chapter 3", tapUrl: "/imports/42", requestPermission: true)
     do {
       try await session.scheduleLocal(context: call, args: note)
       fatalError("a denied reminder was accepted")
@@ -73,6 +77,18 @@ struct Probe {
     center.permitted = true
     try! await session.scheduleLocal(context: call, args: note)
     precondition(center.prompts == 2 && center.bodies == ["Chapter 3"])
+
+    precondition(center.destination == "/imports/42", "missing reminder path")
+    for path in ["//evil.test", "/../x", "/%2e%2e/x", "/a%2fb", "https://example.com/x"] {
+      let bad = ExactNotifications_ScheduleLocalArgs(
+        id: "r2", title: "Review", tapUrl: path, requestPermission: true)
+      do {
+        try await session.scheduleLocal(context: call, args: bad)
+        fatalError("accepted \(path)")
+      } catch ModuleCallError.invalidArgument {
+        precondition(center.prompts == 2)
+      } catch { fatalError("unexpected refusal") }
+    }
 
     // The caller leaves while the prompt is open.
     center.asked = { withUnsafeCurrentTask { $0?.cancel() } }

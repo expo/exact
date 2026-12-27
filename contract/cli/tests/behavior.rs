@@ -314,10 +314,10 @@ component App:
     button "Remind" press=remind("/notes/1")
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["android", "linux"] {
+    for host in ["ios", "android", "linux"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["ios", "macos", "web"] {
+    for host in ["macos", "web"] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
     }

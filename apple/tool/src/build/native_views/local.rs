@@ -725,6 +725,24 @@ impl Packages {
         }
     }
 
+    pub(in crate::build) fn link_notifications(
+        &self,
+        plan: &Plan,
+        sandbox: bool,
+        registry: &mut String,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        let folder = root().join("modules/packages/notifications/swift");
+        if local::routed_reminders(plan) {
+            sources.push(folder.join("ReminderTap.swift"));
+        }
+        if self.push_notifications() {
+            let environment = if sandbox { "sandbox" } else { "production" };
+            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
+            sources.push(folder.join("PushDelegate.swift"));
+        }
+    }
+
     pub(in crate::build) fn push_notifications(&self) -> bool {
         self.operations
             .iter()
