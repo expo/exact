@@ -298,6 +298,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_selection_events"),
+        (true, "exact_scroll_drags"),
         (host.config.uikit.sheet_return, "exact_sheet_return"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
@@ -443,6 +444,7 @@ pub struct UIKitFeatures {
     pub(super) key_routes: bool,
     pub(super) pointer_events: bool,
     pub(super) pointer_samples: bool,
+    pub(super) scroll_drag_end: bool,
     /// A `contextmenu` handler outside the links that open a menu.
     pub(super) context_events: bool,
     pub(super) vector_clips: bool,
@@ -777,6 +779,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
         (plan.uikit.access_focus, "exact_access_focus"),
+        (plan.uikit.scroll_drag_end, "exact_scroll_drags"),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.event_facts, "exact_event_facts"),
         (plan.localized, "exact_localized"),

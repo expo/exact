@@ -1108,7 +1108,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
-                false => format!("Windows does not run the command `{name}` yet."),
+                false => {
+                    let repair = exact_core_plan::lists::repair_for(&format!("command.{name}"));
+                    let repair = repair.map(|text| format!(" {text}.")).unwrap_or_default();
+                    format!("Windows does not run the command `{name}` yet.{repair}")
+                }
             };
             report.refuse(message, None);
         }
@@ -1126,6 +1130,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let mut message = format!("Windows does not supply `{name}()` yet.");
             if exact_core_plan::visible_rows(plan, &resource).is_some() {
                 message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
+            }
+            if let Some(repair) = exact_core_plan::lists::repair_for(&format!("resource.{name}")) {
+                message.push_str(&format!(" {repair}."));
             }
             report.refuse(message, None);
         }
