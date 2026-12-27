@@ -220,8 +220,15 @@ internal fun testGlyphBackgrounds() {
         requireHybridEquals(listOf(Triple(3, 0, 1)), ranges, "covered run before link, UTF-8=$utf8")
     }
 
-    report(31)
     try {
+        report(30)
+        val fallback = Tier2Shaper(density = 1.5f).makePaint("sans-serif", 24f, 400, "")
+        check(!fallback.isSubpixelText && !fallback.isLinearText) { "match StaticLayout at display density" }
+        report(31)
+        val shaper = Tier2Shaper(density = 1.5f)
+        val paint = shaper.makePaint("sans-serif", 16f, 400, "")
+        check(paint.isSubpixelText && paint.isLinearText) { "a glyph of 9.6 dp takes 9.6 dp" }
+
         // One collapsed space covers bytes 1 to 3, every letter is followed by 5 of letter spacing
         // that its advance leaves out, and an ellipsis without a source stands for the last run.
         fun spaced(y: Int) = glyphBackgrounds(

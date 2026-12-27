@@ -52,8 +52,11 @@ enum Heard {
 async fn follow(page: Sender<Json>, kind: String, links: PathBuf) {
     let (send, mut heard) = unbounded();
     let closed = send.clone();
+    // The page closes on its own thread. GLib before 2.86 can free this context while another
+    // thread wakes its future, so the wake runs here and the page only holds the context.
+    let main = glib::MainContext::ref_thread_default();
     page.on_close(move || {
-        let _ = closed.unbounded_send(Heard::Closed);
+        main.invoke(move || drop(closed.unbounded_send(Heard::Closed)));
     });
     let Ok(bus) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) else {
         let _ = page.send(answer("unavailable", vec![]));

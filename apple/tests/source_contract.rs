@@ -2,6 +2,10 @@ include!("../applier_scope.rs");
 
 use std::{fs, path::Path};
 
+#[path = "source_contract/carrier.rs"]
+#[cfg(target_os = "macos")]
+mod carrier;
+
 #[path = "source_contract/images.rs"]
 mod images;
 
@@ -36,6 +40,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "press",
     "reader",
     "reveal",
+    "scroll",
     "search",
     "title",
 ];

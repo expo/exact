@@ -1384,7 +1384,7 @@ fn static_web_surfaces_width_padding_warning_and_admits_readonly_search_param_re
 component App:
   view:
     column width="100%" padding=16:
-      text "Hello"
+      text "Hello" white-space="nowrap" text-overflow="ellipsis"
 "#,
     );
     let env = build(&Build {
@@ -1402,6 +1402,12 @@ component App:
     assert!(
         env.text.contains("lower-width-padding"),
         "build text must surface lower-width-padding warning: {}",
+        env.text
+    );
+    assert_eq!(
+        env.text.matches("lower-visible-ellipsis").count(),
+        1,
+        "{}",
         env.text
     );
     assert!(

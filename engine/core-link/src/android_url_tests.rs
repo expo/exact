@@ -92,8 +92,8 @@ fn android_canvas_links_the_faces_of_a_text_and_of_a_plain_field() {
     let links = emit("text \"Ask [Sam](who:1)\" markup=\"markdown\"", false).unwrap();
     assert!(links.contains("atoms: "), "{links}");
     let inner = "text:\n      text \"By [Sam](who:1)\" markup=\"markdown\"";
-    let nested = emit(inner, false).unwrap_err();
-    assert!(nested.contains("not inside another"), "{nested}");
+    let nested = emit(inner, false).unwrap();
+    assert!(nested.contains("atoms: "), "{nested}");
     let field = "textarea value=\"@sam\" aria-label=\"To\"";
     let links = emit(field, false).unwrap();
     assert!(links.contains("atoms: "), "{links}");

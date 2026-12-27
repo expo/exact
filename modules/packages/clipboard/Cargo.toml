@@ -19,6 +19,9 @@ jni = "0.22.4"
 [features]
 # Builds the Android JNI entry points on other hosts; Android targets always have them.
 jni = ["dep:jni"]
+# The JNI entry points that the Android canvas host has.
+html = []
+png = []
 
 [dev-dependencies]
 contract-syntax = { path = "../../../contract/syntax" }

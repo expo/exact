@@ -188,6 +188,15 @@ private fun testListRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) {
     row.y = 1250f
     run(align(0))
     requireHybridEquals(1150f to false, moves.last(), "last chapter clamps to the extent")
+    row.y = 0f
+    row.width = 0f
+    row.height = 0f
+    run(align(0))
+    requireHybridEquals(0f to false, moves.last(), "an empty box at the top still has a place")
+    row.width = 300f
+    row.height = 250f
+    row.y = 1250f
+    run(align(0))
     val count = moves.size
     row.y = 0f
     list.flags = FLAG_SCROLLS or FLAG_COVERED
@@ -484,6 +493,7 @@ internal class ScrollFrames {
     fun publish(
         revision: Long, geometry: Int, left: Float? = null, top: Float? = null,
         whole: Boolean = revision == 1L, generation: Int = 1, flags: Int = 0, width: Float = 720f,
+        height: Float = 600f,
     ): SceneNode {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(revision).putInt(1).put(if (whole) 1.toByte() else 0.toByte())
@@ -495,7 +505,7 @@ internal class ScrollFrames {
         if (left != null) buf.putFloat(left)
         if (top != null) buf.putFloat(top)
         // Both axes can move. The action receives just the authored axis.
-        buf.putFloat(width).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
+        buf.putFloat(width).putFloat(height).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
         repeat(4) { buf.putInt(0) }
         scene.applyDelta(buf.array().copyOf(buf.position()))
         return checkNotNull(scene.nodes[1])
@@ -563,6 +573,14 @@ private fun testListRevealScrollWrites() = with(ScrollFrames()) {
     publish(11, 8, top = 120f)
     publish(12, 10, top = 120f)
     check(takeWrite() == null) { "a pending top must not report the untouched left" }
+    publish(13, 0).moveScroll(0f, 400f)
+    check(publish(14, 0, height = 300f).scrollY == 180f)
+    requireHybridEquals(180f, takeWrite(), "a page that became shorter reports where that left the reader")
+    publish(15, 0, height = 200f, flags = FLAG_COVERED)
+    check(takeWrite() == null) { "a covered page reported" }
+    publish(16, 0)
+    requireHybridEquals(80f, takeWrite(), "a page that became shorter under a cover reports when it shows")
+    check(takeWrite() == null)
 }
 
 private fun testSmoothRevealStart() = with(ScrollFrames()) {
