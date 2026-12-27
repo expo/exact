@@ -20,9 +20,10 @@ fn only_a_collection_on_the_device_gets_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 9] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 10] = [
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
+        (|p| p.mac_key_groups = true, "exact_mac_key_groups"),
         (|p| p.font_smoothing = true, "exact_font_smoothing"),
         (|p| p.mac_swipes = true, "exact_mac_swipes"),
         (|p| p.mac_focus = true, "exact_mac_focus"),

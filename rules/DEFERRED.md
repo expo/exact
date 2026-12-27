@@ -267,7 +267,8 @@ than the beta still needs that reason answered.
   app port uses 369 clip paths. The owner released local static linear and
   radial gradients on UIKit on 2026-12-23. The standing waiver of the same
   day admits transitions and a bound dash offset on UIKit, and keyed loops
-  on UIKit and AppKit, which were requested. Motion on the other hosts,
+  on UIKit and AppKit, which were requested. It also admits a transition of
+  `stroke-dashoffset` on Android. Other motion on the other hosts,
   keyframes in a drawing, computed lists on its elements, external
   references, bounding-box content units, translucent masks, repeated
   gradients and focal points remain outside this subset.
@@ -345,6 +346,12 @@ than the beta still needs that reason answered.
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
   iOS providers that read or remove a file input’s temporary copy, including
   read-only access for the duration of one async operation.
+
+- **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
+  2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
+  Android app, with the camera, size, frame rate and length that an app
+  chooses. A preview, muting on Android, and the options on other hosts
+  remain outside this waiver.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.

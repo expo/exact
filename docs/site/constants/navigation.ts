@@ -394,7 +394,7 @@ export const sections: NavSection[] = [
         route: 'platformMacos',
         path: '/docs/platforms/macos',
         source: 'site/pages/platforms/macos.md',
-        description: 'Run a native macOS app while you edit, then build it, sign it and notarize it for sharing.',
+        description: 'Run a native macOS app, add commands to the menu bar, then build, sign and notarize the app for sharing.',
       },
       {
         route: 'platformLinux',

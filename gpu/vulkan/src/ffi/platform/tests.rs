@@ -18,9 +18,8 @@ struct Window {
     answer: i32,
 }
 
-unsafe extern "C" fn told(window: *mut c_void, hz: f32, compatibility: i8) -> i32 {
+extern "C" fn told(window: &Window, hz: f32, compatibility: i8) -> i32 {
     assert_eq!(compatibility, 0);
-    let window = unsafe { &*window.cast::<Window>() };
     window.told.set(Some(hz));
     window.answer
 }

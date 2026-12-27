@@ -359,8 +359,11 @@ private fun hitTestNode(
         out.include(node)
         return true
     }
-    if (INLINE_ATOMS && !hovers && out.pressAtom(node, sx, sy, nx, ny)) return true
-    if (TEXT_SELECTION && node.isSelectable) {
+    if (INLINE_ATOMS && !hovers && out.pressAtom(node, sx, sy, nx, ny)) {
+        if (TEXT_SELECTION && scene.selectable(node)) out.textId = node.id
+        return true
+    }
+    if (TEXT_SELECTION && scene.selectable(node)) {
         out.textId = node.id
         out.hitAny = true
         out.include(node)

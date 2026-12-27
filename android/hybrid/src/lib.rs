@@ -28,7 +28,7 @@ mod backdrop_blur;
 #[cfg(all(exact_native, exact_context_events))]
 mod context;
 mod core_engine;
-#[cfg(any(not(exact_core_product), exact_clock))]
+#[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
 pub mod deadlines;
 mod delta;
 #[cfg(all(exact_native, exact_dialogs))]
@@ -118,7 +118,7 @@ pub use sources::{
 
 #[cfg(not(exact_core_product))]
 pub use core_engine::check_colour_boot_admission;
-#[cfg(any(not(exact_core_product), exact_clock))]
+#[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
 pub use deadlines::{ScheduledDeadline, WakeOutcome};
 pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
@@ -160,14 +160,15 @@ const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 /// sets this bit elsewhere.
 pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
 
-/// On a text, a long press selects a word of it. Only a field, an image or a scroller sets this
-/// bit elsewhere.
+/// A text selects its words. A box owns one selection across its descendants.
 pub const FLAG_SELECTABLE: u32 = exact_scene::flag::FIELDLITERAL;
+/// A passive box or label stops inheriting selection at this boundary.
+pub const FLAG_SELECTION_EXCLUDED: u32 = exact_scene::flag::FIELDCOMPUTED;
 
-/// On a scroller, its drag hides the software keyboard. Only a field or an image sets this bit elsewhere.
+/// On a scroller, its drag hides the software keyboard.
 pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
 
-/// On a scroller, its drag takes the software keyboard along. Only a field sets this bit elsewhere.
+/// On a scroller, its drag takes the software keyboard along.
 pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
 
 /// On a scroller, it hears a finger begin and end a drag. Only a field sets this bit elsewhere.
@@ -276,7 +277,7 @@ pub struct Session {
     ))]
     pub(crate) dynamic_colours: dynamic_colours::DynamicColourState,
     pub(crate) gesture_nodes: BTreeSet<u32>,
-    pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
+    pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6], [u32; 2])>,
     dynamic_test_ids: bool,
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
@@ -301,7 +302,7 @@ pub struct Session {
     pub(crate) snapshot_selected_orders: Option<core::ops::Range<u32>>,
     #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
     pub(crate) snapshot_back_guarded: bool,
-    #[cfg(any(not(exact_core_product), exact_clock))]
+    #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
     pub(crate) deadline: deadlines::DeadlineState,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub(crate) wall_clock: exact_core_plan::host_facts::HostFacts,
@@ -388,6 +389,17 @@ pub struct BootInputs<'a> {
 
 const VIEWPORT_SCHEME: bool = cfg!(any(exact_viewport_scheme, not(exact_core_product)));
 const DARK: u32 = 1 << 4;
+
+fn resize_error(engine: &ActiveEngine, name: &str, verdict: Verdict) -> Option<String> {
+    if matches!(verdict, Verdict::Accepted | Verdict::Idle) {
+        return None;
+    }
+    let why = engine
+        .resize_refusal()
+        .map(|r| r.detail)
+        .unwrap_or_default();
+    Some(format!("{name} refused: {verdict:?} {why}"))
+}
 
 impl Session {
     #[inline]
@@ -527,9 +539,12 @@ impl Session {
             #[cfg(exact_rust_sources)]
             inputs.rust_sources,
         )?;
+        // The window opens without what it refuses, and the host logs why.
+        let mut errors = Vec::new();
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
-            let _ = engine.resize_with_insets(viewport, insets);
+            let verdict = engine.resize_with_insets(viewport, insets);
+            errors.extend(resize_error(&engine, "resize", verdict));
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
@@ -556,7 +571,7 @@ impl Session {
             opened => opened?,
         };
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
-            let _ = engine.restore_nav_snapshot(bytes);
+            errors.extend(engine.restore_nav_snapshot(bytes).err());
         }
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
@@ -564,7 +579,7 @@ impl Session {
         let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
         #[cfg(all(exact_native, exact_hrefs))]
         let snapshot_auth_epoch = engine.seen_auth_epoch();
-        #[cfg(any(not(exact_core_product), exact_clock))]
+        #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
         let deadline = {
             let mut d = deadlines::DeadlineState::default();
             let clock = std::rc::Rc::clone(&d.clock);
@@ -643,13 +658,13 @@ impl Session {
             snapshot_selected_orders: None,
             #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
             snapshot_back_guarded: false,
-            #[cfg(any(not(exact_core_product), exact_clock))]
+            #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
             deadline,
             #[cfg(any(exact_wall_clock, not(exact_core_product)))]
             wall_clock,
             #[cfg(exact_android_diagnostics)]
             next_report: 0,
-            error: String::new(),
+            error: errors.join("; "),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
@@ -773,22 +788,14 @@ impl Session {
     }
 
     fn update_preferences(&mut self, next: u32, name: &str, now_ms: u64) -> bool {
-        match self.engine.resize_preferences(next) {
-            Verdict::Accepted | Verdict::Idle => {
-                // A preference can change requests or timers without changing the scene.
-                self.pump_loader(now_ms);
-                true
-            }
-            verdict => {
-                let why = self
-                    .engine
-                    .resize_refusal()
-                    .map(|r| r.detail)
-                    .unwrap_or_default();
-                self.error = format!("{name} refused: {verdict:?} {why}");
-                false
-            }
+        let verdict = self.engine.resize_preferences(next);
+        if let Some(error) = resize_error(&self.engine, name, verdict) {
+            self.error = error;
+            return false;
         }
+        // A preference can change requests or timers without changing the scene.
+        self.pump_loader(now_ms);
+        true
     }
 
     /// Post and run a press interaction against a displayed node.
@@ -1216,6 +1223,9 @@ impl Session {
             let _ = insets;
             self.engine_mut().resize(viewport)
         };
+        if let Some(error) = resize_error(&self.engine, "resize", v) {
+            self.record_resize_error(error);
+        }
         self.pump_loader(now_ms);
         v == Verdict::Accepted
     }
