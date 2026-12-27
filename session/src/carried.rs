@@ -831,7 +831,7 @@ impl crate::startup::SuiteBuild {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Module::TypeScript(bytes) = module {
             let script = script(plan, bytes, faults, self.native.as_ref().map(|open| open()))?;
-            if !matches!(mode, CompileMode::Verification) {
+            if !mode.is_verification() {
                 let actor = actor(map);
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
                 return Ok(Some(inline_carrier(run, tell)));
@@ -870,7 +870,7 @@ fn answers(
 /// Whether an authored test or the verifier's walk runs the script, and so answers its HTTP
 /// requests and keeps its secrets.
 fn keeps_secrets(faults: Option<&Faults>, mode: CompileMode) -> bool {
-    faults.is_some() || matches!(mode, CompileMode::Verification)
+    faults.is_some() || mode.is_verification()
 }
 
 /// The verifier withholds each HTTP reply to a script, as it does for a Contract source.
@@ -881,7 +881,7 @@ fn script_worker(
     _mode: CompileMode,
 ) -> Result<ModuleWorker, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if matches!(_mode, CompileMode::Verification) {
+    if _mode.is_verification() {
         return Ok(script(plan, bytes, _faults, None)?.withholding());
     }
     let config = exact_js_api::EngineConfig::default();

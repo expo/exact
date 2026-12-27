@@ -374,6 +374,7 @@ pub(crate) fn start_with<D: Door + 'static>(
 /// Each fork owns its writer and directory until the engine has closed the store.
 pub fn verification_collection(
     app: &Path,
+    platform: Option<&'static str>,
     offline_images: bool,
 ) -> Result<impl Carries + Resolved + Provenance, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -381,7 +382,7 @@ pub fn verification_collection(
     let mut prepared = PreparedCollection::compile_in(
         app,
         Some(dir.path().join("data")),
-        CompileMode::Verification,
+        CompileMode::verification(platform),
         None,
     )?;
     prepared.authored = true;

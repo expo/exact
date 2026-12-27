@@ -2004,6 +2004,14 @@ clip view’s current scale. A difference of at most half a backing
 pixel on each axis needs no scroll. At 200% zoom on a 2× display,
 a quarter of a page point moves a full pixel and must settle.
 
+For a trackpad swipe, pass the starting offset to the shared Apple
+snap solver even when momentum ends at the edge. The first intervening
+`scroll-snap-stop="always"` wins on each axis (LLP 1172.002).
+Clamp each sample to the scroll range so a rebound cannot reverse
+the flick. Glide from the clamped position to the absolute stop so
+elastic travel adds no delay. A scripted jump or scrollbar drag has
+no swipe origin and can cross these stops.
+
 The worker and main-thread scroll action tests
 check separate strips, ties, removed and resized targets, intervals
 wider than the port, changes to spacing and proximity.
