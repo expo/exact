@@ -319,6 +319,26 @@ const asking = source => source.replace('component App:', `source load() -> stri
 
 component App:
   resource note = load() as shape string else empty()`) + nodes(1250);
+// Four pages share this script, which stands in one file.
+const shared = `routes nav:
+  tab home "/" render=build
+  tab a "/a" render=build
+  tab b "/b" render=build
+  tab c "/c" render=build
+  notfound render=build
+
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button \`Add \${n}\` press=add testId="add"
+      text n testId="n"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          link \`At \${visit.name}\` href="/b"
+${nodes(1250)}`;
 // Text that compression cannot shorten to less than half.
 const filler = Array.from({length: 24}, (_, i) => Array.from({length: 32}, (_, j) =>
   createHash('sha256').update(`${i}/${j}`).digest('base64url')).join(' '))
@@ -357,7 +377,7 @@ beforeAll(async () => {
     small: buttons, large: buttons + filler, sites: sites + filler, asked: asked + filler,
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
-    form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler,
+    form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
   })]) {
     const app = join(work, 'app-' + name);
     mkdirSync(app);
@@ -754,6 +774,15 @@ for (const engine of engines) test(`${engine}: a page whose script is in a file 
   const start = async html => (await visit(engine, html, [type('one'), 'add', 'add'], [], started, {site: 'asking shell', whole: true}))[0];
   expect(await start(slow)).toEqual(['draft one,add,add,', 'one']);
   expect(await start(once(slow, 'if(!r._late)', '')), 'a queue that ends with the parse').not.toEqual(['draft one,add,add,', 'one']);
+  // The page stalls behind its button, or its script does.
+  const html = pages.shared, count = texts('n');
+  expect(html).toContain('<script defer src="/regions/');
+  for (const whole of [false, true]) {
+    expect(await visit(engine, html, ['add', 'add'], ['add'], count, {site: 'shared', whole}), `whole ${whole}`).toEqual([['2'], ['3']]);
+  }
+  const door = /<script>\(\(\)=>\{const s=document\.currentScript.*?<\/script>/.exec(html)[0];
+  const last = once(html, door, '').replace('<script defer', found => door + found);
+  expect((await visit(engine, last, ['add', 'add'], [], count, {site: 'shared'}))[0], 'a door behind the page').toEqual(['0']);
 }, 90000);
 
 test('a page of one flight keeps no presses', () => {
