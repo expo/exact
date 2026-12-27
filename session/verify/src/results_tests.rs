@@ -239,6 +239,7 @@ component Catalog:
     assert_eq!(claim.verdict(), "unknown", "{claim}");
     let report = claim.to_string();
     assert!(report.contains("while holding ticket 1: ") && report.contains(reason), "{report}");
+    assert!(report.contains("unresolved newer-first pairs by target: item (1)"), "{report}");
     assert!(
         report.contains("2 app-call schedules, 2 late, 2 duplicate, 0 newer-first"),
         "{report}"

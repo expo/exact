@@ -14,6 +14,7 @@ pub struct Checks {
     duplicates: u64,
     pairs: u64,
     superseded: u64,
+    unpaired: BTreeMap<String, u64>,
     pub violation: Option<String>,
     pub restore: Option<String>,
     pub gap: Option<String>,
@@ -29,11 +30,23 @@ impl Checks {
     }
 
     pub fn coverage(&self) -> String {
-        format!(
+        let mut report = format!(
             "{} app-call schedules, {} late, {} duplicate, {} newer-first ({} superseded), {} restore pairs",
             self.schedules, self.late, self.duplicates, self.pairs, self.superseded,
             u8::from(self.tried_restore),
-        )
+        );
+        if !self.unpaired.is_empty() {
+            let targets = self
+                .unpaired
+                .iter()
+                .map(|(target, count)| format!("{target} ({count})"))
+                .collect::<Vec<_>>();
+            report.push_str(&format!(
+                "; unresolved newer-first pairs by target: {}",
+                targets.join(", ")
+            ));
+        }
+        report
     }
 
     pub fn check<E, M>(
@@ -82,6 +95,7 @@ impl Checks {
                     // An input or the newer call may need the older reply. The pair stays
                     // unknown, and the newer reply is checked alone.
                     (Err(why), Some(older)) => {
+                        *self.unpaired.entry(call.target.clone()).or_default() += 1;
                         self.gap.get_or_insert_with(|| {
                             format!("{name} while holding ticket {older}: {why}")
                         });
