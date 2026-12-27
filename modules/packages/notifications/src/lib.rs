@@ -57,6 +57,16 @@ pub const ANDROID_PUSH_PROJECT: [(&str, &str); 4] = [
         include_str!("../android/push/gradle/verification-metadata.xml"),
     ),
 ];
+/// Keep push-only apps on the smaller graph. The second lock aligns shared AndroidX libraries.
+pub const ANDROID_PUSH_WITH_CREDENTIALS: [(&str, &str); 4] = [
+    ANDROID_PUSH_PROJECT[0],
+    ANDROID_PUSH_PROJECT[1],
+    (
+        "gradle.lockfile",
+        include_str!("../android/push/credentials.lockfile"),
+    ),
+    ANDROID_PUSH_PROJECT[3],
+];
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_notifications";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

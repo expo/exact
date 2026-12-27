@@ -428,6 +428,30 @@ component App:
 }
 
 #[test]
+fn seeded_an_app_draws_beside_its_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest =
+        r#"{"app":{"id":"org.example.meter","name":"Meter"},"surfaces":{"meter":"meter::Meter"}}"#;
+    fs::write(root.join("app.json"), manifest).unwrap();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    column:
+      canvas surface=meter width=100 height=40
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.id height=48
+"#;
+    fs::write(root.join("app.contract"), source).unwrap();
+    let (app, _, extras) = super::compile(root, false, None).unwrap();
+    assert!(app.surfaces.unwrap().names.contains("meter"));
+    assert!(extras.surfaces.is_some(), "the build writes no library");
+}
+
+#[test]
 fn an_app_links_the_search_for_nearby_services() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/local-network/tests");

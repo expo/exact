@@ -88,7 +88,10 @@ pub(in crate::desktop) fn compiled(
 ) -> (api::App, exact_plan::collection::CollectionPlan) {
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
-    std::fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    let manifest = root.join("app.json");
+    if !manifest.exists() {
+        std::fs::copy(fixture.join("app.json"), manifest).unwrap();
+    }
     let path = root.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let compiled = contract::compile_path_collection_mapped(&path).unwrap();
@@ -1240,11 +1243,14 @@ component Notebook:
   state first = true
   state pressed = "none"
   action rename:
-    name = "Choices"
+    name = name == "Options" ? "Choices" : "Options"
   action turn:
     first = !first
   action ask:
     pressed = "asked"
+  action refuse:
+    pressed = "refused"
+    preventDefault()
   action keep:
     pressed = "keep"
   action remove:
@@ -1268,6 +1274,13 @@ component Notebook:
           text "Note" contextmenu=ask
         else:
           text "Other"
+      text "Free words" contextmenu=ask
+      text "Kept words" contextmenu=refuse
+      text "Late words" contextmenu=ask contextPopover="late"
+      if pressed == "late":
+        column id="late" popover="auto" role="menu" position="absolute":
+          button "Late" role="menuitem"
+      text "Cover words" contextmenu=cover
       column id="tools" popover="auto" role="menu" position="absolute":
         button "Close" popovertarget="tools" popovertargetaction="hide"
       button "Turn" press=turn

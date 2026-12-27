@@ -178,8 +178,16 @@ fn seeded_linux_account_requires_matching_authority_before_output() {
         "../../../contract/tests/fixtures/account/password-auth.json"
     ))
     .unwrap();
+    let mut service = password.clone();
+    service["auth"]["tokenRequest"] = serde_json::json!({
+        "format": "json", "headers": {"apikey": "k"}, "usernameField": "email", "subjectField": "user.id",
+    });
+    let service = service.to_string();
     let password = password.to_string();
     let cases = [
+        (service.replace("apikey", "Authorization"), false),
+        (service.replace("\"json\"", "\"xml\""), false),
+        (service, true),
         (manifest.to_string(), true),
         (password.clone(), true),
         (password.replace("/oauth/token", "/token"), true),

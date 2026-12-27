@@ -329,7 +329,8 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
                        cwd=ROOT, env=env, check=True)
         return target / WASM_TARGET / BUILD_PROFILE / "exact_web_motion.wasm"
     motion_module = build_motion(ROOT / BUILD_DIRECTORY)
-    tap_module = build_motion(ROOT / BUILD_DIRECTORY / "tap-position", "--features", "tap-position")
+    tap_module, pinch_module = (build_motion(ROOT / BUILD_DIRECTORY / feature, "--features", feature)
+                                for feature in ("tap-position", "pinch"))
     web_bake = build_web_bake(managed_rust, core_target, bootstrap, build, env)
     clean()
     if commit != command("git", "rev-parse", "HEAD"):
@@ -344,7 +345,7 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
             core_target,
             executable,
             bootstrap,
-            motion_module, tap_module,
+            motion_module, tap_module, pinch_module,
             web_bake=web_bake,
             external_parts=external_parts,
             version=version,
@@ -506,7 +507,9 @@ def stage_android(core, directory, commit):
         if not re.fullmatch("[0-9a-f]{64}", recipe) or dest.exists():
             raise SystemExit("toolchain.android-recipe: invalid or duplicate host recipe")
         dest.mkdir(parents=True)
-        shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
+        # Only the kit of an app with sounds has the second library.
+        for library in kit.glob("libexact_*.so"):
+            shutil.copyfile(library, dest / library.name)
     for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
                  "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
                  "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
@@ -562,7 +565,7 @@ def stage_typescript(stage, source, target):
             raise SystemExit(f"toolchain.ts-tools-missing: copy {name} from the TypeScript package to {notice.as_posix()}")
     shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
 
-def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module, tap_module,
+def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module, tap_module, pinch_module,
                 external_parts=None, version=None, managed_rust=None, web_bake=None, ts_tools=None):
     bootstrap = stage / built_bootstrap.name
     shutil.copyfile(built_bootstrap, bootstrap)
@@ -630,6 +633,7 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
     motion.mkdir()
     shutil.copyfile(motion_module, motion / "motion.wasm")
     shutil.copyfile(tap_module, motion / "motion-tap.wasm")
+    shutil.copyfile(pinch_module, motion / "motion-pinch.wasm")
     def component(root, name, parts):
         pins = stage / "parts.json"
         pins.write_text(json.dumps(parts))

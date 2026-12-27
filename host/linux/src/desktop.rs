@@ -34,6 +34,7 @@ mod drag;
 pub mod editor;
 #[cfg(feature = "facts")]
 mod facts;
+mod folders;
 mod fonts;
 #[cfg(feature = "commands")]
 mod forms;
@@ -94,6 +95,7 @@ pub mod world;
 use crate::{settings, Http};
 use exact_linux_api as api;
 use exact_scene::Kind;
+pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
     future::{select, Either},
@@ -372,6 +374,10 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            match &self.motion {
+                Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
+                _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
+            }
         }
         let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
         self.veil.set(&self.layers.root, &self.body, veil);
@@ -421,7 +427,7 @@ impl WindowState {
         } else {
             controls
         };
-        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some());
+        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
         while let Some(mut c) = controls.next() {
@@ -737,6 +743,7 @@ impl WindowState {
             &self.editors,
             aim,
             frame.edit,
+            &self.input,
         ));
         if let Some(update) = &self.reorder {
             update(mounts, order, frame.receipt);
@@ -1365,6 +1372,19 @@ async fn session(
             window.close();
             continue;
         }
+        #[cfg(feature = "commands")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    ranges: Some(ask), ..
+                })),
+                _,
+            )) => {
+                ask.answer(&state.widgets);
+                continue;
+            }
+            event => event,
+        };
         #[cfg(feature = "surfaces")]
         let event = match event {
             Either::Right((Some(Ok(Frame { drawn, .. })), _)) if !drawn.is_empty() => {
@@ -1488,28 +1508,4 @@ async fn session(
         return Err(message);
     }
     result
-}
-
-pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
-    app_dir(&app.id, app.dev)
-}
-
-fn app_dir(id: &str, dev: bool) -> Result<std::path::PathBuf, String> {
-    let space = if dev { "dev" } else { "apps" };
-    Ok(data_root()?.join(space).join(id))
-}
-
-fn data_root() -> Result<std::path::PathBuf, String> {
-    use std::path::PathBuf;
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".local/share"))
-        })
-        .ok_or("set HOME or XDG_DATA_HOME to an absolute path")?;
-    Ok(base.join("exact"))
 }
