@@ -71,6 +71,10 @@
 -keep class exact.android.SchemeNative {
     public static native <methods>;
 }
+-keep class exact.modules.exact_clipboard.ExactClipboardSanitizer {
+    public static native byte[] sanitizeHtml(byte[]);
+    public static native byte[] plainText(byte[]);
+}
 -keep class exact.android.ClipboardNative {
     public static native <methods>;
 }
