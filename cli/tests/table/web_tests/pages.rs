@@ -1,6 +1,8 @@
 //! What a browser test shows of the published page, and what it says of a wrong one.
 use super::run;
 
+const MANIFEST: &[u8] = br#"{"app":{"id":"example.test","name":"Test"}}"#;
+
 /// Fills the canvas with one opaque red rectangle.
 const RED: &str = r#"(module
   (@custom "exact.drawer.layout" "{\22version\22:3,\22args\22:[{\22Scalar\22:\22Number\22}]}")
@@ -54,4 +56,32 @@ test "another colour" on web:
         panic!("{:?}", out.findings)
     };
     assert_eq!(wrong.range.as_ref().unwrap().line, 10, "{wrong:?}");
+}
+
+/// Each app has one feature that the web once refused.
+#[test]
+#[ignore = "launches a browser"]
+fn an_app_that_the_web_publishes_reaches_its_first_step() {
+    for view in [
+        r#"text "10" testId="x" -exact-layout-transition="200ms ease""#,
+        r#"scroll height=100 refresh=more:
+        text "10" testId="x""#,
+        r#"button "10" press=more testId="x""#,
+    ] {
+        let app = format!(
+            "component App:\n  action more:\n    scrollBy(0, 100)\n  view:\n    column:\n      {view}\n"
+        );
+        let files: super::super::Files = &[
+            ("app.json", MANIFEST),
+            ("app.contract", app.as_bytes()),
+            (
+                "app.test.contract",
+                b"test \"opens\":\n  expect text \"x\" == \"10\"\n",
+            ),
+        ];
+        for command in ["exact check web", "exact test web"] {
+            let (out, _) = run(command, files);
+            assert_eq!(out.exit_code, 0, "{command}: {view}: {:?}", out.findings);
+        }
+    }
 }

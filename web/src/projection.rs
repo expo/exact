@@ -448,7 +448,12 @@ pub(crate) fn project_plan<'p>(
             if auth.is_none() {
                 let result =
                     crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
-                context.census.take("plan:script", result, ());
+                let undeclared =
+                    matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
+                let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
+                if !undeclared || !sites.any(|site| site == "plan:resource") {
+                    context.census.take("plan:script", result, ());
+                }
             }
         }
         page.root_height |= context.census.root_height;

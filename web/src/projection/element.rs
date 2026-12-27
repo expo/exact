@@ -167,6 +167,8 @@ pub(super) fn open(
         ("svg", nodes::SVG)
     } else if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
+    } else if let Some(why) = nodes::undrawn(plan, &authored) {
+        return Err(needs(why).into());
     } else {
         nodes::element(kind, node.props).map_err(needs)?
     };
