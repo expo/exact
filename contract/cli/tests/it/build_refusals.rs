@@ -681,6 +681,61 @@ esac
 
 #[cfg(unix)]
 #[test]
+fn the_driver_learns_that_the_sources_share_an_actor() {
+    let app = App::new("driver-actor");
+    app.write(
+        "app.contract",
+        r#"component App:
+  resource answer = countLetters("abc") as shape number
+  view:
+    text `${answer}`
+"#,
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    let tools = install_driver(&app);
+    fs::write(
+        tools.join("bin/exact-ts-build"),
+        r#"#!/bin/sh
+case "$(cat)" in
+  *'"actor":true'*'"stateless_native":false'*) why=actor ;;
+  *'"actor":false'*) why=shared ;;
+  *) why=unknown ;;
+esac
+echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
+"#,
+    )
+    .unwrap();
+    let manifest = |actor: &str| {
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"example.words","name":"Words"}}{actor}}}"#),
+        );
+    };
+    for (actor, expected) in [
+        (
+            r#","dataActor":{"scope":"session-reset","sources":["countLetters"]}"#,
+            "actor",
+        ),
+        ("", "shared"),
+    ] {
+        manifest(actor);
+        for map in [&[][..], &["--map"]] {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+                .args(["build", "app.contract", "--json", "-o", "out.plan"])
+                .args(["--target", "ios"])
+                .args(map)
+                .env("EXACT_TS_TOOLS_DIR", &tools)
+                .current_dir(&app.0)
+                .output()
+                .unwrap();
+            let errors = diagnostics(&output, 1);
+            assert_eq!(errors[0]["message"], expected, "{errors:?}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn stateless_fetch_grant_warns_on_check_and_build() {
     let app = App::new("stateless-fetch");
     let tools = install_driver(&app);

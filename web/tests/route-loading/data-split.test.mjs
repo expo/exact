@@ -18,9 +18,10 @@
 // draws both branches of its item route from the item's module. The loader's manifest work is
 // counted at 8, 64 and 512 units against LLP 1177.022 §4.3, and loaders that fetch twice or scan
 // the manifest are refused.
+// A press calls the app's own provider under the policy of its page, split or whole.
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
-import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
 import {clientShellTests} from './client-shell.mjs';
 import {
@@ -248,6 +249,57 @@ afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
 for (const tests of [listedRouteTests, clientShellTests])
   tests(engines, () => work, (name, app) => publish(name, relative(root, app)));
+
+// Two pages share one activation, and more pages split by view.
+const providers = {
+  plain: `return {sound: 'rung'};`,
+  Function: `return {sound: new Function("return 'rung'")()};`,
+  // A module whose function a returns 42.
+  Wasm: `const bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,97,0,0,10,6,1,4,0,65,42,11]);
+  const {instance} = await WebAssembly.instantiate(bytes);
+  return {sound: instance.exports.a() === 42 ? 'rung' : 'wrong'};`,
+};
+for (const count of [2, 8]) for (const [kind, code] of Object.entries(providers)) for (const [engine, options] of Object.entries(engines))
+  test(`${engine} a page of ${count} calls its provider under its policy (${kind})`, async () => {
+    const names = ['home', 'other', ...Array.from({length: count - 2}, (_, i) => 'page' + i)];
+    const app = mkdtempSync(join(work, 'bell-')), bell = join(app, 'modules/bell');
+    mkdirSync(join(bell, 'web'), {recursive: true});
+    writeFileSync(join(bell, 'module.contract'), 'type Bell = {\n  sound: string,\n}\n\nmodule:\n  async ring() -> Bell\n');
+    writeFileSync(join(bell, 'web/index.mjs'), `export async function ring() {\n  ${code}\n}\n`);
+    writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'test.bell', name: 'Bell'}, packages: ['local/bell']}));
+    writeFileSync(join(app, 'app.contract'), `use ring, Bell from "local/bell"
+routes nav:
+${names.map(name => `  ${name} "/${name === 'home' ? '' : name}" render=build`).join('\n')}
+component App:
+  mutation bell as shape Bell
+  action press:
+    send bell = ring()
+  view:
+    column:
+      button "Ring" press=press
+      text bell?.sound ?? "" testId="sound"
+      link "Other" href="/other"
+${names.map(name => `      if top(nav).name == "${name}":\n        h1 "${name}"\n${Array.from({length: 48}, (_, row) => `        text "${name} row ${row}"`).join('\n')}`).join('\n')}
+`);
+    const {out, regions} = publish(app.split('/').at(-1) + '-out', relative(root, app));
+    assert.equal(!!regions, kind === 'plain');
+    const browser = await suiteBrowser(engine, options), context = await browser.newContext();
+    try {
+      await withPublicationHost(out, async origin => {
+        const page = await context.newPage(), problems = [];
+        page.on('pageerror', error => problems.push(error.message));
+        page.on('console', message => { if (/Content.Security.Policy/i.test(message.text())) problems.push(message.text()); });
+        for (const path of ['', 'other']) {
+          await page.goto(origin + path);
+          await page.getByRole('button', {name: 'Ring'}).click();
+          await page.getByTestId('sound').filter({hasText: /^rung$/}).waitFor({timeout: 10000});
+        }
+        assert.deepEqual(problems, []);
+      });
+    } finally {
+      await context.close();
+    }
+  }, 60000);
 
 test('a shared client shell must name every served route and its opening module', async () => {
   const refuse = async (seed, reason, {out} = sites.shellRecord) => {

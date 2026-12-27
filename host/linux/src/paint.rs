@@ -35,6 +35,8 @@ pub use palette::{Contrast, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
 mod pages;
+#[cfg(feature = "frames")]
+mod posed;
 #[cfg(feature = "slider")]
 mod slider;
 #[cfg(feature = "toggles")]
@@ -55,6 +57,8 @@ pub use native::{Label, Native};
 pub use offsets::Effects;
 #[cfg(feature = "pages")]
 pub use pages::PageBox;
+#[cfg(feature = "frames")]
+pub use posed::Pose;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
 #[cfg(feature = "slider")]
@@ -99,6 +103,15 @@ pub struct Control {
 }
 
 impl Control {
+    fn new(node: u32, rect: Rect, clip: Rect, pointer_ignored: bool) -> Self {
+        Self {
+            node,
+            rect,
+            clip,
+            pointer_ignored,
+        }
+    }
+
     /// Whether pointer input at a point of the frame reaches this control.
     pub fn covers(&self, x: i32, y: i32) -> bool {
         !self.pointer_ignored && self.rect.intersect(self.clip).contains(x, y)
@@ -165,6 +178,13 @@ pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f
     }
 }
 
+/// What takes input, by its index in the lists of [`Painted`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Target {
+    Control(usize),
+    Scroller(usize),
+}
+
 /// One painted frame, with what input is aimed at while it is shown.
 #[derive(Clone, Debug)]
 pub struct Painted {
@@ -176,6 +196,9 @@ pub struct Painted {
     #[cfg(feature = "toggles")]
     pub(crate) labels: Vec<Control>,
     pub scrollers: Vec<Scroller>,
+    /// What each posed box around a control or a scroller lets through of it.
+    #[cfg(feature = "frames")]
+    posed: Vec<(Target, posed::Upright)>,
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
     pub hovers: Vec<Control>,
@@ -217,6 +240,18 @@ impl Painted {
     /// This frame's input rows were verified to contain no editors.
     pub fn has_only_readonly_rows(&self) -> bool {
         self.rows.is_some()
+    }
+
+    /// Whether the posed boxes around `_target` show it at this point of the frame. In a turned
+    /// box, its rectangle holds more than what shows.
+    pub(crate) fn shows(&self, _target: Target, _x: i32, _y: i32) -> bool {
+        #[cfg(feature = "frames")]
+        for (target, upright) in &self.posed {
+            if *target == _target && !upright.contains(_x, _y) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Keep the allocation of an earlier frame's control list.
@@ -518,6 +553,9 @@ pub struct Effect {
     /// The node's own opacity, in place of the one in its revision.
     #[cfg(feature = "frames")]
     pub opacity: Option<f32>,
+    /// A place that whole layout pixels cannot give, in place of `dx` and `dy`.
+    #[cfg(feature = "frames")]
+    pub pose: Option<Pose>,
 }
 
 #[cfg(feature = "frames")]
@@ -589,6 +627,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         #[cfg(feature = "toggles")]
         labels: Vec::new(),
         scrollers: Vec::new(),
+        #[cfg(feature = "frames")]
+        posed: Vec::new(),
         #[cfg(feature = "pointing")]
         hovers: Vec::new(),
         #[cfg(feature = "pointer-events")]
@@ -674,6 +714,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             #[cfg(feature = "toggles")]
             out.labels.clear();
             out.scrollers.clear();
+            #[cfg(feature = "frames")]
+            out.posed.clear();
             #[cfg(feature = "pointing")]
             out.hovers.clear();
             #[cfg(feature = "pointer-events")]
@@ -787,6 +829,10 @@ fn node<'scene, const HARDWARE: bool>(
     out.visited += 1;
     let record = item.node;
     let (change, fill) = sample(id);
+    #[cfg(feature = "frames")]
+    let mut from = from;
+    #[cfg(feature = "frames")]
+    let layer = (change.pose).map(|pose| posed::open(pose, &record, &mut from, out, native));
     #[cfg(feature = "frames")]
     let blank = Paint::default();
     // A background can fade in on a box that has no paint of its own.
@@ -1036,12 +1082,8 @@ fn node<'scene, const HARDWARE: bool>(
     } else {
         delegated
     };
-    let target = || Control {
-        node: id,
-        rect,
-        clip: from.clip.rect,
-        pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
-    };
+    let ignored = meta.is_some_and(|m| m.pointer_ignored);
+    let target = || Control::new(id, rect, from.clip.rect, ignored);
     #[cfg(feature = "pointer-events")]
     if meta.is_some_and(|m| m.pointer != Default::default())
         && !navigation.inert(snapshot, view.companion, id)
@@ -1064,22 +1106,12 @@ fn node<'scene, const HARDWARE: bool>(
     }
     #[cfg(feature = "places")]
     if view.places {
-        out.places.push(Control {
-            node: id,
-            rect,
-            clip: from.clip.rect,
-            pointer_ignored: false,
-        });
+        out.places
+            .push(Control::new(id, rect, from.clip.rect, false));
     }
     #[cfg(feature = "pointing")]
-    if let Some(m) = meta.filter(|m| m.has_hover && !navigation.inert(snapshot, view.companion, id))
-    {
-        out.hovers.push(Control {
-            node: id,
-            rect,
-            clip: from.clip.rect,
-            pointer_ignored: m.pointer_ignored,
-        });
+    if meta.is_some_and(|m| m.has_hover) && !navigation.inert(snapshot, view.companion, id) {
+        out.hovers.push(target());
     }
     // A drawing holds its parts. They are not boxes of the scene.
     let mut composed = cfg!(feature = "artwork") && kind == Kind::Svg;
@@ -1315,6 +1347,10 @@ fn node<'scene, const HARDWARE: bool>(
         } else {
             native.focus(&mut out.frame, rect, radii, clip, palette);
         }
+    }
+    #[cfg(feature = "frames")]
+    if let Some(layer) = layer {
+        posed::close(layer, out, native);
     }
 }
 

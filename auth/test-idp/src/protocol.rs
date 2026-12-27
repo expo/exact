@@ -41,6 +41,7 @@ pub struct Provider {
     issuer: String,
     accounts: HashSet<String>,
     default_account: Option<String>,
+    mount: &'static str,
     allowed_callback_schemes: Vec<String>,
     codes: HashMap<String, Code>,
     refresh: HashMap<String, (String, String)>,
@@ -71,6 +72,7 @@ impl Provider {
             issuer,
             accounts,
             default_account,
+            mount: config.mount,
             allowed_callback_schemes: config.allowed_callback_schemes,
             code_ttl: config.code_ttl.unwrap_or(Duration::from_secs(60)),
             access_ttl: config.access_ttl.unwrap_or(Duration::from_secs(3600)),
@@ -83,11 +85,12 @@ impl Provider {
         let target = request.target.as_str();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let (method, served) = (request.method.clone(), path.to_owned());
-        let response = match (request.method.as_str(), path) {
+        let endpoint = path.strip_prefix(self.mount).unwrap_or_default();
+        let response = match (request.method.as_str(), endpoint) {
             ("GET", "/oauth/authorize") => self.authorize(query, faults),
             ("POST", "/oauth/token") => self.token(request.form, faults),
             ("GET", "/api/me" | "/userinfo") => {
-                let key = if path == "/userinfo" {
+                let key = if endpoint == "/userinfo" {
                     "sub"
                 } else {
                     "subject"
@@ -336,7 +339,11 @@ impl Provider {
 pub fn is_refresh(request: &Request) -> bool {
     let grant = request.form.as_deref().and_then(fields);
     request.method == "POST"
-        && request.target.split('?').next() == Some("/oauth/token")
+        && request
+            .target
+            .split('?')
+            .next()
+            .is_some_and(|path| path.ends_with("/oauth/token"))
         && grant.is_some_and(|fields| value(&fields, "grant_type") == "refresh_token")
 }
 

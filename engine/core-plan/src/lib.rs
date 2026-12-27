@@ -188,7 +188,7 @@ pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::kinds;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, enclosing_row, file_drop_filter, file_input,
@@ -563,6 +563,11 @@ pub fn default_focus(plan: &Plan) -> bool {
 /// Whether an element names keys that press it.
 pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+}
+
+/// Whether a select presents its options on an inline wheel.
+pub fn select_wheel(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SelectWheel)
 }
 
 /// Whether a range can show its track without a thumb.
@@ -1138,9 +1143,8 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
-                .or_else(|| metadata((appkit || authored || host == AdmissionHost::AndroidCanvas) && matches!(key,
-                    "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
-                .or_else(|| metadata((authored || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointercancel"))
+                .or_else(|| metadata((apple || authored || host == AdmissionHost::AndroidCanvas) && matches!(key,
+                    "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 // A range tells the start and the end of a press. The walk refuses other elements.
@@ -1165,6 +1169,7 @@ impl Links {
                     "command.format" | "command.scrollBy" | "command.setRangeText" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
+                    "command.showPicker" => uikit,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

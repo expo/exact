@@ -10,7 +10,11 @@ before adding a package to
 ## Where packages run
 
 On **iOS, Android, macOS and Linux**, Contract can call
-`writeText(text=value)` from `@exact/clipboard` as a statement.
+`writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
+it with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses
+it with collections. Linux refuses it in the same apps as
+[`copyText`](BUILTINS.md#copy-text), such as apps with collections or
+`app.ts`.
 
 On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
 when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
@@ -157,7 +161,7 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams, views and `getSupportedFormats` also stay in
 Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
-dismiss reminders there too. On iOS and macOS, start an audio recording
+dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
 `sensitive` and `expiresIn` are Contract options.
@@ -536,7 +540,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 Android, Linux and the web support `writeHtml`. Linux and the web support
 `writeUrl`, and only Linux supports `clipboardKinds`. On the other hosts,
 `exact check` refuses each of these calls and says what to use instead. On
-Linux, an app with collections or `app.ts` can use only `writeText`.
+Linux, an app with collections or `app.ts` cannot use this package.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -894,7 +898,8 @@ component App:
 ```
 
 In `app.test.contract`, send changes to the resource with
-`answer events`. Times are milliseconds from the start of the test.
+`answer events`. Times are milliseconds from the start of the
+subscription.
 
 ```contract
 test "The network returns within one frame":
@@ -1479,8 +1484,10 @@ component App:
 - `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
   `light-dark()` of two of these. The points follow dark mode, and on the web
   the page does so once the app uses a color with a dark side elsewhere. On
-  Android, `AccentColor` is the device's accent. For a color of the app, write
-  it here.
+  Android, the points follow the `color-scheme` on the map or around it.
+  `AccentColor` there is the nearest `accent-color` on an element around the
+  map, or else the device's accent. An `AccentColor` token in the app's Forma
+  design does not reach the points on Android, so write that color here.
 - `filter` shows the points whose text property has one of the values. An
   empty list shows no point, and `none` shows all. A change sends only the name
   of the property and the values to the map, and leaves the camera alone.
@@ -1796,8 +1803,8 @@ collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 | `notificationSettings` | none (iOS and macOS) | `NotificationSettings` | `notifications.deliver` |
-| `setAppBadge` | `count: int` (iOS, macOS and the web) | none | `notifications.deliver` |
-| `clearAppBadge` | none (iOS, macOS and the web) | none | `notifications.deliver` |
+| `setAppBadge` | `count: int` (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
+| `clearAppBadge` | none (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
 
 On iOS and macOS, call `notificationSettings()` again when the person returns from
 Settings. Each call reads the current choices without asking for permission,
@@ -2061,10 +2068,11 @@ component App:
 |---|---|
 | iOS | The first call with a count above zero asks for permission to notify, so make it after a press. The system asks once for alerts, sounds and badges together. The number stays when the app ends. |
 | macOS | The Dock shows the number while the app runs. No permission is needed. |
+| Linux | The number shows while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
 | Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, the call fails with `Unavailable`. |
 
 `exact check` refuses both calls on Android, where a launcher counts the app's
-notifications itself, and on Linux and Windows. An app that also ships there
+notifications itself, and on Windows. An app that also ships there
 makes them [on the other platforms only](#call-a-package-on-some-platforms-only).
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
@@ -2093,6 +2101,31 @@ Add `notifications.push` to `grants`. On iOS, enable push on the app identifier
 and use a matching provisioning profile. On Android, add Firebase, and on the
 web, set the public key, as described below. Request registration from a button
 press.
+
+In a standalone iOS app that calls `subscribePush`, a visible push requests a
+banner, list entry, sound and badge even while the app is open. The system
+applies the person's notification settings. To open a conversation on a tap,
+send its app path beside `aps` in the APNs payload.
+
+```json
+{ "aps": { "alert": "New message" }, "navigate": "/conversations/c1" }
+```
+
+The host also reads `body.navigate`. A tap uses the same routes as an outside
+link, including on a cold start. Without a path, a tap brings the app forward.
+
+If the open conversation already displays incoming messages, set
+`"quiet_push_when_shown": true` at the top level of `app.json`. The push stays
+quiet only when the active window that receives the tap shows the same path
+and query, including in a routed sheet or modal. A window with several
+sessions or an unrelated controller over the route keeps the alert. Query
+field order and the fragment make no difference. A trailing slash matters
+because the router matches path segments. Use a path of at most 2048 bytes
+without dot segments, even when percent encoded.
+
+Enabling this setting requires routes and a call to `subscribePush()`.
+Leave it off or set it to `false` on other hosts. Android still shows
+Firebase notifications in front. macOS lacks push registration.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"

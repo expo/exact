@@ -636,8 +636,10 @@ extension AudioPlayer {
     var errors = 0
     var repeats = 0
     var last = 0.0
+    var runs: [Double] = []
     report = { event, seconds, source in
       precondition(source == "chapter.wav", "\(event) for \(source)")
+      if event == .playing { runs.append(seconds) }
       precondition(event != .ended, "loop sent ended")
       if event == .mediaerror { errors += 1 }
       if event == .timeupdate {
@@ -661,7 +663,8 @@ extension AudioPlayer {
     activate = { [unowned self] in
       precondition(self.goal == nil, "started before the loop seek landed")
     }
-    wait("two repeats") { repeats >= 2 }
+    wait("two repeats") { repeats >= 2 && runs.count >= 3 }
+    precondition(runs.allSatisfy { $0 < 12.25 }, "each repeat runs from the start: \(runs)")
     precondition(targets.removals == 0, "loop dropped Now Playing")
     let commands = MPRemoteCommandCenter.shared()
     precondition(story.performCommand(commands.pauseCommand) == .success)

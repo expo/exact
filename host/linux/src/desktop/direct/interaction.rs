@@ -549,6 +549,19 @@ impl Model {
             }
         }
     }
+    pub(super) fn copy_selection(&self) -> Option<String> {
+        let s = self.selection?;
+        let c = self.frame.controls.iter().find(|c| c.target == s.target)?;
+        let (a, b) = s.ordered();
+        self.selected_text()?;
+        Some(inline::copy(
+            &c.title,
+            a..b,
+            inline::parts(c)
+                .into_iter()
+                .flat_map(|p| p.spaces.iter().map(|p| p.space.byte)),
+        ))
+    }
     pub(super) fn selected_text(&self) -> Option<&str> {
         let s = self.selection?;
         let c = self.frame.controls.iter().find(|c| c.target == s.target)?;
@@ -747,21 +760,23 @@ impl Model {
     pub(super) fn enter(&mut self, at: Option<(f32, f32)>) {
         self.pointer = at;
         let mut next = Vec::new();
-        if let Some(p) = at.and_then(|(x, y)| self.topmost(x, y)) {
+        if let Some((x, y, p)) = at.and_then(|(x, y)| Some((x, y, self.topmost(x, y)?))) {
             for p in self.lineage(p) {
                 let c = &self.frame.controls[p.index];
+                if let Some(parts) = inline::parts(c) {
+                    let studio = self.studio.borrow();
+                    let art = studio.kept.get(&c.target);
+                    if let Some(caption) = art.and_then(|a| a.caption.as_ref()) {
+                        let fragments = caption.fragments(parts, (p.rect.x, p.rect.y));
+                        inline::hits(&fragments, (x.into(), y.into()), &mut next);
+                    }
+                }
                 if c.meta.has_hover {
-                    next.push(c.target);
+                    next.push((c.target, p.rect));
                 }
             }
         }
-        for t in self.hovered.iter().filter(|t| !next.contains(t)) {
-            let _ = self.input.send(Action::Hover(*t, false));
-        }
-        for t in next.iter().filter(|t| !self.hovered.contains(t)) {
-            let _ = self.input.send(Action::Hover(*t, true));
-        }
-        self.hovered = next;
+        inline::crossing(&self.input, &mut self.hovered, next);
     }
     /// Whether the pointer at a point would edit or select text, or open a link.
     pub(super) fn aims(&self, x: f32, y: f32) -> Aim {

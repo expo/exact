@@ -307,6 +307,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let mut next = TerminalNodeMeta::default();
                 let typed = kind == exact_scene::Kind::Field || prev.paragraph.is_some();
                 presentation::<SPARSE>(session.core(), row, &style, typed, &mut next);
+                // Other emphasis or another address can leave the words as they are.
+                #[cfg(feature = "markdown-pieces")]
+                if (previous.markdown.get(&node_num))
+                    .is_some_and(|shown| *shown != MarkdownText::new(row, &style))
+                {
+                    return true;
+                }
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
                     || next.sticky != prev.sticky
@@ -347,6 +354,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
+                    #[cfg(any(exact_show_picker, not(exact_core_product)))]
+                    ShowPicker(_) => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
@@ -745,8 +754,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Contextmenu, None)
     }
 
-    pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
-        self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
+    pub fn terminal_hover(&mut self, node: u32, bounds: Option<[f32; 4]>) -> Result<(), String> {
+        self.companion_dispatch(
+            node,
+            EventKind::Hover,
+            None,
+            &crate::input::mouse_hover(bounds),
+        )
     }
 
     /// Report that an element entered or left its viewport.
@@ -780,7 +794,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let id = self.view.numbers.resolve(&session.reader(), node);
         let facts = id.map_or_else(Vec::new, |id| session.pointer_facts(id, [0.; 2]));
         let record = super::input::pointer_record(
-            "mouse",
+            ("mouse", 1.),
             sample.border.map(f64::from),
             sample.client.map(f64::from),
             button,
@@ -1110,6 +1124,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let typed = run || item.node.kind == Kind::Field as u32;
                 presentation::<SPARSE>(session.core(), row, &style, typed, &mut meta);
+                #[cfg(feature = "markdown-pieces")]
+                if meta.markup_markdown && item.node.kind == Kind::Text as u32 {
+                    let text = MarkdownText::new(row, &style);
+                    companion.markdown.insert(node_num, text);
+                }
             }
             let paint =
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));

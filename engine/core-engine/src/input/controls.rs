@@ -503,7 +503,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         match action {
             Focus(_) | Change(_) | Blur(_) | Submit => {}
             #[cfg(feature = "form-controls")]
-            Hover(entered) => {
+            Hover(bounds) => {
                 let kind = exact_plan::EventKind::Hover;
                 if session.handler(id, kind).is_none()
                     || session
@@ -513,7 +513,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                return self.deliver_action(id, kind, Some(Value::Bool(*entered)), writes);
+                return self.deliver_action_args(id, kind, &mouse_hover(*bounds), writes);
             }
             #[cfg(feature = "context-input")]
             ContextMenu => {

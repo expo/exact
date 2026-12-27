@@ -45,6 +45,8 @@ row-lines = []
 # `intersect` from a host that keeps no geometry of its own.
 intersections = ["exact-core-plan/intersections", "exact-engine-api/intersect-input"]
 dialog-facts = []
+# Each Markdown text with its styled runs, for a host that draws its paragraphs in cells.
+markdown-pieces = []
 web-links = ["exact-core-plan/web-links"]
 kept-window = ["exact-core-plan/kept-window"]
 full-screen = ["exact-core-plan/full-screen"]

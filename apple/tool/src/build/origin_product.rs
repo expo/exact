@@ -193,6 +193,7 @@ pub(super) fn account_archive<'a>(
         access_options: hooks.access_options,
         access_focus: hooks.access_focus,
         press_detail: hooks.press_detail,
+        pointer_events: hooks.pointer_events,
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
         popover_side: hooks.popover_side,
@@ -228,7 +229,11 @@ pub(super) fn command(
         || hooks.apple_backdrop
     {
         flags.contains(&"exact_native")
-    } else if hooks.press_detail || hooks.context_events || hooks.access_focus {
+    } else if hooks.press_detail
+        || hooks.context_events
+        || hooks.pointer_events
+        || hooks.access_focus
+    {
         catalogue == "rust-native"
     } else if selected.system_spacing || selected.text_language {
         // A system gap counts on the line height of a text style, which only typography measures.
@@ -260,6 +265,9 @@ pub(super) fn command(
     }
     if hooks.background_layers {
         directory.as_mut_os_string().push("-background-layers");
+    }
+    if hooks.pointer_events {
+        directory.as_mut_os_string().push("-pointer");
     }
     if hooks.context_events {
         directory.as_mut_os_string().push("-context");
@@ -319,6 +327,7 @@ pub(super) fn command(
         (hooks.popover_side, "exact_popover_side"),
         (hooks.popover_anchor, "exact_popover_anchor"),
         (hooks.background_layers, "exact_background_layers"),
+        (hooks.pointer_events, "exact_pointer_events"),
         (hooks.context_events, "exact_context_events"),
         (hooks.button_hints, "exact_advisory"),
         (hooks.access_options, "exact_access_options"),

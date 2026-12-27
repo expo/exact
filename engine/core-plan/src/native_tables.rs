@@ -220,8 +220,9 @@ pub fn binding_uses_menu_placement(plan: &Plan, binding: &BindingsRow, token: &s
     if !binding.is_prop(PropId::MenuPlacement) {
         return false;
     }
+    // The compiler computes only the placement of a selection action that comes and goes.
     let Some(value) = literal_string(plan, binding.expr) else {
-        return true;
+        return matches!(token, "selection" | "only");
     };
     // A custom title can itself contain a placement token.
     let (before, after) = match value.split_once("menu(") {

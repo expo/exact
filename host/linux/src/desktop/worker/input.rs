@@ -184,14 +184,14 @@ pub(in crate::desktop) enum Action {
     Contact(Target, Box<exact_engine_api::Contact>),
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
-    /// Press a status item or a row of its menu: its node and generation.
+    /// Press a status item or a row of its menu: the era of its item, its node and generation.
     #[cfg(feature = "tray")]
-    Status(u32, u32),
+    Status(u64, u32, u32),
     /// The window hid behind its status item, or came back for this many times.
     #[cfg(feature = "tray")]
     Kept(bool, u16),
     Submit(Target, u64),
-    Hover(Target, bool),
+    Hover(Target, Option<[f32; 4]>),
     Intersect(Target, exact_core_engine::Intersection),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
