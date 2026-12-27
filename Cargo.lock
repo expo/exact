@@ -2440,6 +2440,7 @@ dependencies = [
  "exact-js-value",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "serde_json",
 ]
 

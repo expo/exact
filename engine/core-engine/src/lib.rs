@@ -1336,7 +1336,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn turns(&self, from: u64) -> Vec<Turn> {
-        self.log.since(from)
+        self.log.since(&self.plan, from)
     }
 
     fn next_turn_index(&self) -> u64 {
