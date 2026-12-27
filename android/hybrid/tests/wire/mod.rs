@@ -668,8 +668,10 @@ impl Mirror {
         {
             r.u32();
             for _ in 0..r.u32() {
-                let (page, _source) = (r.u32(), r.u32());
-                assert!(self.entries.iter().any(|entry| entry.node == page));
+                let (node, _source) = (r.u32(), r.u32());
+                // Without the Android canvas the engine pairs shared elements here too.
+                let page = self.entries.iter().any(|entry| entry.node == node);
+                assert!(page || !self.nodes[&node].shared_element.is_empty());
             }
         }
         let mut seen_valued: HashSet<u32> = HashSet::new();
