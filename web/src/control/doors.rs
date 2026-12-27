@@ -10,7 +10,7 @@ pub(crate) fn cold_doors(
     media: &crate::media::Early,
     unread: &[u32],
     pressed: &str,
-    chosen: &str,
+    recorder: &str,
     active: bool,
     module: bool,
     retain_focus: bool,
@@ -126,9 +126,8 @@ pub(crate) fn cold_doors(
             // The listeners hear an event after the door of a script that waits for it, which
             // delivers that event itself. A field that is no such control only takes its turn, and
             // starts no waiting script.
-            let picks = include_str!("early-picks.js").replace("/*control.sites*/", chosen);
-            script.push_script(&picks);
-            script.push_if(cold.routed, &format!("if({restored})picks.end();"));
+            script.push_script(recorder);
+            script.push_if(cold.reopens, &format!("if({restored})picks.end();"));
         }
         if cold.starts {
             script.push_str("for(const type of ['compositionstart','compositionend'])r.addEventListener(type,e=>{e.target._began=e.type==='compositionstart'?{value:e.target.value,data:e.data}:null;});");
@@ -165,22 +164,13 @@ pub(crate) fn cold_doors(
         let event = if cold.gesture_values {
             script.push_script(include_str!("early-gesture.js"));
             "freeze(e)"
-        } else if cold.queued {
-            // The start can give the element to another button.
-            let sites = format!(" data-{}=", crate::projection::props::ACTIVE_SITE_WORD);
-            choose(
-                html.contains(&sites),
-                "e,(n=>n?.dataset.k??n?.dataset.x)(e.target.closest('button'))",
-                "e,e.target.closest('button')?.dataset.k",
-            )
         } else {
             "e"
         };
-        if cold.press || cold.queued {
+        if cold.press {
             let extra = pick(cold.control_press, ",[data-control-press]:enabled");
             let (open, close) = pick(choices, ("mark(", ")"));
-            let pressed = choose(cold.queued, pressed, "button:enabled");
-            let button = format!("{open}e.target.closest('{pressed}{extra}'){close}");
+            let button = format!("{open}e.target.closest('button:enabled{extra}'){close}");
             script.push_script(
                 &include_str!("early-press.js")
                     .replace(
@@ -197,12 +187,47 @@ pub(crate) fn cold_doors(
             );
         }
         if cold.queued {
-            // The script delivers an edit before the presses, so the first edit ends the queue.
-            script.push_str("r.oninput=()=>{q.off=1;r.onclick=r.oninput=null;};");
-            script.push_if(cold.routed, &format!("if({restored})r.oninput();"));
-            // The script has run by the end of the parse. If it did not reach its drain, or if the
-            // person stopped the load, the presses are lost.
-            script.push_str("document.addEventListener('readystatechange',()=>{if(r._log)r._log=r.onclick=r.oninput=null;},{once:true});");
+            let sites = format!(" data-{}=", crate::projection::props::ACTIVE_SITE_WORD);
+            // The start can give the element to another button.
+            let key = choose(
+                html.contains(&sites),
+                "n.dataset.k??n.dataset.x",
+                "n.dataset.k",
+            );
+            let batch = cold.picks.is_some();
+            script.push_if(batch, &large_presses::seal(cold));
+            // The browser sends the click on a label on to its control, even an inert one.
+            let target = choose(
+                cold.labelled,
+                "(e.target.closest('label')??e.target)",
+                "e.target",
+            );
+            script.push_script(
+                &include_str!("early-queue.js")
+                    .replace("/*control.inert*/", &cold.inert.blocks(target))
+                    .replace(
+                        "/*control.point*/",
+                        &crate::active::events::hold_point(cold.press_point),
+                    )
+                    .replace("/*control.pressed*/", pressed)
+                    .replace(
+                        "/*control.label*/",
+                        pick(cold.labelled, include_str!("early-label.js")),
+                    )
+                    .replace("/*control.or-label*/", pick(cold.labelled, ",label"))
+                    .replace("/*control.key*/", key)
+                    .replace("/*control.batch*/", pick(batch, ",seal()")),
+            );
+            script.push_if(cold.reopens, &format!("if({restored})r.onclick=null;"));
+        }
+        if cold.queued || cold.picks.is_some() {
+            // The script has run by the end of the parse. If it did not get to deliver these, or
+            // if the person stopped the load, they are lost.
+            let late = pick(cold.late, "if(!r._late)");
+            script.push_str(&format!(
+                "document.addEventListener('readystatechange',()=>{{{late}{{{}}}}},{{once:true}});",
+                large_presses::forget(cold)
+            ));
         }
         if cold.submit {
             let held = pick(recording && module, crate::media::HELD_SUBMIT);

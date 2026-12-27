@@ -307,7 +307,92 @@ final class ScrollZoomTest {
         check(large < 1.4f, "within the cache: " + large);
     }
 
+    private void resize(int width, int height) {
+        size(port, width, height);
+        size(photo, width, height);
+        port.setContentWidth(width);
+        port.setContentHeight(height);
+        canvas.onSceneUpdated();
+    }
+
+    private static void turns() {
+        for (int x : new int[]{200, 120}) {
+            var test = new ScrollZoomTest(600);
+            test.photo.setImageUrl("square");
+            test.photo.setObjectFit(SceneMetadataKt.FIT_CONTAIN);
+            test.canvas.onSceneUpdated();
+            test.canvas.draw(new android.graphics.Canvas());
+            int y = x == 200 ? 300 : 240;
+            test.tap(x, y);
+            test.tap(x, y);
+            test.frame(400);
+            test.shows("portrait", 2, x, y);
+            // The square stays 400 wide. Its margins move from top and bottom to left and right.
+            check(detailOf(test.scene, test.photo, 1500, 500) == 1,
+                    "the square at 2x already fits the ordinary landscape decode");
+            var previous = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888);
+            pictureFor(test.scene, test.photo, 400, 600, (w, h) -> previous);
+            test.resize(600, 400);
+            check(pictureFor(test.scene, test.photo, 600, 400, (w, h) -> null) == previous,
+                    "keep showing the photo while the new size decodes");
+            test.shows("landscape", 2, x + 100, y - 100);
+            test.resize(400, 600);
+            test.shows("back in portrait", 2, x, y);
+            test.photo.setImageUrl("another");
+            test.canvas.onSceneUpdated();
+            check(pictureFor(test.scene, test.photo, 400, 600, (w, h) -> null) == null,
+                    "the replacement never shows the previous photo");
+        }
+        var wheel = new ScrollZoomTest(600);
+        wheel.pinch(200, 300, 2);
+        wheel.lift();
+        var step = MotionEvent.obtain(1, wheel.now, ACTION_SCROLL, 100, 300, 0);
+        step.wheelForTest = -60;
+        check(wheel.canvas.scrollByWheel$main(step, false), "wheel pans the zoomed photo");
+        wheel.shows("after the wheel", 2, 200, 360);
+        wheel.resize(600, 400);
+        wheel.shows("turn after the wheel", 2, 300, 240);
+
+        var reader = new ScrollZoomTest(600);
+        reader.pinch(200, 300, 2);
+        reader.lift();
+        check(reader.canvas.getAccessibilityNodeProvider().performAction(2,
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null), "reader scrolls forward");
+        reader.shows("after the reader scrolls", 2, 200, 600);
+        reader.resize(600, 400);
+        reader.shows("turn after the reader scrolls", 2, 300, 400);
+
+        var limited = new ScrollZoomTest(600);
+        limited.pinch(160, 300, 4);
+        limited.lift();
+        limited.shows("before the limit", 4, 480, 900);
+        size(limited.photo, 800, 600);
+        limited.port.setContentWidth(800);
+        limited.most(2);
+        limited.shows("the child doubles as the zoom halves", 2, 480, 300);
+
+        var content = new ScrollZoomTest(600);
+        content.tap(100, 300);
+        content.tap(100, 300);
+        content.frame(400);
+        size(content.photo, 800, 600);
+        content.port.setContentWidth(800);
+        content.canvas.onSceneUpdated();
+        content.shows("child alone doubles in width", 2, 400, 300);
+        size(content.photo, 180, 600);
+        content.port.setContentWidth(400);
+        content.canvas.onSceneUpdated();
+        content.shows("the new edge limits the pan", 2, 0, 300);
+
+        var plain = new ScrollZoomTest(600);
+        plain.resize(600, 400);
+        plain.shows("at rest", 1, 0, 0);
+        plain.resize(400, 600);
+        plain.shows("at rest again", 1, 0, 0);
+    }
+
     static void run() {
+        turns();
         pinches();
         aLongPageKeepsItsPlace();
         pansToItsEdgeBeforeThePager();

@@ -772,6 +772,9 @@ impl Report<'_> {
                                 .expect("a repair")
                                 .into()
                         }
+                        None if prop == PropId::SmartInsertDelete => {
+                            "Only iOS and macOS turn off the spaces around a pasted word. Omit `-exact-smart-insert-delete` from the Windows entry.".into()
+                        }
                         None if prop == PropId::TransferType => {
                             "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
                         }
