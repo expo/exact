@@ -154,6 +154,8 @@ pub struct Applied {
     pub audio: Option<Vec<Audio>>,
     /// The players that `fastSeek` moved, with the milliseconds.
     pub seeks: Vec<(u32, u32)>,
+    /// The node of the video that floats, or 0 to close its window.
+    pub picture: Option<u32>,
     pub still: bool,
 }
 
@@ -306,6 +308,7 @@ impl Mirror {
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
                 seeks: Vec::new(),
+                picture: None,
                 still: false,
             };
         }
@@ -762,6 +765,10 @@ impl Mirror {
             assert!(count > 0, "the EXSK tail has a move");
             seeks.extend((0..count).map(|_| (r.u32(), r.u32())));
         }
+        let picture = bytes[r.at..].starts_with(b"PPXE").then(|| {
+            let _ = r.u32();
+            r.u32()
+        });
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -787,6 +794,12 @@ impl Mirror {
                     if pflags & 8 != 0 {
                         let _scalars = [r.f32(), r.f32(), r.f32()];
                         let _outline = r.string();
+                    }
+                    if pflags & 16 != 0 {
+                        let _offset = r.f32();
+                        for _ in 0..r.u32() {
+                            let _length = r.f32();
+                        }
                     }
                 }
             }
@@ -892,6 +905,7 @@ impl Mirror {
             #[cfg(all(exact_native, exact_audio))]
             audio,
             seeks,
+            picture,
             still,
         }
     }

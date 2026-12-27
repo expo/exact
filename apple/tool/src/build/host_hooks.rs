@@ -15,7 +15,7 @@ impl SwiftHooks {
         let covered =
             self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
         swift_sources! { out;
-            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { child is SurfaceView && child.isAccessibilityElement }\n"];
+            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { (child as? SurfaceView)?.isSpoken == true }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
@@ -412,6 +412,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         if self.images {
             self.emit_image_loader(out);
+        }
+        if self.captured_clock {
+            out.push_str(if self.frame_timers {
+                include_str!("../../../swift/FrameWake.swift")
+            } else {
+                "struct FrameWake {\n  @inline(__always) func present(_: SessionView, _: UnsafeMutableRawPointer) {}\n  @inline(__always) func wakes(_: SessionView, _: WakeArm, leeway: Double) -> Bool { false }\n}\n"
+            });
         }
         if self.clock {
             out.push_str("extension Wake {\n");

@@ -250,6 +250,8 @@ impl Selected {
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
+        self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
         self.config.uikit.remote_tab_icons =
@@ -291,10 +293,6 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.uikit.orientationlock = true;
         }
-        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
-            reject_if!(!per_app => message.into());
-            self.config.geometry_observers = true;
-        }
         let hatches = self.packages.has_hatches() || selection::scroll_edge_bar(plan);
         self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
@@ -309,7 +307,7 @@ impl Selected {
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
-            && !self.config.geometry_observers
+            && !(standalone && self.config.geometry_observers)
             && !(standalone && self.config.list_selection)
             && !screen
             && !self.config.sounds
@@ -357,6 +355,10 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.geometry_observers = true;
         }
         if let Some((_, message)) = choice {
             reject_if!(!standalone => message.into());
@@ -793,6 +795,10 @@ mod orientationlock_tests;
 #[cfg(test)]
 #[path = "audio_tests.rs"]
 mod audio_tests;
+
+#[cfg(test)]
+#[path = "beside_drawing_tests.rs"]
+mod beside_drawing_tests;
 
 #[cfg(test)]
 #[path = "hatches_tests.rs"]

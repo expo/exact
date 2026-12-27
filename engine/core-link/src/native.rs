@@ -407,6 +407,8 @@ fn static_bodies(
 ) -> Result<(), String> {
     // Thousands of overlapping patterns exhaust rustc's pattern checker.
     let indexed = bodies.len() > 256;
+    let mut natives = exact_core_eval::native::link::Functions::default();
+    let start = out.len();
     out.push_str("    fn linked(wire: &[u8]) -> Option<&'static [exact_core_eval::Step]> {\n");
     out.push_str(if indexed {
         "        static BODIES: &[(&[u8], &[exact_core_eval::Step])] = &[\n"
@@ -427,7 +429,7 @@ fn static_bodies(
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
-        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, out)?;
+        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, &mut natives, out)?;
         out.push_str("),\n");
     }
     out.push_str(if indexed {
@@ -438,6 +440,9 @@ fn static_bodies(
     } else {
         "        _ => None,\n        }\n    }\n"
     });
+    let bodies = out.split_off(start);
+    natives.write(out);
+    out.push_str(&bodies);
     Ok(())
 }
 
@@ -836,7 +841,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
             if parse(p, &b, &value).is_some_and(|decl| !lowers(&decl)) {
                 unread.insert(key, value.as_str().and_then(math_function));
             } else if let (StyleId::LineHeight, Some(word)) = (id, value.as_str()) {
-                words.push((key, word.to_owned(), ""));
+                words.push((key, word.to_owned(), String::new()));
             }
         } else if let Some(forms) = product_forms(p, &b, links) {
             for (value, decl) in forms {
@@ -853,17 +858,17 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 let decl =
                     super::style::metric(p, &b, &v, StyleColumn::Web).or_else(|| parse(p, &b, &v));
                 if let (Some(text), true) = (v.as_str(), decl.as_ref().is_some_and(lowers)) {
-                    words.push((key, text.into(), ""));
+                    words.push((key, text.into(), String::new()));
                 }
             }
             let lengths = open_lengths(p, &b, index, parse);
             for (v, _) in lengths.fixed {
                 if let Some(text) = v.as_str() {
-                    words.push((key, text.into(), ""));
+                    words.push((key, text.into(), String::new()));
                 }
             }
             for (head, tail, _) in lengths.terms {
-                words.push((key, head.into(), tail));
+                words.push((key, head, tail));
             }
             if !by_platform && !lengths.unread.is_empty() {
                 pending.push((key, b, lengths.unread));
@@ -881,25 +886,24 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 .any(|(owner, prefix, suffix)| {
                     let head = text.trim_end_matches('-') == prefix;
                     let whole = |tail| {
-                        suffix.is_empty() && prefix.starts_with(text) && prefix.contains(tail)
+                        suffix.is_empty() && prefix.starts_with(&*text) && prefix.contains(tail)
                     };
                     match tail {
                         Missing::Invalid => false,
-                        Missing::Template(tail) => {
-                            head && *suffix == tail || *joined && whole(tail)
-                        }
+                        Missing::Template(tail) => head && suffix == tail || *joined && whole(tail),
                         Missing::Partial(tail) => {
                             head && suffix.starts_with(tail)
                                 || (*owner != key || *joined) && whole(tail)
                         }
                         Missing::Whole | Missing::Part => {
                             let covered = *owner != key || matches!(tail, Missing::Part) && *joined;
-                            head || suffix.contains(text) || covered && prefix.contains(text.trim())
+                            head || suffix.contains(&*text)
+                                || covered && prefix.contains(text.trim())
                         }
                     }
                 });
             if !linked {
-                unread.insert(key, math_function(text));
+                unread.insert(key, math_function(&text));
                 break;
             }
         }
@@ -934,7 +938,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 Some(name) if live => (
                     format!("style.{names}"),
                     format!("The product cannot link this computed `{name}()` for {names}."),
-                    "Use one numeric pixel term, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.",
+                    "Use one live number, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.",
                 ),
                 _ => (COMPUTED.into(), format!("The product cannot read a length computed for {names}."), LENGTH_REPAIR),
             };
@@ -1028,8 +1032,11 @@ pub use android::{
 /// On iOS, macOS and Linux, which play a transition and cannot yet skip it for one update.
 pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. Only the web and Android skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
+/// What an app can do where the host does not say when a motion ends.
+pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. Only the web runs an action when a motion ends. Here, run the action from a gated task's `after(ms, action)`, with the length that the motion declares.";
+
 /// What an app can do where the host does not report `compositionstart`.
-pub const COMPOSITION_START_REPAIR: &str = "Only the web and Android report `compositionstart`. On iOS, set the flag when the `InputEvent` of `input` has `isComposing` true and clear it in `compositionend`. macOS and Linux run `input` only after a composition ends, so they need no flag.";
+pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";
 
 /// Check that the selected native target can present every admitted style and control.
 pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
@@ -1039,13 +1046,13 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     let host = target.map(|t| t.host.presenter());
     // The Apple metric column alone does not select a scene presenter.
     let apple_scene = scene && matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let reason = if !matches!(
+    let composes = matches!(
         host,
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
-    ) && super::plan_uses_composition_end(p)
-    {
+    );
+    let reason = if !composes && super::plan_uses_composition_end(p) {
         "This host cannot report compositionend. Use submit on a single-line input."
-    } else if host != Some(AdmissionHost::AndroidCanvas) && super::plan_uses_composition_start(p) {
+    } else if !composes && super::plan_uses_composition_start(p) {
         COMPOSITION_START_REPAIR
     } else if !scene
         && host != Some(AdmissionHost::AndroidCanvas)

@@ -72,7 +72,7 @@
     field.isEnabled = enabled
     if !enabled { field.retireFocus() }
   }
-  if field.isEditable != editable { field.isEditable = editable }
+  field.changeEditable(editable)
   field.changeOnly = policy && flags & SceneFlag.fieldInput == 0
   if macFieldHasValue(flags), macFieldSettled(host, node) {
     field.applyControlledValue(scene.text(spec.nodeId))
@@ -119,6 +119,9 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   override var isEnabled: Bool {
     willSet { if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() } }
   }
+
+  // Disabling the search revokes input. Detaching it also revokes the end of a composition.
+  var compositionOwner: SessionView? { owner }
 
   var host: SessionView? {
     guard let owner, appSearchField(owner, nodeId) === self else { return nil }

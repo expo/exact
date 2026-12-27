@@ -191,6 +191,7 @@ impl Recipe {
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.access_options, "exact_access_options"),
+            (shared || app.access_focus, "exact_access_focus"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
@@ -219,6 +220,7 @@ impl Recipe {
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
+            (app.app_secrets, "exact_app_secrets"),
             (self.live, "exact_root_settings"),
             (self.live, "exact_sounds"),
             (app.images, "exact_canvas_images"),
@@ -719,11 +721,13 @@ pub(super) fn stamp_with<'a>(
     let mut opts = publication::plist_options(
         &identifier,
         &manifest.name,
-        false,
+        crate::selection::frame_timers(&plan),
         publication::supports_multiple_scenes(&plan),
         app_fonts,
         &manifest,
     )?
+    .with_languages(app, &manifest)
+    .map_err(|error| Failure::check(error.message))?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
     opts.app_accent = exact_core_link::app_accent(&plan);
     opts.start_location = opts.start_location.filter(|_| plan.router.is_some());

@@ -191,7 +191,6 @@ class ExactCanvasView(
             if (fields) fieldHost?.sync(isDarkMode)
         }
     } else null
-    private var rippleAt: FieldPlacement? = null
     internal val ax: CanvasAccessibility = CanvasAccessibility(
         this,
         scene,
@@ -224,10 +223,6 @@ class ExactCanvasView(
     internal fun exposedAccessibilityIds(): Set<Int> = ax.exposedVirtualIds()
 
     internal fun layoutFrame() {
-        if (LAYOUT_MOTION && ripple.targetId != 0) {
-            val shown = shownRippleTarget()
-            if (shown == null || rippleAt?.sameAs(shown) != true) ripple.cancel()
-        }
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         gestures.onTransformUpdated?.invoke()
         invalidate()
@@ -284,9 +279,9 @@ class ExactCanvasView(
         ax.scrolled(node)
     }
 
-    /** The ripple draws on a layer of its own, which does not follow its button. */
-    private fun shownRippleTarget() = scene.nodes[ripple.targetId]?.let { node ->
-        FieldPlacement().takeIf { it.resolve(scene, node, renderRootOverride, primitives.density, gestures::transformFor) }
+    /** The ripple draws on a layer of its own over the page. */
+    private fun followRipple() {
+        if (ripple.targetId != 0) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
     }
 
     internal fun commitGesture(id: Int, kind: Int, payload: String) {
@@ -588,6 +583,7 @@ class ExactCanvasView(
             else -> currentPredictiveBackFrame()
         }
         if (HOVER_LOOK) hover?.follow()
+        followRipple()
         val looks = (HOVER_LOOK || PRESS_FEEDBACK) && beginLooks()
         try {
             if (onlyRoot != 0) {
@@ -655,7 +651,7 @@ class ExactCanvasView(
     internal fun ink(dark: Boolean = isDarkMode): Int = themeState.onSurfaceArgb(dark)
 
     private fun isOccludedByOpaqueChild(node: SceneNode, parentHasRadius: Boolean): Boolean {
-        val pbOutId = if (ExactPredictiveBack.ENABLED && drawPbFrame != null) predictiveBack?.outgoingNodeId ?: 0 else 0
+        val pbOutId = if (ExactPredictiveBack.ENABLED && drawPbFrame != null) predictiveBack?.movingNodeId ?: 0 else 0
         return isNodeOccludedByOpaqueChild(
             scene, node, parentHasRadius, pbOutId, nativeViewsEnabled,
         ) { id -> gestureTransform(id) }
@@ -778,7 +774,8 @@ class ExactCanvasView(
             if (scene.backdrops.recording) return
             ensurePbRender().drawOutgoingPreview(
                 canvas, scene, node, isDarkMode, xPx, yPx, wPx, hPx,
-                colClipWPx, height.toFloat(), pbFrame, hasVideoDescendant,
+                // A page that slides in must not cover what is beside its outlet.
+                if (pb?.sliding == true) wPx else colClipWPx, height.toFloat(), pbFrame, hasVideoDescendant,
             ) { targetCanvas ->
                 drawNodeBody(
                     targetCanvas, node, wPx, hPx,
@@ -1191,7 +1188,7 @@ class ExactCanvasView(
                         primitives.contentColour(scene, pressed, ink()),
                         gestures.transformFor(downTargetId),
                     )
-                    if (LAYOUT_MOTION) rippleAt = shownRippleTarget()
+                    followRipple()
                 }
                 return true
             }
@@ -1317,7 +1314,7 @@ class ExactCanvasView(
         return super.onTouchEvent(event)
     }
 
-    private val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
+    internal val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
     private val capturedScroll get() = if (draggingScroll) activeScrollId else 0
     private val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
 

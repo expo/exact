@@ -394,6 +394,12 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             granted(plan, id, &root)?;
             continue;
         }
+        if id == local::MAPS_PROVIDER {
+            let config = crate::hybrid_verify::app_config(app)?;
+            maps::style(&config, &root)?;
+            maps::points(plan, &config)?;
+            continue;
+        }
         if !local::app_owned(id) {
             continue;
         }
@@ -449,7 +455,9 @@ pub fn stage_hybrid(
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let plain_http = network::sends(module)?;
-    let needs_activity = orientation.is_some() || open_url.is_some() || folds || plain_http;
+    let picture = exact_core_plan::native_tables::drives_picture(plan);
+    let needs_activity =
+        orientation.is_some() || open_url.is_some() || folds || plain_http || picture;
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
@@ -636,8 +644,10 @@ pub fn stage_hybrid(
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == clipboard::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
-            write(dir, "ReadText.kt", clipboard::ANDROID_SOURCE)?;
-            sources += 1;
+            for (name, source) in clipboard::android_sources(&schema) {
+                write(dir, name, source)?;
+                sources += 1;
+            }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
@@ -682,6 +692,13 @@ pub fn stage_hybrid(
                 sources += 1;
             }
             (schema, scanner::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if id == local::MAPS_PROVIDER {
+            for (name, source) in maps::sources(plan, &config, &root)? {
+                write(dir, name, &*source)?;
+                sources += 1;
+            }
+            let schema = local::maps::projected(local::maps::Level::of(plan));
+            (schema, maps::KOTLIN_PACKAGE.into(), Vec::new())
         } else {
             if ext != id {
                 bail!("invalid local Android binding for {id}");
@@ -765,6 +782,9 @@ pub fn stage_hybrid(
     if scanner::used(plan) {
         scanner::link(&mut libraries, dir, min_sdk)?;
     }
+    if maps::used(plan) {
+        maps::link(&mut libraries, dir, min_sdk)?;
+    }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
     let (mut contributions, package) = libraries.publish(dir, permissions, playback)?;
@@ -815,12 +835,19 @@ pub fn stage_hybrid(
                 .replacen("<application", &query, 1)
                 .replacen("</queries><queries>", "", 1);
     }
-    if let Some((name, _)) = orientation {
-        let launch = r#"android:name="exact.android.ExactActivity""#;
+    let mut launch = |attribute: String| {
+        let name = r#"android:name="exact.android.ExactActivity""#;
         let (before, after) = manifest
-            .split_once(launch)
+            .split_once(name)
             .ok_or("missing Android launch activity")?;
-        manifest = format!(r#"{before}{launch} android:screenOrientation="{name}"{after}"#);
+        manifest = format!("{before}{name} {attribute}{after}");
+        Ok::<_, String>(())
+    };
+    if picture {
+        launch(crate::activity::PICTURE.into())?;
+    }
+    if let Some((name, _)) = orientation {
+        launch(format!(r#"android:screenOrientation="{name}""#))?;
         if name == "nosensor" {
             write(dir, "natural-orientation", "")?;
         }
@@ -991,6 +1018,7 @@ mod channels;
 mod gradle;
 mod libraries;
 pub(crate) mod library;
+mod maps;
 pub(crate) mod network;
 pub(crate) mod protocol;
 pub(crate) mod push;

@@ -295,7 +295,10 @@ fn vector_parts(plan: &exact_plan::Plan) -> impl Iterator<Item = String> {
         ("clips", has([SvgClipPath, SvgMask])),
         ("gradients", has([SvgLinearGradient, SvgRadialGradient])),
         ("moving", exact_vector::uikit_moves(plan)),
-        ("loops", exact_vector::has_loops(plan)),
+        (
+            "loops",
+            exact_vector::has_loops(plan, exact_vector::Catalogue::Uikit),
+        ),
     ];
     let parts = parts.into_iter().filter(|(_, used)| *used);
     let colours = exact_vector::uikit_system_colors(plan).into_iter();
@@ -312,10 +315,14 @@ pub fn font_table(table: &[u8]) -> String {
 pub(super) fn record_ios_needs(
     bootstrap: Option<Vec<u8>>,
     plan: &exact_plan::Plan,
+    app_dir: &Path,
+    manifest: &contract::Manifest,
 ) -> Result<Option<Vec<u8>>> {
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
+    let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
+    cfg.linked_capabilities.extend(widgets);
     let bytes = serde_json::to_vec(&cfg)?;
     exact_delivery::DeliveryBootstrap::parse_and_validate(&bytes)
         .map_err(|e| format!("generated delivery.json: {e}"))?;
@@ -559,6 +566,7 @@ pub(super) struct AccountArchive<'a> {
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
     pub access_options: bool,
+    pub access_focus: bool,
     pub press_detail: bool,
     pub context_events: bool,
     pub popover_side: bool,
@@ -594,6 +602,7 @@ pub(super) fn archive_command(
         (development, "-development"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.context_events), "-context"),
+        (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.popover_anchor), "-popover-anchor"),
         (
@@ -617,6 +626,7 @@ pub(super) fn archive_command(
             account.is_some_and(|a| a.archive.list_selection),
             "-list-selection",
         ),
+        (account.is_some_and(|a| a.archive.geometry), "-geometry"),
         (
             account.is_some_and(|a| a.origin.account_windows),
             "-windows",
@@ -642,6 +652,7 @@ pub(super) fn archive_command(
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
             (account.access_options, "exact_access_options"),
+            (account.access_focus, "exact_access_focus"),
             (account.press_detail, "exact_press_detail"),
             (account.context_events, "exact_context_events"),
             (account.popover_side, "exact_popover_side"),
@@ -656,6 +667,7 @@ pub(super) fn archive_command(
                 super::NO_SYSTEM_SPACING,
             ),
             (account.archive.list_selection, "exact_list_selection"),
+            (account.archive.geometry, "exact_geometry_observers"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([
