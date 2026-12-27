@@ -4,6 +4,7 @@ package exact.android
 
 import android.text.SpannableStringBuilder
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.EditText
 
 // A Markdown text in an app without inline atoms: styled runs, and no pills among them.
 
@@ -11,6 +12,7 @@ internal const val ATOM_PRESS = 0
 
 internal typealias AtomHit = ToggleHit
 internal typealias Atom = IntRange
+internal typealias PillEditText = EditText
 
 internal class AtomText(wire: String, dark: Boolean) {
     private val runs = textRuns(wire)
@@ -32,6 +34,9 @@ internal class AtomText(wire: String, dark: Boolean) {
 open class AtomNode : ContextNode() {
     internal var atoms: AtomText? = null
 }
+
+internal fun SceneState.setAtoms(node: SceneNode, wire: String, dark: Boolean) =
+    setAtoms(node, AtomText(wire, dark))
 
 internal fun SceneState.setAtoms(node: SceneNode, atoms: AtomText?) {
     node.atoms = atoms
@@ -64,3 +69,5 @@ internal inline fun ExactCanvasView.pressAtom(id: Int, atom: Atom, metaState: In
 internal inline fun CanvasHitResult.pressAtom(node: SceneNode, sx: Float, sy: Float, x: Float, y: Float) = false
 internal inline fun SceneNode.describeAtoms(info: AccessibilityNodeInfo) {}
 internal inline fun SceneNode.atomNamed(action: Int): Atom? = null
+internal inline fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {}
+internal inline fun ExactFieldHost.redrawPills(urls: List<String>) {}

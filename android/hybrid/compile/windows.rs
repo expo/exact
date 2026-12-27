@@ -295,6 +295,9 @@ impl Features {
         if self.key_routes {
             map.push_str(" Java_exact_android_KeyNative_send;");
         }
+        if self.atoms {
+            map.push_str(" Java_exact_android_AtomNative_tokens;");
+        }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
         }
@@ -371,6 +374,7 @@ impl Features {
             (self.descriptions, "controls", "Description"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
+            (self.atoms, "atoms", "FieldAtoms"),
             (self.markdown, "atoms", "TextRuns"),
             (self.line_room, "text", "LineRoom"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),

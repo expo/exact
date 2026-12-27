@@ -267,6 +267,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                 && !file.ends_with("world/ExactWorldHost.kt")
                 && !file.ends_with("ExactWorldPostQueue.kt")
                 && !file.ends_with("atoms/Atoms.kt")
+                && !file.ends_with("atoms/FieldAtoms.kt")
                 && !file.ends_with("text/TextDecoration.kt")
         })
         .cloned()
@@ -315,6 +316,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             "android/graphics/Shader",
             "android/graphics/Typeface",
             "android/os/Handler",
+            "android/os/LocaleList",
             "android/os/Looper",
             "android/widget/OverScroller",
             "org/json/JSONArray",

@@ -22,7 +22,7 @@ internal const val ATOM_PRESS = 62
 private const val AX_ATOM = 0x02040000
 
 /** What a pill is in the laid out text. It takes no part in its direction and a line can break beside it. */
-private const val PLACE = '￼'
+internal const val PLACE = '￼'
 
 /** The room beside a pill's label, in dp. An icon of -1 is as tall as the font's capitals. */
 internal class AtomRoom(val inset: Float, val icon: Float, val gap: Float, val label: String) {
@@ -38,10 +38,12 @@ internal class AtomRoom(val inset: Float, val icon: Float, val gap: Float, val l
 }
 
 /** A pill of a Markdown text: the place of its label in the text, its paint and its source (LLP 1045.000). */
-internal class Atom(row: JSONArray, dark: Boolean, val fontSize: Float) {
+internal class Atom(
+    row: JSONArray, dark: Boolean, val fontSize: Float,
+    val room: AtomRoom = checkNotNull(AtomRoom.read(row.getString(2))), val name: String = row.getString(13),
+) {
     val start = row.getInt(0)
     val end = start + row.getInt(1)
-    val room = checkNotNull(AtomRoom.read(row.getString(2)))
     val isSymbol = row.getInt(3) == 2
     /** Empty for an icon without a size, which nothing loads or draws. */
     val picture: String = if (room.icon == 0f) "" else row.getString(4)
@@ -53,7 +55,6 @@ internal class Atom(row: JSONArray, dark: Boolean, val fontSize: Float) {
     val edge = colour(row, 10, dark)
     val underline = row.getInt(11) != 0
     val direction = row.getInt(12)
-    val name: String = row.getString(13)
 
     /** For a pill that hears a press, the place of its source in the Markdown. */
     private val place = row.optJSONArray(14)?.let { it.getInt(1) to it.getInt(2) }
@@ -127,8 +128,8 @@ internal fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPa
 internal class AtomIcons(val images: ImageStore, val symbols: ExactSymbolRenderer)
 
 /** An icon and a label that take one place in a line, no wider than the line of [limit] pixels. */
-internal class AtomSpan(
-    private val style: LabelPaint, private val room: AtomRoom, private val label: String, limit: Int,
+internal open class AtomSpan(
+    private val style: TextPaint, private val room: AtomRoom, private val label: String, limit: Int,
     val density: Float, val atom: Atom? = null, private val icons: AtomIcons? = null,
 ) : ReplacementSpan() {
     private val capitals = Rect().also { style.getTextBounds("H", 0, 1, it) }.height().toFloat()
@@ -210,6 +211,7 @@ internal class AtomSpan(
 
 open class AtomNode : ContextNode() {
     internal var atoms: AtomText? = null
+    internal var fieldAtoms: FieldAtoms? = null
 }
 
 internal open class AtomHit : ToggleHit() {
@@ -217,24 +219,43 @@ internal open class AtomHit : ToggleHit() {
     var atom: Atom? = null
 }
 
+// Field tables start with a JSON array, text runs with Base64.
+internal fun SceneState.setAtoms(node: SceneNode, wire: String, dark: Boolean) {
+    if (wire.startsWith('[')) setFieldAtoms(node, FieldAtoms(wire, dark)) else setAtoms(node, AtomText(wire, dark))
+}
+
+private fun SceneState.setFieldAtoms(node: SceneNode, atoms: FieldAtoms) {
+    removeAtoms(node)
+    node.fieldAtoms = atoms
+    askPictures(node)
+}
+
+private fun SceneState.askPictures(node: SceneNode) {
+    for (atom in node.pictured()) {
+        if (!atom.isSymbol && atom.picture.isNotEmpty()) imageNodesByUrl.getOrPut(atom.picture) { HashSet() }.add(node.id)
+    }
+}
+
+/** The pills of a text, or every look that a pill of a field can have. */
+private fun SceneNode.pictured(): List<Atom> = fieldAtoms?.looks(fieldFontSize) ?: atoms?.pills.orEmpty()
+
 internal fun SceneState.setAtoms(node: SceneNode, atoms: AtomText?) {
     removeAtoms(node)
     node.atoms = atoms
-    for (atom in atoms?.pills.orEmpty()) {
-        if (!atom.isSymbol && atom.picture.isNotEmpty()) imageNodesByUrl.getOrPut(atom.picture) { HashSet() }.add(node.id)
-    }
+    askPictures(node)
     node.cachedLayout = null
     node.singleLineState = 0
     markEnclosingRowDirty(node.id)
 }
 
 internal fun SceneState.removeAtoms(node: SceneNode) {
-    for (atom in node.atoms?.pills.orEmpty()) {
+    for (atom in node.pictured()) {
         val users = imageNodesByUrl[atom.picture] ?: continue
         users.remove(node.id)
         if (users.isEmpty()) imageNodesByUrl.remove(atom.picture)
     }
     node.atoms = null
+    node.fieldAtoms = null
 }
 
 /** Whether a press can end on one of the pills. A press on the text around them has no target. */
@@ -242,7 +263,7 @@ internal val SceneNode.hearsAtoms get() = atoms?.pills?.any { it.pressable } == 
 
 /** The size in pixels of an icon that this text asks for, or 0 for another node. */
 internal fun SceneNode.atomPicture(url: String, density: Float): Int =
-    atoms?.pills?.firstOrNull { !it.isSymbol && it.picture == url }?.pixels(density) ?: 0
+    pictured().firstOrNull { !it.isSymbol && it.picture == url }?.pixels(density) ?: 0
 
 /** The label that holds [offset] between its ends. */
 internal fun SceneNode.atomAround(offset: Int): IntRange? =

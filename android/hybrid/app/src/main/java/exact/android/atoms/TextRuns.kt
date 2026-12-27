@@ -71,7 +71,7 @@ internal fun SceneState.readAtoms(buf: ByteBuffer) {
         val node = nodes[buf.int]
         val dark = buf.get().toInt() != 0
         val wire = readUtf8(buf)
-        if (node != null) setAtoms(node, AtomText(wire, dark))
+        if (node != null) setAtoms(node, wire, dark)
     }
 }
 

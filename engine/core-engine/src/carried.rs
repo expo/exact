@@ -555,6 +555,8 @@ pub(super) fn button_face_row(
     }
     face.line_break =
         exact_core::style_ir::ComputedStyle::title_line_break(caption_style, computed_style);
+    face.title_scale =
+        exact_core::style_ir::ComputedStyle::title_scale(caption_style, computed_style);
     if let Some(r) = paint
         .filter(|p| p.corners_written)
         .map(|p| p.corners[0][0])

@@ -258,16 +258,19 @@ pub(super) fn fades_disabled(plan: &exact_plan::Plan) -> bool {
 
 /// The engine gives the next far rows of a new page to a take that finds nothing else. One
 /// take a frame lets a transition start, and run, between them. While rows wait, at most one
-/// take in a row finds nothing.
+/// take in a row finds nothing. An acknowledgement can take a part between display ticks,
+/// so only two empty takes at the same revision mean the page is complete.
 const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
   private weak var view: SessionView?
-  private var empty = 0
+  private var emptyAt: UInt64?
   init(_ view: SessionView) { self.view = view }
   @objc func frame(_ link: CADisplayLink) {
-    guard let view, empty < 2 else { return link.invalidate() }
+    guard let view, let revision = view.snapshot?.header.revision else { return link.invalidate() }
     guard view.acknowledgement == nil else { return }
     view.take()
-    empty = view.acknowledgement == nil ? empty + 1 : 0
+    guard view.snapshot?.header.revision == revision else { return }
+    if emptyAt == revision { link.invalidate() }
+    emptyAt = revision
   }
 }
 @MainActor func takeLaterRowsHook(_ view: SessionView, _ revision: Revision) {

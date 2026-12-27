@@ -6,6 +6,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.EditText
 import java.nio.ByteBuffer
 
 internal const val INLINE_ATOMS = false
@@ -14,6 +15,7 @@ internal const val ATOM_PRESS = 0
 typealias AtomNode = ContextNode
 internal typealias AtomHit = ToggleHit
 internal typealias Atom = IntRange
+internal typealias PillEditText = EditText
 
 internal inline val SceneNode.atoms: Any? get() = null
 internal inline val SceneNode.hearsAtoms get() = false
@@ -32,3 +34,5 @@ internal inline fun CanvasPrimitives.textLeading(node: SceneNode, layout: Static
     if (FONT_LINES && lineOf(node.lineHeight) == 0f && layout.text is Spanned) 0f else leading(node, layout.paint as LabelPaint)
 internal inline fun SceneNode.atomNamed(action: Int): Atom? = null
 internal inline fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) {}
+internal inline fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {}
+internal inline fun ExactFieldHost.redrawPills(urls: List<String>) {}

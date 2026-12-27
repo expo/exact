@@ -408,6 +408,10 @@ private final class MacFieldUndo: UndoManager {
   var interruptedSelection: NSRange? { get set }
 }
 
+@inline(__always) private func watchMacChoices<T>(_: T) {}
+@inline(__always) private func stopMacChoices<T>(_: T) {}
+@inline(__always) private func handleMacChoice<T>(_: T, _: Selector) -> Bool { false }
+
 extension MacSingleLine {
   func pastePlainText(_ event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -449,6 +453,7 @@ extension MacSingleLine {
     activeEditor?.breakUndoCoalescing()
     composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
+    watchMacChoices(self)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
 
@@ -481,6 +486,7 @@ extension MacSingleLine {
   }
 
   func lineChanged() {
+    watchMacChoices(self)
     guard !isComposing else { return }
     cutCommittedLine(self)
     guard !writingValue else { return }
@@ -488,7 +494,10 @@ extension MacSingleLine {
     publishDraftChange()
   }
 
+  func stopChoices() { stopMacChoices(self) }
+
   func lineEnded() {
+    stopChoices()
     confirmMarkedText(currentEditor() as? NSTextView)
     leavingFocus = true
     finishDraft(stringValue)
@@ -1135,8 +1144,10 @@ extension MacTextDraft {
   }
 
   func handleLineCommand(_ sel: Selector, in editor: NSTextView) -> Bool {
+    if editor.hasMarkedText() { return false }
+    if handleMacChoice(self, sel) { return true }
     host?.prepareFieldTraversal(sel, editor: editor)
-    if sel != #selector(NSResponder.insertNewline(_:)) || editor.hasMarkedText() { return false }
+    if sel != #selector(NSResponder.insertNewline(_:)) { return false }
     if macPromptReturn(host, nodeId, editor) || confirmFromField(host, nodeId, editor) {
       return true
     }
