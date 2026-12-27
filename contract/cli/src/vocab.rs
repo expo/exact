@@ -31,7 +31,7 @@ use near::{named_like, one_edit};
 use serde_json::Value;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: contract vocab [--json] [--all] [<name> …]\n  no name: the card, what an app writes, in one read; --all: every tag, attribute and function\n  names: each one's entry in turn, a recipe (docs/recipes) whole, a pattern's summary (exit 1 if one is unknown); --json: everything, as JSON";
+const USAGE: &str = "usage: contract vocab [--json] [--all] [<name> …]\n  no name: the card, what an app writes, in one read; --all: every tag, attribute and function\n  names: each one's entry in turn, a recipe whole, a pattern's summary (exit 1 if one is unknown); --json: everything, as JSON";
 
 pub fn run(args: &[String]) -> ExitCode {
     let mut json = false;
@@ -482,7 +482,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             name,
             "transition" | "animation" | "-exact-exit-animation" | "-exact-layout-transition"
         ) {
-            println!("  how motion is written, and what animates: `contract vocab motion` (contract/reference/docs/recipes/motion.md)");
+            println!("  how motion is written, and what animates: `contract vocab motion` (docs/site/pages/motion.md)");
         }
         if name == "direction" {
             println!("  one box's direction; an app in a right-to-left language takes the page's from its strings table: `contract vocab rtl`");
@@ -542,7 +542,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             if above {
                 println!();
             }
-            println!("{name}: the recipe contract/reference/docs/recipes/{recipe}.md");
+            println!("{name}: the recipe `{recipe}` ({})", recipes::page(recipe));
             print!("{text}");
             shown.recipes.push(recipe);
         }
@@ -556,7 +556,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
 /// What `image "symbol:…"` takes: the roles each host draws from its own set.
 fn symbol_roles() -> String {
     format!(
-        "symbol: an image's source `symbol:<role>` is an icon each host draws from its own set; the roles: {}; `symbol:sf/<name>` is any SF Symbol, drawn on Apple and blank elsewhere (contract/reference/docs/recipes/symbols.md)",
+        "symbol: an image's source `symbol:<role>` is an icon each host draws from its own set; the roles: {}; `symbol:sf/<name>` is any SF Symbol, drawn on Apple and blank elsewhere (docs/site/pages/styles.md#icons-and-symbols)",
         exact_kernel_style::generated::SYMBOL_ROLES.join(", ")
     )
 }
@@ -684,7 +684,7 @@ fn function_text(f: &Function) -> String {
     if let Some(means) = means(&f.name) {
         out += &format!("  `{}` elsewhere: {means}\n", f.name);
     }
-    out += "  docs/site/pages/contract-grammar.md#standard-functions-and-intrinsics\n";
+    out += "  contract/reference/docs/contract-grammar.md#standard-functions-and-intrinsics\n";
     out
 }
 
