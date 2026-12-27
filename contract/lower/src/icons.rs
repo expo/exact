@@ -400,11 +400,14 @@ pub(crate) fn declare<'a>(
                 ),
                 (None, _) if !apple(target) => {
                     let file = icon.name.trim_start_matches("icon.").replace('.', "-");
-                    let role = icon.sf.as_deref().and_then(crate::symbols::role_by_apple_name).unwrap_or("pencil");
+                    let advice = match icon.sf.as_deref().and_then(crate::symbols::role_by_apple_name) {
+                        Some(role) => format!("Remove the declaration and write `symbol:{role}` to use the same SF Symbol on Apple devices"),
+                        None => "Add a portable role such as `role \"pencil\"` (see `contract vocab symbol`)".into(),
+                    };
                     refuse(
                         "forma-icon-missing",
                         format!(
-                            "{} has no source for {target}. Add a portable role such as `role \"{role}\"` (see `contract vocab symbol`) or supply `svg \"icons/{file}.svg\"` with `assets/icons/{file}.svg` drawn as {TEMPLATE}{}",
+                            "{} has no source for {target}. {advice} or supply `svg \"icons/{file}.svg\"` with `assets/icons/{file}.svg` drawn as {TEMPLATE}{}",
                             icon.name,
                             without(target)
                                 .map(|step| format!(". Not shipping {target}? {step} removes it"))

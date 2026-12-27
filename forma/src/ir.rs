@@ -200,16 +200,13 @@ fn body(f: &Folding) -> String {
                 ("sf", &icon.sf),
                 ("material", &icon.material),
                 ("svg", &icon.svg),
+                ("role", &icon.role),
             ] {
                 body.push_str(&format!(", \"{key}\": "));
                 match source {
                     Some(s) => string(s, &mut body),
                     None => body.push_str("null"),
                 }
-            }
-            if let Some(role) = &icon.role {
-                body.push_str(", \"role\": ");
-                string(role, &mut body);
             }
             body.push('}');
         }

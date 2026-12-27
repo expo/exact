@@ -69,7 +69,7 @@ impl<'a> Icon<'a> {
     /// The icon a plan `icons` row is, from its fields as stored (its path
     /// with its rule's marker, as in the source form): what every reader of
     /// the table builds. `None` for a rule it doesn't know, a marker with no
-    /// path (or only whitespace), or a second `:` after the marker.
+    /// path (or only whitespace), an unknown role or a second `:` after the marker.
     pub fn of_row(sf: &'a str, view_box: &'a str, path: &'a str, svg: &'a str) -> Option<Icon<'a>> {
         let (path, even_odd, role) = match path.split_once(':') {
             None => (path, false, None),
@@ -77,8 +77,7 @@ impl<'a> Icon<'a> {
                 if !sf.is_empty()
                     && view_box.is_empty()
                     && svg.is_empty()
-                    && !role.trim().is_empty()
-                    && !role.contains(':') =>
+                    && crate::symbol(role).is_some() =>
             {
                 ("", false, Some(role))
             }

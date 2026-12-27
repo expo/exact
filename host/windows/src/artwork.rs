@@ -72,9 +72,12 @@ impl Artwork {
         false
     }
 
-    /// Every literal source and drawing of `plan` is here.
+    /// Every picture and drawing required by the plan is here.
     pub(crate) fn covers(&self, plan: &Plan) -> Result<(), String> {
-        for source in sources(plan).into_iter().flatten().flatten() {
+        for source in sources(plan)
+            .into_iter()
+            .flat_map(|domain| exact_linux_api::packaged_sources(plan, domain))
+        {
             let held = match source.strip_prefix("symbol:") {
                 Some(name) => self.symbols.contains_key(name),
                 None => {

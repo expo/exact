@@ -789,7 +789,7 @@ With a template SVG at `assets/icons/split.svg`, this app passes `exact check` o
 | Source | Web | iOS | macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- |
 | `symbol:<role>` | Yes | Yes | Yes | Yes | Yes | Yes |
-| `symbol:icon.<name>` with `sf` and `role` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `symbol:icon.<name>` with `sf` and `role` | Yes | Yes | Yes | Yes | Yes for literals and fixed lists. A `state` list needs a declared data origin. | Yes |
 | `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused | Refused |
 

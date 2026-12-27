@@ -402,14 +402,14 @@ fn a_shipped_target_without_a_source_is_refused() {
     );
     let e = contract::compile_path(&path).unwrap_err();
     assert!(
-        e.message.contains("role \"play-fill\"") && !e.message.contains("blank"),
+        e.message.contains("symbol:play-fill") && !e.message.contains("blank"),
         "{e:?}"
     );
     let advised = app(
         "advised-role",
         "\"ios\": {}, \"web\": {}",
-        "  icon.play = icon(sf \"play.fill\", role \"play-fill\")\n",
-        &view("symbol:icon.play"),
+        "",
+        &view("symbol:play-fill"),
     );
     contract::compile_path(&advised).unwrap_or_else(|e| panic!("{e:?}"));
     // Windows still requires a template.
@@ -514,6 +514,7 @@ fn an_sf_name_draws_its_role_or_its_icon_and_says_so() {
     assert!(
         said.iter().any(|(id, m)| *id == "lower-symbol-platform"
             && m.contains("sf/flag.checkered")
+            && m.contains(r#"role "pencil""#)
             && m.contains("web")),
         "{said:?}"
     );
