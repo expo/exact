@@ -81,6 +81,7 @@ fn a_canvas_app_reads_languages_when_it_declares_one_and_the_shared_host_always(
             app_http: false,
             app_upload: false,
             app_download: false,
+            app_secrets: false,
         };
         for (host, reads) in [
             (fixed, declared),
