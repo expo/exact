@@ -10,6 +10,7 @@ use crate::{
     projection::props,
 };
 use exact_kernel_style::{NodeType, PropId, PropList};
+use exact_module_schema::local::media;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow};
 use std::collections::BTreeSet;
 
@@ -18,6 +19,7 @@ pub(crate) struct Media {
     pub(crate) enabled: bool,
     pub(crate) recorded: Recorded,
     picture_events: bool,
+    rate_events: bool,
     /// A player names what the system's controls show.
     metadata: bool,
     /// A video plays one part of its file.
@@ -47,6 +49,7 @@ impl Media {
             media.background |= media.sounds
                 || props::has_prop(plan, site, PropId::AudiovisualBackgroundPlaybackPolicy);
             for event in plan.events(&node) {
+                media.rate_events |= event == EventKind::Ratechange;
                 if matches!(
                     event,
                     EventKind::Enterpictureinpicture
@@ -116,6 +119,15 @@ pub(crate) fn seek_target(plan: &Plan, from: Option<usize>, argument: &str) -> R
         |_, _, node| node.node_type == NodeType::Video as u8,
         "fastSeek needs a player. Pass the id of a video or audio.",
     )
+}
+
+/// Whether an imported operation is `playbackLevel`.
+pub(crate) fn is_level(plan: &Plan, row: &exact_plan::ModulesRow) -> bool {
+    plan.str(row.declared) == media::PLAYBACK_LEVEL && plan.str(row.package) == media::PACKAGE_ID
+}
+
+pub(crate) fn reads_level(plan: &Plan) -> bool {
+    plan.modules.iter().any(|row| is_level(plan, row))
 }
 
 pub(crate) fn level_target(plan: &Plan, argument: &str) -> Result<(), String> {
@@ -428,6 +440,7 @@ impl ColdControls {
         let read = [
             ("timeupdate", "currentTime"),
             ("durationchange", "duration"),
+            ("ratechange", "playbackRate"),
             ("error", "error"),
         ]
         .into_iter()
@@ -534,13 +547,16 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "media.seek", selected.media_seek);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
     let media = &plan.facts.media;
+    let source = crate::routes::select_template(&source, "media.rate", media.rate_events);
     let source = crate::routes::select_template(&source, "media.part", media.parts);
     let sounds = pick(media.sounds, "el.localName==='audio'||");
     let source = crate::routes::select_template(&source, "media.listed", media.listed);
     let source = crate::routes::select_template(&source, "media.session", media.metadata);
     let source = crate::routes::select_template(&source, "media.background", media.background)
         .replace("/*media.sounds*/", sounds);
-    crate::events::compact_script(&source)
+    let modal = cold.inert != crate::control::Inert::Ancestors;
+    let source = crate::routes::select_template(&source, "modal", modal);
+    crate::events::compact_script(&cold.inert.guard(&source))
 }
 
 /// Wire `pagehide` teardown into the transactional runtime when media is active.

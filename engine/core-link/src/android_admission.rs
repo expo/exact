@@ -149,9 +149,9 @@ pub fn check_android_commands(
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
         check = match (name, arity) {
-            ("focus", 1) | ("blur", 0 | 1) | ("setSelectionRange", _) if fields => Ok(()),
-            ("focus" | "blur" | "setSelectionRange", _) => {
-                Err("Use focus(id), blur(), blur(id) or setSelectionRange(id, start, end) with --cfg exact_field_commands")
+            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange", _) if fields => Ok(()),
+            ("focus" | "selectText" | "blur" | "setSelectionRange", _) => {
+                Err("Use focus(id), selectText(id), blur(), blur(id) or setSelectionRange(id, start, end) with --cfg exact_field_commands")
             }
             ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {
@@ -181,6 +181,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         OpenAnimation,
+        PivotTracks,
         OpenBackground,
         HitSlop,
         InitialColour,
@@ -313,6 +314,10 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 && product_forms(p, &b, ANDROID_STYLES).is_none()
             {
                 record(Gap::OpenAnimation, site);
+            } else if pivots.contains(&id)
+                && !crate::appkit::all_stops(p, &b, |s| s.translate.is_none() && s.rotate.is_none())
+            {
+                record(Gap::PivotTracks, site);
             }
         } else if b.is_style(StyleId::BackgroundImage) {
             // Admission names a listed value that Android cannot draw.
@@ -366,6 +371,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.animation".into(),
                 "Android cannot read every value of this animation.".into(),
                 "Write a complete animation string as a literal or choose between complete literal strings.".into(),
+            ),
+            Gap::PivotTracks => (
+                "host.android.animation.transform-origin".into(),
+                "Android keeps a `transform-origin` still only while the keyframes leave `rotate` and `translate` alone.".into(),
+                "Move the `rotate` or `translate` keyframes to a box around this one, or remove `transform-origin`.".into(),
             ),
             Gap::OpenBackground => (
                 "host.android.background-image".into(),

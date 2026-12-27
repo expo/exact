@@ -798,13 +798,14 @@ case "$3" in
     image-events) has_images=1; has_image_events=1 ;;
 esac
 case "$3" in
-    chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1" ;;
-    gauge) bound="bound_shapes=1 bound_dashes=1 bound_outlines=0" ;;
-    *) bound="bound_shapes=0 bound_dashes=0 bound_outlines=0" ;;
+    chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1 vector_loops=1" ;;
+    gauge) bound="bound_shapes=1 bound_dashes=1 bound_outlines=0 vector_loops=0" ;;
+    *) bound="bound_shapes=0 bound_dashes=0 bound_outlines=0 vector_loops=0" ;;
 esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
+has_line_room=0
 has_text_decoration=0
 has_text_language=0
 has_scroll_clip=0
@@ -963,10 +964,10 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
-    for (assets, shapes, dashes, outlines) in [
-        ("chart", true, false, true),
-        ("gauge", true, true, false),
-        ("", false, false, false),
+    for (assets, shapes, dashes, outlines, loops) in [
+        ("chart", true, false, true, true),
+        ("gauge", true, true, false, false),
+        ("", false, false, false, false),
     ] {
         let out = select("release", "text_root=0", "gestures=0", assets, plain);
         assert!(out.status.success(), "{out:?}");
@@ -976,10 +977,11 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             [
                 "exact_bound_shapes",
                 "exact_bound_dashes",
-                "exact_bound_path"
+                "exact_bound_path",
+                "exact_vector_loops"
             ]
             .map(linked),
-            [shapes, dashes, outlines],
+            [shapes, dashes, outlines, loops],
             "{assets}"
         );
     }
@@ -1181,6 +1183,7 @@ printf '%s' "$rustflags""#
         "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-selection-events",
         "--has-text-groups",
         "--has-resize",
         "",
@@ -1201,6 +1204,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_selection_events ",
             "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""

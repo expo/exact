@@ -74,7 +74,7 @@ pub(crate) const DYNAMIC: Links = Links {
     }),
     routes: Some(ROUTES),
     regions: Some(KEYED_REGIONS.with_descriptions()),
-    clips: Some(bound_clips::<true>()),
+    clips: Some(chosen_clips::<true>()),
     data: Some(
         &SOURCES
             .with_members()
@@ -461,7 +461,7 @@ type Reading = {
 }
 component App:
   state count = 0
-  resource reading = readClock() with count as shape Reading else empty()
+  resource reading = readClock() with count as shape Reading else empty() transient
   action tick:
     count = count + 1
   task changed key=1:
@@ -512,6 +512,7 @@ component App:
     let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
     assert_eq!(poll_adm.used.get("table.timer_delays"), Some(&1));
     assert_eq!(poll_adm.used.get("resources.context"), Some(&1));
+    assert_eq!(poll_adm.used.get("resources.transient"), Some(&1));
     assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);
     keys.extend(
         poll_adm
@@ -772,7 +773,10 @@ component App:
         }
         if !matches!(
             host,
-            AdmissionHost::AppKit | AdmissionHost::Gtk | AdmissionHost::AndroidCanvas
+            AdmissionHost::AppKit
+                | AdmissionHost::UIKit
+                | AdmissionHost::Gtk
+                | AdmissionHost::AndroidCanvas
         ) {
             assert!(expected.remove("style.caret_color"));
         }
@@ -819,10 +823,14 @@ component App:
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
-            for key in ["style.resize", "style.overscroll_behavior_y"] {
-                assert!(expected.remove(key));
-                assert!(lookup(key).is_none());
+            if host != AdmissionHost::UIKit {
+                assert!(expected.remove("style.resize"));
+                assert!(lookup("style.resize").is_none());
+            } else {
+                assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
             }
+            assert!(expected.remove("style.overscroll_behavior_y"));
+            assert!(lookup("style.overscroll_behavior_y").is_none());
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));

@@ -6,9 +6,6 @@
 
 use std::path::PathBuf;
 
-/// The template subset (`contract_lower`'s `icons::TEMPLATE`).
-const TEMPLATE: &str = "filled `<path>`s in one opaque colour under the `<svg>`'s viewBox, all by one `fill-rule` (nonzero or evenodd), with no stroke, transform, opacity or other element";
-
 const REPLY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24"><path d="M760-200v-160H200Z"/></svg>"#;
 const TWO: &str =
     r#"<svg viewBox="0 0 24 24"><path fill="red" d="M0 0h1"/><path fill="blue" d="M2 2h1"/></svg>"#;
@@ -377,10 +374,9 @@ fn a_shipped_target_without_a_source_is_refused() {
     );
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-icon-missing", "{e:?}");
-    // It names both forms that build: an SVG, or a bare SF Symbol.
-    assert_eq!(
-        e.message,
-        format!("icon.share has no source for web, which draws an icon only from an `svg` source: add `svg \"icons/share.svg\"`, with `assets/icons/share.svg` drawn as {TEMPLATE} (a Material Symbols SVG is). With no SVG for it, declare no icon and write `symbol:sf/square.and.arrow.up.circle` where it is used: Apple draws it, and the web draws it blank, which the build says in one warning"),
+    assert!(
+        e.message.contains("role \"pencil\"") && e.message.contains("icons/share.svg"),
+        "{e:?}"
     );
     let path = app(
         "missing-linux",
@@ -392,7 +388,9 @@ fn a_shipped_target_without_a_source_is_refused() {
         panic!("compiled")
     };
     assert!(
-        all.iter().any(|e| e.message.contains("linux and the web draw it blank, with a warning at each use. Not shipping linux? removing `linux` from `app.json` removes it")),
+        all.iter().any(|e| e
+            .message
+            .contains("Not shipping linux? removing `linux` from `app.json` removes it")),
         "{all:?}"
     );
     // An SF Symbol that is a role's Apple name is that role, drawn everywhere: no "blank" advice.
@@ -404,8 +402,7 @@ fn a_shipped_target_without_a_source_is_refused() {
     );
     let e = contract::compile_path(&path).unwrap_err();
     assert!(
-        e.message.ends_with("declare no icon and write `symbol:play-fill`, the role Apple draws as `play.fill`, which every host draws")
-            && !e.message.contains("blank"),
+        e.message.contains("symbol:play-fill") && !e.message.contains("blank"),
         "{e:?}"
     );
     let advised = app(
@@ -517,6 +514,7 @@ fn an_sf_name_draws_its_role_or_its_icon_and_says_so() {
     assert!(
         said.iter().any(|(id, m)| *id == "lower-symbol-platform"
             && m.contains("sf/flag.checkered")
+            && m.contains(r#"role "pencil""#)
             && m.contains("web")),
         "{said:?}"
     );

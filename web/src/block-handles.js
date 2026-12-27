@@ -50,7 +50,9 @@ if(matchMedia('(any-hover:hover)').matches){
     close();
     if(panel.matches(':popover-open'))panel.hidePopover();
   }
-  function hide(){
+  // The editor owns these children even when the app redraws the dialog or popover.
+  panel._blockHandle=status._blockHandle=true;
+  function reset(){
     field=null;
     cancel();
     dismiss();
@@ -58,9 +60,13 @@ if(matchMedia('(any-hover:hover)').matches){
     observe.disconnect();
     source=blocks=null;
   }
+  function hide(){
+    reset();
+    panel.remove();
+    status.remove();
+  }
   const valid=()=>liveReader&&canMove(field)&&field.value===source&&r.contains(field)&&
-    // A modal dialog makes the panel inert.
-    !field.closest('[inert],:modal')&&field.getClientRects().length;
+    !field.closest('[inert]')&&field.getClientRects().length;
   function firstLine(i){
     const range=field.createValueRange(...blocks[i]);
     return Array.from(range.getClientRects()).find(box=>box.width)??range.getBoundingClientRect();
@@ -71,10 +77,14 @@ if(matchMedia('(any-hover:hover)').matches){
     const box=field.getBoundingClientRect(),line=firstLine(index),rtl=getComputedStyle(field).direction==='rtl';
     const y=line.top+line.height/2;
     if(y<box.top||y>box.bottom||y<0||y>innerHeight)return dismiss();
-    panel.dir=rtl?'rtl':'ltr';
+    // Each write is a mutation that the observer hears.
+    const dir=rtl?'rtl':'ltr';
+    if(panel.dir!==dir)panel.dir=dir;
     panel.style.left=(rtl?box.right-26:box.left+2)+'px';
     panel.style.top=Math.max(0,y-12)+'px';
-    if(!panel.isConnected)document.documentElement.append(panel,status);
+    // Everything outside a modal dialog is inert, and a press outside a popover closes it.
+    const home=field.closest(':modal,:popover-open')??document.documentElement;
+    if(panel.parentNode!==home)home.append(panel,status);
     if(!panel.matches(':popover-open'))panel.showPopover();
     if(!menu.hidden){
       const h=handle.getBoundingClientRect();
@@ -88,12 +98,12 @@ if(matchMedia('(any-hover:hover)').matches){
     if(touch||!n?._styled||!n.hasAttribute('data-exact-block-handles')||!canMove(n)||!liveReader)return hide();
     const at=n.selectionDirection==='backward'?n.selectionStart:n.selectionEnd;
     if(field!==n||source!==n.value){
-      hide();
+      reset();
       field=n;
       source=n.value;
       blocks=editorFacts(n,'blocks')??[];
       resize.observe(n);
-      observe.observe(r,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','readonly','inert','dir']});
+      observe.observe(r,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','readonly','inert','dir','open']});
     }else if(selectionChange&&at===caret)return;
     caret=at;
     if(y===undefined){
@@ -246,6 +256,8 @@ if(matchMedia('(any-hover:hover)').matches){
   panel.onkeydown=e=>{
     if(e.key==='Tab'){
       if(!e.shiftKey){
+        r._cycleTab?.(field,e);
+        if(e.defaultPrevented)return;
         step();
         // The hidden handle leaves the focus to the stop, and the browser goes on from there.
         hide();
@@ -263,6 +275,9 @@ if(matchMedia('(any-hover:hover)').matches){
     }else return;
     e.preventDefault();
   };
+  // In a dialog or popover the panel stands among the app's elements, whose handlers must not hear it.
+  for(const type of ['click','keydown','keyup','pointerdown','pointermove','pointerup','focusin','focusout'])
+    panel.addEventListener(type,e=>{if(r.contains(panel))e.stopPropagation()});
   panel.onfocusout=e=>{if(!panel.contains(e.relatedTarget))close()};
   r.addEventListener('pointermove',e=>{
     touch=e.pointerType==='touch';
@@ -283,14 +298,13 @@ if(matchMedia('(any-hover:hover)').matches){
     if(!e.shiftKey&&panel.matches(':popover-open'))step();
   },true);
   for(const type of ['focusin','selectionchange','compositionend'])r.addEventListener(type,e=>{
-    if(e.target!==stop&&e.target===document.activeElement)show(e.target,undefined,type==='selectionchange');
+    if(e.target!==stop&&!panel.contains(e.target)&&e.target===document.activeElement)show(e.target,undefined,type==='selectionchange');
   },true);
   const scroll=()=>{if(field)place()};
   window.addEventListener('scroll',scroll,true);
+  r.addEventListener('toggle',scroll,true);
   r.addEventListener('exact-retire',()=>{
     hide();
-    panel.remove();
-    status.remove();
     window.removeEventListener('scroll',scroll,true);
   });
 }

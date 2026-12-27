@@ -301,14 +301,6 @@ fn check_target_with(
     if let Some(error) = map_user_refusal(plan, target, sources) {
         return Err(vec![error]);
     }
-    if local::maps::Level::of(plan).has_points() && matches!(target, "ios" | "macos") {
-        let message = "`map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.";
-        return Err(vec![name_error(
-            "contract-view-prop",
-            message.into(),
-            Span::default(),
-        )]);
-    }
     if sources.is_none() && !can_bind_dialog(target) && binds_dialog(plan) {
         return Err(vec![dialog_bind_refusal(target, Span::default())]);
     }
@@ -352,6 +344,8 @@ fn check_target_with(
                 }
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
+                } else if pkg == local::NOTIFICATIONS && package_reason.is_none() && matches!(slice, "badge" | "push") {
+                    format!("Remove `{name}` from `{pkg}` on `{target}`. {why}")
                 } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))

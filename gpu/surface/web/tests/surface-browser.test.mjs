@@ -211,7 +211,7 @@ test('the mouse, the wheel, keys and focus arrive in their order',using('probe',
   await page.says('heard','KeyA true');
   await page.evaluate(`document.activeElement.blur()`);
   await page.says('heard','KeyA false');
-  expect(await page.heard()).toEqual(['args é 0.5','Hover 0 0 [10.0, 20.0]','Down 0 2 [10.0, 20.0]','Move 0 2 [30.0, 40.0]',
+  expect(await page.heard()).toEqual(['args é 0.5 true','Hover 0 0 [10.0, 20.0]','Down 0 2 [10.0, 20.0]','Move 0 2 [30.0, 40.0]',
     'Up 0 2 [30.0, 40.0]','Wheel [0.0, 120.0] false','KeyA true','KeyA false']);
 }));
 
@@ -311,6 +311,20 @@ test('a surface that cannot start says so before it has a size',using('probe',UN
 
 const HIDE=`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`;
 const SHOW=`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))`;
+test('a canvas outside the viewport stays hidden when its page returns',using('probe','',async page=>{
+  await page.shows([0.5],['128,0,0']);
+  await page.evaluate(`document.head.insertAdjacentHTML('beforeend','<style id="away">canvas{transform:translateY(200vh)!important}</style>')`);
+  await page.says('heard','visible false');
+  await page.evaluate(HIDE);
+  await page.evaluate(SHOW);
+  await page.press('tell');
+  await page.says('heard','from a timer');
+  expect(await page.heard()).not.toContain('visible true');
+  await page.evaluate("document.getElementById('away').remove()");
+  await page.says('heard','visible true');
+  expect((await page.heard()).filter(text=>text.startsWith('visible '))).toEqual(['visible false','visible true']);
+}));
+
 test.each([
   ['with no height',`document.head.insertAdjacentHTML('beforeend','<style id="flat">canvas{height:0!important}</style>')`,`document.getElementById('flat').remove()`],
   ['on a hidden page',HIDE,SHOW],

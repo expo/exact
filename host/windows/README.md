@@ -491,7 +491,7 @@ Set `Sources::MEDIA_RATE` to bind `playbackRate` on audio or video.
 Use 1 for normal speed. The host clamps the ratio to 0.25–4. The
 decoder can support a smaller range. After opening a track, the host
 applies the latest request before playing. A confirmed speed sends
-`ratechange` with no arguments. If the decoder declines, `error` receives
+`ratechange`, whose action can take it as a number. If the decoder declines, `error` receives
 `"playbackRate"` and the track remains playable. Keep this case separate
 from a failed track.
 

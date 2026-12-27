@@ -116,7 +116,7 @@ final class Observe: XCTestCase {
     XCTAssertFalse(app.staticTexts["The script ran"].exists)
     XCTAssertTrue(app.staticTexts["Chapter one"].firstMatch.exists)
 
-    // The frame with a height opens at its place and scrolls by itself.
+    // The capped frame opens at its place and scrolls by itself.
     let fixed = element("fixed")
     let top = fixed.frame.minY
     let line = fixed.staticTexts["Line 11"]

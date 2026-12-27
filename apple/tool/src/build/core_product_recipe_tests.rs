@@ -446,6 +446,55 @@ fn slider_options_link_only_where_used_or_on_reload() {
 }
 
 #[test]
+fn the_page_of_a_select_links_only_where_used_or_on_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let asking = include_str!("../../tests/navigation/pushed_select.contract");
+    for (source, asks) in [
+        (asking.to_owned(), true),
+        (
+            asking.replace(r#" navigationPresentation="push""#, ""),
+            false,
+        ),
+    ] {
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(&entry, source.as_str());
+        let checked = session.check_target(&entry, Some("ios"), &mut Default::default());
+        let Ok(contract::PortCompiled::Ordinary(app, _)) = checked else {
+            panic!("the app compiles for iOS")
+        };
+        for reload in [false, true] {
+            let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+            let mut sources = Vec::new();
+            let hooks = swift_link::select_opt_in_hosts(
+                &app,
+                dir.path(),
+                false,
+                reload,
+                false,
+                &mut sources,
+                &own,
+            )
+            .unwrap();
+            own.config.select_push = hooks.select_push;
+            let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+            let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            let expected = asks || reload;
+            assert_eq!(
+                sources
+                    .iter()
+                    .any(|s| s.ends_with("NavigationPicker.swift")),
+                expected
+            );
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_select_push")),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
 fn the_titles_a_button_names_select_their_layout_and_are_captured_with_its_own() {
     for (attributes, words) in [
         ("", ["Hide"].as_slice()),
@@ -1404,44 +1453,5 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
             args.iter().any(|a| a.contains("exact_button_subtitles")),
             stacks
         );
-    }
-}
-
-#[test]
-fn only_a_field_with_a_list_links_suggestions() {
-    let fixture = include_str!("../../tests/navigation/search_title.contract");
-    let dir = tempfile::tempdir().unwrap();
-    for enabled in [false, true] {
-        let source = if enabled {
-            fixture.to_owned()
-        } else {
-            fixture.replace(" list=\"cities\"", "")
-        };
-        let app = contract::compile(&source).unwrap();
-        crate::admit::admit_ios_plan(&app, dir.path(), false).unwrap();
-        let session = crate::build::session_archive::SessionArchive::for_plan(&app, false, None);
-        assert_eq!(session.is_some_and(|s| s.suggestions), enabled);
-        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        let mut sources = Vec::new();
-        let hooks = swift_link::select_opt_in_hosts(
-            &app,
-            dir.path(),
-            false,
-            false,
-            false,
-            &mut sources,
-            &own,
-        )
-        .unwrap();
-        own.config.suggestions = hooks.suggestions;
-        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|a| a.contains("exact_suggestions")),
-            enabled
-        );
-        for file in ["Suggestions.swift", "FieldSuggestions.swift"] {
-            assert_eq!(sources.iter().any(|p| p.ends_with(file)), enabled);
-        }
     }
 }

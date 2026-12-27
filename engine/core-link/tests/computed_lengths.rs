@@ -138,8 +138,11 @@ fn a_calculation_without_a_reader_is_refused_at_its_property() {
     }
     for value in [
         "`calc(10vw + ${n}em)`",
-        "`calc(${n}px + ${n}px)`",
         "`calc(${n}px * ${n}px)`",
+        "`calc(2 * ${n}px + ${n}px)`",
+        "`calc(${n}px + ${n}rem)`",
+        "`max(${n}px, ${n}px + 1px)`",
+        "`calc(${n}px + ${n}px + ${n}px)`",
         "`calc(1${n}px + 1vw)`",
         "`calc(env(viewport-segment-width 1 0, 17px) + ${n}px)`",
     ] {
@@ -167,7 +170,7 @@ fn a_live_number_is_linked_in_each_unit() {
     }
     for (value, refused) in [
         ("`${n}vw`", 0),
-        ("`calc(${n}cqw + 1px)`", 1),
+        ("`calc(${n}cqw + 1px)`", 0),
         ("`calc(${n}lh + 1px)`", 1),
     ] {
         let plan = compile(value, "font-size", "", "");

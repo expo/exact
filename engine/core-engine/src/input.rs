@@ -248,7 +248,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | E::Ended
             | E::MediaError
             | E::TimeUpdate
-            | E::DurationChange => native_kind(kind),
+            | E::DurationChange
+            | E::RateChange => native_kind(kind),
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
             // A disabled search still owes the end even though its native header covers it.
@@ -476,7 +477,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .find(|&kind| session.handler(id, kind).is_some())
     }
 
-    #[cfg(any(not(exact_native), not(exact_core_product)))]
     pub(super) fn hostless_input(&self) -> bool {
         !cfg!(exact_native) || self.authored_test()
     }
@@ -664,12 +664,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
-                        // Hosts report a refused turn as an error and ignore a dropped press.
-                        let doubles = cfg!(exact_host_appkit)
-                            && self.session.as_ref().is_some_and(|session| {
-                                session.handler(id, EventKind::Dblclick).is_some()
-                            });
-                        if empty_link || doubles {
+                        if empty_link {
                             return Verdict::Dropped;
                         }
                     }
@@ -934,7 +929,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::TimeUpdate
             | NativeEvent::Waiting
             | NativeEvent::Playing
-            | NativeEvent::DurationChange => {
+            | NativeEvent::DurationChange
+            | NativeEvent::RateChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }
             #[cfg(any(not(exact_core_product), exact_video_picture))]
@@ -1373,7 +1369,7 @@ pub(crate) mod input_scroll;
 #[cfg(exact_native)]
 #[path = "gesture_commit.rs"]
 mod gesture_commit;
-#[cfg(all(exact_native, not(exact_core_product)))]
+#[cfg(all(exact_native, exact_layout_pan))]
 pub(super) use gesture_commit::pan_off;
 
 #[cfg(any(

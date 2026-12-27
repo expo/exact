@@ -56,7 +56,9 @@ Install the CLI from an Exact checkout, and `exact dev ios` runs an app that nee
 - change a Swift file, `app.json` or an asset
 - change the Exact checkout, Xcode, Rust or the CLI
 
-It links at every build for an app with a canvas, a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
+For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. To try the optimized build in the Simulator, run `exact build ios --sdk simulator --release` from an Exact checkout.
+
+Exact links at every build for other apps with a canvas and for apps with a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
 
 ### Build a standalone Simulator app
 
@@ -238,6 +240,7 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - An `auth` block. See [Keep records per account](../sign-in.md#keep-records-per-account).
 - [`event_streams`](../../../@main/web/DATA.md#follow-a-declared-stream).
 - At least one entry in [`widgets`](../../../@main/contract/reference/APP-JSON.md#iphone-widgets) or [`live_activities`](../../../@main/modules/BUILTINS.md#show-a-live-activity).
+- A Swift module or package provider alongside `surfaces` or `worlds`.
 - A [`host.ios.widgetBundle`](../../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
 - [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-ios), [`watch`](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) or [`controls`](../../../@main/contract/reference/APP-JSON.md#recording-control-on-ios).
 - [`dataActor`](../typescript.md#share-typescript-state-across-calls) with at least one source.

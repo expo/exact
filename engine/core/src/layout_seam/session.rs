@@ -217,6 +217,9 @@ impl LayoutSeam {
                 return None;
             }
         }
+        if other.style.get().inset_readers() & super::insets::FONT_PANE != 0 {
+            return None;
+        }
         Some(other.style.clone())
     }
 }
@@ -961,7 +964,15 @@ impl Turn<'_> {
     ) -> Result<(), CoreFault> {
         self.stage(|s| {
             if let Some(driver) = s.layout_links.driver.as_mut() {
+                let changed = driver.pane_size(id) != container;
                 driver.set_owner(id, owner, container);
+                if changed {
+                    s.layout.restyle_pane_fonts(
+                        id,
+                        &mut s.scratch.journal,
+                        &mut s.layout_links.driver,
+                    )?;
+                }
             }
             s.layout.needs_flush = true;
             Ok(())

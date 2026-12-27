@@ -1,16 +1,12 @@
 import {afterAll,beforeAll,expect,test} from 'bun:test';
-import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname,join,resolve} from 'node:path';
-import {cdpBrowser,closePage,suiteBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,webPublisher} from './support/browser.mjs';
+import {join,resolve} from 'node:path';
+import {cdpBrowser,closePage} from '../../tools/browser/launch.mjs';
+import {fixtureReady} from './support/browser.mjs';
+import {clipboardOf,dragInput,engine,offersFiles,published,replaceOnce} from './support/event-pages.mjs';
 const root=resolve(import.meta.dir,'../..');
-const engine=process.env.EXACT_EVENTS_BROWSER??'chromium';
 let browser,server,temp,data,html,requests=0,sourcePage=true;
-function replaceOnce(source,from,to){
-  if(source.split(from).length!==2)throw Error(`event seed needs exactly one ${JSON.stringify(from)} hook`);
-  return source.replace(from,to);
-}
 beforeAll(async()=>{
   temp=mkdtempSync(resolve(tmpdir(),'exact-events-'));
   const out=resolve(temp,'cases.json');
@@ -203,66 +199,6 @@ test('wheel actions preserve units and only a mounted, zoomed editor asks before
 
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-/** Publishes the app for release and for development, and checks the page of each.
- * In Chromium the check must refuse the release page with each seeded fault.
- * `host` is a page that embeds the release build. */
-async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = [], host} = {}) {
-  const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
-  let owned;
-  try {
-    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, grants,
-      web_live_markdown: true, web_styled_markdown: true};
-    if (implementation) {
-      mkdirSync(dirname(join(app, module)), {recursive: true});
-      writeFileSync(join(app, module), implementation);
-      manifest.modules = ['app-sources'];
-    }
-    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
-    writeFileSync(join(app, 'app.contract'), contract);
-    writeFileSync(join(app, 'a.pdf'), 'x');
-    owned = await suiteBrowser(engine);
-    const sites = await Promise.all((host ? [['--embed']] : [[], ['--dev']]).map(async flags => {
-      const site = join(app, `site${flags}`);
-      const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags],
-        {stdout: 'pipe', stderr: 'pipe'});
-      const output = await new Response(build.stdout).text() + await new Response(build.stderr).text();
-      expect(await build.exited, output).toBe(0);
-      return site;
-    }));
-    // The pages share one clipboard, so they take turns.
-    const entry = host ? '/index.js' : '/index.html';
-    const visit = async (site, seed) => {
-      const context = await owned.newContext(
-        engine === 'chromium' ? {permissions: ['clipboard-read', 'clipboard-write']} : {});
-      const page = await context.newPage(), errors = [];
-      page.setDefaultTimeout(seed ? 500 : 5000);
-      page.on('pageerror', error => errors.push(String(error)));
-      if (init) await page.addInitScript(init);
-      await page.route('https://app.test/**', route => {
-        const {pathname} = new URL(route.request().url());
-        if (host && pathname === '/') return route.fulfill({contentType: 'text/html', body: host});
-        const name = pathname === '/' ? '/index.html' : pathname, path = join(site, name);
-        if (!seed || name !== entry) return route.fulfill({path});
-        const contentType = host ? 'text/javascript' : 'text/html';
-        return route.fulfill({contentType, body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
-      });
-      try {
-        await page.goto('https://app.test/');
-        await check(page, app, errors);
-        expect(errors).toEqual([]);
-      } finally { await context.close(); }
-    };
-    for (const site of sites) await visit(site);
-    for (const seed of engine === 'chromium' ? seeds : []) {
-      expect(readFileSync(join(sites[0], entry), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
-      expect(await visit(sites[0], seed).then(() => 'accepted', () => 'refused'), seed[0]).toBe('refused');
-    }
-  } finally {
-    await owned?.close();
-    rmSync(app, {recursive: true, force: true});
-  }
-}
-
 test('paste reaches the action before the field, and files stay out of the field', async () => {
   await published(`component App:
   state draft = ""
@@ -389,17 +325,16 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     await top.goto('https://app.test/frame');
     const page = top.frames()[1];
     await page.getByTestId('edge').waitFor();
-    const client = await top.context().newCDPSession(top);
-    const file = join(app, 'a.pdf');
-    const drag = async (type, id, x, y, data = {items: [], files: [file]}) => {
+    const input = await dragInput(top, page);
+    const drag = async (type, id, x, y, data = {files: [join(app, 'a.pdf')]}) => {
       const box = await (id === 'outside' ? top : page).getByTestId(id).boundingBox();
-      await client.send('Input.dispatchDragEvent',
-        {type, x: box.x + x, y: box.y + y, data: {dragOperationsMask: 1, ...data}});
+      await input(type, box.x + x, box.y + y, data);
     };
     const logged = async pattern => {
       await page.waitForFunction(pattern => new RegExp(`^${pattern}$`).test(
         document.querySelector('[data-testid=log]').textContent), pattern);
-      await page.getByRole('button', {name: 'Clear'}).click();
+      // A real press would end the drag.
+      await page.getByRole('button', {name: 'Clear'}).dispatchEvent('click');
     };
     // The outer element has no drop of its own, so its edge takes no files.
     await drag('dragEnter', 'edge', 5, 5);
@@ -417,14 +352,18 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     for (const id of ['child', 'inner']) {
       await drag('dragOver', id, 5, 5);
       await page.getByText('Drop it here').waitFor();
+      // Firefox does not leave a detached element. It enters the new one at the next move.
+      if (engine === 'firefox') await drag('dragOver', id, 6, 6);
       await drag('dragOver', 'outside', 5, 5);
       await logged(String.raw`\+outer\+inner@\S+F0-inner-outer`);
     }
     await drag('dragOver', 'edge', 5, 5);
     await drag('dragOver', 'child', 5, 5);
     await drag('drop', 'child', 5, 5);
-    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+:copy`);
-    const text = {items: [{mimeType: 'text/plain', data: 'words'}], files: []};
+    // WebKit names no effect that the page has not set.
+    const effect = engine === 'webkit' ? 'none' : 'copy';
+    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+:${effect}`);
+    const text = {texts: [['text/plain', 'words']]};
     await drag('dragEnter', 'child', 5, 5, text);
     await drag('dragOver', 'inner', 12, 150, text);
     await logged('');
@@ -436,7 +375,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     ['n !== taker && ', ''],
     ['drops ? path : []', 'path'],
     ["if (!e.dataTransfer?.types.includes('Files')) return;", ''],
-  ]);
+  ], {init: offersFiles});
 }, 60000);
 
 const named = `export const implementation = () => ({
@@ -579,13 +518,11 @@ test('a file dropped where no target takes it leaves the page open', async () =>
       text "Beside" testId="beside"
       text log testId="log"
 `, async (page, app) => {
-    const client = await page.context().newCDPSession(page);
+    const input = await dragInput(page);
     const drop = async (id, name) => {
       const {x, y} = await page.getByTestId(id).boundingBox();
       writeFileSync(join(app, name), 'x');
-      const data = {items: [], files: [join(app, name)], dragOperationsMask: 1};
-      for (const type of ['dragEnter', 'dragOver', 'drop'])
-        await client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await input(type, x + 5, y + 5, {files: [join(app, name)]});
       await page.waitForTimeout(100);
     };
     for (const [id, name] of [['beside', 'a.png'], ['tables', 'a.png'], ['beside', 'a.csv']]) {
@@ -595,7 +532,7 @@ test('a file dropped where no target takes it leaves the page open', async () =>
     }
     await drop('tables', 'a.csv');
     await page.getByText('a.csv').waitFor();
-  }, named, [["for (const type of ['dragover', 'drop']) ", 'for (const type of []) ']]);
+  }, named, [["for (const type of ['dragover', 'drop']) ", 'for (const type of []) ']], {init: offersFiles});
 }, 60000);
 
 test('a drop that the app cannot take leaves its target', async () => {
@@ -616,8 +553,7 @@ test('a drop that the app cannot take leaves its target', async () => {
       text (over ? "Drop it here" : \`Received \${taken}\`) testId="state"
       textarea dragleave=leave paste=pasted aria-label="Note"
 `, async (page, app, errors) => {
-    const client = await page.context().newCDPSession(page);
-    const data = {items: [], files: [join(app, 'a.pdf')], dragOperationsMask: 1};
+    const input = await dragInput(page);
     const {x, y} = await page.getByTestId('zone').boundingBox();
     const failed = async (...reasons) => {
       for (const reason of reasons) {
@@ -625,7 +561,7 @@ test('a drop that the app cannot take leaves its target', async () => {
       }
       errors.splice(0);
     };
-    const drag = async type => client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+    const drag = type => input(type, x + 5, y + 5, {files: [join(app, 'a.pdf')]});
     const refused = async (...reasons) => {
       for (const type of ['dragEnter', 'dragOver']) await drag(type);
       await page.getByText('Drop it here').waitFor();
@@ -634,31 +570,37 @@ test('a drop that the app cannot take leaves its target', async () => {
       await page.getByText('Received 0').waitFor();
     };
     await refused('too many files');
-    await refused('late', 'pickFiles must return an array');
+    await refused('late');
+    await refused('pickFiles must return an array');
     // A paste that fails says nothing about a drag.
     for (const type of ['dragEnter', 'dragOver']) await drag(type);
     await page.getByText('Drop it here').waitFor();
     await page.getByRole('textbox').evaluate(node => {
       const clipboardData = new DataTransfer();
       clipboardData.items.add(new File(['x'], 'a.pdf'));
-      node.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable: true}));
+      const event = new ClipboardEvent('paste', {cancelable: true});
+      Object.defineProperty(event, 'clipboardData', {value: clipboardData});
+      node.dispatchEvent(event);
     });
     await failed('no paste');
     expect(await page.getByTestId('state').textContent()).toBe('Drop it here');
     await page.route('**/exact-modules.*', route => route.abort());
     await page.reload();
-    await failed('Failed to fetch');
-    await refused('Failed to fetch');
+    const unloaded = {chromium: 'Failed to fetch', firefox: 'error loading dynamically imported module',
+      webkit: 'Importing a module script failed'}[engine];
+    await failed(unloaded);
+    await refused(unloaded);
   }, `let calls = 0;
 export const implementation = () => ({pickFiles() {
   if (++calls === 2) return Promise.reject(Error('late'));
+  if (calls === 3) return Promise.resolve('a.pdf');
   throw Error(calls === 1 ? 'too many files' : 'no paste');
 }});`, [
     ['data.target._drag?.dragleave?.(data);', ''],
-    ["if (!Array.isArray(dropped.picked)) throw Error('pickFiles must return an array');", ''],
+    ["if (!Array.isArray(picked)) throw Error('pickFiles must return an array');", ''],
     ['return function (event) { return (event.files.length ? take : handler).call(this, event); };',
       'return function (event) { return take.call(this, event).catch(error => {event.target._drag.dragleave(event); throw error;}); };'],
-  ]);
+  ], {init: offersFiles});
 }, 60000);
 
 for (const takes of [true, false]) {
@@ -728,7 +670,7 @@ component App:
       button "Open" press=open
       text seen testId="seen"
 `, async page => {
-    const client = await page.context().newCDPSession(page);
+    const {put} = await clipboardOf(page);
     const shows = (label, value, seen) => page.waitForFunction(([label, value, seen]) =>
       document.querySelector(`[aria-label=${label}]`).value === value
       && document.querySelector('[data-testid=seen]').textContent === seen, [label, value, seen]);
@@ -766,16 +708,19 @@ component App:
         await shows(label, 'ab', `history${keys.includes('Shift') ? 'Redo' : 'Undo'}|none|ab|2`);
       }
       for (const [text, value] of [['no', 'ab'], ['cd', 'abcd']]) {
-        await page.evaluate(text => navigator.clipboard.writeText(text), text);
+        await put(text);
         await page.keyboard.press('ControlOrMeta+v');
         await shows(label, value, `insertFromPaste|${text}|ab|2`);
       }
-      // The Edit menu runs this command of the browser. The key itself has no meaning.
       await field.press('End');
       await page.keyboard.type('e');
       await shows(label, 'abcde', 'insertText|e|abcd|4');
       if (!styled) {
-        await client.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'F20', commands: ['undo']});
+        if (engine === 'chromium') {
+          // The Edit menu runs this command of the browser. The key itself has no meaning.
+          const client = await page.context().newCDPSession(page);
+          await client.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'F20', commands: ['undo']});
+        } else await page.keyboard.press('ControlOrMeta+z');
         await shows(label, 'abcde', 'historyUndo|none|abcde|5');
       }
     }
@@ -935,19 +880,7 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
 `, async page => {
     const seen = () => page.getByTestId('seen').textContent();
     const saw = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
-    // A plain page reads and fills the clipboard with the keyboard, which every engine allows.
-    const plain = await page.context().newPage();
-    await plain.setContent('<textarea></textarea>');
-    const onPlain = async (text, key) => {
-      await plain.bringToFront();
-      await plain.locator('textarea').fill(text);
-      await plain.locator('textarea').selectText();
-      await plain.keyboard.press(`ControlOrMeta+${key}`);
-      const value = await plain.locator('textarea').inputValue();
-      await page.bringToFront();
-      return value;
-    };
-    const clipboard = () => onPlain('nothing', 'v'), put = text => onPlain(text, 'c');
+    const {clipboard, put} = await clipboardOf(page);
     const press = key => page.keyboard.press(`ControlOrMeta+${key}`);
     const drag = async id => {
       const box = await page.getByTestId(id).boundingBox(), y = box.y + box.height / 2;

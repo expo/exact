@@ -205,11 +205,18 @@ impl Window {
                     let [left, top, right, bottom] = layer.clip;
                     if (left..right).contains(&x) && (top..bottom).contains(&y) {
                         assert!(!tile.opaque || pixel[3] == 255);
+                        let part = layer.round.map_or(1., |round| {
+                            super::area::covered(&round, [0.; 2], x as u32, y as u32)
+                        });
+                        let part = (part * 255.).round() as u32;
                         let start = (y as usize * width as usize + x as usize) * 4;
                         let under = &mut out[start..start + 4];
-                        for (under, over) in under.iter_mut().zip(pixel) {
-                            let left = u32::from(*under) * u32::from(255 - pixel[3]);
-                            *under = over + ((left + 127) / 255) as u8;
+                        let over: [u8; 4] = std::array::from_fn(|channel| {
+                            ((u32::from(pixel[channel]) * part + 127) / 255) as u8
+                        });
+                        for (under, colour) in under.iter_mut().zip(over) {
+                            let left = u32::from(*under) * u32::from(255 - over[3]);
+                            *under = colour + ((left + 127) / 255) as u8;
                         }
                     }
                 }

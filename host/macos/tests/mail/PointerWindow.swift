@@ -43,7 +43,7 @@ extension ExactMacAppDelegate {
       while !ready() {
         if Date() > deadline {
           fatalError(
-            "waiting for \(label), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail")), local \(text("local"))"
+            "waiting for \(label), log \(text("log")), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail")), local \(text("local"))"
           )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -317,6 +317,60 @@ extension ExactMacAppDelegate {
     send(.leftMouseUp, next.x - 14, y: next.y, at: t + 0.125)
     until("interruption calls cancel once") { text("pan-state") == "24/2/MMRCMMRMK/0/0" }
     window.becomeKey()
+
+    let card = host.views[find("card")!]! as! SceneBoxView
+    let mode = host.views[find("mode")!]!
+    let start = card.convert(NSPoint(x: card.bounds.maxX - 32, y: 10), to: host)
+    precondition(host.contentHit(at: point(start.x, start.y)) === card)
+    func grade(_ type: NSEvent.EventType, _ offset: CGFloat = 0) {
+      send(type, start.x + offset, y: start.y)
+    }
+    func toggle(_ expected: String) {
+      precondition(host.performAccessiblePress(find("mode")!))
+      until(expected) { text("log") == expected }
+    }
+    grade(.leftMouseDown)
+    grade(.leftMouseDragged, 12)
+    until("cancel before lift") { text("log") == "MK" && !card.pointerTarget.listens }
+    toggle("MKB")
+    grade(.leftMouseDragged, 24)
+    grade(.leftMouseUp, 24)
+    grade(.leftMouseDown)
+    toggle("MKBB")
+    toggle("MKBBB")
+    grade(.leftMouseDragged, 20)
+    grade(.leftMouseUp, 20)
+    grade(.leftMouseDown)
+    grade(.leftMouseDragged, 12)
+    until("only a new drag can grade") { text("log") == "MKBBBMK" }
+    grade(.leftMouseUp, 12)
+    grade(.leftMouseDown)
+    grade(.leftMouseDragged, 12)
+    grade(.leftMouseUp, 12)
+    until("outer pan takes the drag") { text("log") == "MKBBBMKO" }
+    precondition(host.views[find("mode")!] === mode)
+    let buttonPoint = mode.convert(NSPoint(x: 12, y: 10), to: nil)
+    let buttonDown = edge(.leftMouseDown, at: buttonPoint)
+    precondition(
+      host.contentHit(at: buttonPoint) === mode && !host.pointerInput.route(host, buttonDown))
+    mode.mouseDown(with: buttonDown)
+    mode.mouseUp(with: edge(.leftMouseUp, at: buttonPoint))
+    until("button inside disabled pan") { text("log") == "MKBBBMKOB" }
+
+    let empty = host.views[find("empty")!]! as! SceneBoxView
+    let p = midpoint(empty)
+    toggle("MKBBBMKOBB")
+    until("empty box disabled") { empty.pointerTarget.touch & 4 == 0 }
+    toggle("MKBBBMKOBBB")
+    until("empty box enabled") { empty.pointerTarget.touch & 4 != 0 }
+    send(.leftMouseDown, p.x, y: p.y)
+    send(.leftMouseDragged, p.x + 12, y: p.y)
+    until("empty box cancelled") { text("log") == "MKBBBMKOBBBMK" }
+    send(.leftMouseDragged, p.x + 24, y: p.y)
+    send(.leftMouseUp, p.x + 24, y: p.y)
+    until("pointer survives cancellation") {
+      text("pointer") == "MMU" && text("log") == "MKBBBMKOBBBMK"
+    }
 
     host.updatePointerTarget(windowPoint: point(283))
     guard host.currentCursor == .resizeLeftRight else { fatalError("missing divider cursor") }

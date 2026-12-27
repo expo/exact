@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -378,8 +379,122 @@ class CanvasProbe : Instrumentation() {
             }
             checkGlassPixels(activity)
             checkInk(activity)
+            checkNativeHoles(activity)
         } finally {
             onMain { activity.finish() }
+        }
+    }
+
+    /** A module paints half its box. Removing the green behind it must uncover the page on the next frame. */
+    private fun checkNativeHoles(activity: Activity) {
+        val scene = SceneState()
+        fun box(id: Int, vararg children: Int) = SceneNode(id).apply {
+            parentId = id - 1
+            this.children = children
+            width = 120f
+            height = 120f
+            scene.nodes[id] = this
+        }
+        scene.roots = intArrayOf(1)
+        val page = box(1, 2)
+        val clip = box(2, 3).apply {
+            clipEnabled = true
+            clipW = width
+            clipH = height
+            radiusTL = 40f
+            radiusBR = 24f
+        }
+        box(3).kind = KIND_NATIVE_VIEW
+        scene.nativeViewIds = hashSetOf(3)
+        lateinit var canvas: ExactCanvasView
+        lateinit var host: ExactNativeViewHost
+        var background: Drawable? = null
+        val density = activity.resources.displayMetrics.density
+        fun px(dp: Int) = (dp * density).roundToInt()
+        val image = Bitmap.createBitmap(px(140), px(120), Bitmap.Config.ARGB_8888)
+        val ready = CountDownLatch(1)
+        onMain {
+            background = activity.window.decorView.background
+            val root = FieldScrollLayout(activity)
+            canvas = probeCanvas(activity, scene)
+            root.addView(canvas)
+            activity.setContentView(root)
+            host = ExactNativeViewHost(
+                activity, activity.packageName, root, scene, canvas, onNativeEvent = { _, _, _, _, _ -> },
+                moduleFactory = { context ->
+                    object : ExactModule(context) {
+                        override val views = mapOf("tile" to ExactNativeFactory { _, _, events ->
+                            object : ExactNativeInstance(events) {
+                                override val view = object : View(activity) {
+                                    override fun onDraw(canvas: Canvas) {
+                                        canvas.clipRect(0, 0, width / 2, height)
+                                        canvas.drawColor(Color.RED)
+                                    }
+                                }
+                                override fun setProps(props: Map<String, String>) {}
+                            }
+                        })
+                    }
+                },
+            )
+            host.shared.specs[3] = NativeViewSpec("tile", "{}")
+            root.viewTreeObserver.registerFrameCommitCallback { ready.countDown() }
+        }
+        try {
+            check(ready.await(10, TimeUnit.SECONDS))
+            fun frame(label: String, change: () -> Unit) {
+                val copied = CountDownLatch(1)
+                var status = -1
+                onMain {
+                    change()
+                    scene.nativeViewLayoutSeq++
+                    host.sync(failClosed = true)
+                    canvas.viewTreeObserver.registerFrameCommitCallback {
+                        val origin = IntArray(2).also(canvas::getLocationInWindow)
+                        val crop = Rect(0, 0, image.width, image.height).apply { offset(origin[0], origin[1]) }
+                        PixelCopy.request(activity.window, crop, image, {
+                            status = it
+                            copied.countDown()
+                        }, canvas.handler)
+                    }
+                    canvas.invalidate()
+                }
+                check(copied.await(10, TimeUnit.SECONDS) && status == PixelCopy.SUCCESS) { "Copy of $label failed ($status)" }
+            }
+            fun pixel(x: Int, y: Int) = image.getPixel(px(x), px(y))
+            frame("green") { page.bgColor = Color.GREEN }
+            check(pixel(90, 60) == Color.GREEN && pixel(30, 60) == Color.RED)
+            val errors = mutableListOf<String>()
+            for (step in 0..4) {
+                frame("fade $step") {
+                    if (step == 0) {
+                        activity.window.setBackgroundDrawable(null)
+                        canvas.becomeGround()
+                        page.bgColor = 0
+                    }
+                    if (step == 3) {
+                        clip.flags = FLAG_SCROLLS
+                        clip.contentHeight = 240f
+                        canvas.isDarkMode = true
+                    }
+                    clip.opacity = if (step == 1) 0.4f else 1f
+                    page.opacity = if (step == 3) 0.4f else 1f
+                }
+                val ground = pixel(130, 60)
+                val red = pixel(30, 60)
+                if (red == ground) errors += "missing view at $step"
+                if (step == 1 || step == 3) {
+                    if (red == Color.RED) errors += "unfaded view at $step"
+                } else if (red != Color.RED) errors += "faded view at $step"
+                if (pixel(3, 3) != ground) errors += "square corner at $step"
+                if (pixel(90, 60) != ground) errors += "old background at $step"
+            }
+            check(errors.isEmpty()) { errors.joinToString() }
+        } finally {
+            onMain {
+                activity.window.setBackgroundDrawable(background)
+                host.onDestroy()
+            }
         }
     }
 

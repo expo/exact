@@ -154,10 +154,16 @@ class DialogAutofocusTest {
             .setSoftInputVisibilityHandler { keyboard = it }
     }
 
-    private fun show(kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null, detents: String = "") {
+    private fun show(kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null, detents: String = "", panelDark: Boolean? = null) {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(1)
-        tail.put(kind.toByte()).put(1).put(closedby.toByte()).put(open.toByte()).put(GRABBER_AUTO.toByte()).putInt(0)
+        val scheme = when (panelDark) {
+            null -> 0
+            false -> 1
+            true -> 2
+        }
+        tail.put(kind.toByte()).put(1).put(closedby.toByte()).put(open.toByte())
+        tail.put(((scheme shl 2) or GRABBER_AUTO).toByte()).putInt(0)
         tail.put(0) // no backdrop
         for (words in listOf("", detents, "")) tail.putInt(words.length).put(words.toByteArray())
         tail.putInt(if (action == null) 0 else 1)
@@ -241,6 +247,30 @@ class DialogAutofocusTest {
         assertSame(request, scene.autofocusRequests)
         show(1, open = 1, dark = true)
         assertNull(scene.autofocusRequests)
+    }
+
+    @Test fun theSheetAndGrabberFollowThePanelScheme() {
+        fun checkPanel(dark: Boolean) {
+            val sheet = dialogs.presented.getValue(10)
+            val card = sheet.sheetCard!!
+            val pill = ReflectionHelpers.getField<View>(card, "grabberPill")
+            fun colour(view: View) = (view.background as GradientDrawable).color!!.defaultColor
+            assertEquals(theme.sheetSurfaceArgb(dark), colour(card))
+            assertEquals(grabberPillArgb(theme.onSurfaceArgb(dark)), colour(pill))
+            assertEquals(dark, sheet.sheetCanvas!!.isDarkMode)
+        }
+        show(1, open = 1, panelDark = true)
+        checkPanel(true)
+        dialogs.onThemeChanged(true, syncingDialogs = false)
+        checkPanel(true)
+        dialogs.onThemeChanged(false, syncingDialogs = false)
+        checkPanel(true)
+        show(1, open = 1, dark = true, panelDark = false)
+        checkPanel(false)
+        show(1, open = 1, dark = true)
+        checkPanel(true)
+        dialogs.onThemeChanged(false, syncingDialogs = false)
+        checkPanel(false)
     }
 
     /** Its buttons are Android's own, so no canvas hears the press. */

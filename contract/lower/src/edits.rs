@@ -231,7 +231,7 @@ fn font_size_edit(text: &str) -> Option<String> {
     ["min(", "max(", "clamp(", "calc("]
         .iter()
         .any(|f| t.starts_with(f))
-        .then(|| format!("`font-size=\"{text}\"` needs a length calculation. Use px, rem, viewport lengths or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."))
+        .then(|| format!("`font-size=\"{text}\"` needs a length calculation. Use px, rem, viewport or container lengths, or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."))
 }
 
 /// The edit for a CSS `display` that has no box here (CSS Display 3 §2): an inline box, which

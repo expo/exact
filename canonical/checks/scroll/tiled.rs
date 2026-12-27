@@ -1,11 +1,11 @@
 //! The page as tiles in the window's layers: the renderer draws what comes near the screen, and
 //! the window system moves what is drawn.
 use crate::{
-    layers::Host,
     list::{WINDOW, offset},
     window::{List, Rows, Workers, baked, report, thread_time},
 };
 use exact_canonical::{Renderer, Tiles};
+use exact_canonical_apple::layers::Host;
 use exact_gpu_device::*;
 use exact_gpu_metal::MetalDevice;
 use objc2::{
@@ -75,7 +75,9 @@ pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
     device.register_shaders(vec![shader]).unwrap();
     eprintln!("{}, {rate} frames a second, {scale}x", device.name());
     let [width, height] = WINDOW.map(|side| side * scale);
-    let mut host = Host::new(device, given.root, scale, Size { width, height });
+    given.root.setGeometryFlipped(true);
+    let mut host = Host::new(device, given.root);
+    host.fit(Size { width, height }, scale.into());
     let mut list = List::new(scale, rows);
     let mut tiles = Tiles::new(Renderer::new(key, Format::Bgra8Unorm, 16));
     let mut workers = Workers::start();
@@ -109,7 +111,9 @@ pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
         }
         let down = -(at * f64::from(scale)).round() as i32;
         let node = list.node;
-        let plan = host.refresh(&mut tiles, |of| [0, if of == node { down } else { 0 }]);
+        let plan = host.refresh(&mut tiles, [255; 3], |of| {
+            [0, if of == node { down } else { 0 }]
+        });
         workers.serve(plan.wanted, |key, pixels| tiles.give(key, pixels));
         if begun.is_some() {
             late += usize::from(plan.late);

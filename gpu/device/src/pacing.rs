@@ -44,7 +44,8 @@ pub trait FrameExecutor<D: Device> {
     ///   handed to the frame thread or not, and where the executor last set its
     ///   source running. So a display that updates is never a rest, and neither
     ///   is a pause the executor made itself. A rest is no loss: the source
-    ///   stays, and the frame thread disables updates until it has work.
+    ///   stays, and the frame thread disables updates until it has work. A
+    ///   window that has no picture yet is work, so it asks again.
     ///
     /// Where several hold on entry the answer is the first in that order. With
     /// updates disabled only a wake or the deadline ends the wait, and with no

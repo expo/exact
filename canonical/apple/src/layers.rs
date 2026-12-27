@@ -1,11 +1,11 @@
 //! Shows tiles in Core Animation's layers.
-use exact_canonical::{Layer, LayerKey, Plan, Shows, Tiles};
+use exact_canonical::{Layer, LayerKey, Plan, Shape, Shows, Tile, Tiles};
 use exact_gpu_device::*;
 use exact_gpu_metal::{LayerMemory, MetalDevice};
 use objc2::rc::Retained;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColor;
-use objc2_quartz_core::{CALayer, CATransaction, kCAFilterNearest};
+use objc2_quartz_core::{CACornerMask, CALayer, CATransaction, kCAFilterNearest};
 use std::collections::{HashMap, VecDeque};
 
 /// Textures of the renderer have the handles below, and tiles those from here on.
@@ -13,12 +13,13 @@ const FIRST: u32 = 1 << 20;
 /// How many textures wait to be drawn into again.
 const IDLE: usize = 3;
 
-/// The layers that show one layer of the page.
+/// The layers that show one layer of the page: `body` in `round` in `clip`.
 struct Panel {
     clip: Retained<CALayer>,
+    round: Retained<CALayer>,
     body: Retained<CALayer>,
-    at: ([i32; 2], [i32; 4]),
-    tiles: HashMap<[i32; 2], (Retained<CALayer>, Shows)>,
+    at: Option<([i32; 2], [i32; 4], Option<Shape>)>,
+    tiles: HashMap<[i32; 2], (Retained<CALayer>, Tile)>,
 }
 
 /// Shows a page's tiles in layers, and keeps the memory that they are drawn into.
@@ -26,8 +27,8 @@ pub struct Host {
     pub device: MetalDevice,
     submissions: Submissions,
     root: Retained<CALayer>,
+    size: Size,
     scale: f64,
-    pixels: Size,
     panels: HashMap<LayerKey, Panel>,
     memory: HashMap<u32, (LayerMemory, [u32; 2])>,
     idle: Vec<u32>,
@@ -48,22 +49,40 @@ fn layer() -> Retained<CALayer> {
 }
 
 impl Host {
-    /// Shows a screen of `pixels` in `root`, `scale` of them to a point.
-    pub fn new(device: MetalDevice, root: Retained<CALayer>, scale: u32, pixels: Size) -> Self {
-        root.setGeometryFlipped(true);
+    /// Shows a page in `root`, whose sublayers nothing else changes. Its y axis runs down.
+    pub fn new(device: MetalDevice, root: Retained<CALayer>) -> Self {
         root.setMasksToBounds(true);
         Self {
             device,
             submissions: Submissions::default(),
             root,
-            scale: scale.into(),
-            pixels,
+            size: Size {
+                width: 0,
+                height: 0,
+            },
+            scale: 1.,
             panels: HashMap::new(),
             memory: HashMap::new(),
             idle: vec![],
             next: FIRST,
             flying: VecDeque::new(),
         }
+    }
+
+    /// Shows a screen of `size` device pixels from the next refresh on, `scale` of them to a point.
+    pub fn fit(&mut self, size: Size, scale: f64) {
+        self.size = size;
+        if self.scale != scale {
+            self.scale = scale;
+            for (_, panel) in self.panels.drain() {
+                panel.clip.removeFromSuperlayer();
+            }
+        }
+    }
+
+    /// Whether the GPU has not done all that it was given.
+    pub fn is_drawing(&self) -> bool {
+        !self.flying.is_empty()
     }
 
     fn place(&self, layer: &CALayer, edges: [i32; 4]) {
@@ -75,9 +94,14 @@ impl Host {
         ));
     }
 
-    /// Plans a refresh over a white screen, draws what it asks for and shows what is drawn.
+    /// Plans a refresh over `ground`, draws what it asks for and shows what is drawn.
     /// Gives the plan, whose layers are those shown.
-    pub fn refresh(&mut self, tiles: &mut Tiles, scrolled: impl Fn(u32) -> [i32; 2]) -> Plan {
+    pub fn refresh(
+        &mut self,
+        tiles: &mut Tiles,
+        ground: [u8; 3],
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> Plan {
         for reply in self.device.poll() {
             match reply.body {
                 ReplyBody::Committed | ReplyBody::PassTime { .. } | ReplyBody::PipelineReady(_) => {
@@ -89,7 +113,7 @@ impl Host {
             tiles.done(self.flying.pop_front().unwrap());
         }
         let mut made = vec![];
-        let mut plan = tiles.plan(self.pixels, [255; 3], scrolled, |size| {
+        let mut plan = tiles.plan(self.size, ground, scrolled, |size| {
             let ready = |at: &u32| {
                 let (memory, of) = &self.memory[at];
                 *of == size && !memory.is_in_use()
@@ -145,24 +169,47 @@ impl Host {
         });
         for (order, page) in layers.iter().enumerate() {
             let mut panel = self.panels.remove(&page.key).unwrap_or_else(|| {
-                let (clip, body) = (layer(), layer());
+                let (clip, round, body) = (layer(), layer(), layer());
                 clip.setMasksToBounds(true);
-                clip.addSublayer(&body);
+                clip.addSublayer(&round);
+                round.addSublayer(&body);
                 self.root.addSublayer(&clip);
                 Panel {
                     clip,
+                    round,
                     body,
-                    at: ([0; 2], [0; 4]),
+                    at: None,
                     tiles: HashMap::new(),
                 }
             });
-            if panel.at != (page.offset, page.clip) {
-                if panel.at.1 != page.clip {
-                    self.place(&panel.clip, page.clip);
-                }
-                let by = [0, 1].map(|i| f64::from(page.offset[i] - page.clip[i]) / self.scale);
+            let at = Some((page.offset, page.clip, page.round));
+            if panel.at != at {
+                let clip = page.clip;
+                let round = page
+                    .round
+                    .map_or(clip, |it| it.edges.map(|edge| edge as i32));
+                self.place(&panel.clip, clip);
+                self.place(
+                    &panel.round,
+                    std::array::from_fn(|i| round[i] - clip[i % 2]),
+                );
+                let corners = page.round.unwrap_or_default().corners.x;
+                let radius = corners.into_iter().fold(0., f32::max);
+                let masks = [
+                    CACornerMask::LayerMinXMinYCorner,
+                    CACornerMask::LayerMaxXMinYCorner,
+                    CACornerMask::LayerMaxXMaxYCorner,
+                    CACornerMask::LayerMinXMaxYCorner,
+                ];
+                let round_ones = masks.into_iter().zip(corners).filter(|(_, by)| *by > 0.);
+                panel.round.setMasksToBounds(radius > 0.);
+                panel.round.setCornerRadius(f64::from(radius) / self.scale);
+                panel
+                    .round
+                    .setMaskedCorners(round_ones.map(|(corner, _)| corner).collect());
+                let by = [0, 1].map(|i| f64::from(page.offset[i] - round[i]) / self.scale);
                 panel.body.setPosition(CGPoint::new(by[0], by[1]));
-                panel.at = (page.offset, page.clip);
+                panel.at = at;
             }
             panel.clip.setZPosition(order as f64);
             panel.tiles.retain(|at, (layer, _)| {
@@ -174,7 +221,7 @@ impl Host {
             });
             for tile in &page.tiles {
                 let held = panel.tiles.get(&tile.at);
-                if held.is_some_and(|(_, shows)| *shows == tile.shows) {
+                if held.is_some_and(|(_, held)| held == tile) {
                     continue;
                 }
                 let layer = held.map_or_else(
@@ -196,7 +243,7 @@ impl Host {
                         unsafe { layer.setContents(None) };
                     }
                 }
-                panel.tiles.insert(tile.at, (layer, tile.shows));
+                panel.tiles.insert(tile.at, (layer, tile.clone()));
             }
             self.panels.insert(page.key, panel);
         }

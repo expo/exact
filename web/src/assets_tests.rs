@@ -609,3 +609,35 @@ fn an_edit_leaves_the_fonts_that_it_did_not_change_unread() {
     fs::write(&entry, source.replace("Large", "Larger")).unwrap();
     build("second", &mut request);
 }
+
+#[test]
+fn an_icon_role_draws_from_a_literal_and_a_record() {
+    let (_temp, request) = crate::regressions_tests::fixture(
+        r#"type Entry = { label: string, icon: string }
+component App:
+  state entries: Entry[] = [Entry(label="Gestures", icon="symbol:icon.gestures")]
+  view:
+    column:
+      image "symbol:icon.gestures" aria-label="Direct"
+      for entry in entries key=entry.label:
+        image entry.icon aria-label=entry.label
+"#,
+    );
+    fs::write(
+        request.app.join("app.forma"),
+        r#"forma editor
+icons
+  icon.gestures = icon(sf "hand.tap", role "pencil")
+"#,
+    )
+    .unwrap();
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = fs::read_to_string(request.out.join("index.html")).unwrap();
+    let pencil = exact_kernel_style::symbol_path("pencil").unwrap();
+    let path = format!(r#"<path d="{}""#, pencil.d);
+    assert_eq!(page.matches(&path).count(), 2, "{page}");
+    for label in ["Direct", "Gestures"] {
+        assert!(page.contains(&format!(r#"aria-label="{label}""#)));
+    }
+}

@@ -10,7 +10,7 @@ pub(crate) struct Failures {
     pub(super) payload: bool,
     /// Whether an expression reads the message of a failure.
     pub(crate) message: bool,
-    pub(super) head: BTreeSet<usize>,
+    pub(crate) head: BTreeSet<usize>,
     /// Resources that `current` reads.
     pub(crate) current: BTreeSet<usize>,
     pub(super) tail: BTreeSet<usize>,
