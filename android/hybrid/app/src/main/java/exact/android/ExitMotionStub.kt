@@ -23,6 +23,6 @@ internal object ExitMotionStub {
     fun holds(parent: Int) = false
     fun cuts(node: SceneNode) = false
     fun forEachParent(visit: (Int) -> Unit) {}
-    fun draw(scene: SceneState, canvas: Canvas, parent: Int, density: Float) {}
+    fun draw(scene: SceneState, canvas: Canvas, parent: Int, primitives: CanvasPrimitives) {}
     fun clear() {}
 }

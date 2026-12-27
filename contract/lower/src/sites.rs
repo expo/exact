@@ -194,8 +194,8 @@ pub struct Sites {
     pub access_details: Option<Span>,
     /// First `list` on a range, whose suggestions a host marks along the track.
     pub slider_marks: Option<Span>,
-    /// First `list` on a text field.
-    pub text_suggestions: Option<Span>,
+    /// First `list` on another field.
+    pub field_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,
     /// First button with other spoken names.
@@ -204,6 +204,8 @@ pub struct Sites {
     pub button_value: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
+    /// First range that can hide its thumb.
+    pub slider_thumbless: Option<Span>,
     /// First slider with a limit on selectable values.
     pub slider_limits: Option<Span>,
     /// First range drawn as a stepper.

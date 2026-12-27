@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : PictureActivity() {
+open class ExactActivity : CaptureActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -482,6 +482,7 @@ open class ExactActivity : PictureActivity() {
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
         }
+        if (CANVAS_CAPTURE) captureCanvases()
         if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, kind, value ->
             dispatchGestureCommitOnOwner(canvasView, rev, id, gen, kind, value)
         }
@@ -708,6 +709,7 @@ open class ExactActivity : PictureActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (KEY_SURFACES) scene.releaseKey(event)
         // A shortcut presses its button before a game hears the key, as on every host.
         if (SHORTCUTS && scene.pressShortcut(window, event, dialogHost, this::dispatchPressOnOwner)) {
             onUserInteraction()
@@ -897,12 +899,6 @@ open class ExactActivity : PictureActivity() {
         }
         if (darkChanged) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
-    }
-
-    private fun namePickers() {
-        if (!scene.followReader(this)) return
-        canvasView.invalidate()
-        dialogHost.invalidateCanvases()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1216,6 +1212,7 @@ open class ExactActivity : PictureActivity() {
                             }
                         },
                         finishAndAcknowledge = {
+                            if (CANVAS_CAPTURE) finishCaptures(true)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
                                 canvasView.onPredictiveBackSceneUpdated(
                                     ::dialogHost.isInitialized && dialogHost.hasOpenDialog(),
@@ -1255,6 +1252,7 @@ open class ExactActivity : PictureActivity() {
                         },
                     )
                 } else {
+                    if (CANVAS_CAPTURE) finishCaptures(false)
                     if (IMAGE_EVENTS && scene.revision == 0L) images.suspendImageEvents()
                     owner.post {
                         val cur = sessionHandle

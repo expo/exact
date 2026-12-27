@@ -246,6 +246,7 @@ pub(super) struct Operation {
     pub(super) module: String,
     pub(super) name: String,
     pub(super) grants: String,
+    pub(super) reads_picks: bool,
 }
 
 // This file belongs to the host. Only the session owner may acquire a live instance
@@ -268,12 +269,16 @@ pub(super) fn registry(
     separate: bool,
     out: &mut String,
 ) {
+    if entries.iter().any(|op| op.reads_picks) {
+        out.push_str("@_spi(Picker) import ExactAppModules\n");
+    }
     let mut operations = String::new();
     for Operation {
         key,
         module,
         name,
         grants,
+        reads_picks,
     } in entries
     {
         writeln!(operations, "  case {key:?}:").unwrap();
@@ -290,6 +295,14 @@ pub(super) fn registry(
       (host.services as? ExactSDKHost)?.bind(provider.context, context, grants: [{grants}])"#
             )
             .unwrap();
+            if *reads_picks {
+                operations.push_str(
+                    "      let sdk = host.services as? ExactSDKHost
+      sdk?.pickedFileArguments(bytes, for: context)
+      defer { sdk?.pickedFileArguments(nil, for: context) }
+",
+                );
+            }
         }
         writeln!(
             operations,
