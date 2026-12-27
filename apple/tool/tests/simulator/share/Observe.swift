@@ -91,6 +91,52 @@ final class Observe: XCTestCase {
     }
   }
 
+  @MainActor func testReviewQueue() throws {
+    continueAfterFailure = false
+    let sender = XCUIApplication(bundleIdentifier: "com.example.sender")
+    let queue = XCUIApplication(bundleIdentifier: "com.example.queue")
+    let target = sender.cells["Queue"].firstMatch
+    let texts = ["Practice 0:39", "Throw", "Multiline"]
+    for button in ["Share practice", "Throw", "Multiline"] {
+      sender.launch()
+      let send = sender.buttons[button].firstMatch
+      expect(send)
+      send.tap()
+      expect(target)
+      target.tap()
+      expect(target, present: false)
+    }
+    // The app stops before it saves the first share.
+    queue.launch()
+    expect(queue.staticTexts[texts[0]].firstMatch)
+    queue.terminate()
+    queue.launch()
+    for (index, text) in texts.enumerated() {
+      expect(queue.staticTexts[text].firstMatch)
+      let note = queue.textFields["Note"].firstMatch
+      expect(note)
+      note.tap()
+      note.typeText("Draft \(index)")
+      // A tap is lost while one app still covers the other.
+      sender.activate()
+      XCTAssertTrue(queue.wait(for: .runningBackground, timeout: 90))
+      queue.activate()
+      XCTAssertTrue(sender.wait(for: .runningBackground, timeout: 90))
+      expect(queue.staticTexts[text].firstMatch)
+      XCTAssertEqual(note.value as? String, "Draft \(index)", "a share opened over a draft")
+      queue.buttons["Next"].firstMatch.tap()
+      expect(queue.staticTexts["Save this one first"].firstMatch)
+      XCTAssertEqual(note.value as? String, "Draft \(index)", "a share opened over a draft")
+      queue.buttons["Save"].firstMatch.tap()
+      expect(queue.staticTexts["Saved"].firstMatch)
+      queue.buttons["Next"].firstMatch.tap()
+    }
+    expect(queue.staticTexts["All done"].firstMatch)
+    // Each share took the place of the one before.
+    queue.buttons["Back"].firstMatch.tap()
+    expect(queue.staticTexts["Library"].firstMatch)
+  }
+
   @MainActor func testReceiveText() throws {
     continueAfterFailure = false
     let sender = XCUIApplication(bundleIdentifier: "com.example.sender")

@@ -494,8 +494,18 @@ fn seeded_device_script_checks_the_envelope_and_exports_on_each_load() {
     assert!(package::decode(&package).is_err());
     assert!(exact_linux_api::script::decode(&package).is_err());
 
+    // A module that sends needs the presenter with a client.
+    assert_eq!(app.provider(&plan), Provider::OriginScript);
+    let sends = crate::script_requests::sends("heading");
+    let (sending, _) = origin::describe_script(dir, bytes.clone(), false, sends).unwrap();
+    assert_eq!(sending.provider(&plan), Provider::OriginScriptHttp);
+    let package = encode(&sending, &plan).unwrap();
+    origin::decode_sending(&package).unwrap();
+    assert!(origin::decode_script(&package).is_err());
+
     // A fresh digest cannot make the wrong export or collection usable.
     for payload in [
+        Payload::DeviceScript(bytes.clone(), crate::script_requests::sends("other")),
         Payload::DeviceScript(bytes.clone(), module("other")),
         Payload::DeviceScript(bytes.clone(), Vec::new()),
         Payload::DeviceScript(compile(&source), module("heading")),

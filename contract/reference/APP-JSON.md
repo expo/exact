@@ -367,6 +367,8 @@ The inbox holds up to 32 shares. On each foreground entry the app opens the olde
 "share_target": { "action": "/inbox", "params": { "url": "article" }, "claim": "acknowledged" }
 ```
 
+`exact check web` and web builds refuse `"claim": "acknowledged"`, because the browser opens the route without an inbox. If the same `app.json` also builds for the web, leave `claim` out. The iOS app then uses the default, `"delivered"`, and removes each share after its route opens.
+
 Read `searchParam(top(nav), "shareId")` on the receiving route. Exact reserves this name for the UUID of the share. Pass it and the article to an app-owned Swift provider.
 
 ```contract
@@ -384,6 +386,33 @@ func save(context call: CallContext, args: LocalReader_SaveArgs) async throws ->
 ```
 
 Only the open share in this session can be acknowledged. The call returns `true` after removal, returns `false` for an ID that has no matching pending claim, and throws if the call has expired or removal fails. Until acknowledgement, the item stays first in the inbox. The app can return to the foreground without interrupting an edit. If it exits, the next launch receives the same ID. Sharing the same article again gives it a new ID. Omit `handle` when using this mode.
+
+To review several shares in one visit, let the provider open the next one when the app asks for it.
+
+```swift
+func next(context call: CallContext, args _: LocalReader_NextArgs) async throws -> Bool {
+  try await context.openNextShare(for: call)
+}
+```
+
+`openNextShare` returns `true` only when this call opens the oldest waiting share. It returns `false` when the inbox is empty. After an acknowledgement, the next foreground entry can also open a share. If another request or a foreground entry opens it first, the call throws `ModuleCallError.busy` until that share is acknowledged. Acknowledge a share the user discards too, because later shares wait behind it.
+
+The call also throws `busy` if a waiting share cannot open, for example while another app is in front. A live call from a headless background task gets `busy` because the task has no receiving view. A call that expires before a share opens throws `ModuleCallError.cancelled` and leaves the share in the inbox.
+
+Each share arrives as a navigation to the route. To show it in place of the one before, give the root `navigate=` an action that calls `replace` on this route, and mark the parameter as `identity` so that each share starts a fresh screen.
+
+```contract
+routes nav:
+  home "/" Home
+  inbox "/inbox" ?article: string = "" & shareId: string = "" identity Inbox
+
+component App:
+  action follow(url: string):
+    nav = top(nav).name == "inbox" && url.startsWith("/inbox?") ? replace(nav, url) : go(nav, url)
+  view:
+    main navigate=follow:
+      outlet
+```
 
 Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 

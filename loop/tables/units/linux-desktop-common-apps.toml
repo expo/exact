@@ -40,6 +40,7 @@ paths = [
   "apps/tier2-text",
   "apps/vector-swarm",
   "apps/web-fixture/data",
+  "layout/corpus/data/flow-square.ttf",
   "modules/rust-runtime",
   "modules/schema/src/local/install/process/build.contract",
   "vector/tests/dashes",

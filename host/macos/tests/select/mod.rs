@@ -183,6 +183,9 @@ fn stepper_previews_while_held_and_saves_on_release() {
         app.path().join("app.contract"),
         r#"component Deck:
   state perDay = 10
+  state low = 5
+  state high = 32
+  state stride = 5
   state locked = false
   state log = ""
   state previews = 0
@@ -193,10 +196,20 @@ fn stepper_previews_while_held_and_saves_on_release() {
     log = `${log}${n} `
   action lock:
     locked = !locked
+  action range(from: number, to: number, by: number, at: number):
+    low = from
+    high = to
+    stride = by
+    perDay = at
+    log = ""
+    previews = 0
   view:
     column align-items="flex-start":
-      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit disabled=locked aria-label="New cards"
+      input type="range" appearance="-exact-stepper" min=low max=high step=stride value=perDay input=choose change=commit disabled=locked aria-label="New cards"
       button "Lock" press=lock aria-label="Lock"
+      button "Tenths" press=range(0, 0.3, 0.1, 0.3) aria-label="Tenths"
+      button "Below zero" press=range(-0.3, 0, 0.1, 0) aria-label="Below zero"
+      button "Uneven" press=range(0, 19999, 10000, 10000) aria-label="Uneven"
       text `${perDay}: ${log}`
       text `Previews ${previews}`
 "#,

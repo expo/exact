@@ -106,7 +106,7 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
             1.,
             0.,
             0,
-            [Some(Value::Bool(primary)), None],
+            [Value::Bool(primary)],
         );
         assert_eq!(
             parse_core_gesture_commit(kind, payload, [0.; 2], [true, false]),

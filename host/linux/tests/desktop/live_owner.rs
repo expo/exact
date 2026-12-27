@@ -51,6 +51,119 @@ fn seeded_live_gtk_keeps_state_on_handoff_and_reconciles_edits_on_recovery() {
     assert_eq!(host.text("value").as_deref(), Some("Count 2"));
 }
 
+const TEXT: &str = "Morning";
+
+/// A release whose text at 20 px has a list of families. Only the first has a file.
+fn lettered(families: &str) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("assets/fonts")).unwrap();
+    let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+    fs::write(dir.path().join("assets/fonts/Square.ttf"), font).unwrap();
+    let source = SOURCE.replace(
+        "testId=\"period\"",
+        &format!("testId=\"period\" align-self=\"start\" font-size=20 font-family=\"{families}\""),
+    );
+    let font = match families.contains("Square") {
+        true => "font \"Square\" = \"assets/fonts/Square.ttf\"\n",
+        false => "",
+    };
+    package_in(dir.path(), &format!("{font}{source}"), SLOTS).unwrap()
+}
+
+/// The worker measures its text on a thread of its own, as in `run_live`. This thread has the font
+/// map that GTK would draw with.
+#[test]
+fn seeded_live_gtk_text_has_the_fonts_of_the_release_that_it_shows() {
+    use futures_util::StreamExt;
+    use gtk4::pango::{self, prelude::FontMapExt};
+    let context = pangocairo::FontMap::default().create_context();
+    let styled = |family: &str| {
+        let layout = pango::Layout::new(&context);
+        let mut font = pango::FontDescription::new();
+        font.set_family(family);
+        font.set_absolute_size(20. * f64::from(pango::SCALE));
+        layout.set_font_description(Some(&font));
+        layout.set_text(TEXT);
+        layout
+    };
+    let drawn = |layout: &pango::Layout| layout.pixel_size().0;
+    let serif = drawn(&styled("serif"));
+    // Every character of the declared font is as wide as the font is large.
+    let square = 20 * TEXT.len() as i32;
+    let theme = drawn(&styled("no such family"));
+    assert!(serif != square && serif != theme);
+
+    let (window, mut frames) = unbounded::<Result<Frame, String>>();
+    let worker = thread::spawn(move || {
+        let (f, install) = app(api::Provider::Live, lettered("Square, monospace"));
+        let installed = install.config.embedded_dir.join("assets/fonts");
+        fs::create_dir_all(&installed).unwrap();
+        let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+        fs::write(installed.join("Square.ttf"), font).unwrap();
+        let session = install.launch().unwrap();
+        let content = install.load(&session).unwrap();
+        let mut fonts = fonts::Live::new(&install.config.embedded_dir, Some(window.clone()));
+        fonts.show(&content.plan).unwrap();
+        let font = text::Font {
+            row: 0.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: None,
+        };
+        let measure = Box::new(font.measurer());
+        let (mut owner, mut host) =
+            Owner::start(install, session, content, (540, 480), measure).unwrap();
+        owner.fonts = fonts;
+        let start = Instant::now();
+        let shown = |host: &Host| {
+            let id = host.find("period").unwrap();
+            let width = host.snapshot().item(id).unwrap().node.width;
+            let _ = window.unbounded_send(Ok(Frame {
+                title: Some(width.to_string()),
+                ..Default::default()
+            }));
+        };
+        shown(&host);
+        for (id, families) in [(1, "serif, Square"), (2, "serif")] {
+            owner.painted(id, start).unwrap();
+            owner.healthy(id, start + Duration::from_secs(30)).unwrap();
+            publish(&f, &owner.install, id, &lettered(families));
+            owner.check(&mut host).unwrap();
+            assert!(owner.offer.is_some());
+            shown(&host);
+            press(&mut host, "apply", Some(Request::Activate));
+            assert!(owner.adopt(&mut host).unwrap());
+            shown(&host);
+        }
+        owner.painted(3, start).unwrap();
+        // GTK could not draw the release.
+        let refused = start + Duration::from_secs(2);
+        assert!(owner.recover(&mut host, refused).unwrap());
+        shown(&host);
+        f
+    });
+    // The list of the text has this name in the first two releases. The last one has no list.
+    let list = styled(&crate::shaped::stack(9).unwrap());
+    let [first, second, last] = [(square, square), (serif, serif), (serif, theme)];
+    let mut seen = Vec::new();
+    glib::MainContext::new().block_on(async {
+        while let Some(frame) = frames.next().await {
+            let frame = frame.unwrap();
+            if let Some(change) = frame.fonts {
+                change.run();
+            } else if let Some(width) = frame.title {
+                let width = width.parse::<f32>().unwrap().floor() as i32;
+                seen.push((width, drawn(&list)));
+            }
+        }
+    });
+    // The fixture has the font file, which this thread still draws with.
+    let _f = worker.join().unwrap();
+    // Each offer changes nothing. After the last release, the one before it is back.
+    assert_eq!(seen, [first, first, second, second, last, second]);
+}
+
 #[test]
 fn seeded_live_gtk_runs_the_actions_that_shared_components_take() {
     let source = SOURCE
