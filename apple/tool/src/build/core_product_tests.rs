@@ -429,9 +429,17 @@ fn a_macos_host_that_is_compiled_again_says_which_features_changed() {
     for (last, now) in [(&plain, &focus), (&focus, &plain)] {
         let why = host_again(Some(last), now).unwrap();
         assert!(why.contains("other features (mac focus)."), "{why}");
+        assert!(!why.contains("--release"), "{why}");
     }
     let why = host_again(Some(&plain), &(plain.clone() + " of a scroller")).unwrap();
-    assert!(why.contains("the app's expressions changed."), "{why}");
+    assert!(
+        why.contains("one of them, or a value in one, changed."),
+        "{why}"
+    );
+    assert!(
+        why.ends_with("without --release compiles nothing after such an edit"),
+        "{why}"
+    );
 }
 
 #[test]
