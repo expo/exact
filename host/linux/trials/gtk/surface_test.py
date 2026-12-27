@@ -76,6 +76,8 @@ component App:
     work = work == "rest" ? "lines" : "rest"
   action cover:
     covered = !covered
+  action newest:
+    postMessage("newest", "terminal")
 
   view:
     main display="flex" flex-direction="column" height="100%" box-sizing="border-box" padding=8 gap=8:
@@ -85,6 +87,7 @@ component App:
         button "Swap" press=swap min-height=30
         button "Rest" press=rest min-height=30
         button "Cover" press=cover min-height=30
+        button "Newest" press=newest min-height=30
       row flex-wrap="wrap" flex-grow=1 min-height=0 gap=8:
         for id in panes key=id:
           Pane(id=id, work=work, covered=(covered && id == 1), close=close(id))
@@ -500,6 +503,12 @@ def drive_panes(shown):
     press("Cover")
     shown.until("both panes", lambda: shown.bounds("Shell 2")[2] == w)
     assert still("Shell 1", "Shell 2") == [first, scrolled]
+    # A message reaches every canvas of its name, so both show their newest lines again.
+    x, y, w, h = shown.bounds("Shell 1")
+    shown.send("mousemove", x + w // 2, y + h // 2, "click", "--repeat", 3, 4)
+    shown.until("the other pane scrolled", lambda: shown.picture("Shell 1") != first)
+    press("Newest")
+    shown.until("the newest lines in both panes", lambda: still("Shell 1", "Shell 2") == [first, second])
     press("Rest")
     for pane in (3, 4):
         press("Open")
