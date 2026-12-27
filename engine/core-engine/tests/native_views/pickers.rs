@@ -527,3 +527,46 @@ fn date_suggestions_follow_the_list_without_changing_the_day() {
         }
     }
 }
+
+#[cfg(exact_show_picker)]
+#[test]
+fn only_a_press_can_open_one_picker() {
+    use exact_core_engine::HostCommand::{Blur, ShowPicker};
+    let plan = contract::compile(
+        r#"component App:
+  action choose:
+    showPicker("file")
+    showPicker("time")
+    blur()
+  view:
+    column:
+      button "Choose" press=choose testId="choose"
+      input type="file" id="file" cancel=choose aria-label="Attachment" testId="attachment"
+      input type="time" id="time" aria-label="Time"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, nodes) = mount(plan, &["choose", "attachment"]);
+    let file = nodes[1];
+    let cancel = Event::Native {
+        target: Target::new(
+            scene.header.revision,
+            file,
+            scene.item(file).unwrap().node.generation,
+        ),
+        kind: NativeEvent::FileCancel,
+        request: 0,
+        value: String::new(),
+    };
+    let press = Event::Press { node: nodes[0] };
+    for (event, expected) in [
+        (press.clone(), vec![ShowPicker(file), Blur]),
+        (cancel, vec![Blur]),
+        (press, vec![ShowPicker(file), Blur]),
+    ] {
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(engine.take_host_commands(), expected);
+    }
+}

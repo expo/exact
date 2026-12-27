@@ -652,6 +652,14 @@ fn only_a_callable_image_copy_needs_the_grant_and_capture() {
 
 #[test]
 fn only_uikit_links_the_picker_command_and_only_on_demand() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let standalone = |plan: &Plan| {
+        let mut product = Selected::of(&BuildAction::Link);
+        product
+            .configure_plan_providers(plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        product
+    };
     let source = r#"component App:
   action choose:
     showPicker("target")
@@ -682,6 +690,15 @@ fn only_uikit_links_the_picker_command_and_only_on_demand() {
                 .missing;
             assert!(gaps.contains_key("command.showPicker"), "{gaps:?}");
         }
+        let product = standalone(&plan);
+        assert!(
+            product.is_core(),
+            "{input} needs a picker command in its archive"
+        );
+        let archive =
+            product.ios_plan(false, ("rust-native", "aarch64-apple-ios", "inputs"), false);
+        let args = crate::build::core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert!(args.iter().any(|arg| arg.contains("exact_show_picker")));
         let command = select(&plan, false, false, false).unwrap();
         let mut sources = Vec::new();
         emit(
@@ -697,6 +714,7 @@ fn only_uikit_links_the_picker_command_and_only_on_demand() {
         "component App:\n  view:\n    input type=\"file\" aria-label=\"Attach\"\n",
     )
     .unwrap();
+    assert!(!standalone(&tap).is_core());
     for reloadable in [false, true] {
         let command = select(&tap, false, false, reloadable).unwrap();
         let mut sources = Vec::new();

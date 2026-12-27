@@ -352,6 +352,8 @@ fn show_picker_only_opens_a_live_enabled_control() {
     log = "Cancelled"
   action clock:
     showPicker("time")
+  action blocked:
+    showPicker("blocked")
   action remove:
     visible = false
     showPicker("time")
@@ -365,6 +367,9 @@ fn show_picker_only_opens_a_live_enabled_control() {
       input type="file" id="attachment" change=picked cancel=cancelled aria-label="Attachment"
       text log
       button "Clock" press=clock
+      button "Blocked" press=blocked
+      column inert=true:
+        input type="time" id="blocked" aria-label="Unavailable"
       button "Remove" press=remove
       button "Restore" press=restore
       if visible:

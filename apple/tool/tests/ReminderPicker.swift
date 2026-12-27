@@ -11,6 +11,8 @@ final class Observe: XCTestCase {
     let wheel = app.pickerWheels.firstMatch
     clock.tap()
     XCTAssertFalse(wheel.exists)
+    app.buttons["Blocked"].tap()
+    XCTAssertFalse(wheel.exists)
     app.buttons["Remove"].tap()
     XCTAssertFalse(wheel.exists)
     app.buttons["Restore"].tap()

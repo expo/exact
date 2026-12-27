@@ -8,6 +8,10 @@ pub(super) fn uses_share(plan: &Plan) -> bool {
     exact_core_plan::any_command(plan, |name, _| name == "share")
 }
 
+pub(super) fn uses_show_picker(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "showPicker")
+}
+
 type Refusal = (&'static str, &'static str);
 
 /// The build, iOS check and resident preflight share the limits of each session.
@@ -45,8 +49,7 @@ pub(super) fn select(
     let reveal_results = !plan.reveal_actions().is_empty();
     let selection_results = range && (captured || !plan.selection_actions().is_empty());
     let open_url = captured || uses_open_url(plan);
-    let show_picker =
-        captured || exact_core_plan::any_command(plan, |name, _| name == "showPicker");
+    let show_picker = captured || uses_show_picker(plan);
     let field = reloadable || crate::selection::native(plan, "Field");
     reject_if!(selection_results && !field => (
         "command.setSelectionRange.then",
