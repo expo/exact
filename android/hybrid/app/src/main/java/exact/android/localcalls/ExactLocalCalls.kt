@@ -27,6 +27,7 @@ private fun failure(error: Throwable?) = when {
     error is ExactTargetGone -> 1
     error is TransactionTooLargeException || error?.cause is TransactionTooLargeException -> 2
     error is ExactPermissionDenied -> 3
+    error is ExactCallFailure -> 4
     else -> 0
 }
 
@@ -312,8 +313,13 @@ internal class LocalCalls(context: Activity) {
                         if (retire(id, lease) && !worker.isShutdown && handle() == h) {
                             // An answer can already wait here when its screen goes.
                             val gone = lease.orphaned && lease.orphan != null
-                            val answer = if (gone) ByteArray(0) else result.getOrNull()
-                            complete(h, id, answer, failure(result.exceptionOrNull()), now())
+                            val error = if (gone) null else result.exceptionOrNull()
+                            val answer = when {
+                                gone -> ByteArray(0)
+                                error is ExactCallFailure -> "${error.code} ${error.reason}".encodeToByteArray()
+                                else -> result.getOrNull()
+                            }
+                            complete(h, id, answer, failure(error), now())
                             drain()
                         }
                     }

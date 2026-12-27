@@ -73,6 +73,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "list" => Some(
             "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web and a GTK window on Linux mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. GTK shows no marks while they would be closer than 8 px, and the browser decides for itself. On the web, a text field offers the suggestions while a person types, and takes any other text too. The other targets refuse `list`.",
         ),
+        "-exact-enabled-min" | "-exact-enabled-max" => Some(
+            "The lowest or highest value a person can select on an iOS or macOS slider. The track still spans `min` to `max`.",
+        ),
         "-exact-neutral-value" => Some(
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
         ),

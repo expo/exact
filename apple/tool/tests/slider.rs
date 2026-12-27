@@ -139,6 +139,12 @@ fn slider_delivers_snapped_input_then_one_change() {
             "ended.start != lastValue",
             46,
         ),
+        seed(
+            &source,
+            "sliderLimits(host?.snapshot,",
+            "sliderLimits(nil,",
+            49,
+        ),
         seed(&source, "host?.syncSliderFace(identity.node)", "", 48),
         seed(&source, "slider.fill(form)", "", 43),
         seed(

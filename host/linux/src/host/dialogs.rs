@@ -101,6 +101,10 @@ impl<
     /// The field marked `autofocus`, or the first control, in reading order.
     fn first_stop(&self, dialog: u32) -> Option<u32> {
         let takes = |&node: &u32| {
+            #[cfg(feature = "pages")]
+            if self.no_room(node) {
+                return false;
+            }
             let flags = self.snapshot.item(node).map_or(0, |item| item.node.flags);
             let meta = self.companion.node(node);
             flags & flag::DISABLED == 0
@@ -108,7 +112,7 @@ impl<
                 && self.inside(node, dialog)
                 && self.displayed(node)
                 && !self.companion.authored_inert(&self.snapshot, node)
-                && !meta.is_some_and(|m| m.negative_tab_index)
+                && !meta.is_some_and(|m| m.negative_tab_index())
         };
         let order = self.snapshot.all_reading_order();
         let stops: Vec<u32> = order.iter().copied().filter(takes).collect();
