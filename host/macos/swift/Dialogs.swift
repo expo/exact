@@ -500,7 +500,7 @@ final class MacDialogHost {
   {
     guard let host, !host.retired, !isOpenDialog(dialogId), let snapshot = host.snapshot,
       let spec = snapshotDialogSpec(snapshot, dialogId),
-      exact_snapshot_dialog_can_open(snapshot.raw, dialogId, modal || spec.kind != 3),
+      spec.kind != 3 || macDialogCanOpen(snapshot, dialogId, modal),
       let dTarget = snapshot.dialogTarget(dialogId)
     else { return }
 
@@ -733,14 +733,6 @@ final class MacDialogHost {
     }
   }
 
-  private func updateModalPanel(
-    _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ modal: Bool
-  ) {
-    if exact_snapshot_set_modal_panel(snapshot.raw, id, modal) {
-      host.refreshDialogGates(id, snapshot)
-    }
-  }
-
   func dismissDialog(_ dialogId: UInt32, notifyClose: Bool, retiring: Bool = false) {
     if let index = stack.lastIndex(where: { $0.node == dialogId }) {
       if stack[index].kind == 1 {
@@ -757,7 +749,8 @@ final class MacDialogHost {
     host?.interest.closed(dialogId)
     if stack.last?.node == dialogId { cancelPointer() }
     guard alert != nil || sheetWin != nil || popover != nil else { return }
-    stack.first { $0.node == dialogId }?.detach?()
+    let opening = stack.first { $0.node == dialogId }
+    opening?.detach?()
     sheetWin?.makeFirstResponder(nil)
     if sheetWin != nil, !background, let host {
       host.interest.track(
@@ -777,7 +770,7 @@ final class MacDialogHost {
       if let scene = host.snapshot { host.resnapDescendants(dialogId, in: scene) }
     }
     openBackgroundOverlays.removeValue(forKey: dialogId)?.removeFromSuperview()
-    if sheetWin != nil, let host, let snapshot = host.snapshot {
+    if sheetWin != nil, opening?.declaredKind == 3, let host, let snapshot = host.snapshot {
       updateModalPanel(host, snapshot, dialogId, false)
     }
     reportPresentedStack()

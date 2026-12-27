@@ -31,7 +31,7 @@ pub unsafe fn modal_panels<'a>(raw: *const c_void) -> &'a [(u32, u32)] {
 
 /// # Safety
 /// The consumer is live and exclusive. The presenter owns this dialog.
-#[cfg(exact_native)]
+#[cfg(all(exact_native, exact_popovers))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_set_modal_panel(
     raw: *mut c_void,
@@ -48,7 +48,7 @@ pub unsafe extern "C" fn exact_snapshot_set_modal_panel(
 
 /// # Safety
 /// The consumer is live.
-#[cfg(exact_native)]
+#[cfg(all(exact_native, exact_popovers))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_modal_dialog(raw: *const c_void, node: u32) -> bool {
     (*raw.cast::<Held>()).scene.modal_dialog(node)
@@ -56,7 +56,7 @@ pub unsafe extern "C" fn exact_snapshot_modal_dialog(raw: *const c_void, node: u
 
 /// # Safety
 /// The consumer is live.
-#[cfg(exact_native)]
+#[cfg(all(exact_native, exact_popovers))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_dialog_can_open(
     raw: *const c_void,

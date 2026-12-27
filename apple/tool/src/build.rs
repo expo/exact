@@ -613,19 +613,13 @@ fn build_at(
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
-        let direct_input = hooks.press_detail
-            || hooks.alerts
-            || hooks.hrefs
-            || hooks.hover
-            || hooks.context_events
-            || hooks.refresh
-            || own.config.list_selection;
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            direct_input
+            hooks.reads_input_rows()
+                || own.config.list_selection
                 || keys
                 || hooks.gesture_commits
                 || search
@@ -641,8 +635,7 @@ fn build_at(
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.text_ranges
-                || own.config.atom_press
-                || hooks.input_controls(),
+                || own.config.atom_press,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
@@ -1032,7 +1025,8 @@ fn build_at(
             registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
         }
         if companion {
-            let (image_header, image_swift) = images::image_api(flags.scene_admission)?;
+            let (image_header, image_swift) =
+                images::image_api(flags.scene_admission, own.config.modal_panels)?;
             header += &image_header;
             registry += &image_swift;
         }

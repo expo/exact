@@ -137,6 +137,7 @@ fn video_controls_require_a_dedicated_development_host() {
 
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
+    let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
@@ -157,6 +158,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&words.replace(reading, ""), &config, true, false),
         (&no_action, &config, false, true),
         (words, &config, true, true),
+        (modal, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
     ] {
@@ -185,8 +187,19 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
+        let links = read("Links.swift");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_popovers")),
+            source == modal
+        );
+        for symbol in [
+            "exact_snapshot_dialog_can_open",
+            "exact_snapshot_set_modal_panel",
+        ] {
+            assert_eq!(links.contains(symbol), source == modal, "{symbol}");
+        }
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
-        let linked = read("Links.swift").contains("private func macBox(");
+        let linked = links.contains("private func macBox(");
         assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
