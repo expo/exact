@@ -67,8 +67,10 @@ internal class CanvasHitResult(
         return candidate.target(scene, rootOverride)?.takeIf { it.isScrollable }
     }
 
+    fun include(node: SceneNode) = include(node, 0f, 0f, node.shownHeight)
+
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
-    fun include(node: SceneNode) {
+    fun include(node: SceneNode, x: Float, y: Float, height: Float) {
         if (HOVER_LOOK) over?.add(node.id)
         if (SWIPE_ROWS && topId == 0) topId = node.id
         if (TOGGLES) meet(node)
@@ -84,7 +86,7 @@ internal class CanvasHitResult(
         }
         if (node.hasGesture || node.isReorderHandle) gestures.add(node.id)
         includeScroll(node)
-        if (LAYOUT_PANS) includePan(this, node, candidates.size)
+        if (LAYOUT_PANS) includePan(this, node, candidates.size, x, y, height)
     }
 
     private fun includeScroll(node: SceneNode) {
@@ -326,7 +328,7 @@ private fun hitTestNode(
             )
         ) {
             if (!node.inert) {
-                out.include(node)
+                out.include(node, nx, ny, effH)
                 if (inside && out.fieldId == 0 && out.pressableId == 0 &&
                     node.isPressable && !node.isDisabled && !node.isPointerNone
                 ) {
@@ -341,7 +343,7 @@ private fun hitTestNode(
     if (node.isEditable) {
         out.fieldId = node.id
         out.hitAny = true
-        out.include(node)
+        out.include(node, nx, ny, effH)
         return true
     }
     if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO && !node.isDisabled) {
@@ -356,7 +358,7 @@ private fun hitTestNode(
                 out.press(node, sx, sy, nx, ny, effH)
             }
             out.hitAny = true
-            out.include(node)
+            out.include(node, nx, ny, effH)
             return true
         }
     }
@@ -367,13 +369,13 @@ private fun hitTestNode(
         if (!pointInsideRoundedNativeNode(node, nx, ny, effH)) return false
         if (!node.isDisabled) out.nativeViewId = node.id
         out.hitAny = true
-        out.include(node)
+        out.include(node, nx, ny, effH)
         return true
     }
     if (TEXT_SELECTION && scene.selectable(node)) {
         out.textId = node.id
         out.hitAny = true
-        out.include(node)
+        out.include(node, nx, ny, effH)
         return true
     }
     val pressable = (node.isPressable || SLIDERS && node.kind == KIND_RANGE) && !node.isDisabled
@@ -387,7 +389,7 @@ private fun hitTestNode(
         node.shownWidth > 0f && effH > 0f && !pointInsideRoundedNativeNode(node, nx, ny, effH)
     ) return false
     if (EXACT_NATIVE_VIEWS_ENABLED) out.hitAny = true
-    out.include(node)
+    out.include(node, nx, ny, effH)
     if (pressable && !node.isPointerNone && out.pressableId == 0) {
         out.press(node, sx, sy, nx, ny, effH)
         return true

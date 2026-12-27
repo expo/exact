@@ -74,6 +74,20 @@ private final class TestPan: LayoutPan {
 
   @MainActor static func checkScrollPolicy() {
     let event = UIEvent()
+    for (side, point) in [
+      CGPoint(x: 20, y: 50), CGPoint(x: 80, y: 50),
+      CGPoint(x: 50, y: 20), CGPoint(x: 50, y: 80),
+    ].enumerated() {
+      for p in [point, CGPoint(x: 50, y: 50), CGPoint(x: -1, y: 10)] {
+        let box = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let pan = TestPan { _ in fatalError("touch-down sent a sample") }
+        box.addGestureRecognizer(pan)
+        pan.policy = (Float(20).bitPattern << 1) | (UInt32(side) << 6) | 4
+        pan.touch.point = p
+        pan.touchesBegan([pan.touch], with: event)
+        precondition(pan.refused == (p != point))
+      }
+    }
     for axis: UInt32 in [2, 3] {
       let handle = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
       handle.contentSize = CGSize(width: 600, height: 600)

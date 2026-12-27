@@ -537,7 +537,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
             downRawX = ev.rawX
             downRawY = ev.rawY
             downTimeMs = ev.downTime
-            handoff?.begin()
+            handoff?.begin(ev)
             // A split DOWN can have a nonzero pointer id and start after downTime.
             childDown = MotionEvent.obtain(ev)
             if (dispatchToMountedChild(ev, "touch", requireVisible = true)) return true

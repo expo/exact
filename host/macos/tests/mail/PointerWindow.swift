@@ -430,6 +430,12 @@ extension ExactMacAppDelegate {
       text("pointer") == "MMU" && text("log") == "MKBBBMKOBBBMK"
     }
 
+    toggle("MKBBBMKOBBBMKB")
+    grade(.leftMouseDown, -20)
+    grade(.leftMouseDragged, -8)
+    grade(.leftMouseUp, -8)
+    until("outside the card band the parent pans") { text("log") == "MKBBBMKOBBBMKBO" }
+
     host.updatePointerTarget(windowPoint: point(283))
     guard host.currentCursor == .resizeLeftRight else { fatalError("missing divider cursor") }
     until("divider hover") { text("hover") == "in/0" }

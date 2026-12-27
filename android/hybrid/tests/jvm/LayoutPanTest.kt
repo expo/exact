@@ -76,7 +76,7 @@ internal fun testCanvasMotion() {
     }
     requireThrows("negative depth") { apply(3, 12, -1) }
     scene.enableAccessibilityTracking()
-    for (policy in listOf(4, 7, 13, 22, 31)) {
+    for (policy in listOf(4, 7, 13, 22, 31, (20f.toBits() shl 1) or 31)) {
         apply(3, touch = policy, tx = 1f)
         check(handle.motion?.policy == policy)
         check(handle.motion?.touch == (policy and 3))
@@ -298,6 +298,11 @@ internal fun testLayoutPan(pan: Int, release: Int, cancel: Int) {
     chart.children = SceneNode.EMPTY_INTS
     scene.nodes.remove(control.id)
 
+    chart.motion = motion((20f.toBits() shl 1) or 31)
+    check(target(30f, 2f)?.id == sheet.id)
+    val edge = hitTestScene(scene, 0, { null }, 20f, 40f)
+    chart.motion = motion(31)
+    check(edge.choosePan(scene, 0, 84f, 0f)?.id == chart.id)
     val horizontal = checkNotNull(target(30f, 2f))
     check(horizontal.id == chart.id && hit().choose(scene, 30f, 2f).nodeId == 0)
     check(target(2f, -30f) == null && hit().choose(scene, 2f, 30f).nodeId == list.id)

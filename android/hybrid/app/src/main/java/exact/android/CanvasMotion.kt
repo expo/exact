@@ -113,7 +113,8 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         check((kind == 0 && depth == 0) ||
             ((kind == HEIGHT_HANDLE || kind == PHOTO_HANDLE) && depth in 1..MAX_SCENE_DEPTH))
         val pans = if (node.zooms) policy and MANIPULATION.inv() else policy
-        check(pans in 0..3 || (kind == 0 && pans in 4..31 && pans and 4 != 0)) {
+        val band = pans ushr 6 == 0 || (LAYOUT_PANS && (pans ushr 8) in 1..(Float.MAX_VALUE.toBits() ushr 7))
+        check(pans in 0..3 || (kind == 0 && band && pans and 32 == 0 && pans and 4 != 0)) {
             "Invalid touch policy $policy for motion kind $kind"
         }
         val tx = buf.float

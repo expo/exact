@@ -14,7 +14,9 @@ internal fun SceneState.interruptPan() {}
 internal fun SceneState.retireChangedPan(removed: IntArray, renewed: IntArray) {}
 internal fun SceneState.finishInterruptedPan() {}
 
-internal fun includePan(hit: CanvasHitState, node: SceneNode, scrollCount: Int) {}
+internal fun includePan(
+    hit: CanvasHitState, node: SceneNode, scrollCount: Int, x: Float, y: Float, height: Float,
+) {}
 internal val CanvasHitResult.hasPan get() = false
 internal fun CanvasHitResult.rememberPanDown(event: MotionEvent) {}
 internal fun CanvasHitResult.discardPans() {}

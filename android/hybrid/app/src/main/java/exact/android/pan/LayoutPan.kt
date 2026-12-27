@@ -19,7 +19,7 @@ internal class PanTarget(node: SceneNode, val policy: Int, val scrollCount: Int)
 
     fun enabled(scene: SceneState): Boolean {
         val node = scene.nodes[id] ?: return false
-        return node.motion?.policy == policy && !node.isDisabled && !node.isPointerNone
+        return node.motion?.policy?.and(63) == policy && !node.isDisabled && !node.isPointerNone
     }
 
     fun live(scene: SceneState, root: Int) =
@@ -45,11 +45,23 @@ internal abstract class CanvasHitState {
     }
 }
 
-internal fun includePan(hit: CanvasHitState, node: SceneNode, scrollCount: Int) {
+internal fun includePan(
+    hit: CanvasHitState, node: SceneNode, scrollCount: Int, x: Float, y: Float, height: Float,
+) {
     val policy = node.motion?.policy ?: 0
     if (policy and 4 != 0 && !node.isDisabled && !node.isPointerNone) {
+        if (policy ushr 8 != 0) {
+            if (x < 0f || y < 0f || x > node.shownWidth || y > height) return
+            val distance = when ((policy ushr 6) and 3) {
+                0 -> x
+                1 -> node.shownWidth - x
+                2 -> y
+                else -> height - y
+            }
+            if (distance > Float.fromBits((policy ushr 8) shl 7)) return
+        }
         val targets = hit.pans ?: ArrayList<PanTarget>(1).also { hit.pans = it }
-        targets.add(PanTarget(node, policy, scrollCount))
+        targets.add(PanTarget(node, policy and 63, scrollCount))
     }
 }
 

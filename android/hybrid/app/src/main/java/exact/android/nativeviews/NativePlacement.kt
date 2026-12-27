@@ -119,7 +119,10 @@ internal class NativeHandoff(private val scene: SceneState, private val canvas: 
 
     fun cancel() = path.clear()
 
-    fun begin() {
+    private var panHit: CanvasHitResult? = null
+
+    fun begin(event: MotionEvent? = null) {
+        panHit = null
         canvas.getLocationOnScreen(canvasOrigin)
         path.clear()
         document = scene.generation
@@ -128,6 +131,15 @@ internal class NativeHandoff(private val scene: SceneState, private val canvas: 
         while (next != 0 && path.size < MAX_SCENE_DEPTH) {
             val node = scene.nodes[next] ?: break
             if (node.isCovered || node.opacity <= 0f) break
+            if (LAYOUT_PANS && event != null && panHit == null && (node.motion?.policy ?: 0) and 4 != 0) {
+                panHit = hitTestScene(
+                    scene, root, canvas::restingTransform,
+                    (event.rawX - canvasOrigin[0]) / canvas.density,
+                    (event.rawY - canvasOrigin[1]) / canvas.density,
+                    nativeViewsEnabled = true,
+                    hiddenReorderRowId = canvas.hiddenReorderRowId(),
+                )
+            }
             path.add(Mount(node))
             if (next == root) return
             if (node.isDialogRoot) break
@@ -146,7 +158,9 @@ internal class NativeHandoff(private val scene: SceneState, private val canvas: 
         val mapped = MotionEvent.obtain(ev)
         return try {
             mapped.setLocation(ev.rawX - canvasOrigin[0], ev.rawY - canvasOrigin[1])
-            canvas.dispatchNativeViewHandoffTouch(id, mapped)
+            if (mapped.actionMasked == MotionEvent.ACTION_DOWN && panHit != null) {
+                canvas.handleTouch(mapped, panHit, id)
+            } else canvas.dispatchNativeViewHandoffTouch(id, mapped)
         } finally {
             mapped.recycle()
         }
@@ -169,7 +183,12 @@ internal class NativeHandoff(private val scene: SceneState, private val canvas: 
             path.clear()
             return 0
         }
-        if (LAYOUT_PANS && hasLayoutPan(scene, id, root, dx, dy)) return HANDOFF_PAN
+        if (LAYOUT_PANS) {
+            val hit = panHit
+            val pan = if (hit == null) hasLayoutPan(scene, id, root, dx, dy)
+                else hit.choosePan(scene, root, dx, dy) != null
+            if (pan) return HANDOFF_PAN
+        }
         return scrollableAncestorAxes(scene, id, root, down = dy > 0f)
     }
 }

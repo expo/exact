@@ -29,6 +29,23 @@ final class LayoutPan: PanSelection {
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     if deliver != nil, let first = touches.first {
+      if contact == nil, policy >> 8 != 0, let view {
+        let box = view.bounds
+        let p = first.location(in: view)
+        let distance: CGFloat
+        switch (policy >> 6) & 3 {
+        case 0: distance = p.x - box.minX
+        case 1: distance = box.maxX - p.x
+        case 2: distance = p.y - box.minY
+        default: distance = box.maxY - p.y
+        }
+        guard p.x >= box.minX, p.x <= box.maxX, p.y >= box.minY, p.y <= box.maxY,
+          distance <= CGFloat(Float(bitPattern: (policy >> 8) << 7))
+        else {
+          state = .failed
+          return
+        }
+      }
       touchDown(first.location(in: nil), on: first.view)
     }
     super.touchesBegan(touches, with: event)

@@ -82,6 +82,13 @@ internal object NativeHandoffTest {
             check(drag(12f, 13f) == retained) { "A list waits for vertical slop" }
             check(drag(12f, 10f) == retained)
         }
+        with(Fixture(Context())) {
+            val anywhere = pane.motion!!
+            val narrow = anywhere.copy(policy = (4f.toBits() shl 1) or 15)
+            pane.motion = narrow
+            check(drag(afterDown = { pane.motion = anywhere }) == retained)
+            check(drag(afterDown = { pane.motion = narrow }) == transferred)
+        }
         val scrolled = listOf("child:0", "canvas:0", "child:3", "canvas:2", "canvas:1")
         check(Fixture(Context()).drag(0f, -45f) == scrolled)
         // Identity transforms are omitted from the scene. Their presence alone must never

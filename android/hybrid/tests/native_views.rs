@@ -1002,7 +1002,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     internal val edges = ScrollEdges(context)
     val touchSlop = 16
     internal var fieldTouch: (android.view.MotionEvent, CanvasHitResult?) -> Boolean = { _, _ -> false }
-    internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?) = fieldTouch(event, hit)
+    val density = 2f
+    internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?, origin: Int = 0) =
+        if (origin == 0) fieldTouch(event, hit) else nativeTouch(origin, event)
     override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
     internal fun oldPageTakes(event: android.view.MotionEvent) = false
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
