@@ -244,6 +244,7 @@ pub fn kept_names(root: &Path) -> Vec<String> {
     let Some(mut text) = literals::decode_grant(&literal.text, typescript) else {
         return Vec::new();
     };
+    // Only app.ts takes these two lines; the data-module grammar would refuse the whole set.
     if typescript {
         text = text
             .lines()
