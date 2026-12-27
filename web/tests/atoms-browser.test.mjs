@@ -609,6 +609,39 @@ ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
   })).toBe('Ask Ann Lee ab');
 },{dev,head:theme,app:live?{web_live_markdown:true}:{}}),30000);
 
+for(const markdown of [false,true])test('a field and a text draw the same face in both colour schemes, markdown='+markdown,()=>textPage(`
+  state said = "Ask @ada and @cy now"
+  state faces: AtomFace[] = [${look('@ada',{color:'ocean',backgroundColor:'rgb(1, 2, 3)'})}, ${look('@cy',{color:'rgb(4, 5, 6)',backgroundColor:' ocean '})}]
+  view:
+    column:
+      text said markup="markdown" atoms="mention" atomFaces=faces testId="read"
+      textarea bind=said${markdown?' markup="markdown"':''} atoms="mention" atomFaces=faces aria-label="Draft" testId="field"
+      text open testId="open"
+`,async page=>{
+  for(const [colorScheme,ocean] of [['light','rgb(18, 52, 86)'],['dark','rgb(171, 205, 239)']]){
+    await page.emulateMedia({colorScheme});
+    for(const id of ['read','field']){
+      const labels=page.getByTestId(id).locator('[data-exact-atom]');
+      await labels.nth(1).waitFor();
+      expect(await labels.evaluateAll(all=>all.map(n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor])),id+' '+colorScheme)
+        .toEqual([[ocean,'rgb(1, 2, 3)'],['rgb(4, 5, 6)',ocean]]);
+    }
+  }
+},{head:'theme:\n  ocean="light-dark(#123456, #abcdef)"\n\n',app:{web_live_markdown:true,userInterfaceStyle:'automatic'}}),30000);
+
+test('a field on a page with theme colours draws an atom without a face',()=>textPage(`
+  state said = "Ask [Ann](ref:1) and [Bo](ref:2) now"
+  state faces: AtomFace[] = [${look('[Bo](ref:2)',{color:'ocean'})}]
+  view:
+    column:
+      textarea bind=said markup="markdown" atoms="person" atomFaces=faces aria-label="Draft" testId="field"
+      text open testId="open"
+`,async page=>{
+  const labels=page.getByTestId('field').locator('[data-exact-atom]');
+  await labels.nth(1).waitFor();
+  expect(await labels.evaluateAll(all=>all.map(n=>[n.textContent,n.style.color]))).toEqual([['Ann',''],['Bo','rgb(18, 52, 86)']]);
+},{head:'theme:\n  ocean="#123456"\n\n'}),30000);
+
 test('each route of an app draws its atoms and sends their presses',()=>textPage(`
   action follow(url: string):
     nav = go(nav, url)
