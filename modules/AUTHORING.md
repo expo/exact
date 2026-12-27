@@ -940,7 +940,7 @@ across logins. Keep credentials in the account host.
 
 ### Share files between iOS apps
 
-In both apps, name the same [App Group](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#share-files-between-ios-apps)
+In both apps, name the same [App Group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
 and grant its root in `app.json`. The identifier includes the `group.`
 prefix.
 
@@ -1255,8 +1255,15 @@ message `native provider declined the request`.
 
 On Android, a Kotlin operation can throw
 `exact.android.ExactPermissionDenied(message)` for a refused permission. The
-app gets the code `PermissionDenied` and the message
-`Android module operation failed`. Your own message stays private.
+app gets the code `PermissionDenied`. Your own message stays private. For another
+failure that the app can act on, throw
+`exact.android.ExactCallFailure(code, reason)`, as in
+`ExactCallFailure("Unavailable", "The meter is off. Turn it on and try again")`.
+The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
+`code` and `message` from the error, and Contract reads them from
+`failure(value)`. The app can show or log the reason, so put no token or address
+in it. Any other exception gives the message `Android module operation failed`
+and no code of its own.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
@@ -1919,10 +1926,9 @@ Windows take lists and optional values as arguments.
 On Android, `bytes` can also be an argument, a result, or part of a result,
 as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
 `Vec<u8>`. Call such an operation from `app.ts`, where they are a
-`Uint8Array`, because Contract has no bytes. A call copies its bytes several
-times within the 64 MiB of memory that `app.ts` has. On an Android 16 emulator,
-1 MB crossed to a module and back, and 3 MB was too much. Keep a larger file
-under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
+`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory for
+its own arrays, such as a photo of 3 MB and the module's answer of the same
+size. Keep a larger file under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 

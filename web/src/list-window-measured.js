@@ -85,7 +85,53 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   const lacking=key=>heights.has(key)&&heights.lacks?.get(key)?.[0]||0;
   const footed=({_w:w,_i:i,children},rows)=>w?rows.footed(w.src[i],w.site):children.some(child=>child.tag==='footer');
   let rerendered=false;
-  /*}else{*//*}section-gaps*//*sections{*/
+  /*}else{*//*}section-gaps*//*row-content{*/
+  /*section-gaps{*/
+  // The footer goes together with the bottom margin that it chose.
+  const unfooted=({attrs,children,...row})=>({...row,attrs:{...attrs,style:attrs.style?.replace(/margin-bottom:[^;]*/,'')},
+    children:children?.filter(child=>child.tag!=='footer')});
+  /*}else{*//*}section-gaps*/
+  // A height holds only for the content it was measured with, so `heights.seen` keeps both.
+  let recheck=new Set();
+  function signature(row){
+    /*work{*/node.windowRowWork.signatures=(node.windowRowWork.signatures??0)+1;/*}else{*//*}work*/
+    // Ignore keys, links, ARIA attributes, test IDs and paint rules such as color. An empty style can disappear.
+    const text=JSON.stringify(row,(name,value)=>/^(key|href|aria-.*|data-testid)$/.test(name)?undefined:
+      name==='style'&&typeof value==='string'?
+        value.split(';').filter(rule=>rule&&!/^(?!--|text-transform)[^:]*(color|opacity|shadow|transform)/.test(rule)).join(';')||undefined:
+      value?.windowPitch===undefined?value:{...value,children:value.children.length});
+    let hash=text.length;
+    for(let i=0;i<text.length;i++)hash=Math.imul(hash,31)+text.charCodeAt(i)|0;
+    return hash;
+  }
+  // The same inputs draw the same content. A row the view already drew is its own input.
+  function contentOf(row,known){
+    const w=row._w,inputs=/*lazy{*/w?windowInputs(row):/*}else{*//*}lazy*/row;
+    if(inputs&&known?.inputs&&(w?cacheEqual(inputs,known.inputs):inputs===known.inputs))return known;
+    /*list.preview*/
+    return {inputs,signature:signature(row)/*section-gaps{*/,bare:signature(unfooted(row))/*}else{*//*}section-gaps*/};
+  }
+  function verify(key,next,rendered){
+    const i=state.keys.get(key),known=heights.seen.get(key);
+    if(!known||i===undefined){
+      heights.seen.delete(key);
+      recheck.delete(key);
+      return false;
+    }
+    const content=contentOf(next[i],known),valid=content.signature===known.signature;
+    if(valid)known.inputs=content.inputs;
+    const slot=state.slots.get(i);
+    if(!valid&&slot?.dataset.k==='w:'+key){
+      // The row can leave the window before its new height arrives, so check it again until then.
+      if(rendered)measure(slot);
+      return false;
+    }
+    recheck.delete(key);
+    const height=valid?known.height:undefined,moved=adjust(i,heights.get(key),height);
+    if(valid)heights.set(key,height);else{heights.delete(key);/*fresh{*/fresh.delete(key);/*}else{*//*}fresh*/}
+    return moved;
+  }
+  /*}else{*//*}row-content*//*sections{*/
   // Cache the height without the inset so a key can move through the first position.
   const size=(i,h)=>h===undefined?pitch:i===0?h+state.sectionInset:h;
   /*}else{*//*}sections*/function adjust(i,from,to){
@@ -116,7 +162,8 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     return i;
   };
   state.revise=(next,key,d,actual)=>{
-    /*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*window-kept{*/
+    /*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*row-content{*/
+    const rendered=rows!==next;/*}else{*//*}row-content*//*window-kept{*/
     let reuse;
     if(rows!==next&&visit!==routeTop()[0]){
       useVisit();reuse=!invalid&&heights.width===width;
@@ -150,7 +197,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       if(reuse)for(const [k,h] of heights){
         const i=state.keys.get(k);
         if(i!==undefined)adjust(i,undefined,h);
-      }else /*}else{*//*}window-kept*//*section-gaps{*/{heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.clear();/*section-gaps{*/}/*}else{*//*}section-gaps*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
+      }else /*}else{*//*}window-kept*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
       state.slots.forEach(measure);
     }
     const before=rows.length,after=next.length;
@@ -176,18 +223,25 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     if(rerendered)for(const [key,[,shed]] of heights.lacks??[]){
       const i=state.keys.get(key),height=pending.get(key)??heights.get(key);
       if(!shed||i===undefined||height===undefined||footed(next[i],next))continue;
+      // The rest is known only while the footer alone has changed.
+      const known=heights.seen?.get(key);
+      if(contentOf(next[i],known).bare!==known?.bare)continue;
       pending.set(key,height-shed);
       heights.lacks.set(key,[space(state.sectionBare)-state.sectionBare]);
     }
     rerendered=false;/*}else{*//*}section-gaps*/
-    for(const [key,height] of pending){
+    /*row-content{*/if(rendered/*either-items{*/&&(state.patchItems/*section-gaps{*/||state.sectionGap>=0/*}else{*//*}section-gaps*/)/*}else{*//*}either-items*/)recheck=new Set((heights.seen??=new Map()).keys());
+    /*}else{*//*}row-content*/for(const [key,height] of pending){
       const i=state.keys.get(key);
       if(i===undefined)continue;
       /*work{*/node.windowRowWork.measurements++;/*}else{*//*}work*/
       changed=adjust(i,heights.get(key),height)||changed;
-      heights.set(key,height);/*fresh{*/fresh.add(key);/*}else{*//*}fresh*/
+      heights.set(key,height);/*fresh{*/fresh.add(key);/*}else{*//*}fresh*//*row-content{*/
+      heights.seen?.set(key,{...contentOf(next[i],heights.seen.get(key)),height});
+      recheck.delete(key);/*}else{*//*}row-content*/
     }
-    pending.clear();
+    pending.clear();/*row-content{*/
+    for(const key of recheck)changed=verify(key,next,rendered)||changed;/*}else{*//*}row-content*/
     return changed;
   };
   state.restore=(offset,d,placing)=>{

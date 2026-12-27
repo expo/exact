@@ -37,6 +37,7 @@ members = [
     "auth/oauth",
     "auth/test-idp",
     "canonical",
+    "canonical/text",
     "canvas",
     "canvas-painter",
     "canvas-painter/dash",

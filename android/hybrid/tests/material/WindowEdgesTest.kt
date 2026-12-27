@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -188,7 +189,7 @@ class WindowEdgesTest {
     }
 
     @Config(application = ExactApplication::class)
-    @Test fun aModeThatChangesInAPauseShowsAfterIt() {
+    @Test fun aModeThatChangesInAPauseWaitsForItsScene() {
         val app = Robolectric.buildActivity(ExactActivity::class.java)
         val shown = app.get().apply { setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar) }
         // This window has no native engine. Keep the owner from opening a plan or loading JNI.
@@ -200,13 +201,23 @@ class WindowEdgesTest {
         RuntimeEnvironment.setQualifiers("+night")
         assertEquals(false, shown.canvasView.isDarkMode)
         app.resume()
-        if (VIEWPORT_SCHEME) {
-            // The window has sampled the new mode but must wait for the scene that uses it.
-            shown.canvasView.primitives.themeState.sampleScheme(true, false) { error("Resume missed night mode") }
-            assertEquals(false, shown.canvasView.isDarkMode)
-        } else {
-            assertEquals(true, shown.canvasView.isDarkMode)
-        }
+        shown.canvasView.primitives.themeState.sampleScheme(true, false) { error("Resume missed night mode") }
+        // No scene has the new mode's colours yet.
+        assertEquals(false, shown.canvasView.isDarkMode)
         app.pause().stop().destroy()
+    }
+
+    @Test fun aNewModeComesOnceWithTheNextWholeScene() {
+        val theme = ExactThemeState()
+        theme.startScheme(false)
+        theme.sampleScheme(false, false) { error("Every resume would wake the session") }
+        var sampled = false
+        theme.sampleScheme(true, false) { sampled = it }
+        assertTrue(theme.requestScheme(sampled))
+        // An app that reads the scheme hands it to the session as it takes the next frame.
+        theme.drainScheme({ true }) {}
+        assertEquals(null, theme.takeScheme(false))
+        assertEquals(true, theme.takeScheme(true))
+        assertEquals(null, theme.takeScheme(true))
     }
 }

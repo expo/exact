@@ -58,6 +58,12 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 14] = [
     },
     AppleOnly {
         hosts: APPLE,
+        used: exact_core_plan::slider_limits,
+        site: |sites| sites.slider_limits,
+        message: "allows selection across the whole slider. Remove `-exact-enabled-min` and `-exact-enabled-max`",
+    },
+    AppleOnly {
+        hosts: APPLE,
         used: exact_core_plan::slider_neutral,
         site: |sites| sites.neutral_value,
         message: "fills a slider from `min`. Remove `-exact-neutral-value`",

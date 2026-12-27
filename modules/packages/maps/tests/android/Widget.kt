@@ -5,7 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 
 open class FrameLayout(context: Context) : ViewGroup(context) {
-    class LayoutParams(width: Int, height: Int) : ViewGroup.LayoutParams(width, height) {
+    class LayoutParams(width: Int, height: Int, val gravity: Int = -1) : ViewGroup.LayoutParams(width, height) {
         companion object {
             const val MATCH_PARENT = -1
             const val WRAP_CONTENT = -2

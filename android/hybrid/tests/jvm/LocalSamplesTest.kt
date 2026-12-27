@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Handler
 import android.os.TransactionTooLargeException
 import exact.android.CommandTargets
+import exact.android.ExactCallFailure
 import exact.android.ExactCommand
 import exact.android.ExactModuleContext
 import exact.android.ExactOperationEntry
@@ -19,7 +20,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 class GeneratedLocalCalls : ExactOperationEntry {
-    override fun presentation(packageId: String, operation: String) = if (operation in listOf("now", "ink.undo", "raw", "sys", "off")) null else emptySet<String>()
+    override fun presentation(packageId: String, operation: String) = if (operation in listOf("now", "ink.undo", "raw", "sys", "off", "own", "nul")) null else emptySet<String>()
 
     override suspend fun invoke(
         context: ExactModuleContext,
@@ -34,6 +35,8 @@ class GeneratedLocalCalls : ExactOperationEntry {
         if (operation == "raw") throw TransactionTooLargeException()
         if (operation == "sys") throw RuntimeException(TransactionTooLargeException())
         if (operation == "off") throw ExactPermissionDenied("Allow notifications in Settings")
+        if (operation == "own") throw ExactCallFailure("Unavailable", "The caf\u00e9 is closed")
+        if (operation == "nul") throw Exception()
         if (operation == "ink.undo") return byteArrayOf((command("ink", "a", "undo", emptyMap()) as Int).toByte())
         // A prompt over the screen, until the person answers or the call ends.
         return suspendCoroutine { reply ->
@@ -99,11 +102,15 @@ private fun presents(answered: Boolean) {
     }
 }
 
-/** The app reads `TooLarge` for a transaction that the module or the system refuses, and `PermissionDenied` for a refused permission. */
+/**
+ * The app reads `TooLarge` for a transaction that the module or the system refuses, `PermissionDenied` for a refused
+ * permission, and what an `ExactCallFailure` names. Each failure completes its call once, also without a message.
+ */
 private fun fails() {
     val posts = LinkedBlockingQueue<() -> Unit>()
     val codes = mutableListOf<Int>()
-    val names = ArrayDeque(listOf("raw", "sys", "off", "ask"))
+    val replies = mutableListOf<String?>()
+    val names = ArrayDeque(listOf("raw", "sys", "off", "own", "nul", "ask"))
     val calls = object : LocalCalls(Activity()) {
         override fun take(handle: Long): ByteArray? = names.removeFirstOrNull()?.let { name ->
             ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
@@ -112,13 +119,13 @@ private fun fails() {
         }
 
         override fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean {
-            check(reply == null) { "a failed call answered" }
+            replies.add(reply?.decodeToString())
             return codes.add(failure)
         }
     }
     try {
         // Without a press, a prompt fails for another reason.
-        repeat(4) { count ->
+        repeat(6) { count ->
             calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, false) {}
             val deadline = System.nanoTime() + 20_000_000_000
             while (codes.size <= count) {
@@ -127,7 +134,11 @@ private fun fails() {
                 posts.poll(10, TimeUnit.MILLISECONDS)?.invoke()
             }
         }
-        check(codes == listOf(2, 2, 3, 0)) { "codes $codes" }
+        check(codes == listOf(2, 2, 3, 4, 0, 0)) { "codes $codes" }
+        check(replies == listOf(null, null, null, "Unavailable The caf\u00e9 is closed", null, null)) { "replies $replies" }
+        for (code in listOf("", "two words", "caf\u00e9", "x".repeat(65))) {
+            check(runCatching { ExactCallFailure(code, "") }.isFailure) { "took the code $code" }
+        }
     } finally {
         calls.closeCalls()
     }

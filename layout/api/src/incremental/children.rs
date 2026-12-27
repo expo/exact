@@ -4,6 +4,7 @@
 //! height or padding that preserves the width available to each row.
 use super::AsWide;
 use super::{Missed, ObservedNode};
+use crate::natural::keeps_content_width;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -669,6 +670,32 @@ impl LayoutJob {
         self.state.txn.as_wide == AsWide::Yes
     }
 
+    /// Whether `parent` read the content widths of its item `node`, where the edit can end, for
+    /// its own and nothing else, and those are as before the edit. Such a column gives the item
+    /// its own width, whatever the item holds.
+    pub(super) fn reads_only_for_its_widths(&self, node: NodeKey, parent: NodeKey) -> bool {
+        // `parent` is then the first box whose widths the turn has asked for. Without a width
+        // from outside, its layout may have read a width that nobody else asked for.
+        let asked = |obs: &ObservedNode| {
+            let given = |space: SpaceId| self.state.arena.space(space).fixed[0].is_some();
+            let mut layouts = obs.questions.iter().filter_map(|q| match q {
+                ObservedEntry::Box(_, _, asked, id) => Some(asked.space(&self.state.arena, *id)),
+                _ => None,
+            });
+            obs.unrecorded_widths() && layouts.all(given)
+        };
+        let (s, above) = (self.tree.style(node), self.tree.style(parent));
+        self.state.txn.as_wide == AsWide::Yes
+            && self.state.caches.observation(&parent).is_some_and(asked)
+            && above.display == Display::Flex
+            && above.flex_direction.is_column()
+            && above.flex_wrap == FlexWrap::Nowrap
+            && s.cross_alignment(above, 0).1
+            // The fast path gives no widths of a column that has one of these.
+            && above.writing == Writing::default()
+            && !s.has_intrinsic_bounds(0)
+    }
+
     /// Whether a box between `node` and `above` has the content widths it had before the edit:
     /// those around it then keep theirs. Each is asked before the boxes beside it are read.
     fn stays_as_wide_below(&mut self, node: NodeKey, above: NodeKey) -> bool {
@@ -744,9 +771,29 @@ impl LayoutJob {
             if held.is_empty() {
                 return None;
             }
+            // Questions that differ only in what these widths do not depend on share an answer.
+            let whole = held
+                .iter()
+                .any(|(_, held, _)| !held.input().max_content_only);
+            let any_height = !self.tree.style(above).uses_ratio()
+                && keeps_content_width(&self.tree, &self.state.arena, above);
+            let mut last = None;
             for (solver, held, exact) in held {
-                // Widths that depend on a height are not known alone.
-                let now = self.widths_alone(above, solver, held.input(), false)?;
+                let mut input = IntrinsicInput {
+                    epoch: self.tree.epoch(above),
+                    ..held.input()
+                };
+                input.max_content_only &= !whole;
+                if any_height {
+                    input.definite_block = None;
+                    input.ignore_preferred_block_size = true;
+                }
+                let now = match last {
+                    Some((asked, now)) if asked == (solver, input) => now,
+                    // Widths that depend on a height are not known alone.
+                    _ => self.widths_alone(above, solver, input, false)?,
+                };
+                last = Some(((solver, input), now));
                 let same = if exact {
                     held.agrees(now)
                 } else {

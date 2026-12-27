@@ -206,6 +206,8 @@ pub struct Sites {
     pub neutral_value: Option<Span>,
     /// First range that can hide its thumb.
     pub slider_thumbless: Option<Span>,
+    /// First slider with a limit on selectable values.
+    pub slider_limits: Option<Span>,
     /// First range drawn as a stepper.
     pub stepper: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.

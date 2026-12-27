@@ -38,7 +38,13 @@ fn every_byte() -> Vec<u8> {
 impl HttpTransport for Recorded {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         self.resolutions.lock().unwrap().push(host.to_owned());
-        Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+        let home = host.starts_with("speaker.");
+        let ip = if home {
+            [192, 168, 1, 7]
+        } else {
+            [93, 184, 216, 34]
+        };
+        Ok(vec![IpAddr::from(ip)])
     }
     fn send_hop(
         &self,
@@ -85,7 +91,8 @@ try { opened = request("https://api.example.test/opened", "POST", "opened"); } c
 function label() { return "label:" + opened; }
 async function save(url) {
     await null;
-    try { return request(url, "POST", "saved"); } catch (e) { return "refused:" + e.reason; }
+    try { return request(url, "POST", "saved"); }
+    catch (e) { return "refused:" + e.reason + (e.message === "capability denied" ? "" : ": " + e.message); }
 }
 function sneak(url) {
     try { return fetch(url); } catch (e) { return "refused:" + e.reason; }
@@ -254,6 +261,23 @@ fn the_declared_operation_sends_exactly_one_request() {
     assert_eq!(*transport.resolutions.lock().unwrap(), ["api.example.test"]);
     assert_eq!(seen[0].method.as_str(), "POST");
     assert_eq!(seen[0].url, "https://api.example.test/items");
+}
+
+/// The app's grant names the device, and the refusal names the grant for the place it is in.
+#[test]
+fn a_refused_local_address_names_the_missing_grant() {
+    let device = "https://speaker.example.test:1400";
+    let (mut carrier, transport) = carrier(&[&format!("net.fetch {device}")]);
+    let mut save = |url: &str| call(&mut carrier, "saved", "save", vec![Value::str(url)]);
+    assert_eq!(
+        save(device),
+        "refused:outside_grant: the address is on the local network. Add `net.fetch local-network` to `grants`"
+    );
+    assert_eq!(
+        save("https://lamp.example.test:1400"),
+        "refused:outside_grant"
+    );
+    assert!(transport.requests.lock().unwrap().is_empty());
 }
 
 /// The limit stops a script that never ends. A server may take longer to answer.

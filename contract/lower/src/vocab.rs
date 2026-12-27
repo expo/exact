@@ -47,7 +47,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS and macOS support it. On the other targets write a height for every line, such as `line-height=1.5`."#,
         ),
         "border-radius" => Some(
-            r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`."#,
+            r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`. `env(-exact-display-corner-radius, 0px)` is the corner radius of the display on Android 12 and later, alone or in `calc()` and `max()`. iOS refuses it, and elsewhere the fallback applies."#,
         ),
         "intersect" | "intersect-margin" => Some(
             "The web, macOS and standalone iOS apps deliver `intersect`. Use it on any element. For paging, use a keyed marker as in `contract vocab responsive-columns`. It reports once on mount, then on every entry and exit at threshold 0, relative to the nearest scroller or the viewport. An element that only touches the edge counts as visible, with ratio 0; a margin such as \"0px -1px\" excludes it. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
@@ -72,6 +72,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "list" => Some(
             "The id of a `datalist` in the same component, whose `option`s are suggestions for an `input`. On an `input type=\"range\"`, the web and a GTK window on Linux mark each suggestion along the track. A mark changes no value: `min`, `max` and `step` decide what the slider can hold. A suggestion with `disabled`, outside `min` and `max` or between two steps has no mark. GTK shows no marks while they would be closer than 8 px, and the browser decides for itself. On the web, a text field offers the suggestions while a person types, and takes any other text too. The other targets refuse `list`.",
+        ),
+        "-exact-enabled-min" | "-exact-enabled-max" => Some(
+            "The lowest or highest value a person can select on an iOS or macOS slider. The track still spans `min` to `max`.",
         ),
         "-exact-neutral-value" => Some(
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",

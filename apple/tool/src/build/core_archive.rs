@@ -300,6 +300,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
         (true, "exact_slider_thumbless"),
+        (true, "exact_slider_limits"),
         (true, "exact_composition"),
         (true, "exact_paste"),
         (true, "exact_paste_html"),
@@ -504,6 +505,7 @@ pub struct CoreArchivePlan {
     pub file_cancel: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub slider_limits: bool,
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
@@ -688,6 +690,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
+        (plan.slider_limits, "exact_slider_limits"),
     ])
 }
 
